@@ -240,7 +240,7 @@
   }
   /* Full Browser panel on phone: cleaner Paper chrome and pill URL bar. */
   #browserPanel .browser-heading { padding: 6px 10px 6px 16px; background: var(--bg); }
-  #browserPanel .browser-heading h2 { font: 400 22px/1.2 var(--serif); }
+  #browserPanel .browser-heading h2 { font: 650 22px/1.2 var(--serif); }
   #browserPanel .browser-body { padding: 8px 12px calc(12px + env(safe-area-inset-bottom, 0px)); gap: 8px; background: var(--bg); }
   #browserPanel .browser-profile-library { border: 0; border-radius: 14px; background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
   #browserPanel .browser-controls { padding: 6px 0; border-block: 0; }

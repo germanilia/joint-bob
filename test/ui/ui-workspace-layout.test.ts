@@ -3,6 +3,7 @@
 // old desktop panels and toolbar offered must still be reachable here. Spec: "Layout › Desktop workspace" in
 // docs/superpowers/specs/2026-11-10-ui-redo-paper-design.md.
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import { type ChildProcess } from "node:child_process";
 import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -12,6 +13,7 @@ import { type Browser, type Page } from "playwright-core";
 import { launchChrome, WORKSPACE_COLUMN_KEY } from "./launch-chrome.js";
 import { api, projectNamed, seedDevEnvironment, signIn, startDevNode, stopDevNode, type DevEnvironment, type SeededNode } from "../dev-nodes.js";
 import { auditContrast, auditFit, pagerLeftovers, setTheme, THEMES } from "./left-column-audit.js";
+import { showProjects } from "./workspace-menus.js";
 
 let root: string;
 let environment: DevEnvironment;
@@ -73,10 +75,10 @@ after(async () => {
   if (root) await rm(root, { recursive: true, force: true });
 });
 
-test("the left column starts in Inbox: places, then Needs you, Running and To review with their counts", async () => {
+test("the app is a sidebar of places, a list and the content: Inbox lists Needs you, Running and To review with their counts", async () => {
   await page.getByTestId("workspace-side").waitFor();
   assert.equal(await page.evaluate((key) => localStorage.getItem(key), WORKSPACE_COLUMN_KEY), "unset", "nothing was chosen yet");
-  // Home is the welcome screen shown in the middle above Inbox; Inbox stays visible right below it.
+  // Home is a page of its own; the list of conversations comes with Inbox.
   await page.getByTestId("home-page").waitFor();
   assert.equal(await page.getByTestId("workspace-nav-home-button").getAttribute("aria-pressed"), "true");
   assert.equal(await visible("workspace-nav-home-button"), true);
@@ -88,6 +90,9 @@ test("the left column starts in Inbox: places, then Needs you, Running and To re
     await page.locator('[data-testid="workspace-places"] .ws-place-label').allInnerTexts(),
     ["Home", "Inbox", "Projects", "Automations", "Costs"],
   );
+  assert.equal(await visible("workspace-groups"), false, "Home has no list beside it");
+  await page.getByTestId("workspace-inbox-button").click();
+  await page.getByTestId("workspace-groups").waitFor();
   // The conversations answered again after their last review wait under To review.
   await page.getByTestId("workspace-group-count-review").filter({ hasText: /^[1-9]\d*$/ }).waitFor();
   reviewCount = Number(await page.getByTestId("workspace-group-count-review").innerText());
@@ -98,15 +103,14 @@ test("the left column starts in Inbox: places, then Needs you, Running and To re
   // The project panels wait behind Projects.
   assert.equal(await page.locator("#projectsPanel").isVisible(), false);
   assert.equal(await page.locator("#chatsPanel").isVisible(), false);
-  // Bob is the first conversation of the list, not a place; his pages are places beside Projects.
-  assert.equal(await page.getByTestId("projects-open-control-center-button").evaluate((node) => node.parentElement!.id), "workspaceSide");
-  assert.deepEqual(await page.locator('[data-testid="workspace-places"] .control-tab:visible').allInnerTexts(), ["Dashboard", "Dashboards", "Assistants"]);
+  // Bob floats over the page instead of having a place; his pages are places after Automations, and Dashboards is one of them.
+  assert.equal(await page.getByTestId("projects-open-control-center-button").evaluate((node) => Boolean(node.closest("[data-testid=workspace-places]"))), false);
+  assert.deepEqual(await page.locator('[data-testid="workspace-places"] .control-tab:visible').allInnerTexts(), ["Dashboards", "Assistants"]);
   // The column never scrolls: it is exactly the window's height.
   const scroll = await page.evaluate(() => ({ document: document.scrollingElement!.scrollHeight, window: innerHeight, groups: [document.querySelector("#workspaceGroups")!.scrollHeight, document.querySelector("#workspaceGroups")!.clientHeight] }));
   assert.ok(scroll.document <= scroll.window, `the page does not scroll (${scroll.document} > ${scroll.window})`);
   const groupsBox = (await page.getByTestId("workspace-groups").boundingBox())!;
-  const footBox = (await page.getByTestId("workspace-foot").boundingBox())!;
-  assert.ok(groupsBox.y + groupsBox.height <= footBox.y + 1, "the groups keep to their part of the column (and scroll in it when the window is short)");
+  assert.ok(groupsBox.y + groupsBox.height <= scroll.window, "the groups keep to the column, which is the window's height (and scroll in it when the window is short)");
 });
 
 test("a group shows the rows that fit and Show all lists every row, one long scroll, in the middle", async () => {
@@ -144,7 +148,7 @@ test("Mark reviewed clears To review without closing or marking the conversation
   const first = group.getByTestId("workspace-group-row").first();
   const row = group.locator(`[data-key="${await first.getAttribute("data-key")}"]`);
   const title = await row.locator("b").innerText();
-  const project = (await row.locator(".ws-row-line").innerText()).split(" · ")[0];
+  const project = await row.locator(".ws-row-project").innerText();
   await row.click();
   const chatTitle = page.locator("#sessionTitle", { hasText: title });
   await chatTitle.waitFor();
@@ -180,29 +184,32 @@ test("the Inbox row menu can mark a conversation reviewed without opening it", a
   assert.equal(await page.locator("#sessionTitle").innerText(), activeTitle);
 });
 
-test("the conversation header: title, project and state on one line, Listen, Mark done and ⋯ beside them, four chips under it", async () => {
+test("the conversation header: title over one quiet line, tools, Listen, Mark done and ⋯ beside them, and the four choices in the message box", async () => {
   const head = page.getByTestId("chat-head-actions");
   for (const id of ["activity-overview-button", "chat-done-button", "chat-activity-toggle", "chat-more-button"]) assert.equal(await head.getByTestId(id).count(), 1, `${id} is in the header`);
-  // Middles of each control, in order: title, Mark done, ⋯, then three chips. (No named helpers inside evaluate: the
+  // Middles of each control, in order: title, Mark done, ⋯, then the three choices. (No named helpers inside evaluate: the
   // test runner's compiler would wrap them in a function the page does not have.)
   const middles = await page.evaluate((selectors) => selectors.map((selector) => {
     const box = document.querySelector(selector)!.getBoundingClientRect();
     return Math.round(box.top + box.height / 2);
   }), ["#sessionTitle", "#chatDoneButton", "#chatMoreMenu > summary", "#chatHarnessSelect", "#modelButton", "#chatNodeSelect"]);
   const line = { title: middles[0], done: middles[1], more: middles[2], chips: middles.slice(3) };
-  assert.ok(Math.abs(line.title - line.done) <= 8 && Math.abs(line.title - line.more) <= 8, `title, Mark done and ⋯ share a line (${JSON.stringify(line)})`);
-  assert.ok(line.chips.every((chip) => chip > line.title + 12), "the chips sit under the title");
+  assert.ok(Math.abs(line.title - line.done) <= 14 && Math.abs(line.done - line.more) <= 2, `title, Mark done and ⋯ share a line (${JSON.stringify(line)})`);
+  assert.equal(await page.locator("#composer .composer-row > #chatToolbar").count(), 1, "the choices sit in the message box");
+  assert.ok(new Set(line.chips).size === 1 && line.chips[0] > await page.locator("#messageInput").evaluate((input) => input.getBoundingClientRect().bottom), "on one line under the words");
   // Agent, model, effort, machine, in that order.
   const order = await page.evaluate(() => ["#chatHarnessSelect", "#modelButton", "#reasoningLevelSelect", "#chatNodeSelect"]
     .map((selector) => document.querySelector(selector)!).filter((element) => element.getClientRects().length).map((element) => element.getBoundingClientRect().left));
   assert.deepEqual(order, [...order].sort((a, b) => a - b), "the chips read agent, model, effort, machine");
-  // Context, time and cost are quiet meta at the end of the chip row.
+  // Context, time and cost are quiet meta on the title's second line.
+  assert.equal(await page.locator("#chatTopbar .chat-title-block > #chatMeta").count(), 1);
   assert.equal(await page.getByTestId("chat-meta").locator("#turnTimer").count(), 1);
   assert.equal(await page.getByTestId("chat-meta").locator("#contextUsage").count(), 1);
 
-  // Every other toolbar action is in ⋯ (including Files, moved out of the right panel).
+  // What opens beside the conversation is one group of icons; every other action is in ⋯.
+  for (const id of ["chat-open-terminal-button", "chat-open-browser-button", "chat-files-button", "chat-git-button"]) assert.equal(await page.getByTestId("chat-head-tools").getByTestId(id).isVisible(), true, `${id} is in the header`);
   await page.getByTestId("chat-more-button").click();
-  for (const id of ["chat-files-button", "chat-open-terminal-button", "chat-open-browser-button", "chat-rename-button", "chat-more-dashboard-button", "chat-automations-button", "chat-session-menu-button", "chat-share-button", "chat-pin-button", "chat-personal-assistant-button"]) {
+  for (const id of ["chat-rename-button", "chat-more-dashboard-button", "chat-automations-button", "chat-session-menu-button", "chat-share-button", "chat-pin-button", "chat-personal-assistant-button"]) {
     assert.equal(await visible(id), true, `${id} is in the ⋯ menu`);
   }
   // Notify and Auto respond are the details column's two switches, so the menu does not repeat them.
@@ -230,8 +237,9 @@ test("the title, the worktree, the project and the state stay clear of Listen, M
       document.querySelector("#sessionTitle")!.textContent = "PR review and merge of the quality gates change";
       const worktree = document.querySelector<HTMLElement>("#conversationWorktreeIndicator")!;
       worktree.hidden = false;
+      document.querySelector<HTMLButtonElement>("#chatMarkReviewedButton")!.disabled = false;
       worktree.textContent = "Worktree: pr-review-646";
-      const actions = Math.round(document.querySelector("#chatHeadActions")!.getBoundingClientRect().left);
+      const actions = Math.round(document.querySelector("#chatHeadTools")!.getBoundingClientRect().left);
       const ends = ["#sessionTitle", "#conversationWorktreeIndicator", "#chatProjectName", "#connectionStatus"].map((selector) => {
         const element = document.querySelector(selector)!;
         return element.getClientRects().length ? Math.round(element.getBoundingClientRect().right) : 0;
@@ -426,23 +434,23 @@ const box = (selector: string) => page.locator(selector).evaluate((element) => {
   return { left: Math.round(rect.left), right: Math.round(rect.right), top: Math.round(rect.top), bottom: Math.round(rect.bottom), width: Math.round(rect.width) };
 });
 
-test("Projects shows two columns: the projects under the places, and the chosen project's conversations beside them", async () => {
+test("Projects lists the projects, and the chosen project's conversations take the same column", async () => {
   await page.getByTestId("workspace-projects-button").click();
-  // A conversation is open: its project's conversations have their own column between the projects and the conversation.
   await page.locator("#projectsPanel").waitFor();
-  await page.locator("#chatsPanel").waitFor();
-  assert.equal(await page.locator("body").evaluate((body) => body.classList.contains("ws-picker")), false);
+  assert.equal(await page.locator("#chatsPanel").isVisible(), false, "one list at a time");
   const side = await box("#workspaceSide");
   const projects = await box("#projectsPanel");
-  const conversations = await box("#chatsPanel");
   const chat = await box("#chatPanel");
-  assert.ok(projects.width >= 220 && projects.width <= 290, `the projects column is ${projects.width}px wide`);
-  assert.ok(conversations.width >= 288 && conversations.width <= 340, `the conversations column is ${conversations.width}px wide`);
-  assert.ok(projects.right <= conversations.left && conversations.right <= chat.left, "projects, conversations, conversation: side by side, none over another");
-  assert.ok(projects.top >= side.bottom - 1, "the projects are under the places");
-  assert.ok(conversations.top <= side.top + 8, "the conversations column starts at the top of the window");
-  assert.equal(await page.locator("#chatsPanel #projectName").innerText(), "Internal Assistant", "the conversations column is headed by its project");
-  for (const id of ["project-list-search-input", "all-project-issues-button", "project-create-button", "projects-panel-collapse-button", "chats-panel-collapse-button"]) assert.equal(await visible(id), true, `${id} is in the columns`);
+  assert.ok(projects.width >= 288 && projects.width <= 348, `the list is ${projects.width}px wide`);
+  assert.ok(side.right <= projects.left + 1 && projects.right <= chat.left + 1, "sidebar, list, conversation: side by side, none over another");
+  for (const id of ["project-list-search-input", "all-project-issues-button", "project-create-button"]) assert.equal(await visible(id), true, `${id} is in the list`);
+  await page.locator(".project-card", { hasText: "Internal Assistant" }).click();
+  await page.locator("#chatsPanel").waitFor();
+  assert.equal(await page.locator("#projectsPanel").isVisible(), false, "the conversations replace the projects");
+  const conversations = await box("#chatsPanel");
+  assert.equal(conversations.left, projects.left, "in the same column");
+  assert.equal(conversations.width, projects.width);
+  assert.equal(await page.locator("#chatsPanel #projectName").innerText(), "Internal Assistant", "headed by its project");
   for (const id of ["conversation-list-search-input", "conversation-filters-toggle", "chats-filter-all-button", "show-done-conversations-toggle", "conversations-tab", "notes-tab", "chats-mark-all-reviewed-button", "session-create-button", "session-create-claude-button"]) {
     assert.equal(await visible(id), true, `${id} is in the project's list`);
   }
@@ -455,8 +463,8 @@ test("Projects shows two columns: the projects under the places, and the chosen 
   assert.ok(places.every((place) => place.shown && !place.cut), "every place shows its whole name");
   assert.equal(new Set(places.map((place) => place.left)).size, 1, "the places are one column");
   assert.equal(new Set(places.map((place) => place.top)).size, places.length, "one place per row");
-  // Both lists are one long scroll inside their column (no pages); the rows of a list share one height.
-  for (const list of ["#sessionList", "#projectList"]) {
+  // The list is one long scroll inside its column (no pages); its rows share one height.
+  for (const list of ["#sessionList"]) {
     const rows = await page.locator(`${list} .list-row`).evaluateAll((items, selector) => {
       const host = document.querySelector<HTMLElement>(selector);
       const frame = host.getBoundingClientRect();
@@ -467,7 +475,7 @@ test("Projects shows two columns: the projects under the places, and the chosen 
     assert.ok(rows.length >= 2, `${list}: several rows fit (${rows.length})`);
     assert.equal(new Set(rows.map((row) => row.height)).size, 1, `${list}: rows share one height: ${rows.map((row) => row.height)}`);
     assert.equal(await page.locator(list).evaluate((host) => getComputedStyle(host).overflowY), "auto", `${list} scrolls`);
-    assert.equal(await page.getByTestId(`${list === "#sessionList" ? "session" : "project"}-list-pager`).count(), 0, `${list} has no pager`);
+    assert.equal(await page.getByTestId("session-list-pager").count(), 0, `${list} has no pager`);
   }
   // ⋮ is always in view; the pin comes with the pointer or the keyboard (a pinned row keeps it); a resting row keeps its height.
   const row = page.locator("#sessionList > .list-row").first();
@@ -512,57 +520,40 @@ test("Projects shows two columns: the projects under the places, and the chosen 
   await page.getByTestId("notes-tab").click();
   await page.getByTestId("quick-notes-section").waitFor();
   await page.getByTestId("conversations-tab").click();
-  // Another project is one click away: its conversations take the second column.
+  // Back shows the projects again, and a recent project in the sidebar is one click away.
+  await page.getByTestId("chats-back-button").click();
   await page.locator(".project-card", { hasText: "Joint Bob" }).click();
   await page.locator("#projectName", { hasText: "Joint Bob" }).waitFor();
-  await page.locator(".project-card", { hasText: "Internal Assistant" }).click();
+  const recent = page.getByTestId("workspace-recent-project");
+  assert.equal(await recent.filter({ hasText: "Joint Bob" }).evaluate((row) => row.classList.contains("on")), true, "the open project is marked");
+  await recent.filter({ hasText: "Internal Assistant" }).click();
   await page.locator("#projectName", { hasText: "Internal Assistant" }).waitFor();
   await page.locator("#sessionList .session-card", { hasText: "Thread-Based Agent Builder" }).waitFor();
   assert.equal(await page.evaluate((key) => localStorage.getItem(key), WORKSPACE_COLUMN_KEY), "projects", "the column remembers the choice");
 
-  // Each column folds on its own chevron: ] the conversations to a strip, [ the left column to the rail.
+  // The list folds to a strip on its own chevron, and the sidebar to a rail on its own.
   await page.getByTestId("chats-panel-collapse-button").click();
   await page.getByTestId("chats-panel-expand-button").waitFor();
   assert.ok((await box("#chatsPanel")).width <= 48, "the conversations fold to a strip");
-  assert.equal(await visible("project-list-search-input"), true, "the projects stay");
   await page.getByTestId("chats-panel-expand-button").click();
   await page.getByTestId("conversation-list-search-input").waitFor();
-  await page.getByTestId("projects-panel-collapse-button").click();
-  await page.getByTestId("projects-panel-expand-button").waitFor();
-  assert.ok((await box("#workspaceSide")).width < 80, "the left column folds to the rail");
+  await page.getByTestId("workspace-sidebar-toggle").click();
+  assert.ok((await box("#workspaceSide")).width < 80, "the sidebar folds to the rail");
   assert.equal(await visible("conversation-list-search-input"), true, "the conversations stay");
-  await page.getByTestId("projects-panel-expand-button").click();
-  await page.getByTestId("project-list-search-input").waitFor();
+  await page.getByTestId("workspace-sidebar-toggle").click();
 
-  // A narrower window keeps the conversation usable: the details give way first, then the left column folds itself.
-  await page.setViewportSize({ width: 1100, height: 900 });
-  await page.locator("body.ws-details-tucked").waitFor();
-  assert.equal(await page.locator("#activityPanel").isVisible(), false, "at 1100 px the details are put away");
-  assert.equal(await visible("project-list-search-input"), true, "and both columns stay");
-  assert.ok((await box("#chatPanel")).width >= 480, "the conversation keeps a readable width");
-  await page.getByTestId("chat-activity-toggle").click();
-  await page.locator("#activityPanel").waitFor();
-  await page.setViewportSize({ width: 1030, height: 900 });
-  await page.locator("body.ws-auto-rail").waitFor();
-  assert.ok((await box("#workspaceSide")).width < 80, "at 1030 px the left column is the rail");
-  assert.equal(await visible("conversation-list-search-input"), true, "the conversations stay beside it");
-  assert.ok((await box("#chatPanel")).width >= 480, "and the conversation keeps a readable width");
-  await page.getByTestId("projects-panel-expand-button").click();
-  await page.getByTestId("project-list-search-input").waitFor();
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.locator("body:not(.ws-auto-rail):not(.ws-details-float)").waitFor();
-  assert.equal(await visible("project-list-search-input"), true);
-
-  // Home brings the Inbox's groups back, in one column.
-  await page.getByTestId("workspace-home-button").click();
+  // Inbox brings its groups back into the same column.
+  await page.getByTestId("workspace-inbox-button").click();
   await page.getByTestId("workspace-groups").waitFor();
-  assert.equal(await page.locator("#chatsPanel").isVisible(), false, "Inbox has no second column");
+  assert.equal(await page.locator("#chatsPanel").isVisible(), false, "one list at a time");
 });
 
 test("every project and conversation row has its ⋯ in view without hover, apart from the pin, and the open menu keeps off the pin", async () => {
   await page.getByTestId("workspace-projects-button").click();
-  await page.locator("#sessionList .session-card").first().waitFor();
+  await showProjects(page);
   for (const [list, row] of [["#projectList", ".list-row"], ["#sessionList", ".list-row-main"]] as const) {
+    if (list === "#sessionList") await page.locator(".project-card", { hasText: "Internal Assistant" }).click();
+    await page.locator(`${list} ${row}`).first().waitFor();
     const geometry = await page.locator(`${list} ${row}`).first().evaluate((element) => {
       const more = element.querySelector<HTMLElement>(".row-menu-button")!, pin = element.querySelector<HTMLElement>(".pin-button")!;
       const rowBox = element.getBoundingClientRect(), moreBox = more.getBoundingClientRect(), pinBox = pin.getBoundingClientRect();
@@ -644,7 +635,7 @@ test("New, ⋯ and the places reach every action the old panels had", async () =
   await page.locator("body").press("Escape");
   await page.waitForFunction(() => !document.body.classList.contains("view-control"));
   assert.equal(await visible("workspace-side"), true, "leaving Bob's page brings the column back");
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.waitForFunction(() => document.body.classList.contains("view-control"));
   assert.equal(await visible("workspace-side"), true, "the column stays when Bob's button opens his page");
   await page.locator("body").press("Escape");
@@ -682,19 +673,20 @@ test("New, ⋯ and the places reach every action the old panels had", async () =
   await page.getByTestId("appearance-close-button").click();
 });
 
-test("the Automations page header hides while an Inbox conversation is open", async () => {
+test("a place is a page of its own: Automations gives way to Inbox and comes back", async () => {
+  const heading = page.getByRole("heading", { name: "Automations", exact: true });
   await page.getByTestId("workspace-automations-button").click();
-  const heading = page.getByRole("heading", { name: "Automations", exact: true, level: 1 });
   await heading.waitFor();
+  assert.equal(await visible("workspace-groups"), false, "the Inbox list is not beside another place");
 
-  const row = page.getByTestId("workspace-group-review").getByTestId("workspace-group-row").first();
-  await row.click();
-  const close = page.getByTestId("control-popup-close");
-  await close.waitFor();
-  assert.equal(await heading.isVisible(), false, "the underlying Automations header must not show above the conversation");
+  await page.getByTestId("workspace-inbox-button").click();
+  await page.getByTestId("workspace-groups").waitFor();
+  assert.equal(await heading.isVisible(), false, "nothing of Automations is left above the Inbox");
 
-  await close.click();
+  await page.getByTestId("workspace-automations-button").click();
   await heading.waitFor();
+  await page.getByTestId("workspace-inbox-button").click();
+  await page.getByTestId("workspace-groups").waitFor();
 });
 
 test("the workspace search opens with what was typed, and can hand it to Bob", async () => {
@@ -704,27 +696,29 @@ test("the workspace search opens with what was typed, and can hand it to Bob", a
   await page.getByTestId("spotlight-option").filter({ hasText: "Terraform state locking" }).first().waitFor();
   const bob = page.getByTestId("spotlight-option").filter({ hasText: "Ask Bob" });
   await bob.click();
-  await page.waitForFunction(() => document.body.classList.contains("view-control"));
+  await page.waitForFunction(() => document.body.classList.contains("bob-floating"));
   assert.equal(await page.getByTestId("control-chat-input").inputValue(), "terra");
-  await page.getByTestId("control-center-close-button").click();
+  await page.getByTestId("control-chat-fold").click();
+  await page.getByTestId("workspace-inbox-button").click();
 });
 
 test("[ folds the column to a rail of icons and back", async () => {
-  // The groups are Inbox's (Home brings them back): the places before this test may have left Projects open.
-  await page.getByTestId("workspace-home-button").click();
+  // The groups are Inbox's: the places before this test may have left Projects open.
+  await page.getByTestId("workspace-inbox-button").click();
   await page.getByTestId("workspace-groups").waitFor();
   await page.keyboard.press("Control+Alt+BracketLeft");
-  await page.getByTestId("projects-panel-expand-button").waitFor();
+  await page.waitForFunction(() => document.body.classList.contains("projects-collapsed"));
+  await frames();
   const width = await page.getByTestId("workspace-side").evaluate((side) => side.getBoundingClientRect().width);
   assert.ok(width < 80, `the rail is narrow (${width}px)`);
-  assert.equal(await visible("projects-open-control-center-button"), true, "the places stay as icons");
-  await page.getByTestId("projects-panel-expand-button").click();
+  assert.equal(await visible("projects-open-control-center-button"), true, "Bob stays reachable");
+  await page.getByTestId("workspace-sidebar-toggle").click();
   await page.getByTestId("workspace-groups").waitFor();
 });
 
 test("between 701 and 1023 px the column stays and the details float; the phone keeps its own layout", async () => {
-  // Home brings the Inbox column back.
-  await page.getByTestId("workspace-home-button").click();
+  // Inbox brings its list back.
+  await page.getByTestId("workspace-inbox-button").click();
   // Choosing another project closed the conversation, so the middle is Home: a row of the column opens one again.
   await page.waitForTimeout(200);
   if (await page.getByTestId("home-page").isVisible()) await page.getByTestId("workspace-group-row").first().click();
@@ -756,6 +750,8 @@ test("the left column never clips: full above 1385 px, a real icon rail below, e
   await page.setViewportSize({ width: 1440, height: 900 });
   await frames();
   await page.getByTestId("workspace-projects-button").click();
+  await showProjects(page);
+  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   await page.locator("#sessionList .list-row").first().waitFor();
   for (const width of [1440, 1380, 1200, 1100, 1054, 1000, 900, 800, 701]) {
     await page.setViewportSize({ width, height: 800 });
@@ -831,7 +827,7 @@ test("the left columns hold their width at every window width and in every theme
   await page.evaluate(() => { localStorage.setItem("joint-bob-workspace-column", "projects"); localStorage.setItem("joint-bob-conversation-filters-open", "1"); localStorage.setItem("joint-bob-project-filters-open", "1"); });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
+  // The project that was open is open again, with its conversations in the column.
   await page.locator("#sessionList .list-row").nth(20).waitFor();
   await page.evaluate("window.__name = (value) => value");
   assert.ok(await page.locator("#projectList .project-group").count() >= 5, "several workspaces");
@@ -863,6 +859,8 @@ test("the left columns hold their width at every window width and in every theme
 
   // Each workspace is headed like the Inbox's groups: a quiet 12.5 px label with its colour dot, its count in plain text
   // and a chevron with a hit area of 20 px, set off from the one above by a divider.
+  await showProjects(page);
+  assert.deepEqual(await auditFit(page), [], "the projects stay inside the same column");
   const bars = await page.locator("#projectList .project-group").evaluateAll((groups) => groups.map((group, index) => {
     const bar = group.querySelector<HTMLElement>(":scope > summary")!, label = bar.querySelector<HTMLElement>("span")!, count = bar.querySelector<HTMLElement>(".project-group-count")!;
     const style = getComputedStyle(bar), chevron = getComputedStyle(bar, "::before"), dot = getComputedStyle(label, "::before"), column = getComputedStyle(document.querySelector("#projectsPanel")!);
@@ -907,6 +905,8 @@ test("the left columns hold their width at every window width and in every theme
   assert.notEqual(hovered, resting, "the pointer lightens the row");
   await page.mouse.move(700, 450);
   await colouredRow.locator(".project-card").click();
+  await page.getByTestId("chats-back-button").waitFor();
+  await showProjects(page);
   await page.locator("#projectList .list-row[data-color].active").waitFor();
   await page.mouse.move(700, 450);
   await page.waitForTimeout(250);
@@ -916,7 +916,7 @@ test("the left columns hold their width at every window width and in every theme
 
   // Contrast, measured, in every theme: every piece of text in the three columns reads at least 4.5:1.
   for (const place of ["projects", "inbox"]) {
-    if (place === "inbox") { await page.getByTestId("workspace-home-button").click(); await page.getByTestId("workspace-groups").waitFor(); }
+    if (place === "inbox") { await page.getByTestId("workspace-inbox-button").click(); await page.getByTestId("workspace-groups").waitFor(); }
     for (const [name, theme, palette] of THEMES) {
       await setTheme(page, theme, palette);
       assert.deepEqual(await auditContrast(page), [], `${name} (${place}): the left columns' text is readable`);
@@ -924,6 +924,7 @@ test("the left columns hold their width at every window width and in every theme
   }
   await setTheme(page, "", "");
   await page.getByTestId("workspace-projects-button").click();
+  await showProjects(page);
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   await page.locator("#sessionList .list-row").first().waitFor();
 

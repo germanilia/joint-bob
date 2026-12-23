@@ -55,9 +55,8 @@ test("the composer fits empty and wrapped text when appearance size changes", { 
   await page.waitForFunction(() => !document.querySelector<HTMLTextAreaElement>("#messageInput")!.disabled);
   // In Inbox the conversation has one column beside it at every text size. (Beside the two columns of Projects larger
   // text puts the details away, which widens the message box and unwraps the draft this test wraps.)
-  // The Inbox column beside the open conversation: Home switches the column to it, and Esc closes Home back to the conversation.
-  await page.getByTestId("workspace-home-button").click();
-  await page.keyboard.press("Escape");
+  // The Inbox's list beside the open conversation.
+  await page.getByTestId("workspace-inbox-button").click();
   await page.locator("body.ws-column-inbox.view-chat").waitFor();
 
   const overflows: string[] = [];

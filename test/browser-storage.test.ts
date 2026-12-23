@@ -38,7 +38,7 @@ test("browser storage is limited to legacy migration and request-scoped sign-in 
     // Also the last board read for the signed-in account (SNAPSHOT_KEY, board-snapshot.js), so Home draws at once on
     // opening; it is removed on sign-out and never holds a credential.
     const nearby = app.slice(Math.max(0, match.index! - 120), match.index! + 120);
-    const displayPreference = ["WIDTH_STORAGE_KEY", "APPEARANCE_STORAGE_KEY", "COLUMN_KEY", "FILTERS_OPEN_KEY", "START_VIEW_KEY", "LAYOUT_KEY", "LIST_GROUP_KEY", "LIST_WIDTH_KEY", "FAB_KEY", "BOX_KEY", "RANGE_KEY", "PROJECTS_KEY", "MODE_KEY", "OPEN_KEY", "AUTOMATIONS_KEY", "MINE_KEY", "COLLAPSED_GROUPS_KEY", "SECTIONS_KEY", "TAB_KEY", "MOTION_KEY", "SIDEBAR_WIDTH_KEY", "SIDEBAR_SECTION_KEY", "NAV_LAYOUT_KEY", "TEAM_READ_KEY", "SNAPSHOT_KEY", "VIEW_STORAGE_KEY"].some((key) => nearby.includes(key));
+    const displayPreference = ["WIDTH_STORAGE_KEY", "APPEARANCE_STORAGE_KEY", "COLUMN_KEY", "FILTERS_OPEN_KEY", "START_VIEW_KEY", "LAYOUT_KEY", "LIST_GROUP_KEY", "LIST_WIDTH_KEY", "FAB_KEY", "BOX_KEY", "RANGE_KEY", "PROJECTS_KEY", "MODE_KEY", "OPEN_KEY", "AUTOMATIONS_KEY", "MINE_KEY", "COLLAPSED_GROUPS_KEY", "SECTIONS_KEY", "TAB_KEY", "MOTION_KEY", "SIDEBAR_WIDTH_KEY", "SIDEBAR_SECTION_KEY", "TEAM_READ_KEY", "SNAPSHOT_KEY", "VIEW_STORAGE_KEY"].some((key) => nearby.includes(key));
     assert.ok(inMigration || inDismissal || displayPreference, "Web Storage access must be limited to migration, sign-in notice state, activity width, appearance, the left column's view or the start page");
   }
   assert.doesNotMatch(migration, /(?:credential|password|token)/i);

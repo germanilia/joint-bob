@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import path from "node:path";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -31,7 +32,7 @@ test("an Inbox row's menu opens system control with unlimited defaults and saves
   await page.waitForFunction(async () => (await import("/app/state.js")).state.preferencesLoaded && !document.body.classList.contains("booting"));
   // Boot resets the view to the project list as its last step; open Bob's page only after that.
   await page.waitForTimeout(500);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.locator("body.view-control.bob-chat-page").waitFor();
   const row = page.getByTestId("workspace-group-review").getByTestId("workspace-group-row").filter({ hasText: "System control fixture" });
   await row.click({ button: "right" });

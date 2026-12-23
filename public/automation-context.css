@@ -11,7 +11,7 @@
 /* Secret accounts */
 .automation-pick { padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius-ctl); font-size: 13px; }
 .automation-pick-name { min-width: 0; overflow-wrap: anywhere; }
-.automation-pick-meta { margin-left: auto; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+.automation-pick-meta { margin-left: auto; color: var(--muted); font-size: 11px; }
 
 /* Files */
 .automation-drop { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; padding: 14px; border: 1px dashed var(--line-strong); border-radius: var(--radius-ctl); color: var(--muted); font-size: 13px; }

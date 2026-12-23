@@ -2,13 +2,13 @@ import { z } from "zod";
 import { actingAccountFromSession, runAsAccount } from "../account-context.js";
 import type { AuthSession } from "../auth.js";
 import { bobAutoRespondConfig } from "../control-center/auto-respond.js";
-import { bobSays, registerBobAction } from "../control-center/bob-actions.js";
+import { BobActionError, bobSays, registerBobAction } from "../control-center/bob-actions.js";
 import { readBobSettings, type BobSettings } from "../control-center/bob-store.js";
 import { createMoveEnvironment } from "../control-center/moves-runtime.js";
-import { disableAutoRespond, enableAutoRespond, getAutoRespond } from "../conversation-auto-respond.js";
+import { autoRespondConfigSchema, disableAutoRespond, enableAutoRespond, getAutoRespond } from "../conversation-auto-respond.js";
 import { listHarnessModels } from "../harnesses.js";
 import type { HarnessModel } from "../harnesses/runtime.js";
-import { createQuickNote } from "../quick-notes.js";
+import { createQuickNote, deleteQuickNote, getQuickNote } from "../quick-notes.js";
 import { getScopeSecretAccounts } from "../secrets.js";
 import { getProject } from "../store.js";
 import { isHarnessId } from "../types.js";
@@ -20,8 +20,8 @@ import { attachConversationSecretAsActor } from "./routes/secrets.js";
 
 // Bob operates more of the app for the person, beside arranging their work (control-center-organize.ts): he stops a
 // conversation, turns its auto respond on or off, changes its agent, model or effort, attaches a secret account to it, shows a
-// project's git and acts on its pull requests, and adds a quick note. Each change waits for the person's button and
-// runs as them, through the same functions the app's own screens use; looking at git changes nothing, so Bob answers it at once.
+// project's git and acts on its pull requests, and adds a quick note. Stopping, giving a secret and acting on a pull request wait
+// for the person's button; the rest happens at once, with an Undo button. Each change runs as the person, through the same functions the app's own screens use; looking at git changes nothing, so Bob answers it at once.
 
 const id = z.string().min(1).max(240);
 const EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -59,13 +59,19 @@ export interface OperateWorld {
 const conversationRef = { projectId: id, engine: z.string().min(1), sessionId: id, conversationId: id, title: z.string() };
 export const operationSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("stop-conversation"), ...conversationRef }),
-  z.object({ op: z.literal("auto-respond"), ...conversationRef, on: z.boolean() }),
+  z.object({ op: z.literal("auto-respond"), ...conversationRef, on: z.boolean(), /** An Undo turns it on again as it was. */ config: autoRespondConfigSchema.optional() }),
   z.object({ op: z.literal("change-model"), ...conversationRef, agent: z.string().nullable(), provider: z.string().nullable(), modelId: z.string().nullable(), effort: z.enum(EFFORTS).nullable() }),
   z.object({ op: z.literal("attach-secret"), ...conversationRef, accountId: id, accountLabel: z.string() }),
   z.object({ op: z.literal("pull-request"), projectId: id, number: z.number().int().positive(), title: z.string(), action: z.enum(["merge", "close", "reopen", "comment", "approve"]), body: z.string(), sha: z.string() }),
+  // Only an Undo runs this.
+  z.object({ op: z.literal("remove-note"), projectId: id, noteId: id, title: z.string() }),
   z.object({ op: z.literal("add-note"), projectId: id, title: z.string().min(1).max(120), content: z.string().max(100_000) }),
 ]);
 export type Operation = z.infer<typeof operationSchema>;
+/** These can be taken back, so Bob does them without asking. */
+export const OPERATIONS_AT_ONCE = new Set<Operation["op"]>(["auto-respond", "change-model", "add-note"]);
+/** What was done, and the operation that takes it back. */
+interface Done { text: string; undo?: Operation }
 
 type Place = { id: string; name: string };
 /** A question with a button, or an answer. */
@@ -188,39 +194,45 @@ export async function offerOperation(session: AuthSession, intent: OperateIntent
   }
 }
 
-async function runOnConversation(session: AuthSession, settings: BobSettings, operation: Extract<Operation, { conversationId: string }>): Promise<string> {
+async function runOnConversation(session: AuthSession, settings: BobSettings, operation: Extract<Operation, { conversationId: string }>): Promise<Done> {
   const options = { projectId: operation.projectId, engine: operation.engine, sessionId: operation.sessionId, label: "Bob" };
   switch (operation.op) {
     case "stop-conversation": {
       const env = createMoveEnvironment(session);
       const now = await env.resolve({ projectId: operation.projectId, conversationId: operation.conversationId });
-      if (!now?.turnRunning) return `"${operation.title}" had already stopped.`;
+      if (!now?.turnRunning) return { text: `"${operation.title}" had already stopped.` };
       await env.stopTurn(now, (await env.nodes()).find((node) => node.id === now.ownerNodeId) ?? null);
-      return `Stopped "${operation.title}".`;
+      return { text: `Stopped "${operation.title}".` };
     }
     case "auto-respond": {
+      const { config: _config, ...change } = operation;
       if (!operation.on) {
+        const before = autoRespondConfigSchema.strip().safeParse(await getAutoRespond(operation.projectId, operation.conversationId));
         await disableAutoRespond(operation.projectId, operation.conversationId);
-        return `Auto respond is off for "${operation.title}". It waits for you after each turn.`;
+        return { text: `Auto respond is off for "${operation.title}". It waits for you after each turn.`, ...(before.success ? { undo: { ...change, on: true, config: before.data } } : {}) };
       }
       if (!isHarnessId(operation.engine)) throw new Error("That conversation's agent is not available here");
-      await enableAutoRespond(operation.projectId, operation.conversationId, await bobAutoRespondConfig(settings, operation.engine), null, session.accountId);
+      await enableAutoRespond(operation.projectId, operation.conversationId, operation.config ?? await bobAutoRespondConfig(settings, operation.engine), null, session.accountId);
       // A conversation that already waits is answered now, not at its next stop.
       void observeAutoResponder((await getAutoRespond(operation.projectId, operation.conversationId))!).catch((error) => console.warn("Auto respond did not start", error instanceof Error ? error.message : error));
-      return `Auto respond is on for "${operation.title}". I'll answer its routine questions, and it stops for anything that needs you.`;
+      return { text: `Auto respond is on for "${operation.title}". I'll answer its routine questions, and it stops for anything that needs you.`, undo: { ...change, on: false } };
     }
     case "change-model": {
-      await configureConversation(options, { ...(operation.agent ? { engine: operation.agent } : {}), ...(operation.modelId ? { provider: operation.provider ?? undefined, modelId: operation.modelId } : {}), ...(operation.effort ? { level: operation.effort } : {}) });
-      return `Changed "${operation.title}". Its next turn uses it.`;
+      const before = await configureConversation(options, { ...(operation.agent ? { engine: operation.agent } : {}), ...(operation.modelId ? { provider: operation.provider ?? undefined, modelId: operation.modelId } : {}), ...(operation.effort ? { level: operation.effort } : {}) });
+      // Another agent goes on in a new part of the conversation, which cannot be taken back.
+      const effort = z.enum(EFFORTS).safeParse(before?.thinkingLevel);
+      const undo: Operation | undefined = operation.agent || !before?.model?.id || !before.model.provider ? undefined
+        : { ...operation, provider: before.model.provider, modelId: before.model.id, effort: effort.success ? effort.data : null };
+      return { text: `Changed "${operation.title}". Its next turn uses it.`, ...(undo ? { undo } : {}) };
     }
     case "attach-secret": {
       await attachConversationSecretAsActor(operation.engine, operation.sessionId, operation.accountId);
-      return `Attached "${operation.accountLabel}" to "${operation.title}".`;
+      return { text: `Attached "${operation.accountLabel}" to "${operation.title}".` };
     }
   }
 }
 
-async function runInProject(settings: BobSettings, operation: Exclude<Operation, { conversationId: string }>): Promise<string> {
+async function runInProject(settings: BobSettings, operation: Exclude<Operation, { conversationId: string }>): Promise<Done> {
   const project = await getProject(operation.projectId);
   if (!project) throw new Error("That project is no longer here");
   switch (operation.op) {
@@ -230,20 +242,29 @@ async function runInProject(settings: BobSettings, operation: Exclude<Operation,
           : operation.action === "comment" ? { action: "comment" as const, number: operation.number, body: operation.body }
             : { action: operation.action, number: operation.number };
       await projectGithubAction(project.id, action);
-      return `${{ merge: "Merged", close: "Closed", reopen: "Reopened", approve: "Approved", comment: "Commented on" }[operation.action]} #${operation.number} "${operation.title}".`;
+      return { text: `${{ merge: "Merged", close: "Closed", reopen: "Reopened", approve: "Approved", comment: "Commented on" }[operation.action]} #${operation.number} "${operation.title}".` };
     }
     case "add-note": {
-      createQuickNote({ projectId: project.id, title: operation.title, content: operation.content, harnessId: settings.harnessId || iconHarnessId() });
-      return `Saved the quick note "${operation.title}" in ${project.name}. Start it from its Quick notes when you want.`;
+      const note = createQuickNote({ projectId: project.id, title: operation.title, content: operation.content, harnessId: settings.harnessId || iconHarnessId() });
+      return { text: `Saved the quick note "${operation.title}" in ${project.name}. Start it from its Quick notes when you want.`, undo: { op: "remove-note", projectId: project.id, noteId: note.id, title: note.title } };
+    }
+    case "remove-note": {
+      if (getQuickNote(operation.noteId)?.status !== "pending") throw new BobActionError(409, `"${operation.title}" was started or removed already.`);
+      deleteQuickNote(operation.noteId);
+      return { text: `Removed the quick note "${operation.title}" again.` };
     }
   }
 }
 
-registerBobAction("operate.run", async ({ db, session, action }) => {
+/** Does one of the operations, as the account that runs this. */
+export function runOperation(session: AuthSession, settings: BobSettings, operation: Operation): Promise<Done> {
+  return "conversationId" in operation ? runOnConversation(session, settings, operation) : runInProject(settings, operation);
+}
+
+for (const [name, via] of [["operate.run", null], ["operate.undo", "Organize · undone"]] as const) registerBobAction(name, async ({ db, session, action }) => {
   const { operation } = z.object({ operation: operationSchema }).parse(action.data);
   const settings = readBobSettings(db, session.accountId);
   // The person pressed the button, so the change is theirs: it runs as them, with their rights.
-  const text = await runAsAccount(actingAccountFromSession(session), () => "conversationId" in operation ? runOnConversation(session, settings, operation) : runInProject(settings, operation));
-  const project = await runAsAccount(actingAccountFromSession(session), () => getProject(operation.projectId));
-  return [bobSays(db, session, text, { importance: "done", via: `Organize · ${operation.op.replace("-", " ")}`, projectId: operation.projectId, projectName: project?.name ?? null })];
+  const { done, project } = await runAsAccount(actingAccountFromSession(session), async () => ({ done: await runOperation(session, settings, operation), project: await getProject(operation.projectId) }));
+  return [bobSays(db, session, done.text, { importance: "done", via: via ?? `Organize · ${operation.op.replace("-", " ")}`, projectId: operation.projectId, projectName: project?.name ?? null })];
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -82,7 +83,7 @@ async function open(t: test.TestContext) {
   const [first] = node.projects;
   await mockRoutes(page, { projects: [{ id: first.id, name: first.name }], cards: [] });
   await page.evaluate((assistants) => { (window as any).__assistants = assistants; }, cards());
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   return page;
 }
 

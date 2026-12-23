@@ -60,6 +60,7 @@ test("marking a conversation done moves its Inbox column row before the server a
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
     await page.locator("#loginDialog[open]").waitFor({ state: "detached" });
+    await page.getByTestId("workspace-inbox-button").click();
 
     const key = `${project.id}:${conversationId}`;
     const waiting = page.locator(`[data-testid="workspace-group-needs-you"] [data-key="${key}"]`);

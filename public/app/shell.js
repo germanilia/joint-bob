@@ -227,7 +227,7 @@ export function setTheme(theme) {
 
   const isDark = theme === "dark";
   // Settings › Account › Appearance shows the themes as tiles (appearance.js).
-  document.querySelector('meta[name="theme-color"]').content = isDark ? "#0d0e10" : "#f2f2f0";
+  document.querySelector('meta[name="theme-color"]').content = isDark ? "#1b1b1d" : "#ffffff";
 }
 
 function notificationsSupported() {

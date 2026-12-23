@@ -1026,7 +1026,7 @@ dialog.addEventListener("close", () => {
 });
 new ResizeObserver(placeAsPage).observe(side);
 // Another place, a conversation or Bob, chosen in the column, takes the middle.
-for (const column of document.querySelectorAll(".shell > :is(.ws-side, .ws-groups, .ws-foot)")) {
+for (const column of document.querySelectorAll(".shell :is(.ws-side, .ws-recent, .ws-foot)")) {
   column.addEventListener("click", (event) => {
     if (document.body.classList.contains("costs-page") && event.target.closest("button") && !event.target.closest("[data-usage-open]")) dialog.close();
   });

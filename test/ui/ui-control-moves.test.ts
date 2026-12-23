@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -75,7 +76,7 @@ test("conversations chosen in the Inbox move after their turn or are stopped and
   })()`);
 
   // The Inbox's full list (Show all) is where several conversations are chosen at once; Move… sends them to another machine.
-  await page.getByTestId("projects-open-control-center-button").click();
+  await page.getByTestId("workspace-inbox-button").click();
   await page.getByTestId("workspace-show-all-running").click();
   await page.getByTestId("workspace-group-page").waitFor();
   assert.equal(await page.getByTestId("control-moves-bar").isHidden(), true);
@@ -177,14 +178,14 @@ test("Story and Overview in an Inbox row's menu open that conversation and use t
     };
   })()`);
 
-  await page.getByTestId("projects-open-control-center-button").click();
+  await page.getByTestId("workspace-inbox-button").click();
   const row = page.getByTestId("workspace-group-review").getByTestId("workspace-group-row").filter({ hasText: target.title });
   await row.waitFor();
 
   // Overview, in the row's own menu, opens its conversation, then runs the Activity overview for it.
   await row.click({ button: "right" });
   await page.getByTestId("inbox-row-overview").click();
-  await page.waitForFunction(() => document.body.classList.contains("view-control") && document.body.classList.contains("control-popup"));
+  await page.waitForFunction(() => document.body.classList.contains("view-chat"));
   for (let attempt = 0; attempt < 100 && !seen.some((request) => request.url.includes("/git/overview")); attempt += 1) await page.waitForTimeout(100);
   const overview = seen.find((request) => request.url.includes("/git/overview"));
   assert.ok(overview, `the Activity overview was requested: ${JSON.stringify(seen.map((request) => request.url))}`);
@@ -192,7 +193,6 @@ test("Story and Overview in an Inbox row's menu open that conversation and use t
   assert.equal(await page.evaluate(async () => (await import("/app/state.js")).state.activeProjectId), target.projectId);
 
   // Story opens the same conversation's story in the Git view.
-  await page.evaluate(async () => (await import("/app/control-center.js")).closeConversationPopup());
   await row.click({ button: "right" });
   await page.getByTestId("inbox-row-story").click();
   await page.getByTestId("git-review-dialog").waitFor({ state: "visible" });

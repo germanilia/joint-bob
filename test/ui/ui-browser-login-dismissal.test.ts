@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { signIn } from "../dev-nodes.js";
 import { nativeUiFixture } from "./native-ui-fixture.js";
+import { showProjects } from "./workspace-menus.js";
 
 for (const dismiss of ["Not now", "Escape"]) {
   test(`${dismiss} survives refresh without repeating sign-in notices or resuming the browser`, { timeout: 90_000 }, async (t) => {
@@ -30,6 +31,7 @@ for (const dismiss of ["Not now", "Escape"]) {
     });
     await page.goto(node.url);
     const selectConversation = async () => {
+      await showProjects(page);
       await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
       await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
       await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();
@@ -66,7 +68,7 @@ for (const dismiss of ["Not now", "Escape"]) {
     const commandsAfterDismissal = commands.length;
     await selectOtherConversation();
     await page.reload();
-    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor();
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
     await discover();
     assert.equal(await page.locator(".toast-message").filter({ hasText: "Sign-in needed" }).count(), 0, "refresh must not announce a dismissed login in another conversation");
     await selectConversation();

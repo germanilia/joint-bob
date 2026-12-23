@@ -3,6 +3,7 @@ import test from "node:test";
 import { copyFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { nativeUiFixture } from "./native-ui-fixture.js";
+import { showProjects } from "./workspace-menus.js";
 
 test("View previews images, videos, PDFs and both Word formats without editing binary data", async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
@@ -28,7 +29,8 @@ test("View previews images, videos, PDFs and both Word formats without editing b
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).click();
+  await showProjects(page);
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.waitForFunction(() => import("/app/state.js").then(({ state }) => Boolean(state.activeProjectId)));
 
   for (const extension of ["mp4", "png", "pdf", "doc", "docx"]) {

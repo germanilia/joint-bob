@@ -1,6 +1,5 @@
 // The places of the app, read from the workspace's left column: it stays the one source of what exists, what each
-// place does, which is open and what it counts. The other navigation layouts (nav-layout.js) hide that column and
-// press its buttons for the person, and the search (spotlight.js) offers the same places.
+// place does, which is open and what it counts. The search (spotlight.js) and Bob Master offer the same places.
 
 const PLACES = [
   { id: "home", label: "Home", source: "#workspaceNavHomeButton" },

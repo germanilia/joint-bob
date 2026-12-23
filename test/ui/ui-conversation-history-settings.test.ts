@@ -26,7 +26,7 @@ before(async () => {
   await context.addCookies([{ name, value, url: node.url }]);
   page = await context.newPage();
   await page.goto(node.url);
-  await page.getByText("Internal Assistant", { exact: true }).waitFor();
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
 });
 
 after(async () => {

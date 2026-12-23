@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -48,7 +49,7 @@ async function signedIn(t: test.TestContext) {
 
 test("the Dashboard view sits beside the board: ask for dashboards in words, switch between them, and choose the default", { timeout: 240_000 }, async (t) => {
   const { page } = await signedIn(t);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.getByTestId("control-tab-live").waitFor({ state: "attached" });
 
   // The view is the tab next to the board; with nothing yet it says how to ask for one.
@@ -82,7 +83,7 @@ test("the Dashboard view sits beside the board: ask for dashboards in words, swi
   assert.equal(await chip("★ Attention").count(), 0);
 
   // Back to Bob's chat and to the dashboard again: it opens with the default.
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.locator("body.bob-chat-page").waitFor();
   await page.getByTestId("control-tab-my-dashboard").click();
   await page.locator('[data-testid="control-mydash-chip"].active', { hasText: "★ Spend" }).waitFor();

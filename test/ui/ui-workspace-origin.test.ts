@@ -31,7 +31,7 @@ test("shared workspaces name their node in the project picker and settings", { t
     await page.getByTestId("login-username-input").fill(environment.username);
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).waitFor();
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
 
     await page.getByTestId("project-create-button").click();
     const options = () => page.getByTestId("project-form-workspace-select").locator("option").allTextContents();
@@ -46,7 +46,7 @@ test("shared workspaces name their node in the project picker and settings", { t
 
     workspaces = [];
     await page.reload();
-    await page.getByText("Internal Assistant", { exact: true }).waitFor();
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
     await page.getByTestId("project-create-button").click();
     assert.deepEqual(await options(), ["Create a workspace in Settings > Workspaces first"], "a node without workspaces says how to get one");
   } finally {

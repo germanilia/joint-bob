@@ -3,6 +3,7 @@
 // plus a drill-down inspector drawer showing live running instances, recent executions, and per-phase verdicts.
 import { api } from "./api.js";
 import { selectProject } from "./project-selection.js";
+import { menuIcon } from "./icons.js";
 import { formatWhen, makeBadge, makeButton, makeNode } from "./relay-ui.js";
 import { openListedSession } from "./reviews.js";
 import { toast } from "./shell.js";
@@ -22,6 +23,15 @@ const VERDICT_META = {
   uncertain: { label: "Unverified", tone: "" },
   not_applicable: { label: "Not applicable", tone: "" },
 };
+
+const TRIGGER_LABEL = { schedule: "Schedule", webhook: "Webhook", bob: "Bob" };
+const TRIGGER_ICON = { schedule: "clock", webhook: "bolt", bob: "chat" };
+
+/** The one step of an automation without a plan. Rows carry this in words only: "Every minute · command", "Runs a command · 1 allowed sender". */
+function whatItDoes(row) {
+  if (row.kind === "bob") return "Bob writes the report";
+  return /\bcommand\b/i.test(row.when) ? "Runs a command" : "Starts a conversation";
+}
 
 function svgEl(tag, attrs = {}) {
   const el = document.createElementNS(SVG_NS, tag);
@@ -165,18 +175,21 @@ export function createAutomationFilters(onChange) {
   const hasCheck = choice => row => !usesExecutionStages(row) && !failedBeforeStart(row.latestExecution)
     && row.plan?.phases.some(phase => row.latestPlanState?.verdicts?.[phase.id]?.choice === choice);
   const options = [
-    ["Workers", () => true, ""],
-    ["Running now", isRunning, "live"],
-    ["Failures", row => row.last?.state === "failed" || row.latestExecution?.status === "failed", "error"],
+    ["All", () => true, ""],
+    ["Running", isRunning, "live"],
+    ["Failed", row => row.last?.state === "failed" || row.latestExecution?.status === "failed", "error"],
     ["Possible gaps", hasCheck("missed"), "warn"],
     ["Unverified", hasCheck("uncertain"), ""],
+    ["Paused", row => !row.enabled, ""],
   ];
+  // Seldom true: these two are there only while they have something, or are chosen.
+  const seldom = new Set(["Possible gaps", "Unverified"]);
   let selected = 0;
   const buttons = options.map(([label], index) => {
     const button = makeNode("button", "aflow-stat");
     button.type = "button";
     button.setAttribute("aria-pressed", String(index === selected));
-    button.append(makeNode("strong"), makeNode("span", "", label));
+    button.append(makeNode("span", "", label), makeNode("strong"));
     button.addEventListener("click", () => {
       selected = selected === index ? 0 : index;
       buttons.forEach((item, i) => item.setAttribute("aria-pressed", String(i === selected)));
@@ -189,7 +202,7 @@ export function createAutomationFilters(onChange) {
   for (const [label, meaning, tone] of [
     ["Failed", "The latest run or webhook delivery failed.", "error"],
     ["Verified", "The AI found evidence that the step was completed.", "ok"],
-    ["Possibly missed", "Review the evidence in Open chat. Evaluate checks again without repeating the work.", "warn"],
+    ["Possibly missed", "Review the evidence in the conversation. Evaluate checks again without repeating the work.", "warn"],
     ["Unverified", "The reviewer could not tell. Open the step for the reason.", ""],
     ["Not applicable", "This run did not require the step. No action needed.", ""],
   ]) {
@@ -198,19 +211,33 @@ export function createAutomationFilters(onChange) {
     legend.append(line);
   }
   legend.append(makeNode("small", "", "AI checks can flag successful runs. Each filter counts workers once. A worker can match several filters."));
-  element.append(...buttons, legend);
+  element.append(...buttons);
   return {
     element,
+    legend,
     reset() { if (selected) buttons[0].click(); },
     apply: rows => rows.filter(options[selected][1]),
     render(rows) {
       options.forEach(([, matches, tone], i) => {
         const count = rows.filter(matches).length;
-        buttons[i].firstElementChild.textContent = String(count);
+        buttons[i].lastElementChild.textContent = String(count);
+        buttons[i].hidden = seldom.has(options[i][0]) && !count && i !== selected;
         buttons[i].className = count && tone ? "aflow-stat " + tone : "aflow-stat";
       });
     },
   };
+}
+
+/** Opens the conversation a run worked in. */
+export async function openConversation(projectId, sessionId) {
+  try {
+    const { sessions: [session] } = await api(`/api/projects/${encodeURIComponent(projectId)}/sessions?sessionId=${encodeURIComponent(sessionId)}`);
+    if (!session) throw new Error("That conversation is no longer available.");
+    if (state.activeProjectId !== projectId) void selectProject(projectId).catch(error => toast.error(error.message));
+    await openListedSession(session);
+  } catch (error) {
+    toast.error(error.message);
+  }
 }
 
 export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
@@ -241,15 +268,12 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     lane.dataset.id = row.id;
     lane.dataset.kind = row.kind;
 
-    // 1. Trigger node
+    // 1. What starts it
     const triggerNode = makeNode("div", `aflow-node aflow-trigger ${row.kind}`);
-    const icon = row.kind === "schedule" ? "⏱" : row.kind === "webhook" ? "⚡" : "✦";
-    triggerNode.append(
-      makeNode("span", "aflow-node-tag", `${icon} ${row.kind}`),
-      makeNode("small", "aflow-node-sub", row.when || ""),
-    );
-
-    const arrow1 = makeNode("span", "aflow-arrow", "→");
+    const triggerText = makeNode("div", "aflow-trigger-text");
+    triggerText.append(makeNode("span", "aflow-node-tag", TRIGGER_LABEL[row.kind]), makeNode("small", "aflow-node-sub", row.when || ""));
+    triggerNode.title = row.when || "";
+    triggerNode.append(menuIcon(TRIGGER_ICON[row.kind]), triggerText);
 
     // 2. Worker station (avatar + name + plan chip)
     const workerNode = makeNode("div", "aflow-node aflow-worker");
@@ -268,8 +292,6 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     }
     workerNode.append(avatar, workerInfo);
 
-    const arrow2 = makeNode("span", "aflow-arrow", "→");
-
     // 3. Phase pipeline
     const pipeline = makeNode("div", "aflow-pipeline");
     const phases = row.plan?.phases ?? [];
@@ -279,7 +301,6 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
       (row.kind === "schedule" && row.last?.state === "ok" ? { status: "succeeded" } : null) : row.latestPlanState;
     if (phases.length) {
       phases.forEach((phase, index) => {
-        if (index > 0) pipeline.append(makeNode("span", "aflow-arrow small", "→"));
         const verdict = latest?.verdicts?.[phase.id] ?? null;
         const activeHere = running && latest?.currentPhaseId === phase.id;
         const step = makeNode("button", `aflow-phase${activeHere ? " active" : ""}${!activeHere && verdict ? ` v-${verdict.choice}` : ""}`);
@@ -293,15 +314,17 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
         else if (activeHere) step.append(makeBadge("here now", "ok"));
         else if (verdict) step.append(verdictPill(verdict));
         step.addEventListener("click", (event) => { event.stopPropagation(); selectRow(row, latest?.requestId); });
-        pipeline.append(step);
+        // Its connector travels with the step, so a wrapped line starts with one.
+        const linked = makeNode("span", "aflow-step");
+        if (index > 0) linked.append(makeNode("i", "aflow-link"));
+        linked.append(step);
+        pipeline.append(linked);
       });
     } else {
       const single = makeNode("div", "aflow-phase empty");
-      single.append(makeNode("span", "aflow-phase-name", row.detail ? row.detail.slice(0, 64) + (row.detail.length > 64 ? "…" : "") : "Single-step instructions"));
+      single.append(makeNode("span", "aflow-phase-name", whatItDoes(row)));
       pipeline.append(single);
     }
-
-    const arrow3 = makeNode("span", "aflow-arrow", "→");
 
     // 4. Outcome + quick actions
     const outcome = makeNode("div", "aflow-node aflow-outcome");
@@ -314,17 +337,28 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     const tone = status === "failed" ? "error" : ["ok", "running"].includes(status) ? "ok" : "";
     const outcomeBadge = makeBadge(label, tone);
     if (row.last?.detail) outcomeBadge.title = row.last.detail;
-    outcome.append(outcomeBadge);
     const quick = makeNode("div", "aflow-quick");
+    // Commands and Bob's reports have no conversation of their own; an older machine does not say which it was.
+    const sessionId = row.latestExecution?.sessionId;
+    if (sessionId) {
+      const open = makeButton("Open conversation", "automation-flow-open", (event) => { event.stopPropagation(); openConversation(row.projectId, sessionId); }, "compact");
+      open.title = "The conversation of the last run";
+      quick.append(open);
+    }
     if (row.kind !== "bob" && row.editable) {
       quick.append(makeButton("Run", "automation-flow-run", (event) => { event.stopPropagation(); onRun(row); }, "compact"));
     }
     if (row.editable) {
       quick.append(makeButton("Edit", "automation-flow-edit", (event) => { event.stopPropagation(); onEdit(row); }, "compact"));
     }
-    outcome.append(quick);
+    outcome.append(outcomeBadge);
 
-    lane.append(triggerNode, arrow1, workerNode, arrow2, pipeline, arrow3, outcome);
+    // Who works and what to do with it on top; under it the path: what starts it, its steps, how it ended.
+    const head = makeNode("div", "aflow-lane-head");
+    head.append(workerNode, quick);
+    const path = makeNode("div", "aflow-path");
+    path.append(triggerNode, makeNode("i", "aflow-link"), pipeline, makeNode("i", "aflow-link"), outcome);
+    lane.append(head, path);
     lane.addEventListener("click", () => selectRow(row));
     return lane;
   }
@@ -351,17 +385,6 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
         const latestRow = currentRows.find(r => r.id === selectedId) ?? row;
         renderDrawer(latestRow);
       }
-    }
-  }
-
-  async function openConversation(projectId, sessionId) {
-    try {
-      const { sessions: [session] } = await api(`/api/projects/${encodeURIComponent(projectId)}/sessions?sessionId=${encodeURIComponent(sessionId)}`);
-      if (!session) throw new Error("That conversation is no longer available.");
-      if (state.activeProjectId !== projectId) void selectProject(projectId).catch(error => toast.error(error.message));
-      await openListedSession(session);
-    } catch (error) {
-      toast.error(error.message);
     }
   }
 
@@ -416,7 +439,9 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     );
     who.append(titleWrap);
     const headBtns = makeNode("div", "aflow-drawer-actions");
-    if (row.kind !== "bob" && row.editable) headBtns.append(makeButton("Run now", "aflow-drawer-run", () => onRun(row), "primary compact"));
+    const shownRun = drawerHistory?.executions.find(run => run.requestId === selectedExecId);
+    if (shownRun?.sessionId) headBtns.append(makeButton("Open conversation", "aflow-drawer-open", () => openConversation(row.projectId, shownRun.sessionId), "primary compact"));
+    if (row.kind !== "bob" && row.editable) headBtns.append(makeButton("Run now", "aflow-drawer-run", () => onRun(row), shownRun?.sessionId ? "compact" : "primary compact"));
     if (row.editable) headBtns.append(makeButton("Edit", "aflow-drawer-edit", () => onEdit(row), "compact"));
     headBtns.append(makeButton("✕", "aflow-drawer-close", () => { selectedId = null; drawer.hidden = true; renderLanes(); }, "compact"));
     head.append(who, headBtns);
@@ -490,7 +515,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
           );
           const btns = makeNode("div", "aflow-exec-btns");
           if (exec.sessionId) {
-            btns.append(makeButton("Open chat", "aflow-exec-open", (event) => { event.stopPropagation(); openConversation(row.projectId, exec.sessionId); }, "compact"));
+            btns.append(makeButton("Open conversation", "aflow-exec-open", (event) => { event.stopPropagation(); openConversation(row.projectId, exec.sessionId); }, "compact"));
           }
           if (!builtIn && !failedBeforeStart(exec) && row.plan?.phases?.length) {
             const label = exec.status === "running" || exec.status === "queued" ? "Locate phase" : "Evaluate";

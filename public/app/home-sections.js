@@ -138,12 +138,6 @@ export function isActivityVisible() {
   return isSectionVisible("activity");
 }
 
-/** True when Home shows multiple sections or any non-Activity module (uses inner vertical scroll). */
-export function isCustomLayout() {
-  const shown = visibleSectionIds();
-  return shown.length !== 1 || shown[0] !== "activity";
-}
-
 export function homeViewStateKey() {
   return `${focusTab}|${HOME_SECTIONS.map((section) => section.id).filter((id) => enabled.has(id)).join(",")}`;
 }
@@ -367,14 +361,15 @@ function glanceMetrics() {
 function renderGlanceStrip() {
   const host = byId("homeGlanceStrip");
   if (!host) return;
-  const items = glanceMetrics().map((item) => {
+  // The conversations are the page itself; the strip sums up the other places.
+  const items = glanceMetrics().filter((item) => item.id !== "activity").map((item) => {
     const active = focusTab === item.id;
     const card = element("button", `ws-home-glance${active ? " active" : ""}`);
     card.type = "button";
     card.dataset.section = item.id;
     card.dataset.testid = `home-glance-${item.id}`;
     card.setAttribute("aria-pressed", String(active));
-    card.title = active ? "Back to All selected" : `Focus on ${item.label}`;
+    card.title = active ? "Back to Home" : `Focus on ${item.label}`;
     const top = element("span", "ws-home-glance-top");
     top.append(element("span", "", item.label), element("i", `ws-home-dot ${item.dot}`));
     card.append(top, element("strong", "", item.main), element("small", "", item.sub));
@@ -388,7 +383,7 @@ function renderFocusTabs() {
   const host = byId("homeFocusTabs");
   if (!host) return;
   const tabs = [
-    { id: "all", label: "All selected" },
+    { id: "all", label: "Home" },
     ...HOME_SECTIONS.map((section) => ({ id: section.id, label: section.label })),
   ];
   const nodes = tabs.map((tab) => {

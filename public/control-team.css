@@ -2,12 +2,11 @@
 .team-control { padding: 18px 20px; overflow: auto; min-width: 0; }
 .team-context-label { display: flex; gap: 8px; align-items: center; padding: 6px 14px; }
 .team-context-label select { max-width: min(100%, 340px); min-height: 40px; }
-.team-settings-area { border-top: 1px solid var(--line); margin-top: 16px; }
 .team-muted { color: var(--muted); font-size: 13px; margin: 2px 0; }
 .team-error-inline { color: var(--danger); font-size: 13px; margin: 6px 0; }
 .team-gone { padding: 0 22px; }
 .team-status-inline { color: var(--accent); font-size: 13px; margin: 6px 0; }
-.team-section-eyebrow { display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: var(--muted); text-transform: uppercase; margin: 12px 0 6px; }
+.team-section-eyebrow { display: block; font-size: 11px; font-weight: 700; color: var(--muted); margin: 12px 0 6px; }
 .team-section-title { margin: 16px 0 8px; font-size: 15px; font-weight: 650; }
 .team-inline-code { padding: 1px 6px; border-radius: 6px; background: var(--field); font-size: 12.5px; font-family: var(--mono, monospace); }
 .team-inline-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
@@ -15,7 +14,7 @@
 /* First-class Teams section in desktop sidebar */
 .team-sidebar-section { display: none; }
 .team-sidebar-alerts { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
-.team-sidebar-alerts-head { display: flex; align-items: center; gap: 6px; padding: 2px 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.team-sidebar-alerts-head { display: flex; align-items: center; gap: 6px; padding: 2px 6px; font-size: 11px; font-weight: 700; color: var(--muted); }
 .team-sidebar-alerts.has-alerts .team-sidebar-alerts-head { color: var(--warning, #d97706); }
 .team-sidebar-alerts-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .team-sidebar-alerts-badge { margin-left: auto; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--warning, #d97706) 20%, transparent); color: var(--warning, #d97706); font-size: 10.5px; font-weight: 700; }
@@ -28,7 +27,7 @@
 .team-sidebar-alert-item strong { font-size: 12px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .team-sidebar-alert-item small { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .team-sidebar-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.team-sidebar-head.ws-section-toggle { justify-content: space-between; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); flex: 1; }
+.team-sidebar-head.ws-section-toggle { justify-content: space-between; font-size: 11px; font-weight: 700; color: var(--muted); flex: 1; }
 .team-sidebar-search { width: 100%; padding: 6px 9px; margin: 2px 0 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--text); font: 12.5px/1.3 var(--sans); }
 .team-sidebar-search::placeholder { color: var(--muted); }
 .team-sidebar-list { display: flex; flex-direction: column; gap: 3px; }
@@ -130,7 +129,7 @@
 .team-agent-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.35fr) minmax(0, 0.75fr) auto; gap: 10px; align-items: end; }
 .team-agent-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .team-agent-field[hidden] { display: none; }
-.team-agent-field-label { font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.team-agent-field-label { font-size: 11px; font-weight: 650; color: var(--muted); }
 .team-agent-field select { width: 100%; min-width: 0; max-width: none; }
 .team-agent-auto-note { grid-column: 2 / 4; align-self: center; padding: 9px 12px; border: 1px dashed var(--line-strong); border-radius: 9px; font-size: 12.5px; color: var(--muted); }
 .team-agent-auto-note[hidden] { display: none; }
@@ -205,7 +204,7 @@
 
 /* Execution trace steps */
 .team-trace-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.team-trace-section h3 { margin: 0 0 6px; font-size: 13.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.team-trace-section h3 { margin: 0 0 6px; font-size: 13.5px; color: var(--muted); }
 .team-trace-pre { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--field); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; max-height: 280px; overflow: auto; }
 .team-trace-steps { display: flex; flex-direction: column; gap: 8px; }
 .team-trace-step { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--field); }
@@ -326,7 +325,7 @@ body.teams-view #controlViews > .team-phone-context { display: none !important; 
 .team-side-body { display: flex; flex-direction: column; margin-top: 10px; }
 .team-side-section { display: flex; flex-direction: column; gap: 2px; padding: 12px 0 6px; border-top: 1px solid var(--line); }
 .team-side-section:first-child { border-top: 0; padding-top: 2px; }
-.team-side-heading { margin: 0 0 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.team-side-heading { margin: 0 0 4px; font-size: 11px; font-weight: 700; color: var(--muted); }
 .team-side-member { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 0; overflow-wrap: anywhere; }
 .team-side-member-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 6px; }
 .team-side-ok { font-size: 13px; color: var(--accent); }
@@ -348,7 +347,7 @@ body.teams-view #controlViews > .team-phone-context { display: none !important; 
 .team-unread-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 12%, transparent); font-size: 12.5px; }
 .team-unread-bar[hidden] { display: none; }
 .team-unread-count { font-weight: 650; color: var(--accent); }
-.team-unread-divider { display: flex; align-items: center; gap: 10px; margin: 10px 0; color: var(--accent); font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.team-unread-divider { display: flex; align-items: center; gap: 10px; margin: 10px 0; color: var(--accent); font-size: 11.5px; font-weight: 700; }
 .team-unread-divider::before, .team-unread-divider::after { content: ""; flex: 1; height: 1px; background: color-mix(in srgb, var(--accent) 40%, transparent); }
 .team-turn.is-unread .team-msg-reply, .team-turn.is-unread .team-msg-other {
   border-left: 3px solid var(--line-strong);
@@ -377,7 +376,7 @@ body.bob-desk.teams-view.projects-collapsed .ws-side > .team-sidebar-section { d
     display: flex; flex-direction: column; gap: 6px; position: fixed; inset: 0; z-index: 30; overflow: auto;
     padding: calc(18px + env(safe-area-inset-top, 0px)) 16px 24px; background: var(--paper, var(--panel));
   }
-  body.teams-view:not(.team-context-active) .team-sidebar-head { font: 400 26px/1.15 var(--serif); letter-spacing: 0; text-transform: none; color: var(--heading); pointer-events: none; }
+  body.teams-view:not(.team-context-active) .team-sidebar-head { font: 650 26px/1.15 var(--serif); letter-spacing: 0; text-transform: none; color: var(--heading); pointer-events: none; }
   body.teams-view:not(.team-context-active) .team-sidebar-head[aria-expanded="false"] ~ .team-sidebar-list { display: flex; }
   body.teams-view .team-sidebar-pill { padding: 12px; }
   body.teams-view .team-sidebar-copy strong { font-size: 15.5px; }
@@ -455,7 +454,7 @@ html:is([data-motion="playful"], [data-motion="calm"]) body.teams-view button:ac
 
 /* The phone's bar of places (team-phone-bar.js), shown on the Teams page at phone width only (phone.css). */
 .team-phone-bar { display: none; }
-.team-phone-heading { margin: 2px 0 14px; font: 400 22px/1.2 var(--serif); color: var(--heading); }
+.team-phone-heading { margin: 2px 0 14px; font: 650 22px/1.2 var(--serif); color: var(--heading); }
 .team-thread-row, .team-phone-hub-row {
   display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; margin: 0 0 8px; padding: 14px 16px;
   border: 0; border-radius: 16px; background: var(--field); color: var(--text); font: inherit; text-align: left; cursor: pointer;

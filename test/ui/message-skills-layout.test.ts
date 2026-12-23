@@ -3,6 +3,7 @@ import test from "node:test";
 import type { Page } from "playwright-core";
 import { signIn } from "../dev-nodes.js";
 import { nativeUiFixture } from "./native-ui-fixture.js";
+import { showProjects } from "./workspace-menus.js";
 
 async function renderSkills(page: Page, names: string[]): Promise<void> {
   await page.evaluate(async (skills) => {
@@ -61,7 +62,8 @@ test("answer skill badges stay readable beside a long model label", async (t) =>
   const [name, value] = session.cookie.split("=");
   await page.context().addCookies([{ name, value, url: node.url }]);
   await page.goto(node.url);
-  await page.getByText("Internal Assistant", { exact: true }).click();
+  await showProjects(page);
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator(".session-card").first().click();
   await page.locator("#chatPanel").waitFor({ state: "visible" });
   await page.locator("#messages .message.assistant").first().waitFor();

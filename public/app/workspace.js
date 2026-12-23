@@ -45,10 +45,12 @@ import { createMineToggle } from "./mine-filter.js";
 import { automationsHidden, createAutomationToggle, shownCard, createInboxSelection, createInboxToolbar, createProjectFilter, filterInbox, inChosenProjects, inboxFilterKey, inboxMode, inboxSignature, isSelected, isSelecting, onInboxView, resetInboxFilters, setInboxMode, sourceName, toggleSelected } from "./inbox-filters.js";
 import { drawChunked } from "./long-scroll.js";
 import { openQuickNote } from "./quick-notes.js";
+import { agentTile } from "./icons.js";
 import { openSpotlight } from "./spotlight.js";
 import { confirmAction, toast } from "./shell.js";
 import { state } from "./state.js";
 
+import { initRecentProjects } from "./recent-projects.js";
 import { releaseLabel } from "./release-version.js";
 import { readBoardSnapshot, saveBoardSnapshot } from "./board-snapshot.js";
 
@@ -93,19 +95,22 @@ function restoreAll() {
 
 const PLACEMENTS = [
   // The header's first line: Podcast playback (Listen), Stop, Mark reviewed and Mark done side by side, the details toggle and the ⋯ menu.
-  // Files (#chatFilesButton) stays inside the ⋯ menu under Open instead of the details panel.
   ["activityOverviewButton", "chatHeadActions"],
   ["abortButton", "chatHeadActions"],
   ["chatMarkReviewedButton", "chatHeadActions"],
   ["chatDoneButton", "chatHeadActions"],
   ["activityToggleButton", "chatHeadActions"],
   ["chatMoreMenu", "chatHeadActions"],
-  // Quiet meta at the end of the chip row.
+  // What opens beside the conversation, as one group of icons before the actions.
+  ["openTerminalButton", "chatHeadTools"],
+  ["openBrowserButton", "chatHeadTools"],
+  ["chatFilesButton", "chatHeadTools"],
+  ["chatGitButton", "chatHeadTools"],
+  // Quiet meta at the end of the title's second line.
   ["contextUsage", "chatMeta"],
   ["turnTimer", "chatMeta"],
   // Full-view triggers sit quietly inside their unified desktop panes.
   ["backgroundTasksButton", "activityTasksActions"],
-  ["chatGitButton", "detailsGitActions"],
   ["activityStoryButton", "detailsStoryActions"],
 ];
 
@@ -115,18 +120,19 @@ function applyPlacements() {
     const target = byId(targetId);
     place(byId(id), target, targetId === "chatMeta" ? byId("chatCostMeta") : null);
   }
+  place(byId("workspaceGroups"), byId("workspaceInboxColumn"));
   placeChipRow();
 }
 
 /**
- * The chip row (agent, model, effort, machine and the quiet meta) joins the header, between the title and its actions:
- * on the title's line on a wide panel, on a line of its own under it on a narrower one (styles in workspace.css). It is
- * not one of the PLACEMENTS: on the phone focus-ui.js moves it and puts it back by its own marker, so this only ever
- * moves it on the desktop. focus-ui.js may put it back at its marker after this ran (the two listen to different
+ * Agent, model, effort and machine sit in the message box, under the words they will be sent with (styles in native.css).
+ * It is not one of the PLACEMENTS: on the phone focus-ui.js moves it and puts it back by its own marker, so this only
+ * ever moves it on the desktop. focus-ui.js may put it back at its marker after this ran (the two listen to different
  * media queries), so applyLayout places it again a frame later.
  */
 function placeChipRow() {
-  byId("chatTopbar").insertBefore(byId("chatToolbar"), byId("chatHeadActions"));
+  elements.messageInput.after(byId("chatToolbar"));
+  document.querySelector("#chatTopbar .chat-title-block").append(byId("chatMeta"));
 }
 
 /* ---------- large text: the details are put away when the conversation would get too narrow ---------- */
@@ -166,11 +172,10 @@ new MutationObserver(() => { syncDetailsFloat(); syncRail(); }).observe(document
 
 /* ---------- the column's mode: Inbox or Projects ---------- */
 
-/**
- * Projects shows two columns: the projects under the places, and beside them the chosen project's conversations
- * (styles: "Projects: two columns"). Until a project is chosen there is only the first.
- */
+/** The list column shows the Inbox, or in Projects the project list and then the chosen project's conversations. */
 let column = readColumn();
+/** The desktop's Projects shows the list of projects again although one is chosen. */
+let choosingProject = false;
 
 function readColumn() {
   try { return localStorage.getItem(COLUMN_KEY) === "projects" ? "projects" : "inbox"; } catch { return "inbox"; }
@@ -194,7 +199,7 @@ function groupsShown() {
 function syncColumn() {
   body.classList.toggle("ws-column-inbox", column === "inbox");
   body.classList.toggle("ws-column-projects", column === "projects");
-  body.classList.toggle("ws-picker", column === "projects" && !state.activeProjectId);
+  body.classList.toggle("ws-picker", column === "projects" && (choosingProject || !state.activeProjectId));
   syncRail();
   requestAnimationFrame(() => syncDetailsFloat());
   syncPlaces();
@@ -222,9 +227,22 @@ byId("workspaceInboxButton").addEventListener("click", () => {
   // From Bob's pages the Inbox is the way back: the person leaves the control center by choosing it.
   if (currentMobileView() === "control") elements.controlCenterCloseButton.click();
 });
-byId("workspaceProjectsButton").addEventListener("click", () => {
+/** The projects themselves in the list column; the open conversation stays beside them. */
+function chooseProject() {
   closeGroupPage();
+  choosingProject = desktop.matches;
   setColumn("projects");
+}
+byId("backToProjectsButton").addEventListener("click", () => { if (desktop.matches) chooseProject(); });
+// The open project is chosen again: it is selected already, so nothing else announces it.
+elements.projectList.addEventListener("click", (event) => {
+  if (!choosingProject || !event.target.closest(".project-card.active")) return;
+  choosingProject = false;
+  syncColumn();
+});
+byId("workspaceProjectsButton").addEventListener("click", () => {
+  chooseProject();
+  if (currentMobileView() === "control") elements.controlCenterCloseButton.click();
   if (body.classList.contains("ws-picker")) elements.projectSearchInput.focus({ preventScroll: true });
 });
 
@@ -238,18 +256,19 @@ byId("workspaceProjectsButton").addEventListener("click", () => {
 const READABLE_WITH_LISTS = 480;
 let railOpened = false;
 function syncRail() {
-  const two = desktop.matches && column === "projects" && Boolean(state.activeProjectId);
+  const two = desktop.matches && !["view-control", "ws-home", "costs-page", "teams-view"].some((name) => body.classList.contains(name));
   // The two columns' widths, as the styles set them (--ws-side-width, --ws-list-width).
   // Larger text widens them (styles: --ws-col-side, --ws-col-list), up to a quarter of the window.
   const zoomOf = (name) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 1;
   const wide = (width, zoom) => innerWidth < 1024 ? width : Math.max(width, Math.min(width * zoom, innerWidth * 0.25));
   const side = innerWidth < 1024 ? 232 : wide(Math.min(288, Math.max(244, innerWidth * 0.19)), zoomOf("--ui-zoom-projects"));
-  const list = body.classList.contains("chats-collapsed") ? 44 : wide(Math.min(336, Math.max(288, innerWidth * 0.2)), zoomOf("--ui-zoom-conversations"));
-  const narrow = two && !body.classList.contains("nav-fixed") && innerWidth - side - list - 3 * 14 < READABLE_WITH_LISTS;
+  const list = column === "projects" && body.classList.contains("chats-collapsed") ? 44 : wide(Math.min(336, Math.max(288, innerWidth * 0.2)), zoomOf("--ui-zoom-conversations"));
+  const narrow = two && innerWidth - side - list - 3 * 14 < READABLE_WITH_LISTS;
   if (!narrow) railOpened = false;
   const auto = narrow && !railOpened && !body.classList.contains("projects-collapsed");
   body.classList.toggle("ws-auto-rail", auto);
-  elements.projectsPanel.classList.toggle("collapsed", !body.classList.contains("nav-fixed") && (auto || body.classList.contains("projects-collapsed")));
+  // Folding is the sidebar's; the project list is in the list column and stays whole.
+  elements.projectsPanel.classList.remove("collapsed");
 }
 addEventListener("resize", () => requestAnimationFrame(syncRail));
 byId("expandProjectsButton").addEventListener("click", () => {
@@ -257,8 +276,9 @@ byId("expandProjectsButton").addEventListener("click", () => {
   queueMicrotask(syncRail);
 });
 byId("collapseProjectsButton").addEventListener("click", () => { railOpened = false; queueMicrotask(syncRail); });
-window.addEventListener("project-selected", syncColumn);
-window.addEventListener("app-nav-layout-changed", syncRail);
+window.addEventListener("project-selected", () => { choosingProject = false; syncColumn(); });
+window.addEventListener("workspace-places-changed", syncRail);
+window.addEventListener("app-view-changed", syncRail);
 
 const sidebar = byId("workspaceSide");
 const sidebarToggle = byId("workspaceSidebarToggle");
@@ -400,8 +420,8 @@ window.addEventListener("workspace-places-changed", syncPlaces);
 window.addEventListener("workspace-place", (event) => {
   const name = event.detail?.place;
   if (name === "inbox") setColumn("inbox");
-  else if (name === "projects") setColumn("projects");
-  else if (name === "project") setColumn("projects");
+  else if (name === "projects") chooseProject();
+  else if (name === "project") { choosingProject = false; setColumn("projects"); }
   else if (name === "automations") byId("workspaceAutomationsButton").click();
 });
 
@@ -486,7 +506,7 @@ function renderNewHarnesses() {
   }
   host.hidden = !sources.length;
 }
-byId("workspaceNewMenu").addEventListener("toggle", (event) => { if (event.newState === "open") renderNewHarnesses(); });
+byId("workspaceNewMenu").addEventListener("beforetoggle", (event) => { if (event.newState === "open") renderNewHarnesses(); });
 
 /* ---------- search ---------- */
 
@@ -620,12 +640,12 @@ function timeLabel(value) {
 
 /** What the row says under its title: the project, then what it is doing or what it did. */
 function cardLine(card) {
-  if (card.pendingReviews?.length) return `${card.projectName} · Attention required · Waiting for Guardian approval`;
+  if (card.pendingReviews?.length) return "Attention required · Waiting for Guardian approval";
   const what = card.activity || (card.summary ? card.summary.replace(/[#*_`>]/g, "").split("\n").map((line) => line.trim()).find(Boolean) : "")
     || [card.agentLabel, card.agentModel].filter(Boolean).join(" · ");
   // Another person's machine runs it: the row says whose, since nothing here can act on it.
-  if (card.column === "snoozed" && card.snooze) return [card.projectName, snoozedWords(card.snooze)].join(" · ");
-  return [card.projectName, card.othersMachine ? `on ${sourceName(card)}` : "", what].filter(Boolean).join(" · ");
+  if (card.column === "snoozed" && card.snooze) return snoozedWords(card.snooze);
+  return [card.othersMachine ? `on ${sourceName(card)}` : "", what].filter(Boolean).join(" · ");
 }
 
 /** What a row says about the conversation besides its title: its worktree, auto respond, a read-only copy, a new one and its folder. */
@@ -670,9 +690,6 @@ function cardRow(card, group, testid, selectable = false, nested = true) {
   row.classList.toggle("sel", isActiveCard(card));
   if (nested && kidDepth(card)) { row.classList.add("ws-kid"); row.style.setProperty("--kid", String(kidDepth(card))); }
   row.title = `${card.title} · ${card.projectName}`;
-  const dot = document.createElement("i");
-  dot.className = `ws-dot ${group.dot}`;
-  dot.setAttribute("aria-hidden", "true");
   const copy = document.createElement("span");
   copy.className = "ws-row-copy";
   const top = document.createElement("span");
@@ -682,12 +699,18 @@ function cardRow(card, group, testid, selectable = false, nested = true) {
   const time = document.createElement("time");
   time.textContent = timeLabel(card.updatedAt);
   if (card.updatedAt) time.dateTime = card.updatedAt;
-  top.append(title, rowTags(card, nested), time);
+  top.append(title, time);
   const line = document.createElement("span");
   line.className = "ws-row-line";
   line.textContent = cardLine(card);
-  copy.append(top, line);
-  row.append(dot, copy);
+  const foot = document.createElement("span");
+  foot.className = "ws-row-foot";
+  const project = document.createElement("span");
+  project.className = "ws-row-project";
+  project.textContent = card.projectName;
+  foot.append(project, rowTags(card, nested));
+  copy.append(top, line, foot);
+  row.append(agentTile(card.harnessId, group.dot, card.agentLabel), copy);
   // The row's own menu is one press away as well as on the right button (a menu as a mailbox's rows have).
   if (!(selectable && isSelecting())) {
     const more = document.createElement("span");
@@ -780,7 +803,7 @@ function openCardMenu(card, anchor) {
     items.push({ label: action.id === "dashboard" ? "Project dashboard" : "Ask Bob for a dashboard", icon: "dashboard", testid: `inbox-row-project-${action.id}`, title: action.title, onSelect: () => {
       if (action.id !== "dashboard") {
         closeGroupPage();
-        if (!isControlCenterOpen()) byId("openControlCenterButton").click();
+        if (!document.body.classList.contains("bob-desk")) setMobileView("control");
       }
       Promise.resolve(action.run({ projectId: card.projectId, projectName: card.projectName })).catch((error) => toast.error(error.message));
     } });
@@ -835,6 +858,7 @@ syncModeBar();
 /** Opens the project in the Projects place (its conversations, notes and worktrees are there) and runs `then` once it is the open one. */
 async function inProject(project, then) {
   closeGroupPage();
+  choosingProject = false;
   setColumn("projects");
   await selectProject(project.id);
   then?.();
@@ -883,18 +907,30 @@ const phoneWidth = matchMedia("(max-width: 700px)");
 // The desktop column lists every project unless some are chosen here (the board's project chips, as one box).
 const columnFilter = createProjectFilter({ id: "inboxColumn", allCards });
 const columnSelection = createInboxSelection({ id: "inboxColumn", allCards, afterChange: refreshAfterChange, redraw: redrawBoard });
-columnTools.append(modeBar, columnFilter.root, createMineToggle("inboxColumn-mine"), createAutomationToggle("inboxColumn-automations"), columnSelection.selectButton, columnSelection.bar);
+const columnFilters = document.createElement("div");
+columnFilters.className = "ws-column-filters";
+columnFilters.id = "workspaceColumnFilters";
+columnFilters.append(columnFilter.root, createMineToggle("inboxColumn-mine"), createAutomationToggle("inboxColumn-automations"));
+columnTools.append(modeBar, columnFilters, columnSelection.bar);
+// The list's own buttons, beside its title: Filter opens the filters under it (they stay while one is on), Select, New.
+const filterButton = byId("workspaceListFilter");
+let filtersOpen = false;
+function syncColumnFilters() {
+  const on = columnFilters.querySelector('[aria-pressed="true"], .multi-select-trigger:not(.empty)') !== null;
+  columnFilters.hidden = !filtersOpen && !on;
+  filterButton.classList.toggle("on", on);
+  filterButton.setAttribute("aria-expanded", String(!columnFilters.hidden));
+}
+filterButton.addEventListener("click", () => { filtersOpen = columnFilters.hidden; syncColumnFilters(); });
+new MutationObserver(syncColumnFilters).observe(columnFilters, { subtree: true, attributes: true, attributeFilter: ["class", "aria-pressed"] });
+syncColumnFilters();
+filterButton.after(columnSelection.selectButton);
 function placeColumnNotes() {
   if (phoneWidth.matches) { phoneToolbar.root.before(systemStrip, movesJobPanel); return; }
-  const side = byId("workspaceSide");
-  side.append(systemStrip, movesJobPanel, columnTools);
-  // Bob is the first conversation of the list (bob-page.js puts him here): he stays right above it.
-  const bob = side.querySelector(":scope > .ws-place-bob");
-  if (bob) side.append(bob);
+  byId("workspaceSide").append(systemStrip);
+  byId("workspaceInboxColumn").querySelector(".ws-list-head").after(movesJobPanel, columnTools);
 }
 phoneWidth.addEventListener("change", placeColumnNotes);
-// Leaving a navigation layout puts the system messages back where it found them; on the phone they belong to Home.
-window.addEventListener("app-nav-layout-changed", (event) => { if (event.detail.layout === "classic") placeColumnNotes(); });
 placeColumnNotes();
 
 /** The phone's Home before the board has answered: the shape of what is coming (a card, then rows), not four empty headings. */
@@ -1238,6 +1274,9 @@ function acceptCards(next, updatedEarlier, askedAt) {
   boardCards = next;
   cards = next.filter((card) => !isHidden(card) && doneChanges.get(cardKey(card))?.done !== true);
   loaded = true;
+  const needing = cards.filter((card) => card.column === "needs-you").length;
+  const running = cards.filter((card) => card.column === "running").length;
+  byId("workspaceListNote").textContent = `${needing || "None"} need${needing === 1 ? "s" : ""} you, ${running} running`;
   syncEarlier();
   if (left && !updatedEarlier && started) { earlierReadAt = 0; scheduleGroupsRefresh(0); }
   // The phone's greeting and its Inbox tab count them (phone-ui.js).
@@ -1598,4 +1637,12 @@ window.addEventListener("running-refreshed", () => {
   void loadMachine();
   syncColumn();
   scheduleGroupsRefresh(0);
+});
+
+initRecentProjects({
+  open: (project) => {
+    if (currentMobileView() === "control") elements.controlCenterCloseButton.click();
+    inProject(project).catch((error) => toast.error(error.message));
+  },
+  all: () => byId("workspaceProjectsButton").click(),
 });

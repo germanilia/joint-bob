@@ -1,5 +1,3 @@
-import { sessionEngine } from "./session-identity.js";
-
 /**
  * Row menu icons, in the same stroked 24px style as the nav bar. Paths only, so the
  * builder below stays a single loop.
@@ -14,6 +12,8 @@ const rowMenuIconPaths = {
   terminal: ["M3 4h18v16H3z", "m7 8 4 4-4 4M14 16h3"],
   git: ["M6 3v12", "M21 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0", "M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0", "M18 9a9 9 0 0 1-9 9"],
   globe: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18", "M3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18"],
+  more: ["M5.5 12h.01", "M12 12h.01", "M18.5 12h.01"],
+  bolt: ["M13 3 5 13.5h6L10 21l8-10.5h-6z"],
   clock: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18", "M12 7v5l3 2"],
   pin: [
     "M12 17v5",
@@ -169,9 +169,16 @@ export function brandIcon(name, className) {
   return svg;
 }
 
-/** A conversation listed by an older node names no agent, so its path is the fallback. */
-export function sessionAgentId(session) {
-  return session.agentId || sessionEngine(session);
+/** An agent's mark on a small tile, with the state's dot (`need`, `run`, `rev`…) on its corner. */
+export function agentTile(agentId, dot, label = "") {
+  const tile = document.createElement("span");
+  tile.className = "agent-tile";
+  tile.title = label;
+  const mark = document.createElement("i");
+  mark.className = `ws-dot ${dot}`;
+  mark.setAttribute("aria-hidden", "true");
+  tile.append(brandIcon(agentId, "agent-tile-mark"), mark);
+  return tile;
 }
 
 export function agentIcon(agentId) {

@@ -4,6 +4,7 @@ import { BobActionError, runBobAction } from "../../control-center/bob-actions.j
 import { actingAccountFromSession } from "../../account-context.js";
 import { bobDatabase, countBobMessages, getBobMessage, listBobMessages, readBobSettings, rememberBobAccount, writeBobSettings, type BobImportanceFilter } from "../../control-center/bob-store.js";
 import { GitReviewRunError, bobWorking, handleBobMessage } from "../bob.js";
+import { appStepSchema, nextAppSteps } from "../control-center-app.js";
 import { sendError } from "../http-auth.js";
 import { QuickNoteLaunchError } from "../quick-note-dispatch.js";
 import { fileAttachmentSchema, imageAttachmentSchema } from "../schemas.js";
@@ -14,6 +15,7 @@ import { listReviewSkips, listReviewVerdicts, readReviewCheck } from "../../cont
 import { projectVisible } from "../../store.js";
 // A press of a message another of the person's machines wrote is run there.
 import "../control-center-bob-remote.js";
+import "./bob-voice.js";
 
 const messageSchema = z.object({
   message: z.string().trim().min(1).max(8000),
@@ -26,6 +28,10 @@ const messageSchema = z.object({
   files: z.array(fileAttachmentSchema).max(6).optional(),
   /** The page's own display settings and what it allows, so Bob's display agent can change them there. */
   appearance: appearanceContextSchema.optional(),
+  /** What the person has on screen, in words, so "this" and "here" mean something. */
+  screen: z.string().trim().min(1).max(300).optional(),
+  /** The person is talking with Bob, so he answers in a few spoken sentences. */
+  spoken: z.boolean().optional(),
 }).strict();
 
 const settingsSchema = z.object({
@@ -158,3 +164,14 @@ app.post("/api/control-center/bob/message", async (request, response, next) => {
   }
 });
 
+
+/** The next steps toward a goal on the person's screen, from the controls the page shows now. */
+app.post("/api/control-center/bob/app-step", async (request, response, next) => {
+  try {
+    response.json(await nextAppSteps(response.locals.authSession as AuthSession, appStepSchema.parse(request.body)));
+  } catch (error) {
+    if (error instanceof z.ZodError) { sendError(response, 400, "Invalid screen for Bob"); return; }
+    if (error instanceof GitReviewRunError || error instanceof BobActionError) { sendError(response, error.status, error.message); return; }
+    next(error);
+  }
+});

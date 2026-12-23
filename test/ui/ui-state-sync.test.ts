@@ -8,6 +8,7 @@ import type { Browser, Page, Route } from "playwright-core";
 import { launchChrome } from "./launch-chrome.js";
 import { seedDevEnvironment, signIn, startDevNode, stopDevNode, type DevEnvironment } from "../dev-nodes.js";
 import { waitInPage } from "./wait-in-page.js";
+import { showProjects } from "./workspace-menus.js";
 
 let root: string;
 let environment: DevEnvironment;
@@ -34,6 +35,7 @@ async function openPage(): Promise<Page> {
     return { name: cookie.slice(0, split), value: cookie.slice(split + 1), url: node.url };
   }));
   await page.goto(node.url, { waitUntil: "domcontentloaded" });
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .session-card").first().waitFor();
   await waitInPage(page, async () => {

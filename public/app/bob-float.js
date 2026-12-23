@@ -1,6 +1,6 @@
 // Contextual Ask Bob actions open a floating chat: drag its head to move it, its corner to resize it.
 // The window's position is kept in this browser. Styles: public/bob-page.css.
-const BOX_KEY = "jointBobChatBox";
+const BOX_KEY = "jointBobFloatBox";
 const MARGIN = 8;
 const DEFAULT_BOX = { w: 440, h: 640 };
 const MIN_BOX = { w: 340, h: 380 };
@@ -10,10 +10,10 @@ const parse = (text) => {
 };
 const clamp = (value, low, high) => Math.min(Math.max(value, low), Math.max(low, high));
 
-/** `panel` anchors a new window; `chat` is Bob's chat. */
-export function initFloatingChat({ panel, chat }) {
+/** `chat` is Bob's chat. */
+export function initFloatingChat({ chat }) {
   const body = document.body;
-  const floating = () => body.classList.contains("bob-desk") && body.classList.contains("view-control") && !body.classList.contains("bob-chat-folded");
+  const floating = () => body.classList.contains("bob-floating");
   let placed = false;
 
   /* ---------- the window ---------- */
@@ -32,7 +32,7 @@ export function initFloatingChat({ panel, chat }) {
   };
   const saveBox = () => localStorage.setItem(BOX_KEY, JSON.stringify(currentBox()));
 
-  /** Opening: where it was left, else at the panel's bottom left; closing clears the window's own sizes. */
+  /** Opening: where it was left, else at the bottom right, over his button; closing clears the window's own sizes. */
   function sync() {
     if (!floating()) {
       placed = false;
@@ -42,9 +42,8 @@ export function initFloatingChat({ panel, chat }) {
     if (placed) return;
     placed = true;
     const saved = parse(localStorage.getItem(BOX_KEY));
-    const anchor = panel.getBoundingClientRect();
     const h = saved?.h ?? DEFAULT_BOX.h;
-    setBox({ x: saved?.x ?? anchor.left + 24, y: saved?.y ?? anchor.bottom - h - 24, w: saved?.w ?? DEFAULT_BOX.w, h });
+    setBox({ x: saved?.x ?? innerWidth - DEFAULT_BOX.w - 24, y: saved?.y ?? innerHeight - h - 24, w: saved?.w ?? DEFAULT_BOX.w, h });
   }
 
   chat.querySelector(".control-chat-head").addEventListener("pointerdown", (event) => {
@@ -68,7 +67,7 @@ export function initFloatingChat({ panel, chat }) {
   new ResizeObserver(() => {
     if (!floating() || !placed) return;
     clearTimeout(resizing);
-    resizing = setTimeout(saveBox, 300);
+    resizing = setTimeout(() => { if (floating()) saveBox(); }, 300);
   }).observe(chat);
 
   window.addEventListener("resize", () => { if (floating() && placed) setBox(currentBox()); });

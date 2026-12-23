@@ -6,6 +6,7 @@ import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
 import { chromeExecutable } from "./launch-chrome.js";
 import { api, signIn } from "../dev-nodes.js";
+import { showProjects } from "./workspace-menus.js";
 
 test("real conversation card signs in through username and password on a loopback website", { timeout: 120_000 }, async t => {
   const website = http.createServer((req, res) => {
@@ -22,6 +23,7 @@ test("real conversation card signs in through username and password on a loopbac
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();

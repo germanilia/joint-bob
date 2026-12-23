@@ -29,7 +29,7 @@ test("account MFA setup, two-step login, recovery rotation and disable work on d
       await page.getByTestId("login-password-input").fill(environment.password);
       await page.getByTestId("login-submit-button").click();
     };
-    const ready = () => page.getByText("Internal Assistant", { exact: true }).waitFor();
+    const ready = () => page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
     const openSettings = async () => {
       if (await page.getByTestId("settings-open-button").isVisible()) await page.getByTestId("settings-open-button").click();
       else {

@@ -1,8 +1,9 @@
+import { sessionAgentId } from "./session-identity.js";
 import { api, savePreferencesInBackground } from "./api.js";
 import { reconcileTranscriptConflict } from "./transcript-conflict.js";
 import { loadHarnesses, loadSessionNodes } from "./chat-controls.js";
 import { elements } from "./elements.js";
-import { agentIcon, sessionAgentId } from "./icons.js";
+import { agentIcon } from "./icons.js";
 import { attachDigitShortcuts, LIST_SHORTCUT_LIMIT, shortcutIndexBadge } from "./list-shortcuts.js";
 import { selectedProject, sessionDisplayTitle, sessionIsVisible } from "./layout.js";
 import { changeSessionOptimistically } from "./optimistic-sessions.js";

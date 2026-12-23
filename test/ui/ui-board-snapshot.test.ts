@@ -34,6 +34,9 @@ test("Home and the Inbox open on the board kept from the last visit while the ma
 
   holdBoard = true;
   await page.reload();
+  // The app opens on Home, which shows the kept conversation; the Inbox beside it shows it too.
+  await page.locator("#homePage").getByText("Kept from the last visit").first().waitFor({ timeout: 10_000 });
+  await page.locator("#workspaceInboxButton").click();
   await row.waitFor({ timeout: 10_000 });
   assert.equal(await page.getByTestId("workspace-group-count-needs-you").textContent(), "1");
 

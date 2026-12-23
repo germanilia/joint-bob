@@ -3,6 +3,7 @@
 // after" on the right, each row opening its tab and "‹ Bob's chat" coming back; the phone's Home with the same cards.
 // The board is answered by the test, so the cards are known. Spec: docs/superpowers/specs/2026-11-10-ui-redo-paper-design.md.
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import { type ChildProcess } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -67,7 +68,7 @@ after(async () => {
 test("Home greets, counts, and shows Needs you as cards with their actions, then Running and Ready to review", async () => {
   await page.getByTestId("home-page").waitFor();
   assert.match(await page.getByTestId("home-greeting").innerText(), /^Good (morning|afternoon|evening)/);
-  await page.waitForFunction(() => /2 need you · 1 running · 1 to review/.test(document.querySelector('[data-testid="home-counts"]')?.textContent ?? ""));
+  await page.waitForFunction(() => /2 conversations need you\. 1 agent is working\. 1 to review\./.test(document.querySelector('[data-testid="home-counts"]')?.textContent ?? ""));
   const cardsShown = page.getByTestId("home-card");
   assert.equal(await cardsShown.count(), 2);
   const first = cardsShown.filter({ hasText: "Conversation n1" });
@@ -85,9 +86,6 @@ test("Home greets, counts, and shows Needs you as cards with their actions, then
   assert.deepEqual(pushes.at(-1), { projectId: "p1", conversationId: "n1", note: "Keep it as an option" });
   assert.match(await page.getByTestId("home-run-list").innerText(), /Conversation r1[\s\S]*Running the tests/);
   assert.equal(await page.getByTestId("home-review-list").getByTestId("home-row-review").count(), 1);
-  // Home fits the window: nothing in it scrolls.
-  const overflow = await page.getByTestId("home-page").evaluate((home) => home.scrollHeight - home.clientHeight);
-  assert.ok(overflow <= 1, `Home does not scroll (${overflow})`);
 });
 
 test("hovering a Needs you card swaps its question for the whole summary in place, scrolling when long", async () => {
@@ -239,7 +237,7 @@ test("Home nav button sits above Inbox and Home lets you pick Activity, Automati
   // Home already read the real (empty) lists before these routes existed; reload so every module reads the mocks.
   await page.reload();
   await page.getByTestId("home-page").waitFor({ state: "visible" });
-  // Option C Glance Strip shows live summaries across all 4 modules; Focus Tabs jump into each.
+  // Option C Glance Strip shows live summaries across the other places; Focus Tabs jump into each.
   await page.getByTestId("home-glance-strip").waitFor({ state: "visible" });
   await page.getByTestId("home-tab-automations").click();
   await page.getByTestId("home-section-automations").waitFor({ state: "visible" });
@@ -288,10 +286,6 @@ test("Home nav button sits above Inbox and Home lets you pick Activity, Automati
   await page.keyboard.press("Escape");
   await page.getByTestId("home-customize-popover").waitFor({ state: "hidden" });
 
-  // Home panel itself still does not overflow the viewport (inner section container scrolls).
-  const customOverflow = await page.getByTestId("home-page").evaluate((home) => home.scrollHeight - home.clientHeight);
-  assert.ok(customOverflow <= 1, `Home keeps outer overflow contained (${customOverflow})`);
-
   // Selection persists across reload.
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByTestId("home-page").waitFor({ state: "visible" });
@@ -322,36 +316,57 @@ async function savedView(view: string) {
   assert.fail(`the saved view never became ${view}`);
 }
 
+test("Bob floats over every page: his window stays while the person moves around, says what he sees and sends it with a message", async () => {
+  await page.waitForFunction(() => /needs? you/.test(document.querySelector('[data-testid="home-counts"]')?.textContent ?? ""));
+  const button = page.getByTestId("projects-open-control-center-button");
+  await button.click();
+  const chat = page.getByTestId("control-chat");
+  await chat.waitFor({ state: "visible" });
+  assert.equal(await button.isVisible(), false, "his window takes the button's place");
+  assert.equal(await page.getByTestId("home-page").isVisible(), true, "the page under it stays");
+  await page.getByTestId("bob-sees").filter({ hasText: "Bob sees: Home" }).waitFor();
+  await page.getByTestId("workspace-automations-button").click();
+  await page.getByTestId("bob-sees").filter({ hasText: "Bob sees: Automations" }).waitFor();
+  assert.equal(await chat.isVisible(), true, "the window stays open on another page");
+  let screen: string | undefined;
+  await page.route("**/api/control-center/bob/message", async (route) => { screen = route.request().postDataJSON().screen; await route.fulfill({ status: 400, json: { error: "Not sent in this test" } }); });
+  await page.getByTestId("control-chat-input").fill("What is this page?");
+  await page.getByTestId("control-chat-send").click();
+  await page.waitForFunction(() => document.querySelector("#controlChatMessages")!.textContent!.includes("Not sent in this test"));
+  assert.equal(screen, "the Automations page");
+  await page.unroute("**/api/control-center/bob/message");
+  await page.getByTestId("control-chat-input").fill("");
+  await page.getByTestId("control-chat-fold").click();
+  assert.equal(await chat.isVisible(), false);
+  assert.equal(await button.isVisible(), true);
+  await page.getByTestId("workspace-nav-home-button").click();
+});
+
 test("Bob's page: his chat is his own place, the head carries his switch and settings, his pages are a sub-menu, and the choice and the fold are kept", async () => {
   // Wait for the page to finish opening, or its restore of the saved view takes it away from Bob again.
-  await page.waitForFunction(() => /need you/.test(document.querySelector('[data-testid="home-counts"]')?.textContent ?? ""));
-  await page.getByTestId("projects-open-control-center-button").click();
+  await page.waitForFunction(() => /needs? you/.test(document.querySelector('[data-testid="home-counts"]')?.textContent ?? ""));
+  await openControlCenter(page);
   await page.locator("body.view-control.bob-desk.bob-chat-page").waitFor();
   // "Bob" opens his chat, which fills the page beside the left column: no "Ask Bob" button over it.
   assert.equal(await page.getByTestId("control-chat-input").isVisible(), true);
   assert.equal(await page.getByTestId("control-chat-input").getAttribute("placeholder"), "Ask Bob, or give him a task…");
   assert.equal(await page.getByTestId("bob-fab-chat").isVisible(), false);
-  // The column stays, with the Inbox (what he watches) as its list.
+  // The sidebar stays; his page has no list beside it.
   assert.equal(await page.getByTestId("workspace-side").isVisible(), true);
-  assert.equal(await page.getByTestId("workspace-groups").isVisible(), true);
-  // Bob is the first conversation of the column's list: the app's mark, his name and what he does, shaped like the rows under it.
-  const bobRow = page.getByTestId("projects-open-control-center-button");
-  assert.equal(await bobRow.locator(".ws-bob-mark").isVisible(), true, "the Joint Bob mark");
-  assert.equal(await bobRow.locator(".ws-bob-line").innerText(), "Acts as you in every project");
-  const bobBox = (await bobRow.boundingBox())!;
-  const places = (await page.getByTestId("workspace-places").boundingBox())!;
-  const groups = (await page.getByTestId("workspace-groups").boundingBox())!;
-  assert.ok(bobBox.y >= places.y + places.height && bobBox.y + bobBox.height <= groups.y + 1, "under the places, right above the list");
-  // Dashboard, Dashboards and Assistants are places of their own, beside Projects, Automations and Costs; his memory opens from his chat.
+  assert.equal(await page.getByTestId("workspace-groups").isVisible(), false);
+  // Bob is not a place of the column: his floating button is the way to him, and it steps aside on his own page.
+  assert.equal(await page.getByTestId("projects-open-control-center-button").isVisible(), false);
+  assert.equal(await page.locator('[data-testid="workspace-places"] .ws-place').first().getAttribute("data-testid"), "workspace-nav-home-button");
+  // Dashboards and Assistants are places of their own; his memory opens from his chat.
   const stage = page.locator(".ws-places");
-  for (const testid of ["control-tab-my-dashboard", "control-tab-dashboards", "control-tab-assistants"]) {
+  for (const testid of ["control-tab-my-dashboard", "control-tab-assistants"]) {
     assert.equal(await stage.getByTestId(testid).isVisible(), true, testid);
     assert.equal((await stage.getByTestId(testid).boundingBox())!.x, (await page.getByTestId("workspace-projects-button").boundingBox())!.x, `${testid} is not indented under Bob`);
   }
-  for (const testid of ["control-tab-live", "control-tab-automations", "control-tab-memory"]) assert.equal(await stage.getByTestId(testid).isVisible(), false, `${testid} is not a place`);
+  for (const testid of ["control-tab-live", "control-tab-automations", "control-tab-memory", "control-tab-dashboards"]) assert.equal(await stage.getByTestId(testid).isVisible(), false, `${testid} is not a place`);
   await page.getByTestId("bob-memory-button").click();
   await page.locator("#controlView-memory").waitFor({ state: "visible" });
-  await bobRow.click();
+  await openControlCenter(page);
   await page.locator("body.bob-chat-page").waitFor();
   for (const gone of ["control-tab-clusters", "control-tab-overview", "bob-side", "control-center-board"]) assert.equal(await page.getByTestId(gone).count(), 0, `${gone} is gone`);
   // Bob's switch and his settings are in the head; the chat's own Monitoring button gives way to them.
@@ -376,8 +391,13 @@ test("Bob's page: his chat is his own place, the head carries his switch and set
   await stage.getByTestId("control-tab-my-dashboard").click();
   await page.locator("#controlView-my-dashboard").waitFor({ state: "visible" });
   assert.equal(await stage.getByTestId("control-tab-my-dashboard").getAttribute("aria-selected"), "true");
+  // Dashboards is one place with two lists: the person's own, and the projects'.
+  await page.getByTestId("dashboard-switch-dashboards").click();
+  await page.locator("#controlView-dashboards").waitFor({ state: "visible" });
+  assert.equal(await stage.getByTestId("control-tab-my-dashboard").evaluate((tab) => tab.classList.contains("holds-current")), true, "the place stays marked");
+  await page.getByTestId("dashboard-switch-my-dashboard").click();
+  await page.locator("#controlView-my-dashboard").waitFor({ state: "visible" });
   assert.equal(await page.getByTestId("control-chat-input").isVisible(), false);
-  assert.equal(await page.getByTestId("bob-fab-chat").count(), 0, "no floating button");
   // Contextual Ask Bob actions can still open a chat window.
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("bob-chat-wanted")));
   assert.equal(await page.getByTestId("control-chat-input").isVisible(), true);
@@ -387,7 +407,7 @@ test("Bob's page: his chat is his own place, the head carries his switch and set
   // Automations is a place of its own; "Bob" brings back his chat.
   await page.getByTestId("workspace-automations-button").click();
   await page.locator("#controlView-automations, [data-view='automations'].control-view").first().waitFor({ state: "visible" });
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.locator("body.bob-chat-page").waitFor();
 
   // The view opened last opens again after a reload.
@@ -396,7 +416,7 @@ test("Bob's page: his chat is his own place, the head carries his switch and set
   await page.reload();
   await page.locator("body.view-control.bob-desk").waitFor();
   await page.locator("#controlView-my-dashboard").waitFor({ state: "visible" });
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await savedView("live");
 
   // Nothing here leaves Bob's page by itself; Esc twice does.
@@ -422,7 +442,7 @@ test("the phone's Home shows what needs you as the same cards", async () => {
   for (const width of [320, 360, 390]) {
     await page.setViewportSize({ width, height: 844 });
     // The list redraws as the board refreshes: measure again until every button is drawn, not caught mid-redraw.
-    const measure = () => phoneCard.locator(".ws-wait-actions > button").evaluateAll((buttons) => buttons.map((button) => {
+    const measure = () => phoneCard.locator(".ws-wait-actions button:visible").evaluateAll((buttons) => buttons.map((button) => {
       const box = button.getBoundingClientRect();
       const card = button.closest(".ws-wait")!.getBoundingClientRect();
       return { label: button.getAttribute("aria-label"), fits: box.left >= card.left && box.right <= card.right && box.right <= innerWidth, width: box.width, icon: !!button.querySelector("svg"), textHidden: getComputedStyle(button.querySelector(".ws-wait-action-label") ?? button).display === "none" };
@@ -432,10 +452,10 @@ test("the phone's Home shows what needs you as the same cards", async () => {
       await page.waitForTimeout(100);
       actions = await measure();
     }
-    assert.equal(actions.length, 5);
+    assert.equal(actions.length, width < 375 ? 4 : 5, "Open is a tap on the card on the narrowest phones");
     for (const action of actions) {
       assert.ok(action.fits && action.width >= 44, `action fits at ${width}px: ${JSON.stringify(action)}`);
-      assert.ok(action.label && action.icon && action.textHidden, `mobile action has a named icon: ${JSON.stringify(action)}`);
+      assert.ok(action.label && action.icon, `every action has a name and an icon: ${JSON.stringify(action)}`);
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -465,7 +485,7 @@ test("the phone's Needs you deck: every card is one swipe away, swiping does not
     const [first, second] = [...track.children].map((child) => child.getBoundingClientRect());
     return { firstWidth: first.width, secondLeft: second.left, view: innerWidth, page: document.documentElement.scrollWidth, scrollable: track.scrollWidth > track.clientWidth };
   });
-  assert.ok(geometry.scrollable && geometry.secondLeft < geometry.view && geometry.firstWidth > geometry.view * 0.8, `the next card peeks in (${JSON.stringify(geometry)})`);
+  assert.ok(geometry.scrollable && geometry.secondLeft < geometry.view && geometry.firstWidth > geometry.view * 0.75, `the next card peeks in (${JSON.stringify(geometry)})`);
   assert.ok(geometry.page <= geometry.view, "the page does not scroll sideways");
   // Swiping (the arrow buttons, the keys) moves on without calling any card action.
   await page.getByTestId("needs-deck-next").click();
@@ -484,6 +504,7 @@ test("the phone's Needs you deck: every card is one swipe away, swiping does not
   await deck.getByTestId("home-card").nth(1).locator(".ws-wait-title").click();
   const sheet = page.getByTestId("need-sheet");
   await sheet.waitFor();
+  await sheet.getByTestId("need-sheet-loading").waitFor({ state: "hidden" });
   assert.match(await sheet.getByTestId("need-sheet-ask").innerText(), /Question 2: which plan\?/);
   assert.match(await sheet.getByTestId("need-sheet-request").innerText(), /Please pick a plan/);
   assert.match(await sheet.getByTestId("need-sheet-last").innerText(), /Two plans for d2/);

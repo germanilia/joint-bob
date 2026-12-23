@@ -55,25 +55,12 @@ function paintOverview() {
   const group = selectedCluster();
   const general = data.lessons.filter((lesson) => lesson.clusterId === (clusterId || null));
   const own = general.filter(({ contributor }) => contributor === data.local.id).length;
-  const toggle = only("div", "", "learning-metric learning-toggle");
-  if (data.canManage) {
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.checked = data.contributes;
-    input.dataset.testid = "learning-contributes";
-    const label = only("label", "");
-    label.append(input, "Contribute to learning");
-    input.addEventListener("change", () => {
-      input.disabled = true;
-      void handle(async () => {
-        try { data.contributes = (await api("/api/learning/settings", { method: "PUT", body: JSON.stringify({ contributes: input.checked }) })).contributes; }
-        finally { input.checked = data.contributes; input.disabled = false; }
-      });
-    });
-    toggle.append(label);
-  } else toggle.append(only("strong", data.contributes ? "Contributing" : "Not contributing"));
-  toggle.append(only("span", "Off stops reviews here. This node still applies shared lessons."));
-  $("Summary").replaceChildren(counter(data.local.name, "This node"), counter(general.length, "General lessons in scope"), counter(own, "Contributed here"), toggle);
+  $("Node").textContent = `This machine · ${data.local.name}`;
+  $("ContributeRow").hidden = !data.canManage;
+  $("Contributes").checked = data.contributes;
+  $("ContributeState").hidden = data.canManage;
+  $("ContributeState").textContent = data.contributes ? "Contributing to learning" : "Not contributing to learning";
+  $("Summary").replaceChildren(counter(general.length, "General lessons here"), counter(own, "Contributed by this machine"));
   $("ClusterProjects").replaceChildren(only("strong", group ? `Projects in ${group.name}` : "Projects visible on this node"),
     only("p", (group?.projects ?? data.projects).map(({ name }) => name).join(" · ") || "No shared projects."));
 }
@@ -90,6 +77,14 @@ export async function loadLearning(openRouting) {
     status("");
   });
 }
+
+$("Contributes").addEventListener("change", ({ currentTarget: input }) => {
+  input.disabled = true;
+  void handle(async () => {
+    try { data.contributes = (await api("/api/learning/settings", { method: "PUT", body: JSON.stringify({ contributes: input.checked }) })).contributes; }
+    finally { input.checked = data.contributes; input.disabled = false; }
+  });
+});
 
 function hideEditor() {
   $("Editor").hidden = true;

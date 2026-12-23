@@ -5,10 +5,10 @@ import { setTheme } from "./shell.js";
 const APPEARANCE_STORAGE_KEY = "jointBobAppearance";
 
 export const THEMES = [
-  // Built-in Paper · Editorial palettes
-  { id: "light", label: "Light", base: "light", group: "builtin", page: "#f2ebdf", card: "#fffbf4", accent: "#2f6b4f", color: "#f2ebdf" },
+  // Built-in palettes
+  { id: "light", label: "Light", base: "light", group: "builtin", page: "#ececef", card: "#ffffff", accent: "#2d63b8", color: "#ffffff" },
   { id: "sepia", label: "Sepia", base: "light", group: "builtin", page: "#e4d8c1", card: "#fbf5e8", accent: "#2f6b4f", color: "#efe6d4" },
-  { id: "dark", label: "Dark", base: "dark", group: "builtin", page: "#171412", card: "#2e2925", accent: "#7fcf9f", color: "#171412" },
+  { id: "dark", label: "Dark", base: "dark", group: "builtin", page: "#141416", card: "#242427", accent: "#7fa6dd", color: "#1b1b1d" },
   { id: "midnight", label: "Midnight", base: "dark", group: "builtin", page: "#0e1320", card: "#212b44", accent: "#7fcf9f", color: "#0e1320" },
   { id: "graphite", label: "Graphite", base: "dark", group: "builtin", page: "#1a1a1b", card: "#313134", accent: "#7fcf9f", color: "#1a1a1b" },
   // Classic Dark palettes (VS Code)
@@ -215,7 +215,7 @@ function renderThemes() {
         choose(theme.id),
       ));
     if (group.id === "builtin") {
-      buttons.unshift(themeChoiceButton("System", "appearance-theme-system", !settings.theme, "#fffbf4", "#211d1a", choose("")));
+      buttons.unshift(themeChoiceButton("System", "appearance-theme-system", !settings.theme, "#ffffff", "#242427", choose("")));
     }
     grid.append(...buttons);
     section.append(heading, grid);
@@ -245,7 +245,7 @@ function render() {
 
 /** Each tile shows the theme's page, card and accent colours; System splits light and dark. */
 export const THEME_TILES = [
-  { id: "", key: "system", label: "System", page: "#fffbf4", card: "#211d1a" },
+  { id: "", key: "system", label: "System", page: "#ffffff", card: "#242427" },
   ...THEMES.map(({ id, label, page, card, accent }) => ({ id, key: id, label, page, card, accent })),
 ];
 

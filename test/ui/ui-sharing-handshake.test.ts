@@ -13,7 +13,7 @@ async function openCluster(page: Page, environment: DevEnvironment) {
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).waitFor();
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
   await page.getByTestId("settings-open-button").click();
   await page.getByTestId("settings-tab-cluster").click();
   await page.getByTestId("cluster-member").first().waitFor();
@@ -81,8 +81,7 @@ test("cluster members pair as twins by request and acceptance, and unpair from t
     await showTwins();
     const twinRow = pa.getByTestId("cluster-nodes").getByTestId("cluster-node-row").filter({ hasText: nodeB.name });
     await twinRow.getByTestId("twin-sharing-status").waitFor({ timeout: 10_000 });
-    const strip = pa.getByTestId("cluster-strip");
-    assert.equal(await strip.locator('.cluster-wire[data-twin="true"]').count(), 1, "the strip joins the twins with a dashed wire");
+    await pa.getByTestId("cluster-map-twin").filter({ hasText: nodeB.name }).waitFor();
     const [{ relationshipId }] = await relationships(nodeA, sa);
     const sharing = await api<{ initialized: boolean }>(nodeA, sa, "GET", `/twins/${relationshipId}/sharing`);
     assert.equal(sharing.body.initialized, true, "accepting starts sharing without another step");

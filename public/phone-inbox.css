@@ -23,9 +23,9 @@
   body.focus-ui #sessionList .session-card .chat-badge { padding: 2px 9px; border-radius: 999px; font: 600 12.5px/1.4 var(--sans); }
   body.focus-ui #sessionList .session-card .chat-badge .chat-status-dot { margin-right: 5px; }
   body.focus-ui #projectList .project-card > span { color: var(--muted); font: 400 13.5px/1.4 var(--sans); }
-  body.focus-ui .project-group-summary { color: var(--muted); font: 400 16px/1.2 var(--serif); letter-spacing: 0; }
+  body.focus-ui .project-group-summary { color: var(--muted); font: 650 16px/1.2 var(--serif); letter-spacing: 0; }
   body.focus-ui .project-group + .project-group { border-top: 0; }
-  body.focus-ui .worktree-subsection-title, body.focus-ui .worktree-subsection-title > span { font: 400 15px/1.2 var(--serif); color: var(--muted); }
+  body.focus-ui .worktree-subsection-title, body.focus-ui .worktree-subsection-title > span { font: 650 15px/1.2 var(--serif); color: var(--muted); }
 
   /* ---------- the conversation's top: crisp DM Sans title, quiet state beneath ---------- */
   body.focus-ui .chat-topbar .chat-title-block > h2 { color: var(--heading); font: 600 16px/1.25 var(--sans); }
@@ -58,7 +58,7 @@
 
   /* ---------- the details (Activity): the desktop column's cards ---------- */
   body.focus-ui #activityPanel .activity-section { border: 0; border-radius: 18px; background: var(--field); box-shadow: none; }
-  body.focus-ui #activityPanel .activity-section > summary { padding: 14px 16px; background: transparent; color: var(--heading); font: 400 18px/1.2 var(--serif); }
+  body.focus-ui #activityPanel .activity-section > summary { padding: 14px 16px; background: transparent; color: var(--heading); font: 650 18px/1.2 var(--serif); }
   /* phone.css sets every Activity summary word to 13 px with !important; the card's name is the exception. */
   body.focus-ui #activityPanel .activity-section > summary > span:nth-child(2) { font-size: 18px !important; }
   body.focus-ui #activityPanel .activity-section-chevron { color: var(--muted); }
@@ -71,7 +71,7 @@
   }
   body.focus-ui #activityPanel .activity-summary-refresh { color: var(--accent); }
   body.focus-ui #activityPanel .activity-stat { padding: 10px 12px; border: 0; border-radius: 14px; background: var(--paper-raised); }
-  body.focus-ui #activityPanel .activity-stat-value { color: var(--heading); font: 400 20px/1.2 var(--serif); }
+  body.focus-ui #activityPanel .activity-stat-value { color: var(--heading); font: 650 20px/1.2 var(--serif); }
   body.focus-ui #activityPanel .activity-stat-value.failed { color: var(--danger); }
   body.focus-ui #activityPanel .activity-stat-label { color: var(--muted); font: 400 13px/1.3 var(--sans); }
   body.focus-ui #activityPanel :is(.activity-instructions-row, .activity-rule) { padding: 12px 14px; border: 0; border-radius: 14px; background: var(--paper-raised); font-family: var(--sans); }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
 import { waitInPage } from "./wait-in-page.js";
@@ -49,7 +50,7 @@ test("a secret an assistant's setup asks for is entered in its own box and sent 
       return originalFetch(...args);
     };
   })()`);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.locator(".control-action", { hasText: "Enter it" }).click();
 
   const dialog = page.getByTestId("control-secret-dialog");

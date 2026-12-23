@@ -31,6 +31,10 @@ test("the local transcription worker never raises an inherited background priori
   `);
   const wrapper = path.join(root, "background.mjs");
   await writeFile(wrapper, `import os from "node:os"; os.setPriority(19); await import(${JSON.stringify(new URL("../bin/joint-bob-transcribe.mjs", import.meta.url).href)});\n`);
-  const { stdout } = await execute(process.execPath, [wrapper, loader, path.join(root, "cache"), path.join(root, "audio")]);
-  assert.deepEqual(JSON.parse(stdout), { text: "priority 19", cut: false });
+  const worker = execute(process.execPath, [wrapper, loader, path.join(root, "cache")]);
+  // Two recordings, one after the other, by the same process.
+  worker.child.stdin!.end(`${JSON.stringify({ file: path.join(root, "audio"), language: "auto" })}\n`.repeat(2));
+  const answers = (await worker).stdout.trim().split("\n").map((line) => JSON.parse(line));
+  assert.equal(answers.length, 2);
+  for (const answer of answers) assert.deepEqual(answer, { text: "priority 19", cut: false });
 });

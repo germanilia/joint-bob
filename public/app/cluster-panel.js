@@ -1,9 +1,10 @@
 import { api } from "./api.js";
 import { loadClusterDirectory } from "./cluster-filters.js";
-import { MAP_PAGE_SIZE, clusterProjectCounts, nodeAvatar, renderClusterMap, renderNodeStrip, searchClusters, visibleClusters } from "./cluster-canvas.js";
+import { clusterProjectCounts, nodeAvatar, renderClusterMap, searchClusters } from "./cluster-canvas.js";
 import { installPolicyTab, renderClusterPolicy } from "./cluster-policy.js";
 import { installBudgetTab, renderClusterBudget } from "./cluster-budget.js";
 import { renderClusterSharing } from "./cluster-sharing.js";
+import { renderMachinePermissions, renderMachineShares } from "./cluster-overview.js";
 import { activeTwin, badge, declareLost, memberTwinControls, refreshTwinInventory, refreshTwins, renderTwinLink, renderTwinRequests, renderTwinSection, syncLabel, twinName, twinNodeIds, twinSyncProblem, twins, unpair } from "./cluster-twins.js";
 import { elements } from "./elements.js";
 import { refreshProjectsQuietly } from "./project-selection.js";
@@ -34,8 +35,6 @@ const newButton = document.getElementById("clusterNewButton");
 const joinForm = document.getElementById("clusterJoinDetails");
 const joinReveal = document.getElementById("clusterJoinReveal");
 const twinLink = document.getElementById("clusterTwinLink");
-const mapPager = document.getElementById("clusterMapPager");
-const mapPageLabel = document.getElementById("clusterMapPage");
 const detailPane = document.getElementById("clusterDetailPane");
 const nodeView = document.getElementById("clusterNodeView");
 const machineView = document.getElementById("clusterMachineView");
@@ -51,7 +50,6 @@ let selectedClusterId = null;
 let view = { kind: "cluster" };
 let clusterTab = "nodes";
 let machineTab = "machine";
-let mapPage = 0;
 let pendingJoin = { link: "", requestId: "" };
 let invitationRequestId = 0;
 let panelRequestId = 0;
@@ -111,6 +109,13 @@ function showMachineTab(name) {
   machineTab = name;
   selectTab(machineTabs, "data-machine-tab", name);
   for (const section of machineView.querySelectorAll("[data-machine-panel]")) section.hidden = section.dataset.machinePanel !== name;
+  if (view.kind !== "machine") return;
+  if (name === "shares") void renderMachineShares(data.clusters, openClusterSharing);
+  if (name === "permissions") void renderMachinePermissions();
+}
+function openClusterSharing(clusterId) {
+  selectCluster(clusterId);
+  showClusterTab("sharing");
 }
 function setTabCount(tabs, attribute, name, value) {
   tabs.querySelector(`[${attribute}="${name}"] .cluster-tab-count`).textContent = value === null ? "" : String(value);
@@ -146,20 +151,14 @@ function fromMap(select) {
 
 function renderMap(found) {
   const query = search.value.trim();
-  const pages = Math.max(1, Math.ceil(visibleClusters(data.clusters, found).length / MAP_PAGE_SIZE));
-  mapPage = Math.min(mapPage, pages - 1);
   const refocus = focusedMapNode();
   const selected = view.kind === "cluster" ? { kind: "cluster", id: selectedClusterId } : view;
   renderClusterMap(elements.clusterCanvas, data.clusters, {
     projects: data.projects, local: { nodeId: data.localNodeId, name: data.localNode.name || "This machine" }, twins: twinMapNodes(),
-    selected, matches: found, page: mapPage, query,
+    selected, matches: found, query,
     onSelectCluster: fromMap(selectCluster), onSelectNode: fromMap(selectNode), onSelectMachine: fromMap(selectMachine),
   });
   if (refocus) elements.clusterCanvas.querySelector(refocus)?.focus();
-  mapPager.hidden = pages <= 1;
-  mapPageLabel.textContent = `${mapPage + 1} of ${pages}`;
-  mapPager.querySelector('[data-page-step="-1"]').disabled = mapPage === 0;
-  mapPager.querySelector('[data-page-step="1"]').disabled = mapPage >= pages - 1;
   if (!query) { searchStatus.textContent = ""; return; }
   const nodes = new Set([...found.values()].flatMap((match) => match.nodes)).size;
   searchStatus.textContent = found.size
@@ -319,7 +318,7 @@ function renderDetail(cluster, { sharing, found }) {
   const title = document.createElement("div");
   title.append(text("h3", cluster.name), text("p", `${cluster.members.length} node${cluster.members.length === 1 ? "" : "s"} · managed by ${manager?.nodeId === data.localNodeId ? "you" : manager?.name || "an unknown node"} · you share ${counts.shared}, you get ${counts.received}`, "cluster-muted"));
   head.append(title, headerActions(cluster));
-  elements.clusterDetails.replaceChildren(head, renderNodeStrip(cluster, { localNodeId: data.localNodeId, twinNodeIds: twinNodeIds() }));
+  elements.clusterDetails.replaceChildren(head);
   const nodesTitle = document.createElement("h4"); nodesTitle.className = "cluster-section-title";
   nodesTitle.append(text("span", "Nodes"), text("span", "oldest first"));
   const nodes = document.createElement("div"); nodes.className = "cluster-members"; nodes.dataset.testid = "cluster-members";
@@ -426,19 +425,12 @@ function render({ sharing = true } = {}) {
   renderTwinParts();
 }
 
-/** Opens the page of the map that holds `clusterId`. */
-function showOnMap(clusterId) {
-  const index = visibleClusters(data.clusters, searchClusters(data.clusters, search.value.trim())).findIndex((cluster) => cluster.id === clusterId);
-  if (index >= 0) mapPage = Math.floor(index / MAP_PAGE_SIZE);
-}
-
 function selectCluster(clusterId) {
   // Choosing the open cluster again keeps its unsaved share selection.
   const changed = selectedClusterId !== clusterId;
   if (changed) forgetInvitation();
   selectedClusterId = clusterId;
   view = { kind: "cluster" };
-  showOnMap(clusterId);
   render({ sharing: changed });
 }
 function selectNode(nodeId) {
@@ -476,7 +468,6 @@ export async function loadClusterPanel(preferredClusterId = selectedClusterId, {
     if (nextClusterId !== selectedClusterId) forgetInvitation();
     if (nextClusterId && (nextClusterId !== selectedClusterId || !selectedClusterId)) view = { kind: "cluster" };
     selectedClusterId = nextClusterId;
-    if (selectedClusterId) showOnMap(selectedClusterId);
     if (!machineLoaded) {
       elements.clusterNodeNameInput.value = node.name;
       elements.clusterNodeUrlInput.value = node.url;
@@ -633,7 +624,6 @@ panel.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && event.target.matches("input, select")) event.preventDefault();
 });
 search.addEventListener("input", () => {
-  mapPage = 0;
   const found = searchClusters(data.clusters, search.value.trim());
   // Follow the search: when the open cluster no longer matches, open the best match.
   if (search.value.trim() && found.size && (!found.has(selectedClusterId) || view.kind !== "cluster")) {
@@ -647,18 +637,12 @@ search.addEventListener("input", () => {
   }
 });
 search.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && search.value) { event.preventDefault(); event.stopPropagation(); search.value = ""; mapPage = 0; showOnMap(selectedClusterId); render({ sharing: false }); }
+  if (event.key === "Escape" && search.value) { event.preventDefault(); event.stopPropagation(); search.value = ""; render({ sharing: false }); }
 });
 elements.clusterJoinLinkInput.addEventListener("input", () => { if (elements.clusterJoinLinkInput.value.trim() !== pendingJoin.link) pendingJoin = { link: "", requestId: "" }; });
 elements.copyClusterInviteButton.addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(elements.clusterInviteLink.value); toast("One-time join link copied"); }
   catch (error) { toast.error(error.message || "Could not copy join link"); }
-});
-mapPager.addEventListener("click", (event) => {
-  const step = Number(event.target.closest("[data-page-step]")?.dataset.pageStep || 0);
-  if (!step) return;
-  mapPage += step;
-  renderMap(searchClusters(data.clusters, search.value.trim()));
 });
 clusterTabs.addEventListener("click", (event) => {
   const tab = event.target.closest("[data-cluster-tab]");

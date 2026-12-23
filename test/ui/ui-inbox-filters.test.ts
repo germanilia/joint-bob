@@ -242,6 +242,7 @@ test("Delete asks first, then removes the chosen conversations", async () => {
 
 test("the desktop sidebar marks only checked conversations done", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByTestId("workspace-inbox-button").click();
   const earlier = rows("earlier");
   await earlier.nth(2).waitFor();
   assert.equal(await earlier.first().getByTestId("inbox-row-menu").isVisible(), true, "menu visible without hovering");
@@ -267,10 +268,11 @@ test("conversations another machine runs can be marked reviewed and done, and no
     await route.fulfill({ response, json: { ...board, cards: board.cards.map((card) => ({ ...card, othersMachine: true })) } });
   });
   await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByTestId("workspace-inbox-button").click();
   const review = rows("review");
   await review.nth(1).waitFor();
   const before = await review.count();
-  assert.match(await review.first().locator(".ws-row-line").innerText(), / · on /, "the row says it runs on another machine");
+  assert.match(await review.first().locator(".ws-row-line").innerText(), /^on /, "the row says it runs on another machine");
 
   await review.first().getByTestId("inbox-row-menu").click();
   await page.getByTestId("inbox-row-mark-reviewed").waitFor();
@@ -304,6 +306,7 @@ test("conversations another machine runs can be marked reviewed and done, and no
 test("the Show all page on the desktop has the same filters and Select", async () => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByTestId("workspace-side").waitFor();
+  await page.getByTestId("workspace-inbox-button").click();
   const showAll = page.locator('[data-testid^="workspace-show-all-"]').first();
   await showAll.waitFor();
   await showAll.click();

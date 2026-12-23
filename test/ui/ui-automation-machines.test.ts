@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import type { ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -28,9 +29,10 @@ test("webhooks and schedules expose creation machines and transfer controls", { 
     page.setDefaultTimeout(15000);
     page.on("pageerror", error => console.error("Browser error:", error.message));
     await signInToApp(page, a.url, env.username, env.password);
-    await page.getByTestId("projects-open-control-center-button").click();
+    await openControlCenter(page);
     await page.getByTestId("control-tab-automations").waitFor({ state: "attached" });
     await page.getByTestId("workspace-automations-button").click();
+    await page.getByTestId("automations-view-table").click();
 
     const chooseMachine = async (nodeId: string) => {
       await editorTab(page, "run");

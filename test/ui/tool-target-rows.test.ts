@@ -25,7 +25,7 @@ before(async () => {
   await context.addCookies([{ name, value, url: node.url }]);
   page = await context.newPage();
   await page.goto(node.url);
-  await page.getByText("Internal Assistant", { exact: true }).waitFor();
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
 });
 
 after(async () => {
@@ -52,10 +52,10 @@ test("collapsed tool rows show the file a call read and the skill it loaded", as
 
   const skill = page.getByTestId("tool-skill");
   assert.equal(await skill.textContent(), "skill · brainstorming");
-  assert.equal(await skill.isVisible(), true);
+  await skill.waitFor();
   const file = page.getByTestId("tool-target");
   assert.equal(await file.textContent(), "src/pi-service.ts");
-  assert.equal(await file.isVisible(), true);
+  await file.waitFor();
   // The row stays collapsed: the target is visible on the summary, not in the output.
   assert.equal(await page.locator('[data-testid="tool-output-toggle-target-skill"]').evaluate((element) => element.parentElement.open), false);
   assert.equal(await page.locator('[data-testid="tool-output-toggle-target-none"] .tool-target').count(), 0);

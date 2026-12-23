@@ -53,7 +53,7 @@ async function signInThroughForm(page: Page, url: string): Promise<void> {
 }
 
 async function waitForApplication(page: Page): Promise<void> {
-  await page.getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 30_000 });
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached", timeout: 30_000 });
   // Project rows render before initializeApplication finishes. Do not tear down
   // that initialization with a reload while its login handler is still running.
   await waitInPage(page, async () => {

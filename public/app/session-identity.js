@@ -161,6 +161,11 @@ export function sessionEngine(session) {
   return id;
 }
 
+/** A conversation listed by an older node names no agent, so its path is the fallback. */
+export function sessionAgentId(session) {
+  return session.agentId || sessionEngine(session);
+}
+
 export function openConversationColorDialog(session) {
   state.colorSessionId = session.conversationId || session.id;
   state.colorSessionEngine = sessionEngine(session);

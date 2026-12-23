@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import { nativeUiFixture, openBobChat, parkBobChat } from "./native-ui-fixture.js";
 
@@ -99,7 +100,7 @@ test("Bob's page: his chat, the board's counts and colours, and what he can do f
     };
   })()`);
 
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await openBobChat(page);
   await parkBobChat(page);
   // Bob's page opens on his chat: his own view, the first of his places. The conversations are the left column's Inbox.
@@ -426,7 +427,7 @@ test("Bob's page: his chat, the board's counts and colours, and what he can do f
   // Exit and Esc both leave.
   await page.getByTestId("control-center-close-button").click();
   assert.equal(await page.locator("body.view-control").count(), 0);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.waitForFunction(() => document.body.classList.contains("bob-chat-page"));
   // Bob's page shares the shell: the workspace's left column stays; Esc once asks, and Esc again leaves.
   assert.equal(await page.getByTestId("workspace-side").isVisible(), true);

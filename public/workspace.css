@@ -17,7 +17,7 @@
 :root[data-theme="dark"] { --ws-need: #f0b45a; --ws-need-fill: #f0b45a; --ws-rev: #a3a3f5; }
 
 /* Only the desktop shows these; the phone keeps today's panels and its own menu. */
-.ws-side, .ws-groups, .ws-foot, .ws-group-page, .ws-head-actions, .ws-chat-meta, .ws-seg-tab, .ws-pane,
+.ws-side, .ws-list, .ws-recent, .ws-groups, .ws-foot, .ws-group-page, .ws-head-actions, .ws-chat-meta, .ws-seg-tab, .ws-pane,
 .ws-monitor-strip, .ws-tasks-card, .activity-when-stops, .ws-picker-title, .ws-label, .ws-item-label, .conversation-filters-toggle { display: none; }
 .ws-sidebar-toggle, .ws-sidebar-resize, .ws-menu:not(:popover-open) { display: none; }
 #activityPanel .ws-seg-tab { display: none; }
@@ -58,7 +58,8 @@
     height: 100dvh;
     padding: var(--ws-gap) var(--ws-gap) var(--ws-gap) 0;
   }
-  body:not(.focus-ui).ws-column-projects:is(:not(.ws-picker), .chats-collapsed) .shell {
+  /* The list column is there for Inbox and Projects. Home, Costs and Bob's pages take its width too. */
+  body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view) .shell {
     --ws-room-for-side: calc(100vw - 480px - var(--ws-col-list) - 3 * var(--ws-gap));
     grid-template-columns: var(--ws-col-side) var(--ws-col-list) minmax(0, 1fr);
     grid-template-areas: "side-top list main" "side-body list main" "side-foot list main";
@@ -69,19 +70,21 @@
       grid-template-columns: var(--ws-col-side) minmax(320px, 1fr) minmax(320px, 1.1fr);
       grid-template-areas: "side-top main browser" "side-body main browser" "side-foot main browser";
     }
-    body:not(.focus-ui).browser-visible.ws-column-projects:is(:not(.ws-picker), .chats-collapsed) .shell {
+    body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view).browser-visible .shell {
       --ws-room-for-side: calc(100vw - 640px - var(--ws-col-list) - 4 * var(--ws-gap));
       grid-template-columns: var(--ws-col-side) var(--ws-col-list) minmax(320px, 1fr) minmax(320px, 1.1fr);
       grid-template-areas: "side-top list main browser" "side-body list main browser" "side-foot list main browser";
     }
     body:not(.focus-ui).browser-visible #browserPanel { grid-area: browser; position: static; height: 100%; border-radius: var(--ws-card-radius); }
   }
-  body:not(.focus-ui) :is(.mobile-nav, .app-menu, .back-button) { display: none !important; }
+  body:not(.focus-ui) :is(.mobile-nav, .app-menu, .back-button:not(#backToProjectsButton)) { display: none !important; }
   /* styles.css hides these below 1024 px, where the phone menu once held them; the column holds them now. */
-  body:not(.focus-ui) :is(#settingsButton, #openControlCenterButton) { display: flex; }
+  body:not(.focus-ui) #settingsButton { display: flex; }
   body:not(.focus-ui) .ws-menu #projectNotesButton { display: flex; }
   body:not(.focus-ui) .ws-side { grid-area: side-top; display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 4px 0 6px var(--ws-gap); zoom: var(--ui-zoom-projects, 1); }
-  body:not(.focus-ui) .ws-groups { grid-area: side-body; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden auto; scrollbar-width: thin; padding: 0 0 0 var(--ws-gap); zoom: var(--ui-zoom-projects, 1); }
+  body:not(.focus-ui) .ws-recent { grid-area: side-body; display: flex; flex-direction: column; gap: 1px; min-width: 0; min-height: 0; overflow: hidden auto; padding: 10px 0 0 var(--ws-gap); zoom: var(--ui-zoom-projects, 1); }
+  body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view).ws-column-inbox .ws-list { grid-area: list; display: flex; flex-direction: column; min-width: 0; min-height: 0; zoom: var(--ui-zoom-conversations, 1); }
+  body:not(.focus-ui) .ws-groups { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden auto; scrollbar-width: thin; }
   body:not(.focus-ui) .ws-foot { grid-area: side-foot; display: flex; align-items: center; gap: 2px; min-width: 0; padding: 8px 0 0 var(--ws-gap); zoom: var(--ui-zoom-projects, 1); }
 
   body:not(.focus-ui) :is(#chatPanel, #controlCenterPanel, #workspaceGroupPage) { grid-area: main; min-width: 0; min-height: 0; height: auto; }
@@ -90,12 +93,10 @@
      chosen project's conversations have a column of their own beside it, the height of the window. Nothing in either
      column scrolls: both lists are one long scroll (app/long-scroll.js). */
   body:not(.focus-ui) .shell > :is(#projectsPanel, #chatsPanel) { display: none; min-width: 0; min-height: 0; max-height: none; animation: none; }
-  body:not(.focus-ui) .shell > #projectsPanel { grid-area: side-body; margin: 0 0 0 var(--ws-gap); }
-  body:not(.focus-ui) .shell > #chatsPanel { grid-area: list; margin: 0; }
-  body:not(.focus-ui).ws-column-projects .ws-groups { display: none; }
-  /* Until a project is chosen there is no second column, unless it is folded: its strip holds the way to unfold it. */
-  body:not(.focus-ui).ws-column-projects .shell > #projectsPanel,
-  body:not(.focus-ui).ws-column-projects:is(:not(.ws-picker), .chats-collapsed) .shell > #chatsPanel { display: flex; }
+  body:not(.focus-ui) .shell > :is(#projectsPanel, #chatsPanel) { grid-area: list; margin: 0; }
+  /* Projects drills down in one column: the projects, then the chosen project's conversations. */
+  body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view).ws-column-projects.ws-picker .shell > #projectsPanel,
+  body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view).ws-column-projects:not(.ws-picker) .shell > #chatsPanel { display: flex; }
   body:not(.focus-ui) :is(#sessionList, #projectList) .usage-cost { display: none; }
 
   /* The middle holds one thing: the conversation, the control center, or a group's full list. */
@@ -120,7 +121,7 @@
   }
   body:not(.focus-ui) .install-banner-copy { flex: 1 1 0; }
   body:not(.focus-ui) .install-banner-actions { flex: 1 0 100%; justify-content: flex-end; margin-left: 0; }
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .install-banner { width: 300px; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .install-banner { width: 300px; }
   /* Dark themes draw a hairline instead of a shadow. */
   :root[data-theme="dark"] body:not(.focus-ui) :is(#controlCenterPanel, #workspaceGroupPage),
   :root[data-theme="dark"] body:not(.focus-ui) #chatPanel::before,
@@ -134,7 +135,7 @@
   .ws-brand { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 6px 2px 2px 4px; }
   .ws-mark { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--paper-raised); }
   .ws-mark img { width: 24px; height: 24px; }
-  .ws-name { min-width: 0; flex: 1; overflow: hidden; font: 400 19px/1.1 var(--serif); color: var(--heading); white-space: nowrap; text-overflow: ellipsis; }
+  .ws-name { min-width: 0; flex: 1; overflow: hidden; font: 650 19px/1.1 var(--serif); color: var(--heading); white-space: nowrap; text-overflow: ellipsis; }
   /* The name and the release number under it, centred on the mark together. */
   .ws-title { display: grid; min-width: 0; flex: 1; }
   .ws-version { overflow: hidden; color: var(--muted); font: 400 11px/1.2 var(--mono); white-space: nowrap; text-overflow: ellipsis; }
@@ -145,7 +146,7 @@
 
   body:not(.focus-ui) .ws-sidebar-toggle { display: inline-flex; flex: none; }
   .ws-sidebar-toggle[aria-expanded="false"] svg { transform: scaleX(-1); }
-  body:not(.focus-ui):is(.nav-fixed, :not(.projects-collapsed, .ws-auto-rail)) .ws-sidebar-resize {
+  body:not(.focus-ui):not(.projects-collapsed, .ws-auto-rail) .ws-sidebar-resize {
     display: block; position: relative; z-index: 2; grid-area: 1 / 1 / -1 / 2; justify-self: end;
     width: var(--ws-gap); margin-right: calc(-1 * var(--ws-gap)); cursor: col-resize; touch-action: none;
   }
@@ -174,9 +175,6 @@
   .ws-place-note.needs { color: var(--ws-need); }
   .ws-place-note:empty { display: none; }
   /* Bob: his hat and what waits for you in his chat. */
-  .ws-place-bob > svg { color: var(--accent); }
-  .ws-place-bob .control-icon-badge { position: static; display: inline-grid; place-items: center; min-width: 20px; height: 18px; margin-left: auto; padding: 0 6px; border: 0; border-radius: 9px; background: color-mix(in srgb, var(--ws-need-fill) 22%, transparent); color: var(--ws-need); font-size: 11px; font-weight: 700; }
-  .ws-place-bob .control-icon-badge[hidden] { display: none; }
   .ws-place .shortcut-hint { left: 50%; }
 
   /* ---------- menus (New, More, the details column's More) ---------- */
@@ -266,12 +264,12 @@
   body:not(.focus-ui) :is(#projectsPanel, #chatsPanel) > .panel-bar { flex: none; gap: 4px; height: 34px; min-height: 34px; padding: 0 0 0 10px; border: 0; background: transparent; }
   body:not(.focus-ui) #projectsPanel .brand { display: none; }
   body:not(.focus-ui) #projectsPanel .ws-picker-title { display: block; }
-  body:not(.focus-ui) #projectsPanel .panel-title h1 { color: var(--muted); font: 400 15px/1.2 var(--serif); }
+  body:not(.focus-ui) #projectsPanel .panel-title h1 { color: var(--muted); font: 650 15px/1.2 var(--serif); }
   body:not(.focus-ui) #projectsSectionToggle { margin-left: -8px; }
   body:not(.focus-ui) #projectsPanel:has(#projectsSectionToggle[aria-expanded="false"]) > :is(#projectsLoading, #projectSearchRow, #projectFilterRow, #projectList) { display: none; }
   /* The conversations column is headed by its project's name, level with the brand. */
   body:not(.focus-ui) #chatsPanel > .panel-bar { height: 44px; min-height: 44px; margin-top: 4px; padding-left: 10px; }
-  body:not(.focus-ui) #chatsPanel .panel-title h1 { color: var(--heading); font: 400 19px/1.1 var(--serif); }
+  body:not(.focus-ui) #chatsPanel .panel-title h1 { color: var(--heading); font: 650 19px/1.1 var(--serif); }
   /* The folder is on the project's row in the list of projects; here the name alone keeps the line. */
   body:not(.focus-ui) #chatsPanel .panel-title p { display: none; }
   body:not(.focus-ui) :is(#chatsRecentSessionsButton, #chatsRunningConversationsButton) { display: none !important; }
@@ -477,35 +475,25 @@
   body:not(.focus-ui) #chatsPanel .worktree-subsection-title > span { flex: 0 0 auto; margin-right: auto; font-size: 13px; }
   body:not(.focus-ui) #chatsPanel .worktree-subsection-title > button { min-width: 0; min-height: 24px; padding: 0 5px; font: 600 11.5px/1 var(--sans); white-space: nowrap; }
 
-  /* The places are one column of rows with their names, in Inbox and in Projects. Only a window under 720 px high
-     folds them to one row of icons in Projects (their names are the tooltips), so some projects still fit under them. */
-  @media (max-height: 719px) {
-    body:not(.focus-ui).ws-column-projects .ws-places { display: flex; gap: 2px; }
-    body:not(.focus-ui).ws-column-projects .ws-places > .ws-place { flex: 1 1 0; justify-content: center; padding: 0; }
-    body:not(.focus-ui).ws-column-projects .ws-places :is(.ws-place-label, .ws-place-note) { display: none; }
-    body:not(.focus-ui).ws-column-projects .ws-places .control-icon-badge { position: absolute; top: 1px; right: 2px; min-width: 16px; height: 15px; margin: 0; padding: 0 4px; font-size: 10px; }
-  }
-
   /* Each column folds on its own chevron ([ and ]). The left column folds to a rail of icons with its expand button;
      a window too narrow for both columns folds it by itself (.ws-auto-rail, app/workspace.js syncRail). The
      conversations fold to a strip with theirs. */
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .shell { --ws-col-side: 64px; }
-  body:not(.focus-ui).chats-collapsed .shell { --ws-col-list: 40px; }
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) :is(.ws-title, .ws-search, .ws-place-label, .ws-place-note, .ws-me-copy, .ws-me > svg, .ws-groups) { display: none !important; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .shell { --ws-col-side: 64px; }
+  body:not(.focus-ui).chats-collapsed.ws-column-projects:not(.ws-picker) .shell { --ws-col-list: 40px; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) :is(.ws-title, .ws-search, .ws-place-label, .ws-place-note, .ws-me-copy, .ws-me > svg, .ws-recent) { display: none !important; }
   .ws-search-rail { display: none; }
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 36px; margin: 0 auto; padding: 0; border: 0; border-radius: 12px; background: transparent; box-shadow: none; color: var(--muted); }
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail:hover { background: var(--field); color: var(--text); }
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail svg { width: 18px; height: 18px; }
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-brand { flex-direction: column; justify-content: center; padding-inline: 0; }
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-new-button { width: 32px; padding: 0; justify-content: center; font-size: 0; }
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) :is(.ws-place, .ws-me) { justify-content: center; padding: 0; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 36px; margin: 0 auto; padding: 0; border: 0; border-radius: 12px; background: transparent; box-shadow: none; color: var(--muted); }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail:hover { background: var(--field); color: var(--text); }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail svg { width: 18px; height: 18px; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-brand { flex-direction: column; justify-content: center; padding-inline: 0; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-new-button { width: 32px; padding: 0; justify-content: center; font-size: 0; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) :is(.ws-place, .ws-me) { justify-content: center; padding: 0; }
   /* Folded, the foot stacks: the person (themes) over the Settings gear, both still one click away. */
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-foot { flex-direction: column; }
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-me { flex: none; width: 100%; min-height: 40px; }
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) :is(.ws-side, .ws-foot) { padding-left: 10px; }
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-places { display: grid; }
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-places .control-icon-badge { position: absolute; top: 1px; right: 2px; min-width: 16px; height: 15px; margin: 0; padding: 0 4px; font-size: 10px; }
-  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .shell > #projectsPanel { display: flex; margin-left: 10px; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-foot { flex-direction: column; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-me { flex: none; width: 100%; min-height: 40px; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) :is(.ws-side, .ws-foot) { padding-left: 10px; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-places { display: grid; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-places .control-icon-badge { position: absolute; top: 1px; right: 2px; min-width: 16px; height: 15px; margin: 0; padding: 0 4px; font-size: 10px; }
   body:not(.focus-ui) :is(#projectsPanel, #chatsPanel).collapsed .panel-rail { align-items: center; padding-top: 6px; }
   body:not(.focus-ui) .view-panel.collapsed > :not(.panel-rail) { display: none !important; }
   body:not(.focus-ui) .view-panel.collapsed .panel-rail { display: flex; }
@@ -515,7 +503,7 @@
   .ws-page-head { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; padding-bottom: 16px; zoom: var(--ui-zoom-headers, 1); }
   .ws-page-heading { min-width: 0; flex: 1; }
   .ws-page-crumb { margin: 0; color: var(--muted); font-size: 12.5px; font-weight: 600; }
-  .ws-page-heading h1 { margin: 4px 0 0; font: 400 clamp(28px, 3vw, 40px)/1.08 var(--serif); color: var(--heading); }
+  .ws-page-heading h1 { margin: 4px 0 0; font: 650 clamp(28px, 3vw, 40px)/1.08 var(--serif); color: var(--heading); }
   .ws-page-tabs { display: flex; flex-wrap: wrap; max-width: 100%; box-sizing: border-box; gap: 2px; padding: 3px; border-radius: 12px; background: var(--paper-raised); }
   .ws-page-tabs button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
   .ws-page-tabs button b { font-size: 11.5px; font-weight: 600; opacity: 0.75; }
@@ -528,7 +516,7 @@
   .ws-group-page > * { box-sizing: border-box; width: 100%; max-width: 1180px; margin-inline: auto; }
   .ws-row.wide { margin: 0; padding: 12px 14px; border-radius: 14px; background: var(--field); }
   .ws-row.wide:hover { background: color-mix(in srgb, var(--field) 70%, var(--paper-raised)); }
-  .ws-row.wide .ws-row-top b { font: 400 16px/1.3 var(--serif); }
+  .ws-row.wide .ws-row-top b { font: 650 16px/1.3 var(--serif); }
   .ws-row.wide .ws-row-line { font-size: 13px; }
 
   /* ---------- the conversation: one card, its details beside it ---------- */
@@ -585,7 +573,7 @@
     #chatHeadActions #activityOverviewButton { width: 34px !important; padding: 0 !important; justify-content: center; }
     #chatHeadActions #activityOverviewButton > span { display: none !important; }
   }
-  body:not(.focus-ui) #chatPanel .chat-topbar h2 { min-width: 80px; flex: 0 1 auto; font: 400 clamp(21px, 1.9vw, 28px)/1.15 var(--serif); color: var(--heading); }
+  body:not(.focus-ui) #chatPanel .chat-topbar h2 { min-width: 80px; flex: 0 1 auto; font: 650 clamp(21px, 1.9vw, 28px)/1.15 var(--serif); color: var(--heading); }
   /* The project and the state are the title row's own items, beside the title and the worktree chip. As one group they
      were squeezed below their own smallest widths, and the project and the state ran out of the row under Listen. */
   body:not(.focus-ui) #chatPanel :is(.chat-title-meta, .chat-actions) { display: contents; }
@@ -659,7 +647,7 @@
      Auto respond are the two switches in the details column, so they are not repeated here. Order places buttons that
      conversation-sharing.js appends later. */
   body:not(.focus-ui) .ws-head-actions .chat-more-actions > :is(#notifyButton, #autoRespondButton) { display: none; }
-  body:not(.focus-ui) .ws-head-actions .chat-more-group { display: block; padding: 8px 10px 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+  body:not(.focus-ui) .ws-head-actions .chat-more-group { display: block; padding: 8px 10px 4px; color: var(--muted); font-size: 11px; font-weight: 600; }
   body:not(.focus-ui) .ws-head-actions .chat-more-rule { display: block; height: 1px; margin: 4px 6px; background: var(--line); }
   body:not(.focus-ui) .ws-head-actions .chat-more-group[data-group="open"] { order: 0; }
   body:not(.focus-ui) .ws-head-actions #chatFilesButton { order: 1; }
@@ -708,27 +696,7 @@
   body:not(.focus-ui) #chatPanel .chat-toolbar #modelButton.claude { color: var(--claude); }
   body:not(.focus-ui) #chatPanel .chat-toolbar .auto-respond-pill { order: 5; }
   body:not(.focus-ui) #chatPanel .chat-toolbar :is(#chatRecentSessionsButton, #chatRunningConversationsButton) { display: none !important; }
-  /* Wide panel: one line in the title row, title, chips, quiet meta, then the actions. A narrower panel gives the chips
-     a line of their own under the title. That row needs about 1500 px for itself: 1550 px of panel, or 1900 px while the
-     details column is docked beside the conversation (it takes about 360 px of the panel). The panel's width decides,
-     never the header's own content, so a model name that changes while an agent works cannot re-flow the header. */
-  body:not(.focus-ui) #chatPanel .chat-topbar > .chat-title-block { flex: 0 1 auto; }
-  /* The one-line header needs 150 px more than first measured once a worktree chip and an assistant chip sit beside a long
-     title (the machine chip ran under Listen just above the old limits), so the limits above are 150 px higher. */
-  /* A header crowded by the worktree and assistant chips squeezes this row below its chips: clip it so the machine chip
-     ends at the row's edge instead of running under Listen and Mark done. */
-  body:not(.focus-ui) #chatPanel .chat-topbar > .chat-toolbar { order: 0; flex: 1 3 auto; min-width: 0; padding: 0 0 0 16px; overflow: clip; overflow-clip-margin: 4px; }
-  @container chatpanel (max-width: 1699px) {
-    body:not(.focus-ui) #chatPanel .chat-topbar { flex-wrap: wrap; row-gap: 0; }
-    body:not(.focus-ui) #chatPanel .chat-topbar > .chat-title-block { flex: 1 1 0; }
-    body:not(.focus-ui) #chatPanel .chat-topbar > .chat-toolbar { order: 1; flex: 0 0 100%; padding: 12px 0 14px; }
-  }
-  @container chatpanel (max-width: 2049px) {
-    body:not(.focus-ui):not(.ws-details-tucked) #chatPanel:has(> .messages-wrap > #activityPanel:not([hidden])) .chat-topbar { flex-wrap: wrap; row-gap: 0; }
-    body:not(.focus-ui):not(.ws-details-tucked) #chatPanel:has(> .messages-wrap > #activityPanel:not([hidden])) .chat-topbar > .chat-title-block { flex: 1 1 0; }
-    body:not(.focus-ui):not(.ws-details-tucked) #chatPanel:has(> .messages-wrap > #activityPanel:not([hidden])) .chat-topbar > .chat-toolbar { order: 1; flex: 0 0 100%; padding: 12px 0 14px; }
-  }
-  body:not(.focus-ui) .ws-chat-meta { order: 9; display: flex; flex: 0 1000 auto; align-items: center; gap: 12px; margin-left: auto; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+  body:not(.focus-ui) .ws-chat-meta { order: 9; display: flex; flex: 0 1000 auto; align-items: center; gap: 12px; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
   body:not(.focus-ui) .ws-chat-meta > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   body:not(.focus-ui) .ws-chat-meta :is(.turn-timer, .context-usage) { font: 500 12.5px/1 var(--sans); }
   body:not(.focus-ui) .ws-chat-meta .ws-chat-cost[hidden] { display: none; }
@@ -807,7 +775,7 @@
   body:not(.focus-ui) #activityPanel > :is(.activity-body, .conversation-chat, .ws-pane) { flex: 1 1 0; min-height: 0; }
   body:not(.focus-ui) #activityPanel .ws-pane:not([hidden]) { display: flex; flex-direction: column; gap: 10px; overflow: hidden; padding: 8px 14px 12px; }
   .ws-pane-head { display: flex; align-items: center; gap: 8px; flex: none; }
-  .ws-pane-head h3 { flex: none; margin: 0; font: 400 16px/1.2 var(--serif); color: var(--heading); white-space: nowrap; }
+  .ws-pane-head h3 { flex: none; margin: 0; font: 650 16px/1.2 var(--serif); color: var(--heading); white-space: nowrap; }
   .ws-pane-head small { min-width: 0; margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ws-pane-note { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
 
@@ -830,7 +798,7 @@
   }
   .ws-card-head { display: flex; align-items: center; gap: 8px; padding: 8px 11px; border-bottom: 1px solid var(--line); }
   .ws-tasks-card:has(> .ws-tasks-list[hidden]) > .ws-card-head { border-bottom: 0; }
-  .ws-card-title { font: 400 13.5px/1.2 var(--serif); color: var(--heading); white-space: nowrap; }
+  .ws-card-title { font: 650 13.5px/1.2 var(--serif); color: var(--heading); white-space: nowrap; }
   .ws-card-head-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
   .ws-card-head-actions > button {
     display: inline-flex !important; align-items: center; gap: 5px; width: auto !important; min-width: 0 !important;
@@ -969,7 +937,7 @@
     padding: 12px 13px; border-radius: 12px; background: var(--field); box-shadow: inset 0 0 0 1px var(--line);
     display: flex; flex-direction: column; gap: 7px;
   }
-  .ws-story-hero h4 { margin: 0; font: 400 15.5px/1.25 var(--serif); color: var(--heading); }
+  .ws-story-hero h4 { margin: 0; font: 650 15.5px/1.25 var(--serif); color: var(--heading); }
   .ws-story-hero p { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
   .ws-story-why strong { color: var(--text); }
   .ws-story-bullets { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
@@ -977,7 +945,7 @@
     padding: 10px 11px; border-radius: 12px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line);
     display: flex; flex-direction: column; gap: 6px;
   }
-  .ws-story-diagram-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .ws-story-diagram-label { font-size: 11px; font-weight: 700; color: var(--muted); }
   .ws-flow-node {
     display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 9px;
     background: var(--field); box-shadow: inset 0 0 0 1px var(--line-strong); font-size: 12px;
@@ -1071,7 +1039,7 @@
 /* The column's project filter: one quiet box above the list (hidden with the list, in Projects and on the rail). */
 .inbox-column-filter { margin: 6px 0 0; }
 .inbox-column-filter .multi-select-trigger { width: 100%; min-height: 32px; padding: 0 32px 0 10px; border-radius: 10px; font: 550 12.5px var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-body:is(.ws-column-projects, .projects-collapsed, .ws-auto-rail, .focus-ui) .inbox-column-filter { display: none; }
+body:is(.ws-column-projects, .focus-ui) .inbox-column-filter { display: none; }
 .inbox-tools { display: grid; gap: 8px; margin: 0 0 8px; }
 .ws-group-page > .inbox-tools { margin-inline: auto; }
 .inbox-search { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 0 14px; border-radius: 12px; font: 400 14px var(--sans); }
@@ -1117,9 +1085,9 @@ body.focus-ui.view-projects.ws-column-inbox .inbox-tools.phone-only { display: g
 .inbox-system-message { display: flex; flex-direction: column; gap: 14px; }
 .inbox-system-message + .inbox-system-message { padding-top: 22px; border-top: 1px solid var(--line-strong); }
 .inbox-system-body .control-list-pv-top { display: flex; align-items: center; gap: 10px; }
-.inbox-system-body .control-list-heading { margin: 0; color: var(--heading); font: 400 24px/1.2 var(--serif); }
+.inbox-system-body .control-list-heading { margin: 0; color: var(--heading); font: 650 24px/1.2 var(--serif); }
 .inbox-system-body .control-list-meta { margin: 0; color: var(--muted); font-size: 13px; }
-.inbox-system-body .control-list-section h4 { margin: 0 0 8px; color: var(--heading); font: 400 17px var(--serif); }
+.inbox-system-body .control-list-section h4 { margin: 0 0 8px; color: var(--heading); font: 650 17px var(--serif); }
 .inbox-system-body .control-sys-pill.system { display: none; }
 /* The rail of icons has no room for words. */
 body:is(.projects-collapsed, .ws-auto-rail) :is(.inbox-system, .ws-side > .control-moves-job) { display: none; }
@@ -1181,8 +1149,6 @@ body.focus-ui .ws-row-more { visibility: visible; top: 0; right: 0; width: 44px;
 body.focus-ui .ws-row:hover .ws-row-top time, body.focus-ui .ws-row.sel .ws-row-top time { visibility: visible; }
 body.focus-ui .ws-row-top { padding-right: 36px; }
 @media (min-width: 701px) {
-  #workspaceGroups .ws-row-more { position: static; flex: none; visibility: visible; background: none; }
-  #workspaceGroups .ws-row-top time { visibility: visible; }
   .ws-side:has(.inbox-select-toggle[aria-pressed="true"]) > :is(.ws-places, .team-sidebar-section) { display: none; }
   .ws-column-tools .inbox-automation-toggle { flex: 1 0 auto; }
   .ws-column-tools .mine-toggle { flex: 0 0 auto; }
@@ -1191,7 +1157,7 @@ body.focus-ui .ws-row-top { padding-right: 36px; }
 }
 .ws-row.ws-kid { margin-left: calc(var(--kid, 1) * 16px); width: calc(100% - var(--kid, 1) * 16px); }
 .ws-kids { cursor: pointer; color: var(--text); }
-body:is(.ws-column-projects, .projects-collapsed, .ws-auto-rail, .focus-ui) .ws-column-tools { display: none; }
+body:is(.ws-column-projects, .focus-ui) .ws-column-tools { display: none; }
 .ws-column-tools { display: flex; align-items: center; gap: 6px; }
 .ws-column-tools .inbox-column-filter { flex: 1 1 240px; min-width: min(100%, 240px); margin: 0; }
 .ws-mode { flex: none; display: flex; gap: 1px; margin: 0; padding: 2px; border-radius: 11px; background: var(--field); }
@@ -1309,14 +1275,4 @@ body.focus-ui .ws-folder-row { min-height: 44px; }
 @media (max-width: 600px) {
   .master-history[open] { padding: 16px; max-height: 90dvh; }
   .master-history-tools { order: 3; width: 100%; }
-}
-
-/* Leave space for Inbox conversations even when Bob and Teams fill the navigation. */
-@media (min-width: 701px) {
-  body.bob-desk.ws-column-inbox:not(.focus-ui, .nav-fixed, .teams-view) .ws-side {
-    max-height: calc(65dvh / var(--ui-zoom-projects, 1));
-    overflow-y: auto;
-    scrollbar-width: thin;
-  }
-  body.bob-desk.ws-column-inbox:not(.focus-ui, .nav-fixed, .teams-view) .ws-side > * { flex-shrink: 0; }
 }

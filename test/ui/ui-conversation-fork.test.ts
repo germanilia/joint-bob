@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { launchChrome } from "./launch-chrome.js";
 import { seedDevEnvironment, startDevNode, stopDevNode } from "../dev-nodes.js";
+import { showProjects } from "./workspace-menus.js";
 
 test("conversation submenu forks and opens independent Pi and Claude history", { timeout: 120_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-ui-fork-"));
@@ -24,7 +25,8 @@ test("conversation submenu forks and opens independent Pi and Claude history", {
     await page.getByTestId("login-username-input").fill(environment.username);
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).click();
+    await showProjects(page);
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
     for (const [title, text] of [["Short one", "Single short line."], ["[Claude] Makor deployment information", "Deployment information for the Makor environment."]]) {
       const row = page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: title }) }).first();
       await row.getByTestId("session-menu-button").click();

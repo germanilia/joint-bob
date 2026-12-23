@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
-import { reach } from "./workspace-menus.js";
+import { reach, showProjects } from "./workspace-menus.js";
 
 test("project files read as a compact desktop file explorer", async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
@@ -9,7 +9,8 @@ test("project files read as a compact desktop file explorer", async (t) => {
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).click();
+  await showProjects(page);
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator('[data-filter="all"]').click();
   await page.locator("#sessionList .list-row", { hasText: "Short one" }).locator("button").first().click();
   await page.waitForFunction(() => import("/app/state.js").then(({ state }) => Boolean(state.activeConversationId || state.activeSessionId)));

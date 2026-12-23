@@ -37,7 +37,7 @@ test("website usernames stay readable, other credentials stay masked, and accoun
     await page.getByTestId("login-username-input").fill(environment.username);
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).waitFor();
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
     await page.getByTestId("settings-open-button").click();
     await page.getByTestId("settings-tab-secrets").click();
     await page.getByTestId("secret-account-add-button").click();
@@ -185,7 +185,7 @@ test("a website account is created from the workspace picker and attaches to tha
     await page.getByTestId("login-username-input").fill(environment.username);
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).waitFor();
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
 
     await page.getByTestId("settings-open-button").click();
     await page.getByTestId("settings-tab-workspaces").click();

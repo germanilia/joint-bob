@@ -18,7 +18,7 @@ import { randomUUID } from "node:crypto";
 import { type Browser, type BrowserContext, type Page } from "playwright-core";
 import { launchChrome } from "./launch-chrome.js";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode, type DevEnvironment, type SeededNode } from "../dev-nodes.js";
-import { waitInPage } from "./wait-in-page.js";
+import { waitInPage, waitForAppStarted } from "./wait-in-page.js";
 import { reach, showProjects } from "./workspace-menus.js";
 
 let root: string;
@@ -77,13 +77,13 @@ test("signing in through the login form reaches the app and the session survives
 
   // Readiness is a rendered project, not a load event: the shell paints long
   // before the project list arrives.
-  await page.getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 20_000 });
+  await page.locator(".project-card", { hasText: "Internal Assistant" }).waitFor({ timeout: 20_000 });
   assert.equal(await page.locator("#loginDialog[open]").count(), 0, "login dialog closes");
 
   // A dropped session cookie still closes the dialog, so the reload is the real
   // check that signing in persisted.
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 20_000 });
+  await page.locator(".project-card", { hasText: "Internal Assistant" }).waitFor({ timeout: 20_000 });
   assert.equal(await page.locator("#loginDialog[open]").count(), 0, "reload stays signed in");
 });
 
@@ -126,19 +126,27 @@ test("shortcut badges are readable and sit below their buttons", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
 });
 
-// The project and conversation lists share the workspace's left column; either shortcut folds the column to a rail of
-// icons, where each list keeps its own expand button (ui-workspace-layout.test.ts covers the rail itself).
-test("both side panels have independent collapse and expand shortcuts", async () => {
-  for (const [panel, key] of [["projects", "["], ["chats", "]"]]) {
-    const collapse = page.getByTestId(`${panel}-panel-collapse-button`);
-    assert.equal(await collapse.locator(".shortcut-hint").count(), 1, `${panel} collapse needs a shortcut label`);
-    await page.keyboard.press(`Control+Alt+${key}`);
-    await page.getByTestId(`${panel}-panel-expand-button`).waitFor();
-    assert.equal(await page.locator("body").evaluate((body, name) => body.classList.contains(`${name}-collapsed`), panel), true);
-    await page.keyboard.press(`Control+Alt+${key}`);
-    await page.getByTestId(`${panel}-panel-expand-button`).waitFor({ state: "hidden" });
-    assert.equal(await page.locator("body").evaluate((body, name) => body.classList.contains(`${name}-collapsed`), panel), false);
-  }
+// [ folds the sidebar to a rail of icons, ] the open project's conversations to a strip.
+test("the sidebar and the conversations have independent collapse and expand shortcuts", async () => {
+  const collapsed = (panel: string) => page.locator("body").evaluate((body, name) => body.classList.contains(`${name}-collapsed`), panel);
+  const sidebar = page.getByTestId("workspace-sidebar-toggle");
+  await page.keyboard.press("Control+Alt+[");
+  assert.equal(await sidebar.getAttribute("aria-expanded"), "false");
+  assert.equal(await collapsed("projects"), true);
+  await page.keyboard.press("Control+Alt+[");
+  assert.equal(await sidebar.getAttribute("aria-expanded"), "true");
+  assert.equal(await collapsed("projects"), false);
+
+  await showProjects(page);
+  await page.locator(".project-card", { hasText: "Internal Assistant" }).click();
+  await page.getByTestId("chats-panel-collapse-button").waitFor();
+  await page.keyboard.press("Control+Alt+]");
+  await page.getByTestId("chats-panel-expand-button").waitFor();
+  assert.equal(await collapsed("chats"), true);
+  await page.keyboard.press("Control+Alt+]");
+  await page.getByTestId("chats-panel-expand-button").waitFor({ state: "hidden" });
+  assert.equal(await collapsed("chats"), false);
+  await page.getByTestId("chats-back-button").click();
 });
 
 test("other toolbar actions advertise their shortcuts", async () => {
@@ -272,7 +280,7 @@ test("resource path fields save and reload in Settings", async () => {
   await page.getByTestId("settings-cancel-button").click();
   await page.getByTestId("settings-dialog").waitFor({ state: "hidden" });
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 20_000 });
+  await page.locator(".project-card", { hasText: "Internal Assistant" }).waitFor({ timeout: 20_000 });
   await page.getByTestId("settings-open-button").click();
   await page.getByTestId("settings-tab-resources").click();
   await page.getByTestId("resources-tab-paths").click();
@@ -316,7 +324,7 @@ test("project resource path fields save and reload", async () => {
 
 test("the project list shows every seeded project without browser automations", async () => {
   for (const project of node.projects) {
-    await page.locator(".project-card", { hasText: project.name }).first().waitFor({ timeout: 15_000 });
+    await page.locator(".project-card", { hasText: project.name }).first().waitFor({ state: "attached", timeout: 15_000 });
   }
   await page.locator('[aria-label="Actions for Internal Assistant"]').click();
   await page.getByTestId("project-automations-button").waitFor();
@@ -327,6 +335,7 @@ test("the project list shows every seeded project without browser automations", 
 });
 
 test("opening a conversation renders its transcript", async () => {
+  await showProjects(page);
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   await page.locator(".session-card", { hasText: "Thread-Based Agent Builder" }).first().click();
 
@@ -337,6 +346,7 @@ test("opening a conversation renders its transcript", async () => {
 });
 
 test("recent conversations persist through the replicated recents endpoint", async () => {
+  await showProjects(page);
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   await page.locator(".session-card", { hasText: "Thread-Based Agent Builder" }).first().click();
   await page.locator(".message").first().waitFor({ timeout: 20_000 });
@@ -348,13 +358,14 @@ test("recent conversations persist through the replicated recents endpoint", asy
   assert.equal(await recentsSearch.inputValue(), "Thread");
   await page.getByTestId("recent-sessions-close-button").click();
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().waitFor({ timeout: 20_000 });
+  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().waitFor({ state: "attached", timeout: 20_000 });
   await (await reach(page, "recent-sessions-open-button")).click();
   await page.getByTestId("recent-sessions-dialog").getByText("Thread-Based Agent Builder", { exact: true }).waitFor({ timeout: 20_000 });
   await page.getByTestId("recent-sessions-close-button").click();
 });
 
 test("a digit opens the row it numbers in the recents dialog", async () => {
+  await showProjects(page);
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   await page.locator(".session-card", { hasText: "Mobile Multi-Agent Threads" }).first().click();
   await page.locator(".message").first().waitFor({ timeout: 20_000 });
@@ -419,8 +430,7 @@ test("the selected project and conversation stay highlighted in their sidebars",
   assert.equal(await project.getAttribute("aria-current"), "true", "selected project is announced as current");
   assert.equal(await conversation.getAttribute("aria-current"), "true", "selected conversation is announced as current");
 
-  // The selected row is a raised card on the column: its own fill and a shadow (a hairline in the dark themes), which
-  // no other row has.
+  // The selected row has a fill of its own, which no other row has.
   for (const [label, row] of [["project", project], ["conversation", conversation]] as const) {
     // (No helper function inside the page's function: the test loader's wrapper for named functions is not in the page.)
     const fill = await row.evaluate((element) => {
@@ -431,7 +441,6 @@ test("the selected project and conversation stay highlighted in their sidebars",
       return { selected: { fill: mine.backgroundColor, shadow: mine.boxShadow }, other: theirs ? { fill: theirs.backgroundColor, shadow: theirs.boxShadow } : null };
     });
     assert.notEqual(fill.selected.fill, "rgba(0, 0, 0, 0)", `selected ${label} has a fill`);
-    assert.notEqual(fill.selected.shadow, "none", `selected ${label} is raised`);
     if (fill.other) assert.notDeepEqual(fill.selected, fill.other, `selected ${label} looks unlike the other rows`);
   }
 });
@@ -482,6 +491,7 @@ test("a phone reloads conversations missed while its watch socket was disconnect
     await mobilePage.locator(".project-card", { hasText: project.name }).first().waitFor({ state: "attached" });
     await mobilePage.getByTestId("session-list-loading-bar").waitFor({ state: "hidden" });
     // 720px is the desktop workspace now: the project list is in its left column, without the old bottom bar.
+    await waitForAppStarted(mobilePage);
     if (await mobilePage.getByTestId("nav-projects-button").isVisible()) await mobilePage.getByTestId("nav-projects-button").click();
     await showProjects(mobilePage);
     await mobilePage.locator("#projectsPanel").waitFor();
@@ -520,7 +530,8 @@ test("a phone reloads conversations missed while its watch socket was disconnect
 
 test("file action buttons stay aligned with and without a browser link", async () => {
   await page.goto(node.url, { waitUntil: "domcontentloaded" });
-  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().waitFor({ timeout: 20_000 });
+  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().waitFor({ state: "attached", timeout: 20_000 });
+  await showProjects(page);
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   await page.locator(".session-card", { hasText: "Thread-Based Agent Builder" }).first().click();
   await page.getByTestId("chat-file-link").first().click();
@@ -700,7 +711,8 @@ function contrastRatio(text: string, selection: string, surface: string): number
 // editor's surface is always dark. Selected text was near-white on near-white.
 test("selected text in the editor stays readable", async () => {
   await page.goto(node.url, { waitUntil: "domcontentloaded" });
-  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().waitFor({ timeout: 20_000 });
+  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().waitFor({ state: "attached", timeout: 20_000 });
+  await showProjects(page);
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   await page.locator(".session-card", { hasText: "Thread-Based Agent Builder" }).first().click();
   await page.getByTestId("chat-file-link").first().click();
@@ -801,7 +813,7 @@ test("opening a conversation that is waiting for review updates the badge at onc
   // A hidden frame may otherwise open the same conversation and consume its review.
   const baselineLoaded = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/reviews/pending" && response.ok());
   await page.goto(node.url, { waitUntil: "domcontentloaded" });
-  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().waitFor({ timeout: 20_000 });
+  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().waitFor({ state: "attached", timeout: 20_000 });
   await baselineLoaded;
 
   // This test covers browser redraw, not transcript parsing. Move the disposable
@@ -836,6 +848,7 @@ test("opening a conversation that is waiting for review updates the badge at onc
   assert.equal(await projectReviewBadge.getAttribute('aria-label'), '1 conversations need review in Joint Bob');
   assert.equal(await projectReviewBadge.locator('xpath=ancestor::*[contains(@class, "project-card-heading")]').getByText('Joint Bob', { exact: true }).count(), 1, 'review badge sits beside the project name');
 
+  await showProjects(page);
   await page.locator(".project-card", { hasText: "Joint Bob" }).first().click();
   await page.locator(".session-card", { hasText: "Thread Notifications Naming and Pinning" }).first().click();
   await page.locator(".message").first().waitFor({ timeout: 20_000 });
@@ -874,7 +887,8 @@ test("opening a conversation that is waiting for review updates the badge at onc
 test("the control center shortcut switches to it and back to the view it was opened from", async () => {
   const currentView = () => page.evaluate(() => [...document.body.classList].find((name) => name.startsWith("view-")) ?? "");
   await page.goto(node.url, { waitUntil: "domcontentloaded" });
-  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().waitFor({ timeout: 20_000 });
+  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().waitFor({ state: "attached", timeout: 20_000 });
+  await showProjects(page);
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   await page.locator(".session-card", { hasText: "Thread-Based Agent Builder" }).first().click();
   await page.locator(".message").first().waitFor({ timeout: 20_000 });
@@ -905,6 +919,7 @@ test("a new conversation appears in recents immediately", async () => {
 });
 
 test("the terminal fills its frame without overflowing it", async () => {
+  await showProjects(page);
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   // Named and scoped to the sidebar: the recents dialog renders `.session-card`
   // rows too, and the first sidebar row by now is an empty conversation an
@@ -1071,6 +1086,7 @@ test("the pending reviews list opens on its own key and its rows answer to digit
 });
 
 test("running badge follows active conversation changes without waiting for the minute poll", async () => {
+  await showProjects(page);
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   const project = node.projects.find((candidate) => candidate.name === "Internal Assistant")!;
   const target = await page.evaluate(async (projectId) => {
@@ -1147,6 +1163,7 @@ test("toolbar shortcuts open the same actions as their buttons", async () => {
   await page.keyboard.press("Control+Alt+Equal");
   assert.equal(await page.locator("#projectDialog").isVisible(), true, "new-project shortcut opens the project form");
   await page.keyboard.press("Escape");
+  await showProjects(page);
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   for (const [key, button] of [["N", "session-create-button"], ["C", "session-create-claude-button"]]) {
     await page.locator(`[data-testid="${button}"]:enabled`).waitFor();

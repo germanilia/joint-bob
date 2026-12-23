@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
+import { showProjects } from "./workspace-menus.js";
 
 for (const width of [1440, 390]) {
   test(`Activity Chat settings collapse to leave room for messages at ${width}px`, { timeout: 120_000 }, async t => {
@@ -11,7 +12,8 @@ for (const width of [1440, 390]) {
     await page.getByTestId("login-username-input").fill(environment.username);
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).click();
+    await showProjects(page);
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
     await page.getByText("Short one", { exact: true }).click();
     await page.getByTestId("chat-message-input").fill("/bob-btw");
     await page.locator("#composer").evaluate((form: HTMLFormElement) => form.requestSubmit());

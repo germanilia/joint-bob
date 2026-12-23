@@ -4,6 +4,7 @@
 //
 // Run with `npm run test:file -- test/ui/ui-automations.test.ts`.
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -17,9 +18,10 @@ async function signInAndOpen(page: Page, url: string, username: string, password
   await page.waitForFunction(() => document.querySelectorAll("#projectList .list-row").length >= 2 && !document.body.classList.contains("booting"));
   await page.waitForFunction(async () => (await import("/app/state.js")).state.preferencesLoaded);
   await page.waitForTimeout(500);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.getByTestId("control-tab-automations").waitFor({ state: "attached" });
   await page.getByTestId("workspace-automations-button").click();
+  await page.getByTestId("automations-view-table").click();
 }
 
 let lastStatus = "";
@@ -52,6 +54,7 @@ async function save(page: Page) {
 
 async function backToList(page: Page) {
   await page.getByTestId("automation-back").click();
+  await page.getByTestId("automations-view-table").click();
   await page.getByTestId("automations-list").waitFor();
 }
 
@@ -60,7 +63,8 @@ async function openRow(page: Page, name: string) {
   await row.first().waitFor({ timeout: 8000 }).catch(async (error) => {
     throw new Error(`${error.message}\nlast saved status: ${lastStatus}\nrows: ${await page.getByTestId("automation-name").allTextContents()}\napi: ${JSON.stringify(await page.evaluate(async () => { const { api } = await import("/app/api.js"); const { state } = await import("/app/state.js"); const a = await api("/api/automations"); const b = await api("/api/control-center/automations"); return { filter: state.controlCenter.filter, autos: a.automations.map((x: any) => [x.name, x.target.projectId]), rows: b.rows.map((r: any) => [r.name, r.projectIds]), projects: (await api("/api/automations/projects")).projects }; }))}\nlist text: ${(await page.getByTestId("automations-list").textContent())?.slice(0, 400)}`);
   });
-  await row.first().getByTestId("automation-edit").click();
+  await row.first().getByTestId("automation-row-menu").click();
+  await page.getByTestId("automation-edit").click();
   await ready(page);
 }
 
@@ -120,7 +124,8 @@ test("opening an automation shows its name and a spinner at once, then the fille
   const hold = async (route: import("playwright-core").Route) => { await held; await route.continue(); };
   await page.route(list, hold);
   try {
-    await row.getByTestId("automation-edit").click();
+    await row.getByTestId("automation-row-menu").click();
+    await page.getByTestId("automation-edit").click();
     await page.getByTestId("automation-loading").filter({ hasText: "Morning digest" }).waitFor({ timeout: 1_000 });
     assert.equal(await page.getByTestId("automation-editor").getAttribute("aria-busy"), "true", "the editor says it is busy while it loads");
     assert.equal(await page.locator('[data-testid="automation-editor"] .automation-load .control-spinner').count(), 1, "a spinner shows while it loads");

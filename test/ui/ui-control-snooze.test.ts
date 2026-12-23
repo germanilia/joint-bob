@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
 
@@ -38,11 +39,10 @@ test("a Needs you conversation is snoozed from its Inbox row, is listed under Sn
     };
   })()`);
 
-  // The Inbox in the left column lists the conversation under Needs you (opening Bob reads the board again; Home keeps the
-  // Inbox in the column whatever the page's start restores afterwards).
-  await page.getByTestId("projects-open-control-center-button").click();
+  // The Inbox in the left column lists the conversation under Needs you (opening Bob reads the board again).
+  await openControlCenter(page);
   await page.waitForTimeout(500);
-  await page.getByTestId("workspace-home-button").click();
+  await page.getByTestId("workspace-inbox-button").click();
   const row = page.getByTestId("workspace-group-needs-you").getByTestId("workspace-group-row").filter({ hasText: "Bucket question" });
   await row.waitFor();
   assert.equal(await page.getByTestId("workspace-group-count-needs-you").textContent(), "1");

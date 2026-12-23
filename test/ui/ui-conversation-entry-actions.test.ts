@@ -3,6 +3,7 @@ import test from "node:test";
 import type { Page } from "playwright-core";
 import { nativeUiFixture } from "./native-ui-fixture.js";
 import { api, signIn } from "../dev-nodes.js";
+import { showProjects } from "./workspace-menus.js";
 
 async function openProject(t: Parameters<typeof nativeUiFixture>[0]) {
   const fixture = await nativeUiFixture(t);
@@ -12,7 +13,8 @@ async function openProject(t: Parameters<typeof nativeUiFixture>[0]) {
   await page.context().addCookies([{ name: session.cookie.slice(0, separator), value: session.cookie.slice(separator + 1), url: node.url }]);
   await page.goto(node.url);
   await page.waitForFunction(async () => (await import("/app/state.js")).state.preferencesLoaded);
-  await page.getByText("Internal Assistant", { exact: true }).click();
+  await showProjects(page);
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.getByTestId("session-list-loading-bar").waitFor({ state: "hidden" });
   return fixture;
 }

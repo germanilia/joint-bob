@@ -8,6 +8,7 @@ import test from "node:test";
 import type { Page } from "playwright-core";
 import { signIn } from "../dev-nodes.js";
 import { nativeUiFixture } from "./native-ui-fixture.js";
+import { showProjects } from "./workspace-menus.js";
 
 const READABLE_BUBBLE = 280;
 
@@ -54,11 +55,12 @@ test("the transcript keeps a readable width beside the Browser panel", { timeout
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Thread-Based Agent Builder" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Thread-Based Agent Builder" }).waitFor();
   await page.locator("#messages .message.assistant").first().waitFor();
-  await page.getByTestId("projects-panel-collapse-button").click();
+  await page.getByTestId("workspace-sidebar-toggle").click();
   await page.getByTestId("chats-panel-collapse-button").click();
   const activityToggle = page.getByTestId("chat-activity-toggle");
   const openBrowser = async () => {
@@ -110,7 +112,7 @@ test("the transcript keeps a readable width beside the Browser panel", { timeout
   }
   // With both lists open beside the browser the column is narrow before Activity takes any of
   // it (305px at 1280); Activity must not take a share of what is left.
-  await page.getByTestId("projects-panel-expand-button").click();
+  await page.getByTestId("workspace-sidebar-toggle").click();
   await page.getByTestId("chats-panel-expand-button").click();
   await activityToggle.click();
   for (const width of [1280, 1440, 1920]) {

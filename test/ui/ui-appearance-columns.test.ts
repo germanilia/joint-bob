@@ -26,9 +26,8 @@ test("every text size keeps the desktop columns inside the window and beside eac
   // The details start collapsed below 1920 px; the columns are measured with them open.
   await page.getByTestId("chat-activity-toggle").click();
   await page.locator("#activityPanel").waitFor();
-  // The Inbox column beside the open conversation: Home switches the column to it, and Esc closes Home back to the conversation.
-  await page.getByTestId("workspace-home-button").click();
-  await page.keyboard.press("Escape");
+  // The Inbox's list beside the open conversation.
+  await page.getByTestId("workspace-inbox-button").click();
   await page.locator("body.ws-column-inbox.view-chat").waitFor();
 
   const problems: string[] = [];

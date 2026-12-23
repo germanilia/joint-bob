@@ -3,6 +3,7 @@ import test from "node:test";
 import type { SessionSummary } from "../../src/types.js";
 import { api, signIn } from "../dev-nodes.js";
 import { nativeUiFixture } from "./native-ui-fixture.js";
+import { showProjects } from "./workspace-menus.js";
 
 test("mobile Add secret searches existing accounts and attaches only to the open conversation", { timeout: 120_000 }, async t => {
   const { page, environment, node } = await nativeUiFixture(t);
@@ -29,7 +30,8 @@ test("mobile Add secret searches existing accounts and attaches only to the open
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).click();
+  await showProjects(page);
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   // The list shows titles in title case; the stored title above stays "Short one".
   await page.getByText("Short One", { exact: true }).click();
   await page.getByTestId("focus-controls-button").click();

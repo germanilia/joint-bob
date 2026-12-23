@@ -175,6 +175,9 @@ export function setMobileView(view) {
   if (view === "control" && currentMobileView() !== "control") state.viewBeforeControl = currentMobileView();
   if (state.preferencesLoaded) savePreferencesInBackground({ mobileView: view });
 
+  // Which side the page comes in from on a phone (native.css, "pages arrive").
+  const depth = ["control", "projects", "sessions", "chat"];
+  document.documentElement.dataset.going = depth.indexOf(view) < depth.indexOf(from) ? "back" : "forward";
   document.body.classList.remove("view-projects", "view-sessions", "view-chat", "view-control");
   document.body.classList.add(`view-${view}`);
   for (const [name, navButton] of [
