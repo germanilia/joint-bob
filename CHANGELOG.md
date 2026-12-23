@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.398.0 — 2026-12-23
+
+- A webhook automation can take back an address you already have: paste it under **Use an old address** on its **Trigger** tab. A service that already calls that address, for example after you deleted and recreated the automation, needs no change.
+
 ## 2.397.0 — 2026-12-23
 
 - AI-DLC works with your own GitLab server. The first step shows which server each saved GitLab account signs in to, and the plan warns when the project is on another one.
