@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.403.0 — 2026-12-24
+
+- Joint Bob has a new look, in light and dark: calm greys, one quiet blue, larger titles, and pages that move softly when you go from one to another. The places of the app are always down the left side, and the Inbox and your projects open beside them. The other navigation layouts (dock, bar and tree) are gone.
+- Bob floats over every page. Press his button, or `Escape` to put him away, and ask about what is on your screen or tell him what to do there: he opens pages and settings, chooses, types and presses for you. **Undo** takes back what he did. He asks first before he deletes something, sends a message or changes who has access.
+- Talk with Bob. The sound-wave button beside **Send** starts a spoken conversation: he listens, answers aloud and listens again, and stops when you talk over him. It goes on while you move around the app.
+- In a conversation, the steps an agent took fold into one line, **Show the work**.
+- Automations open as a drawing of their flows on a computer, each with a link to its conversation, and as a list on a phone.
+- **Settings → Cluster** is a plain list of your machines and clusters with the open one beside it. This machine has tabs for what it shares, with whom, and what others may do on it.
+- **Settings → Learning**, **Account** and **Conversations** are laid out again, so each setting has its own row.
+- A page you open while Joint Bob is still starting stays open. It used to be replaced by the start page.
+
 ## 2.402.2 — 2026-12-23
 
 - Bob Master works at full speed with Google's Gemini Live as its planning model, for example when your OpenAI credits run out: answers that took up to 14 seconds now come in one to three. When one Gemini Live model reaches its limit per minute, another one goes on, where the work used to stop with an error. Choose it in **Settings → Bob Master → Planning**.
