@@ -11,6 +11,7 @@ import {
   desiredAidlcAutomations,
   doneByExisting,
   getProjectAidlcBindings,
+  notificationsSchema,
   listManagedAidlcAutomations,
   reconcileProjectAidlcAutomations,
   setManagedHooks,
@@ -232,7 +233,9 @@ app.post("/api/projects/:projectId/aidlc/preview", async (request, response, nex
   try {
     const project = await getProject(request.params.projectId);
     if (!project) { sendError(response, 404, "Project not found"); return; }
-    const body = previewSchema.parse(request.body);
+    // A notification channel still being filled in must not hide the automations. Saving still refuses it.
+    const channel = notificationsSchema.safeParse(request.body?.bindings?.notifications ?? {});
+    const body = previewSchema.parse(channel.success ? request.body : { ...request.body, bindings: { ...request.body.bindings, notifications: undefined } });
     const legacyPaths = body.replaceLegacy ? await detectLegacyAidlc(project.path) : [];
     const bindings = body.bindings ?? getProjectAidlcBindings(await clusterV2Database(), project.id);
     const plan = buildAidlcRepoPlan(body.config, legacyPaths, body.replaceLegacy, !doneByExisting(bindings, "core.pr_reviewer"));
@@ -242,6 +245,7 @@ app.post("/api/projects/:projectId/aidlc/preview", async (request, response, nex
       pathsToDelete: [...plan.pathsToDelete, ...retired],
       automationsCount: desiredAidlcAutomations(project, body.config, bindings).length,
       automations: describeAidlcAutomations(project, body.config, bindings),
+      missing: channel.success ? null : channel.error.issues[0].message,
     });
   } catch (error) {
     if (refusedSettings(error, response)) return;

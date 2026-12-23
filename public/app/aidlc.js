@@ -247,6 +247,13 @@ function renderRolesStep(container) {
   container.append(grid);
 }
 
+/** What the awslabs/aidlc-workflows depth levels change: how much is asked and written before any code. */
+const DEPTHS = {
+  minimal: "Minimal: about 2–4 questions per planning stage and short documents. For bug fixes and small, well-understood changes.",
+  standard: "Standard: about 5–8 questions per planning stage and full documents at moderate detail. For most features.",
+  comprehensive: "Comprehensive: about 8–12 or more questions per planning stage and deep analysis. For large, risky or regulated work.",
+};
+
 function renderScopesStep(container) {
   const depthRow = document.createElement("label");
   depthRow.textContent = "Default depth ";
@@ -258,6 +265,11 @@ function renderScopesStep(container) {
   depthSelect.value = wizardState.config.defaultDepth;
   depthSelect.addEventListener("change", () => { wizardState.config.defaultDepth = depthSelect.value; });
   depthRow.append(depthSelect);
+  const depthHelp = helpText("");
+  depthHelp.dataset.testid = "aidlc-depth-help";
+  const explainDepth = () => { depthHelp.textContent = `${DEPTHS[depthSelect.value]} It applies to every kind of work below, and you can ask for another depth in any conversation.`; };
+  depthSelect.addEventListener("change", explainDepth);
+  explainDepth();
 
   const skipRow = document.createElement("label");
   skipRow.className = "checkbox-row";
@@ -307,7 +319,7 @@ function renderScopesStep(container) {
     label.append(head, desc, ex);
     grid.append(label);
   }
-  container.append(depthRow, skipRow, grid);
+  container.append(depthRow, depthHelp, skipRow, grid);
 }
 
 function renderModulesStep(container) {
@@ -457,7 +469,7 @@ function notificationRows() {
     server.append(...wizardState.ntfyServices.map((service) => new Option(service.name, service.id)));
     server.value = notifications.serviceId ?? "";
     server.addEventListener("change", () => { notifications.serviceId = server.value; });
-    rows.push(field("ntfy server", server, "aidlc-notify-server"), destination("Topic", "my-project"));
+    rows.push(field("ntfy server", server, "aidlc-notify-server"), destination("Topic (required)", "for example my-project"));
     if (!wizardState.ntfyServices.length) rows.push(helpText("No ntfy server is saved yet. Add one in Settings → Notifications, then reopen this wizard."));
   }
   if (notifications.channel === "telegram") rows.push(destination("Chat ID or @channel name", "@my_team"), account("Bot account (Custom, with TELEGRAM_BOT_TOKEN)"));
@@ -519,12 +531,27 @@ function showConnections(connections, leftovers, failed = []) {
 
 const flowContext = {
   get wizard() { return wizardState; },
-  codeHost, taskTracker, canConnect, loadPreview, showConnections,
+  codeHost, taskTracker, canConnect, loadPreview, showConnections, unfinishedNote,
   rerender() {
     const top = wizardBody.scrollTop;
     renderWizardStep().then(() => { wizardBody.scrollTop = top; }).catch((error) => toast.error(error.message));
   },
 };
+
+/** What still has to be filled in before saving, with the way to the step that has it. */
+function unfinishedNote(message) {
+  const note = document.createElement("div");
+  note.className = "aidlc-warning";
+  note.dataset.testid = "aidlc-unfinished";
+  const open = Object.assign(document.createElement("button"), { type: "button", className: "ghost compact", textContent: "Fill it in" });
+  open.dataset.testid = "aidlc-unfinished-open";
+  open.addEventListener("click", () => {
+    wizardState.step = "identities";
+    renderWizardStep().catch((error) => toast.error(error.message));
+  });
+  note.append(`Before you can save: ${message} `, open);
+  return note;
+}
 
 async function renderPreviewStep(container) {
   const wrap = document.createElement("div");
@@ -535,6 +562,7 @@ async function renderPreviewStep(container) {
   wrap.replaceChildren();
   const summary = document.createElement("p");
   const kept = Object.values(wizardState.bindings.existing).map((link) => link.name);
+  if (preview.missing) wrap.append(unfinishedNote(preview.missing));
   summary.textContent = `Saving writes ${preview.filesToWrite.length} files to the repository and leaves AI-DLC running ${preview.automationsCount} automations of its own.`;
   wrap.append(summary);
   if (wizardState.existingErrors.length) {
@@ -598,7 +626,7 @@ async function renderWizardStep() {
     try { await (wizardState.step === "automations" ? renderAutomationsStep(wizardBody, flowContext) : renderPreviewStep(wizardBody)); }
     catch (error) {
       // The server refuses unfinished settings; its message says which step to complete.
-      wizardBody.replaceChildren(Object.assign(document.createElement("p"), { className: "aidlc-suggestion-banner", textContent: error.message }));
+      wizardBody.replaceChildren(Object.assign(document.createElement("p"), { className: "aidlc-suggestion-banner", textContent: error.cause ? error.cause.message : error.message }));
     }
   }
 }

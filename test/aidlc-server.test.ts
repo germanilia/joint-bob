@@ -98,6 +98,15 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
   const called = await api<{ automations: Array<{ name: string; receivedCount: number }> }>(node, session, "GET", "/automations");
   assert.deepEqual(called.body.automations.filter((item) => item.receivedCount > 0), []);
 
+  // A half-filled notification channel is reported while looking, and refused when saving.
+  const unfinished = { config: catalogRes.body.recommended, bindings: { notifications: { channel: "ntfy", serviceId: null, destination: "" } } };
+  const looked = await api<{ missing: string | null; automations: unknown[] }>(node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/preview`, unfinished);
+  assert.equal(looked.status, 200);
+  assert.match(looked.body.missing!, /choose the ntfy server and a topic/);
+  assert.ok(looked.body.automations.length > 0);
+  const saved = await api(node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/apply`, unfinished);
+  assert.equal(saved.status, 400);
+
   // Project list now reports aidlcEnabled: true
   const projectsAfter = await api<{ projects: Array<{ id: string; aidlcEnabled?: boolean }> }>(node, session, "GET", "/projects");
   assert.equal(projectsAfter.body.projects.find((item) => item.id === project.id)?.aidlcEnabled, true);

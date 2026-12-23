@@ -307,11 +307,12 @@ export async function renderAutomationsStep(container, ctx) {
   }
   const { wizard } = ctx;
   const drawing = wizard.drawing = {};
-  const { automations } = await ctx.loadPreview();
+  const { automations, missing } = await ctx.loadPreview();
   // A later change is already being drawn, or the person moved to another step.
   if (wizard.drawing !== drawing || !map.isConnected) return;
   const focused = map.contains(document.activeElement) ? document.activeElement.dataset.testid : null;
   map.replaceChildren(overview(ctx, automations));
+  if (missing) map.prepend(ctx.unfinishedNote(missing));
   if (wizard.existingErrors.length) map.append(tagged(makeNode("p", "aidlc-warning", `Some automations of this project could not be read, so check for duplicates before you save. ${wizard.existingErrors.join(" ")}`), "aidlc-existing-errors"));
   if (ctx.canConnect()) {
     const label = makeNode("label", "checkbox-row");

@@ -84,6 +84,13 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/connections.png` });
   await page.getByTestId("aidlc-step-identities").click();
   await page.getByTestId("aidlc-binding-tasks").waitFor({ state: "visible" });
+  // ntfy chosen and not filled in: the automations still show, with what is missing and the way to it.
+  await page.getByTestId("aidlc-notify-channel").selectOption("ntfy");
+  await page.getByTestId("aidlc-step-automations").click();
+  await page.getByTestId("aidlc-automation-core.pr_reviewer").waitFor({ state: "visible" });
+  assert.match(await page.getByTestId("aidlc-unfinished").innerText(), /choose the ntfy server and a topic/);
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/unfinished.png` });
+  await page.getByTestId("aidlc-unfinished-open").click();
   await page.getByTestId("aidlc-notify-channel").selectOption("other");
   await page.getByTestId("aidlc-notify-destination").fill("the #builds channel");
   if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/accounts.png` });
@@ -103,6 +110,17 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   // Walk steps 1 -> 6 verifying every step renders cleanly.
   await page.getByTestId("aidlc-wizard-next").click();
   await page.getByTestId("aidlc-scopes-list").waitFor({ state: "visible" });
+  assert.match(await page.getByTestId("aidlc-depth-help").innerText(), /^Standard: about 5–8 questions/);
+  await page.getByTestId("aidlc-depth-select").selectOption("minimal");
+  assert.match(await page.getByTestId("aidlc-depth-help").innerText(), /^Minimal: about 2–4 questions/);
+  await page.getByTestId("aidlc-depth-select").selectOption("standard");
+  await page.getByTestId("aidlc-depth-select").focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  // Nothing of the focused dropdown may fall outside the box that scrolls it.
+  const room = await page.getByTestId("aidlc-depth-select").evaluate((select) => select.getBoundingClientRect().left - select.closest(".aidlc-wizard-body")!.getBoundingClientRect().left);
+  assert.ok(room >= 3, `room left of the dropdown for its focus ring, got ${room}px`);
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/depth.png` });
 
   await page.getByTestId("aidlc-wizard-next").click();
   await page.getByTestId("aidlc-modules-list").waitFor({ state: "visible" });

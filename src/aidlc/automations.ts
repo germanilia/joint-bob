@@ -12,7 +12,7 @@ import { codeHost, describeCode, describeTasks, pickupRule, taskTracker, tasksSh
 import { AIDLC_AUTOMATION_SLOTS, AIDLC_MODULE_IDS, type AidlcAutomationSlot, type AidlcConfig, type AidlcModuleId } from "./schema.js";
 
 /** Where reports go. It stays on this machine: a topic or chat is as good as an address. */
-const notificationsSchema = z.object({
+export const notificationsSchema = z.object({
   channel: z.enum(["none", "ntfy", "telegram", "slack", "other"]).default("none"),
   /** The saved ntfy server. */
   serviceId: z.string().max(120).nullable().default(null),

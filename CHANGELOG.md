@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.394.1 — 2026-12-23
+
+- The AI-DLC Automations step no longer goes blank while a notification channel is half filled in. It shows the automations and says what is missing.
+- The planning depth is explained where you choose it, and conversations managed with AI-DLC are now told to use it.
+- Focus rings in the AI-DLC wizard are no longer cut off at the left edge.
+
 ## 2.394.0 — 2026-12-23
 
 - AI-DLC works with the automations a project already has. The wizard reads them from every machine and, for each job, lets you choose AI-DLC, your own automation or nobody. One whose name fits a job is chosen for you. AI-DLC never changes or deletes an automation it did not create.

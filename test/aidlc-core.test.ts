@@ -665,3 +665,10 @@ test("an automation somebody changed outside the wizard leaves no dead webhook b
   assert.equal(second.created.length, 0);
   db.close();
 });
+
+test("a conversation is told the project's planning depth", () => {
+  const config = recommendedAidlcConfig();
+  config.defaultDepth = "minimal";
+  const prompt = buildAidlcConversationPrompt({ workType: "feature", roles: "auto", initialSpecs: "x" }, config, suggestAidlcSetup("x", config));
+  assert.match(prompt, /Planning depth: minimal, the project's default \(`--depth minimal`\)/);
+});
