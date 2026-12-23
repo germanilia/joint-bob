@@ -472,20 +472,32 @@ export function connectPoints(project: { id: string; name: string }, config: Aid
   return jobDefinitions(project, config, bindings).find((job) => job.slotKey === slotKey)!.connect;
 }
 
+/** What a save does to each job, decided in one place so that the plan the person approves is what happens. */
+export function automationChanges(db: DatabaseSync, project: { id: string; name: string }, config: AidlcConfig, bindings: AidlcProjectBindings) {
+  ensureAidlcSchema(db);
+  const rows = db.prepare("SELECT slot_key, webhook_id, account_ids, hooks, connected FROM aidlc_managed_automations WHERE project_id=?").all(project.id) as Array<Record<string, unknown>>;
+  const saved = new Map(rows.map((row) => [String(row.slot_key), {
+    webhookId: String(row.webhook_id), accounts: JSON.parse(String(row.account_ids)) as string[], hooks: JSON.parse(String(row.hooks)) as RegisteredHook[],
+    connected: row.connected === null ? null : String(row.connected),
+  }]));
+  const desired = desiredAidlcAutomations(project, config, bindings, bindings.engine ?? undefined);
+  const remove = [...saved].filter(([slotKey]) => !desired.some((spec) => spec.slotKey === slotKey))
+    .map(([slotKey, old]) => ({ slotKey, old, existing: localAutomation(db, old.webhookId) }));
+  const save = desired.map((spec) => {
+    const old = saved.get(spec.slotKey);
+    const existing = old && localAutomation(db, old.webhookId);
+    return { spec, old, existing, input: existing ? updatedInput(spec, existing, config, Boolean(bindings.engine), old.accounts) : spec.input };
+  });
+  return { remove, save };
+}
+
 export async function reconcileProjectAidlcAutomations(
   db: DatabaseSync,
   project: { id: string; name: string },
   config: AidlcConfig,
   commands: AidlcAutomationCommands,
 ): Promise<ReconcileAidlcResult> {
-  ensureAidlcSchema(db);
-  const bindings = getProjectAidlcBindings(db, project.id);
-  const desired = desiredAidlcAutomations(project, config, bindings, bindings.engine ?? undefined);
-  const desiredSlots = new Set<string>(desired.map((spec) => spec.slotKey));
-  const rows = db.prepare("SELECT slot_key, webhook_id, account_ids, hooks FROM aidlc_managed_automations WHERE project_id=?").all(project.id) as Array<Record<string, unknown>>;
-  const saved = new Map(rows.map((row) => [String(row.slot_key), {
-    webhookId: String(row.webhook_id), accounts: JSON.parse(String(row.account_ids)) as string[], hooks: JSON.parse(String(row.hooks)) as RegisteredHook[],
-  }]));
+  const { remove, save } = automationChanges(db, project, config, getProjectAidlcBindings(db, project.id));
   const result = { created: [] as string[], updated: [] as string[], deleted: [] as string[], secrets: new Map<string, string>(), failed: [] as FailedJob[] };
   // One job that cannot change now, such as one that is running, does not stop the others or lose their new addresses.
   const attempt = async (slotKey: string, work: () => Promise<void>) => {
@@ -493,28 +505,25 @@ export async function reconcileProjectAidlcAutomations(
     catch (error) { result.failed.push({ slotKey, error: error instanceof Error ? error.message : String(error) }); }
   };
 
-  for (const [slotKey, old] of saved) {
-    if (desiredSlots.has(slotKey)) continue;
+  for (const { slotKey, old, existing } of remove) {
     await attempt(slotKey, async () => {
-      if (localAutomation(db, old.webhookId)) await commands.remove(old.webhookId);
+      if (existing) await commands.remove(old.webhookId);
       await commands.disconnect(old.hooks);
       db.prepare("DELETE FROM aidlc_managed_automations WHERE project_id=? AND slot_key=?").run(project.id, slotKey);
       result.deleted.push(old.webhookId);
     });
   }
 
-  for (const spec of desired) {
+  for (const { spec, old, existing, input } of save) {
     await attempt(spec.slotKey, async () => {
-      const old = saved.get(spec.slotKey);
-      const existing = old && localAutomation(db, old.webhookId);
       let webhookId: string;
       let secret: string | null;
       if (existing) {
         webhookId = existing.id;
-        ({ secret } = await commands.update(webhookId, updatedInput(spec, existing, config, Boolean(bindings.engine), old.accounts)));
+        ({ secret } = await commands.update(webhookId, input));
         result.updated.push(webhookId);
       } else {
-        ({ id: webhookId, secret } = await commands.create(spec.input));
+        ({ id: webhookId, secret } = await commands.create(input));
         result.created.push(webhookId);
       }
       if (secret) result.secrets.set(webhookId, secret);

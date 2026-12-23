@@ -1,13 +1,14 @@
 // Connects AI-DLC's webhook automations to GitHub and GitLab: creates the webhook that calls an automation's
 // address, and removes it again. It only ever touches webhooks it created itself (`RegisteredHook`).
 import { isIP } from "node:net";
-import { connectPoints, setManagedHooks, type AidlcAutomationCommands, type AidlcProjectBindings, type FailedJob, type ReconcileAidlcResult, type RegisteredHook } from "../aidlc/automations.js";
+import { connectPoints, setManagedHooks, type automationChanges, type AidlcAutomationCommands, type AidlcProjectBindings, type FailedJob, type ReconcileAidlcResult, type RegisteredHook } from "../aidlc/automations.js";
 import { taskTracker, tasksShareCodeAccount } from "../aidlc/connectors.js";
 import type { AidlcAutomationSlot, AidlcConfig } from "../aidlc/schema.js";
 import { projectOrigin } from "../agentcore/git.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
 import { githubAccountsForProject, gitlabApiAccount } from "../secrets.js";
 import type { ProjectRecord } from "../types.js";
+import { webhookPermission, type Permission, type ProviderAccess } from "./aidlc-permissions.js";
 import { urlBases } from "./routes/webhooks.js";
 
 export interface PlaceResult { place: string; connected: boolean; problem: string | null }
@@ -25,6 +26,8 @@ export function repositoryOf(remote: string): string {
   return remote.replace(/^[a-z+]+:\/\/[^/]+\//i, "").replace(/^[^/:]+:/, "").replace(/\.git\/?$/, "").replace(/^\/+|\/+$/g, "");
 }
 
+const NO_PUBLIC_ADDRESS = "This machine has no public address. Join a relay in Settings, or let this automation start on a schedule";
+
 /** The address outside senders can reach: a relay's, or this machine's own when it is a public name. */
 async function publicBase(): Promise<string | null> {
   const bases = await urlBases();
@@ -35,20 +38,20 @@ async function publicBase(): Promise<string | null> {
   return direct && host.includes(".") && !isIP(host.replace(/^\[|\]$/g, "")) && !/\.(ts\.net|local|lan|internal|home)$/i.test(host) ? direct.base : null;
 }
 
+function providerAccess(target: Pick<HookTarget, "provider" | "accountId" | "repository">, project: ProjectRecord): ProviderAccess {
+  const { provider, repository, accountId } = target;
+  if (provider === "github") {
+    const [account] = githubAccountsForProject(project.id, undefined, accountId);
+    return { provider, repository, url: `https://api.github.com/repos/${repository.split("/").map(encodeURIComponent).join("/")}`, headers: { Authorization: `Bearer ${account.token}`, Accept: "application/vnd.github+json" } };
+  }
+  const account = gitlabApiAccount(accountId);
+  return { provider, repository, url: `${account.url}/api/v4/projects/${encodeURIComponent(repository)}`, headers: { "PRIVATE-TOKEN": account.token } };
+}
+
 async function call(target: Pick<HookTarget, "provider" | "accountId" | "repository">, project: ProjectRecord, method: "POST" | "DELETE", id?: number, body?: object): Promise<number> {
   const github = target.provider === "github";
-  let url: string;
-  let headers: Record<string, string>;
-  if (github) {
-    const [account] = githubAccountsForProject(project.id, undefined, target.accountId);
-    url = `https://api.github.com/repos/${target.repository.split("/").map(encodeURIComponent).join("/")}/hooks`;
-    headers = { Authorization: `Bearer ${account.token}`, Accept: "application/vnd.github+json" };
-  } else {
-    const account = gitlabApiAccount(target.accountId);
-    url = `${account.url}/api/v4/projects/${encodeURIComponent(target.repository)}/hooks`;
-    headers = { "PRIVATE-TOKEN": account.token };
-  }
-  const response = await fetch(id === undefined ? url : `${url}/${id}`, {
+  const { url, headers } = providerAccess(target, project);
+  const response = await fetch(id === undefined ? `${url}/hooks` : `${url}/hooks/${id}`, {
     method, redirect: "error", signal: AbortSignal.timeout(20_000),
     headers: { ...headers, "Content-Type": "application/json", "User-Agent": "joint-bob" },
     ...(body ? { body: JSON.stringify(body) } : {}),
@@ -117,7 +120,7 @@ export async function connectAutomation(project: ProjectRecord, config: AidlcCon
   const hooks: RegisteredHook[] = [];
   for (const target of targets) {
     let problem: string | null = null;
-    if (create && !base) problem = "This machine has no public address. Join a relay in Settings, or let this automation start on a schedule";
+    if (create && !base) problem = NO_PUBLIC_ADDRESS;
     else if (create) {
       try {
         const id = await call(target, project, "POST", undefined, hookBody(target, `${base}/${secret}`));
@@ -157,6 +160,58 @@ export async function connectSavedAutomations(
     } catch (error) { failed.push({ slotKey, error: error instanceof Error ? error.message : String(error) }); }
   }
   return { connections, failed };
+}
+
+/** Why a webhook for this automation cannot be created, known before anything changes. Null when nothing stands in the way. */
+export async function whyNotConnectable(project: ProjectRecord, config: AidlcConfig, bindings: AidlcProjectBindings, slotKey: AidlcAutomationSlot): Promise<string | null> {
+  const { targets, manual } = await hookTargets(project, config, bindings, slotKey);
+  if (!targets.length) return manual.find((place) => place.problem)?.problem ?? "Joint Bob cannot create a webhook for this tool";
+  if (!await publicBase()) return NO_PUBLIC_ADDRESS;
+  for (const target of targets) {
+    const { allowed, reason } = await webhookPermission(providerAccess(target, project));
+    if (allowed === false) return `${target.repository}: ${reason}`;
+  }
+  return null;
+}
+
+export interface PlannedHook { slotKey: AidlcAutomationSlot; repository: string; places: string[]; events: string[]; accountId: string; permission: Permission }
+export interface WebhookPlan {
+  create: PlannedHook[];
+  /** Places the person adds the address to, with why Joint Bob does not. */
+  manual: Array<{ slotKey: AidlcAutomationSlot; place: string; problem: string | null }>;
+  remove: Array<{ slotKey: string; repository: string }>;
+  keep: Array<{ slotKey: string; repository: string }>;
+}
+
+/** The webhooks a save would create, remove and leave, with each new one's right checked. Nothing is changed. */
+export async function planWebhooks(project: ProjectRecord, config: AidlcConfig, bindings: AidlcProjectBindings, changes: ReturnType<typeof automationChanges>, connect: boolean): Promise<WebhookPlan> {
+  const plan: WebhookPlan = { create: [], manual: [], remove: [], keep: [] };
+  for (const { slotKey, old } of changes.remove) plan.remove.push(...old.hooks.map((hook) => ({ slotKey, repository: hook.repository })));
+  const base = await publicBase();
+  const checked = new Map<string, Promise<Permission>>();
+  const permission = (target: HookTarget) => {
+    const key = `${target.provider}:${target.repository}:${target.accountId}`;
+    if (!checked.has(key)) checked.set(key, webhookPermission(providerAccess(target, project)));
+    return checked.get(key)!;
+  };
+  for (const { spec, old, existing, input } of changes.save) {
+    const { slotKey } = spec;
+    const listens = input.trigger === "webhook";
+    // The same test the save makes: a new address comes with a new automation, a return to webhooks, or a new place to listen.
+    const newAddress = listens && (!existing || existing.trigger !== "webhook" || old!.connected !== null && old!.connected !== await connectionNeeds(project, config, bindings, slotKey));
+    const hooks = old?.hooks ?? [];
+    if (!listens || newAddress) plan.remove.push(...hooks.map((hook) => ({ slotKey, repository: hook.repository })));
+    else plan.keep.push(...hooks.map((hook) => ({ slotKey, repository: hook.repository })));
+    if (!newAddress) continue;
+    const { targets, manual } = await hookTargets(project, config, bindings, slotKey);
+    plan.manual.push(...manual.map(({ place, problem }) => ({ slotKey, place, problem })));
+    for (const target of targets) {
+      const problem = !connect ? "You chose to add webhooks yourself" : !base ? NO_PUBLIC_ADDRESS : null;
+      if (problem) plan.manual.push(...target.places.map((place) => ({ slotKey, place, problem })));
+      else plan.create.push({ slotKey, repository: target.repository, places: target.places, events: target.events, accountId: target.accountId, permission: await permission(target) });
+    }
+  }
+  return plan;
 }
 
 /** Removes webhooks Joint Bob created. Returns what the person has to remove by hand. */

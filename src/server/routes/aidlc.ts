@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { clusterV2Database } from "../../cluster-v2-store.js";
 import { validateProjectSecretAccounts } from "../../secrets.js";
@@ -12,6 +13,8 @@ import {
   doneByExisting,
   getProjectAidlcBindings,
   notificationsSchema,
+  automationChanges,
+  type AidlcProjectBindings,
   listManagedAidlcAutomations,
   reconcileProjectAidlcAutomations,
   setManagedHooks,
@@ -41,7 +44,7 @@ import {
   recommendedAidlcConfig,
 } from "../../aidlc/schema.js";
 import { getClusterNode } from "../../cluster.js";
-import { connectAutomation, connectSavedAutomations, removeHooks } from "../aidlc-hooks.js";
+import { connectAutomation, connectSavedAutomations, planWebhooks, removeHooks, whyNotConnectable } from "../aidlc-hooks.js";
 import { listProjectAutomations } from "../automation-peers.js";
 import { listRuntimePeers } from "../runtime-peers.js";
 import { sendError } from "../http-auth.js";
@@ -56,6 +59,14 @@ const previewSchema = z.object({
   bindings: aidlcProjectBindingsSchema.optional(),
   replaceLegacy: z.boolean().default(false),
 }).strict();
+
+const planSchema = previewSchema.extend({ connect: z.boolean().default(false) });
+
+/** What an update is compared by, with the words the plan uses for it. */
+const COMPARED: Array<[string, string]> = [
+  ["name", "name"], ["description", "description"], ["context", "instructions"], ["trigger", "what starts it"], ["schedule", "schedule"],
+  ["secretAccountIds", "accounts"], ["target", "agent"], ["maxConcurrent", "how many run at once"],
+];
 
 const applySchema = z.object({
   config: aidlcConfigSchema,
@@ -219,12 +230,61 @@ app.post("/api/projects/:projectId/aidlc/automations/:slotKey/connect", async (r
     const db = await clusterV2Database();
     const managed = listManagedAidlcAutomations(db, project.id).find((item) => item.slotKey === request.params.slotKey && item.webhook.trigger === "webhook");
     if (!config || !managed) { sendError(response, 404, "Save this automation first"); return; }
+    const bindings = getProjectAidlcBindings(db, project.id);
+    const slotKey = managed.slotKey as (typeof AIDLC_AUTOMATION_SLOTS)[number];
+    // Asked before the old address is replaced, so a refusal changes nothing.
+    const refusal = await whyNotConnectable(project, config, bindings, slotKey);
+    if (refusal) { sendError(response, 409, `No webhook was created and nothing changed. ${refusal}`); return; }
     const leftovers = await removeHooks(project, managed.hooks);
     setManagedHooks(db, managed.webhookId, [], "");
     const secret = await regenerate(managed.webhookId);
-    const connection = await connectAutomation(project, config, getProjectAidlcBindings(db, project.id), { slotKey: managed.slotKey as (typeof AIDLC_AUTOMATION_SLOTS)[number], webhookId: managed.webhookId }, secret, true);
+    const connection = await connectAutomation(project, config, bindings, { slotKey, webhookId: managed.webhookId }, secret, true);
     response.json({ connection, leftovers, managedAutomations: managedSummary(listManagedAidlcAutomations(db, project.id)) });
   } catch (error) {
+    next(error);
+  }
+});
+
+/** A notification channel still being filled in must not hide the automations. Saving still refuses it. */
+function lookingBody<T>(schema: z.ZodType<T>, raw: unknown): { body: T; missing: string | null } {
+  const sent = raw as { bindings?: { notifications?: unknown } };
+  const channel = notificationsSchema.safeParse(sent.bindings?.notifications ?? {});
+  return channel.success ? { body: schema.parse(sent), missing: null } : { body: schema.parse({ ...sent, bindings: { ...sent.bindings, notifications: undefined } }), missing: channel.error.issues[0].message };
+}
+
+/** Everything a save would do, for the person to approve. It changes nothing, here or at the provider. */
+async function savePlan(project: ProjectRecord, config: z.infer<typeof aidlcConfigSchema>, bindings: AidlcProjectBindings, replaceLegacy: boolean, connect: boolean) {
+  const db = await clusterV2Database();
+  const changes = automationChanges(db, project, config, bindings);
+  for (const { input } of changes.save) validateProjectSecretAccounts(project.id, input.secretAccountIds);
+  if (changes.save.length) defaultAutomationEngine();
+  const ownReviewer = !doneByExisting(bindings, "core.pr_reviewer");
+  const legacyPaths = replaceLegacy ? await detectLegacyAidlc(project.path) : [];
+  const repo = buildAidlcRepoPlan(config, legacyPaths, replaceLegacy, ownReviewer);
+  const changed = (existing: Record<string, unknown>, input: Record<string, unknown>) => COMPARED.filter(([key]) => !isDeepStrictEqual(existing[key], input[key])).map(([, label]) => label);
+  return {
+    files: { write: repo.filesToWrite.map((file) => file.path), remove: [...repo.pathsToDelete, ...await retiredAidlcWorkflows(project.path, config, ownReviewer)] },
+    automations: {
+      save: changes.save.map(({ spec, existing, input }) => ({
+        slotKey: spec.slotKey, name: input.name, trigger: input.trigger, schedule: input.schedule, accountIds: input.secretAccountIds,
+        changes: existing ? changed(existing as unknown as Record<string, unknown>, input as unknown as Record<string, unknown>) : null,
+      })),
+      remove: changes.remove.filter((item) => item.existing).map(({ slotKey, existing }) => ({ slotKey, name: existing!.name })),
+    },
+    webhooks: await planWebhooks(project, config, bindings, changes, connect),
+  };
+}
+
+app.post("/api/projects/:projectId/aidlc/plan", async (request, response, next) => {
+  try {
+    const project = await getProject(request.params.projectId);
+    if (!project) { sendError(response, 404, "Project not found"); return; }
+    if (!await mayConfigure(project, request, response)) return;
+    const { body, missing } = lookingBody(planSchema, request.body);
+    const bindings = body.bindings ?? getProjectAidlcBindings(await clusterV2Database(), project.id);
+    response.json({ ...await savePlan(project, body.config, bindings, body.replaceLegacy, body.connect), missing });
+  } catch (error) {
+    if (refusedSettings(error, response)) return;
     next(error);
   }
 });
@@ -233,9 +293,7 @@ app.post("/api/projects/:projectId/aidlc/preview", async (request, response, nex
   try {
     const project = await getProject(request.params.projectId);
     if (!project) { sendError(response, 404, "Project not found"); return; }
-    // A notification channel still being filled in must not hide the automations. Saving still refuses it.
-    const channel = notificationsSchema.safeParse(request.body?.bindings?.notifications ?? {});
-    const body = previewSchema.parse(channel.success ? request.body : { ...request.body, bindings: { ...request.body.bindings, notifications: undefined } });
+    const { body, missing } = lookingBody(previewSchema, request.body);
     const legacyPaths = body.replaceLegacy ? await detectLegacyAidlc(project.path) : [];
     const bindings = body.bindings ?? getProjectAidlcBindings(await clusterV2Database(), project.id);
     const plan = buildAidlcRepoPlan(body.config, legacyPaths, body.replaceLegacy, !doneByExisting(bindings, "core.pr_reviewer"));
@@ -245,7 +303,7 @@ app.post("/api/projects/:projectId/aidlc/preview", async (request, response, nex
       pathsToDelete: [...plan.pathsToDelete, ...retired],
       automationsCount: desiredAidlcAutomations(project, body.config, bindings).length,
       automations: describeAidlcAutomations(project, body.config, bindings),
-      missing: channel.success ? null : channel.error.issues[0].message,
+      missing,
     });
   } catch (error) {
     if (refusedSettings(error, response)) return;

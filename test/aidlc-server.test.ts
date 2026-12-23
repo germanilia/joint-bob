@@ -67,6 +67,18 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
   assert.ok(previewRes.body.pathsToDelete.includes(".aidlc-version"));
   assert.equal(previewRes.body.automationsCount, 5);
 
+  // The plan lists what saving would create, and creates none of it.
+  interface Plan { missing: string | null; files: { write: string[] }; automations: { save: Array<{ slotKey: string; changes: string[] | null }>; remove: unknown[] }; webhooks: { create: unknown[]; remove: unknown[]; manual: unknown[] } }
+  const planOf = async (body: object) => (await api<Plan>(node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/plan`, body)).body;
+  const wanted = { config: catalogRes.body.recommended, bindings: { repoSlug: "example/demo" }, connect: true };
+  const planned = await planOf(wanted);
+  assert.equal(planned.automations.save.length, 5);
+  assert.ok(planned.automations.save.every((item) => item.changes === null));
+  assert.ok(planned.files.write.includes(".aidlc/config.json"));
+  assert.ok(planned.webhooks.manual.length > 0, "without an account every webhook is the person's to add");
+  assert.deepEqual(planned.webhooks.create, []);
+  assert.deepEqual((await api<{ automations: unknown[] }>(node, session, "GET", "/automations")).body.automations, []);
+
   // 5. Apply writes files, deletes legacy, commits to Git, creates managed automations
   const applyRes = await api<{
     enabled: boolean;
@@ -108,6 +120,11 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
   assert.equal(saved.status, 400);
 
   // Project list now reports aidlcEnabled: true
+  // Planning the same settings again finds nothing to change: the plan and the save decide alike.
+  const again = await planOf({ config: catalogRes.body.recommended, bindings: { repoSlug: "example/demo" }, connect: true });
+  assert.deepEqual(again.automations.save.map((item) => item.changes), [[], [], [], [], []]);
+  assert.deepEqual([again.automations.remove, again.webhooks.create, again.webhooks.remove, again.webhooks.manual], [[], [], [], []]);
+
   const projectsAfter = await api<{ projects: Array<{ id: string; aidlcEnabled?: boolean }> }>(node, session, "GET", "/projects");
   assert.equal(projectsAfter.body.projects.find((item) => item.id === project.id)?.aidlcEnabled, true);
 

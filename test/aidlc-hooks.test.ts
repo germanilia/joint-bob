@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { aidlcProjectBindingsSchema, listManagedAidlcAutomations, reconcileProjectAidlcAutomations, setProjectAidlcBindings, type AidlcAutomationCommands, type AidlcProjectBindings } from "../src/aidlc/automations.js";
+import { automationChanges, aidlcProjectBindingsSchema, listManagedAidlcAutomations, reconcileProjectAidlcAutomations, setProjectAidlcBindings, type AidlcAutomationCommands, type AidlcProjectBindings } from "../src/aidlc/automations.js";
 import { aidlcConfigSchema, recommendedAidlcConfig, type AidlcConfig } from "../src/aidlc/schema.js";
 import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
@@ -10,7 +10,8 @@ import { addProject } from "../src/store.js";
 import { clusterV2Database } from "../src/cluster-v2-store.js";
 import { updateClusterNode } from "../src/cluster.js";
 import { saveSecretAccount, setScopeSecretAccounts } from "../src/secrets.js";
-import { connectAutomation, connectSavedAutomations, removeHooks, repositoryOf } from "../src/server/aidlc-hooks.js";
+import { webhookPermission } from "../src/server/aidlc-permissions.js";
+import { connectAutomation, connectSavedAutomations, planWebhooks, removeHooks, repositoryOf, whyNotConnectable } from "../src/server/aidlc-hooks.js";
 import { createAutomation, deleteWebhook, regenerateWebhookSecret, updateAutomation } from "../src/webhooks.js";
 
 test("a repository is read from any kind of Git address", () => {
@@ -108,4 +109,64 @@ test("webhooks are created for the right events, remembered, and only those are 
   const handed = await save(jira, onGithub, false);
   assert.deepEqual([handed.slots, handed.methods], [["core.issue_implementer"], ["DELETE"]]);
   assert.deepEqual(removed, []);
+});
+
+test("the right to create a webhook is known beforehand, by reading only", async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  const methods: string[] = [];
+  let answers: Record<string, { status?: number; body?: unknown; scopes?: string }> = {};
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    methods.push(init.method!);
+    const answer = answers[String(url).replace("https://api.test/", "")];
+    return new Response(JSON.stringify(answer.body ?? {}), { status: answer.status ?? 200, headers: answer.scopes === undefined ? {} : { "x-oauth-scopes": answer.scopes } });
+  }) as typeof fetch;
+  const ask = (provider: "github" | "gitlab", path: string) => webhookPermission({ provider, repository: "acme/app", url: `https://api.test/${path}`, headers: {} });
+  const admin = { permissions: { admin: true }, private: true };
+  const github = async (next: typeof answers) => { answers = next; return ask("github", "repos/acme/app"); };
+
+  assert.equal((await github({ "repos/acme/app": { body: admin, scopes: "repo, workflow" } })).allowed, true);
+  assert.match((await github({ "repos/acme/app": { body: admin, scopes: "read:user" } })).reason, /scope/);
+  assert.match((await github({ "repos/acme/app": { body: { permissions: { admin: false } }, scopes: "repo" } })).reason, /not an admin/);
+  assert.match((await github({ "repos/acme/app": { status: 401 } })).reason, /not valid/);
+  // A fine-grained token names no scopes: no access is certain, write access is not.
+  assert.equal((await github({ "repos/acme/app": { body: admin }, "repos/acme/app/hooks": { status: 403 } })).allowed, false);
+  assert.equal((await github({ "repos/acme/app": { body: admin }, "repos/acme/app/hooks": {} })).allowed, null);
+  assert.equal((await github({ "repos/acme/app": { status: 502 } })).allowed, null);
+
+  const gitlab = async (next: typeof answers) => { answers = next; return ask("gitlab", "api/v4/projects/acme%2Fapp"); };
+  const hooks = "api/v4/projects/acme%2Fapp/hooks", self = "api/v4/personal_access_tokens/self";
+  assert.equal((await gitlab({ [hooks]: {}, [self]: { body: { scopes: ["api"] } } })).allowed, true);
+  assert.match((await gitlab({ [hooks]: {}, [self]: { body: { scopes: ["read_api"] } } })).reason, /api scope/);
+  assert.match((await gitlab({ [hooks]: { status: 403 } })).reason, /Maintainer/);
+  assert.deepEqual([...new Set(methods)], ["GET"]);
+});
+
+test("the plan says which webhooks a save creates, removes and cannot create, and changes nothing", async (t) => {
+  const db: DatabaseSync = await clusterV2Database();
+  await updateClusterNode("Test", "https://bob.example.com");
+  const project = await addProject("Planned", await mkdtemp(path.join(os.tmpdir(), "aidlc-plan-")), { writeInstructions: false });
+  const github = await saveSecretAccount({ label: "Planner", provider: "github", replicate: false, variables: [{ name: "GH_TOKEN", kind: "value", value: "fake-plan" }] });
+  await setScopeSecretAccounts("project", project.id, [github.id]);
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  const methods: string[] = [];
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    methods.push(init.method!);
+    return new Response(JSON.stringify({ permissions: { admin: false }, private: true }), { status: 200 });
+  }) as typeof fetch;
+
+  const config = recommendedAidlcConfig();
+  const bindings = aidlcProjectBindingsSchema.parse({ repoSlug: "acme/app", implementerAccountId: github.id });
+  const changes = automationChanges(db, project, config, bindings);
+  const plan = await planWebhooks(project, config, bindings, changes, true);
+  assert.deepEqual(plan.create.map((hook) => hook.slotKey).sort(), ["core.issue_implementer", "core.pr_reviewer", "self_healing.pipeline_fixer"]);
+  assert.ok(plan.create.every((hook) => hook.permission.allowed === false && /not an admin/.test(hook.permission.reason)));
+  assert.equal(methods.length, 1, "one account and repository are asked about once");
+  assert.match((await whyNotConnectable(project, config, bindings, "core.pr_reviewer"))!, /acme\/app: the account is not an admin/);
+  const unticked = await planWebhooks(project, config, bindings, changes, false);
+  assert.deepEqual(unticked.create, []);
+  assert.ok(unticked.manual.every((item) => item.problem === "You chose to add webhooks yourself"));
+  assert.deepEqual([...new Set(methods)], ["GET"]);
+  assert.equal(listManagedAidlcAutomations(db, project.id).length, 0);
 });

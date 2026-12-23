@@ -163,6 +163,15 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   assert.match(previewText, /\.github\/workflows\/aidlc-targeted-tests\.yml/);
   assert.match(previewText, /\.github\/workflows\/aidlc-merge-gate\.yml/);
 
+  // The plan names what would be created, automations and webhooks, before anything is.
+  const planned = page.getByTestId("aidlc-plan-automations");
+  await planned.waitFor({ state: "visible" });
+  assert.match(await planned.innerText(), /Create\s+Issue Implementer/);
+  assert.match(await page.getByTestId("aidlc-plan-webhooks").innerText(), /You add it\s+Issue Implementer/);
+  assert.match(await page.getByTestId("aidlc-plan-webhooks").innerText(), /choose the account/);
+  assert.equal(await page.getByTestId("aidlc-apply-button").innerText(), "Approve and apply");
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/plan.png` });
+
   // Apply AI-DLC setup.
   await page.getByTestId("aidlc-apply-button").click();
   const resultBox = page.getByTestId("aidlc-wizard-result");
@@ -195,6 +204,22 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   await page.getByTestId("aidlc-automation-edit-core.issue_implementer").locator("summary").click();
   await page.getByTestId("aidlc-automation-prompt-core.issue_implementer").fill("Implement the issue and add a changelog line.");
   if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/flow.png` });
+  // Elsewhere the button only leads to the plan: nothing is saved before it was seen.
+  assert.equal(await page.getByTestId("aidlc-apply-button").innerText(), "Review plan…");
+  // A right the account lacks is said on the plan, before anything is approved. The server's own answer is tested apart.
+  await page.route("**/aidlc/plan", async (route) => {
+    const response = await route.fetch();
+    const plan = await response.json();
+    plan.webhooks.create.push({ slotKey: "core.issue_implementer", repository: "octo/app", places: [], events: ["Issues"], accountId: "none", permission: { allowed: false, reason: "this account is not an admin of the repository" } });
+    await route.fulfill({ response, json: plan });
+  }, { times: 1 });
+  await page.getByTestId("aidlc-apply-button").click();
+  await page.getByTestId("aidlc-plan-warning").filter({ hasText: "octo/app: this account is not an admin of the repository" }).waitFor({ state: "visible" });
+  assert.match(await page.getByTestId("aidlc-plan-webhooks").innerText(), /Will fail\s+Issue Implementer/);
+  await page.getByTestId("aidlc-plan-automations").filter({ hasText: /Change\s*Issue Implementer/ }).waitFor({ state: "visible" });
+  assert.match(await page.getByTestId("aidlc-plan-automations").innerText(), /Changes: instructions/);
+  assert.equal(JSON.parse(await readFile(configPath, "utf8")).automations["core.issue_implementer"]?.prompt, undefined);
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/plan-change.png` });
   await page.getByTestId("aidlc-apply-button").click();
   await resultBox.waitFor({ state: "visible" });
   assert.equal(JSON.parse(await readFile(configPath, "utf8")).automations["core.issue_implementer"].prompt, "Implement the issue and add a changelog line.");

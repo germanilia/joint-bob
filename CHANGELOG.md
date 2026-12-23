@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.396.0 — 2026-12-23
+
+- AI-DLC shows a plan before it does anything: every automation it would create, change or delete, every webhook and every repository file. **Save** is now **Review plan…**, then **Approve and apply**.
+- Whether the chosen account may create each webhook is checked on the plan, before you approve, with the reason when it may not. A fine-grained GitHub token that does not reveal its right to write is shown as unchecked.
+- **Create the webhook for me** now refuses before changing anything when the webhook cannot be created.
+
 ## 2.395.1 — 2026-12-23
 
 - **Model routing:** Claude Opus 5.5, Sonnet 5.5 and GPT-6.2 Astra are no longer offered as separate model choices now that their successors are out. Kiro keeps its 5.5 and 6.2 Astra models.

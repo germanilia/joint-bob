@@ -1,5 +1,6 @@
 import { connectionResults, pickupText, renderAutomationsStep } from "./aidlc-flow.js";
 import { keepImportedOn, preselectExisting, renderImportStep } from "./aidlc-import.js";
+import { renderPlanStep } from "./aidlc-plan.js";
 import { api } from "./api.js";
 import { refreshProjectsQuietly } from "./project-selection.js";
 import { loadSecretAccounts, secretAccounts } from "./secrets.js";
@@ -15,7 +16,7 @@ const STEPS = [
   { key: "identities", title: "Accounts & notifications", hint: "Which saved accounts the automations sign in with, and where they send you messages. This stays on this machine and never enters the repository." },
   { key: "import", title: "Your automations", hint: "Bring automations this project already has into the process, so AI-DLC does not create a second one for the same job." },
   { key: "automations", title: "Automations", hint: "How work moves through this project, who does each job and what starts it. Imported automations are shown in the job they do." },
-  { key: "preview", title: "Preview & commit", hint: "Review the exact repo files and managed automations before committing into the project repository." },
+  { key: "preview", title: "Plan & approve", hint: "Everything that saving would create, change or remove. Nothing happens until you approve it." },
 ];
 
 /** Shown first, and only when the project already holds AI-DLC files. */
@@ -518,6 +519,20 @@ async function loadPreview() {
   });
 }
 
+async function loadPlan() {
+  await wizardState.existingReady;
+  return api(`/api/projects/${encodeURIComponent(wizardState.project.id)}/aidlc/plan`, {
+    method: "POST",
+    quietStatuses: [400],
+    body: JSON.stringify({
+      config: wizardState.config,
+      bindings: wizardState.bindings,
+      replaceLegacy: wizardReplaceLegacy.checked,
+      connect: wizardState.connect && canConnect(),
+    }),
+  });
+}
+
 /** Joint Bob can create webhooks at GitHub and GitLab, with an account it may use there. */
 function canConnect() {
   const { code, tasks } = wizardState.config.connections;
@@ -535,7 +550,8 @@ function showConnections(connections, leftovers, failed = []) {
 
 const flowContext = {
   get wizard() { return wizardState; },
-  codeHost, taskTracker, canConnect, loadPreview, showConnections, unfinishedNote, openStep,
+  codeHost, taskTracker, canConnect, loadPreview, loadPlan, showConnections, unfinishedNote, openStep,
+  approvable(ok) { wizardApplyBtn.disabled = !ok; },
   rerender() {
     const top = wizardBody.scrollTop;
     renderWizardStep().then(() => { wizardBody.scrollTop = top; }).catch((error) => toast.error(error.message));
@@ -554,51 +570,6 @@ function unfinishedNote(message) {
   return note;
 }
 
-async function renderPreviewStep(container) {
-  const wrap = document.createElement("div");
-  wrap.dataset.testid = "aidlc-preview-panel";
-  wrap.textContent = "Building preview...";
-  container.append(wrap);
-  const preview = await loadPreview();
-  wrap.replaceChildren();
-  const summary = document.createElement("p");
-  const kept = [...new Set(Object.values(wizardState.bindings.existing).flat().map((link) => link.name))];
-  if (preview.missing) wrap.append(unfinishedNote(preview.missing));
-  summary.textContent = `Saving writes ${preview.filesToWrite.length} files to the repository and leaves AI-DLC running ${preview.automationsCount} automations of its own.`;
-  wrap.append(summary);
-  if (wizardState.existingErrors.length) {
-    const unread = document.createElement("p");
-    unread.className = "aidlc-warning";
-    unread.textContent = `Some automations of this project could not be read, so check for duplicates before you save. ${wizardState.existingErrors.join(" ")}`;
-    wrap.append(unread);
-  }
-  if (kept.length) wrap.append(Object.assign(document.createElement("p"), { textContent: `Your own automations keep doing their jobs, unchanged: ${kept.join(", ")}.` }));
-
-  const filesTitle = document.createElement("strong");
-  filesTitle.textContent = "Files committed to repository";
-  const filesList = document.createElement("ul");
-  filesList.className = "aidlc-preview-list";
-  for (const file of preview.filesToWrite) {
-    const li = document.createElement("li");
-    li.textContent = `${file.path} — ${file.summary}`;
-    filesList.append(li);
-  }
-  wrap.append(filesTitle, filesList);
-
-  if (preview.pathsToDelete.length) {
-    const delTitle = document.createElement("strong");
-    delTitle.textContent = `Paths to delete (${preview.pathsToDelete.length})`;
-    const delList = document.createElement("ul");
-    delList.className = "aidlc-preview-list";
-    for (const rel of preview.pathsToDelete) {
-      const li = document.createElement("li");
-      li.textContent = rel;
-      delList.append(li);
-    }
-    wrap.append(delTitle, delList);
-  }
-}
-
 async function renderWizardStep() {
   if (!wizardState) return;
   const steps = wizardSteps();
@@ -611,7 +582,9 @@ async function renderWizardStep() {
   wizardNextBtn.hidden = last;
   // A configured project can save from any step; a new one reviews the preview first.
   wizardApplyBtn.hidden = !wizardState.enabled && !last;
-  wizardApplyBtn.textContent = wizardState.enabled ? "Save changes" : "Commit & Sync AI-DLC";
+  // Saving goes through the plan: elsewhere the button leads to it, and there it waits for the plan to be shown.
+  wizardApplyBtn.textContent = wizardState.step === "preview" ? "Approve and apply" : "Review plan…";
+  wizardApplyBtn.disabled = wizardState.step === "preview";
   wizardForm.classList.toggle("wide", wizardState.step === "automations");
   wizardLegacyBanner.hidden = wizardState.step !== "existing";
   // A change on the Automations step redraws in place, so the window does not jump.
@@ -625,7 +598,7 @@ async function renderWizardStep() {
   else if (wizardState.step === "identities") renderIdentitiesStep(wizardBody);
   else if (wizardState.step === "import") await renderImportStep(wizardBody, flowContext);
   else if (wizardState.step === "automations" || wizardState.step === "preview") {
-    try { await (wizardState.step === "automations" ? renderAutomationsStep(wizardBody, flowContext) : renderPreviewStep(wizardBody)); }
+    try { await (wizardState.step === "automations" ? renderAutomationsStep : renderPlanStep)(wizardBody, flowContext); }
     catch (error) {
       // The server refuses unfinished settings; its message says which step to complete.
       wizardBody.replaceChildren(Object.assign(document.createElement("p"), { className: "aidlc-suggestion-banner", textContent: error.cause ? error.cause.message : error.message }));
@@ -720,6 +693,7 @@ wizardCloseBtn.addEventListener("click", () => wizardDialog.close());
 wizardForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!wizardState) return;
+  if (wizardState.step !== "preview") { openStep("preview"); return; }
   wizardApplyBtn.disabled = true;
   try {
     await wizardState.existingReady;
