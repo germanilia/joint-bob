@@ -8,7 +8,7 @@ import { googleRealtimeAccounts, realtimeAccounts } from "../../secrets.js";
 import { masterJevAccounts } from "../../bob-master/providers.js";
 import { masterSources, masterSourceModels } from "../../bob-master/connections.js";
 import { fileURLToPath } from "node:url";
-import { bundledMasterAvailable, openBundledMaster } from "../../../scripts/bob-master/launch.mjs";
+import { bundledMasterAvailable, openBundledMaster, reopenOutdatedMaster } from "../../../scripts/bob-master/launch.mjs";
 import { resolveDataDirectory } from "../../data-directory.js";
 import { masterSettings, masterSettingsSchema, saveMasterSettings, verifyMasterModels } from "../../bob-master/core.js";
 import { requireAdmin } from "../admin.js";
@@ -72,6 +72,12 @@ app.post("/api/bob-master/test-model", requireAdmin, async (request, response) =
 
 
 const packageRoot = fileURLToPath(new URL("../../../", import.meta.url));
+
+// An update leaves a running Bob Master on the release before it.
+export function reopenMasterAfterUpdate(port: number): void {
+  reopenOutdatedMaster(packageRoot, `http://127.0.0.1:${port}`, resolveDataDirectory())
+    .catch((error) => console.warn("Bob Master could not be opened again after the update", error));
+}
 
 app.post("/api/bob-master/open", requireAdmin, async (request, response) => {
   if (!bundledMasterAvailable()) {

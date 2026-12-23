@@ -84,7 +84,7 @@ import "./server/routes/routing.js";
 import "./server/routes/model-allocation.js";
 import "./server/routes/cluster.js";
 import "./server/routes/platform.js";
-import "./server/routes/bob-master.js";
+import { reopenMasterAfterUpdate } from "./server/routes/bob-master.js";
 import "./server/routes/error-publication.js";
 import "./server/routes/system-ai.js";
 import "./server/routes/secrets.js";
@@ -296,6 +296,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const checkStartupReadiness = (): void => {
       void initializeStartupReadiness().then(async (becameReady) => {
         if (!becameReady) return;
+        reopenMasterAfterUpdate(listeningPort);
         scheduleWaits();
         inBackground(runClusterWork);
         await recoverPendingUpdateRuns();
