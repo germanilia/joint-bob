@@ -1163,10 +1163,37 @@ test("a planner does not give up on what a long list holds further on", async ()
   assert.doesNotMatch((await run([stop], true, { controls })).prompts[0], /This window holds more/);
 });
 
+test("windows are not brought forward in turn without end", async () => {
+  const controls = [{ role: "AXWindow", label: "Another window → Recipes", actions: ["raise"] }, { role: "AXMenuBarItem", label: "Window", actions: ["inspectMenu"] }];
+  const comes = (title: string, before: string) => ({ changed: true, appeared: ["Another window → " + before, title] });
+  const raise = (title: string, before: string) => ({ kind: "raise", label: "Another window → " + title, ...comes(title, before) });
+  const chosen = (title: string, before: string) => ({ kind: "press", label: "Window → " + title, ...comes(title, before) });
+  const look = { kind: "inspectMenu", label: "Window", changed: true, appeared: ["Window → Recipes"] }, save = { kind: "press", label: "Save", changed: true };
+  const stuck = { kind: "blocked", reply: "No open window is called Trip plans." };
+  const run = async (answer: object, completed: object[]) => {
+    const prompts: string[] = [];
+    const result = await decideInteraction(settings, interactionSchema.parse({ ...state, controls, completed }), async (_config, prompt) => {
+      prompts.push(prompt);
+      return prompts.length === 1 ? answer : stuck;
+    }, undefined, async () => undefined);
+    if (prompts.length > 1) assert.match(prompts[1]!, /was refused: you went through these windows before/);
+    return result;
+  };
+  const back = { kind: "raise", index: 0 }, menu = { kind: "inspectMenu", index: 1 };
+  const there = raise("Boats", "Recipes"), here = raise("Recipes", "Boats");
+  assert.deepEqual(await run(back, [there, here, there]), stuck);
+  assert.deepEqual(await run(menu, [look, chosen("Boats", "Recipes"), here, look, chosen("Boats", "Recipes")]), stuck);
+  // A look at each window and then back to the right one is no such round, and neither is one with work done on the way.
+  assert.deepEqual(await run(back, [here, there]), back);
+  assert.deepEqual(await run(back, [here, raise("Trip notes", "Recipes"), raise("Boats", "Trip notes")]), back);
+  assert.deepEqual(await run(back, [there, here, save, there]), back);
+  assert.deepEqual(await run(menu, [there, here, there]), menu);
+});
+
 test("a planner that goes on after the goal is reached looks once more", async () => {
   const jev = masterSettingsSchema.parse({ ...settings, decision: { provider: "jev" } });
-  const again = { kind: "press", index: 3 }, done = { kind: "done", reply: "Dana Levi is on the list." };
-  const run = async (answers: object[], verdict: boolean | undefined, change: object = {}) => {
+  const again = { kind: "press", index: 3 }, done = { kind: "done", reply: "Dana Levi is on the list." }, over = { kind: "done", reply: "Done." };
+  const run = async (answers: object[], verdict: boolean | undefined, change: object = {}, surer = verdict) => {
     const input = interactionSchema.parse({ ...form, plannerKey: plannerKey(jev), completed: [{ kind: "press", label: "Add guest", changed: true, appeared: ["Dana Levi"] }], ...change });
     const prompts: string[] = [];
     let asked = 0;
@@ -1174,15 +1201,28 @@ test("a planner that goes on after the goal is reached looks once more", async (
       async (_config, question, evidence, _signal, yes) => {
         asked++;
         assert.match(question, /everything `goal` asks for been done/);
-        assert.deepEqual([JSON.parse(evidence).completed.at(-1).appeared, yes], [["Dana Levi"], 0.5]);
-        return verdict;
+        assert.deepEqual(JSON.parse(evidence).completed, input.completed);
+        assert.equal(yes, asked === 1 ? 0.5 : 0.7);
+        return asked === 1 ? verdict : surer;
       });
     for (const prompt of prompts.slice(1)) assert.match(prompt, /was refused: all that the goal asks for looks done/);
     return { result, planned: prompts.length, asked };
   };
   assert.deepEqual(await run([again, done], true), { result: done, planned: 2, asked: 1 });
-  // A planner that names the action again knows what is still missing.
-  assert.deepEqual(await run([again, again], true), { result: again, planned: 2, asked: 1 });
+  // So is one that chose something the window does not offer. Told only that, it opened the entry it had selected.
+  assert.deepEqual(await run([{ kind: "select", index: 3 }, done], true), { result: done, planned: 2, asked: 1 });
+  // A planner that names the action again knows what is still missing, unless the decision model is surer that nothing is.
+  assert.deepEqual(await run([again, again], true, {}, false), { result: again, planned: 2, asked: 2 });
+  assert.deepEqual(await run([again, again], true), { result: over, planned: 2, asked: 2 });
+  // A look into a menu changes nothing, so it can go on.
+  const menu = { kind: "inspectMenu", index: 4 }, controls = [...form.controls, { role: "AXMenuBarItem", label: "File", actions: ["inspectMenu"] }];
+  assert.deepEqual(await run([again, menu], true, { controls }), { result: menu, planned: 2, asked: 1 });
+  // In a picture the planner sees more than the decision model knows. What Bob did before still ends the work, and so does
+  // anything once a window closed: the picture shows the next one.
+  const tick = { kind: "press", index: 2 }, image = "picture", closed = [{ kind: "press", label: "Close", changed: true, closedWindow: "Trip notes" }];
+  assert.deepEqual(await run([again, tick], true, { image }), { result: tick, planned: 2, asked: 1 });
+  assert.deepEqual(await run([again, again], true, { image }), { result: over, planned: 2, asked: 2 });
+  assert.deepEqual(await run([tick, tick], true, { image, completed: closed }), { result: over, planned: 2, asked: 2 });
   for (const verdict of [false, undefined]) assert.deepEqual(await run([again], verdict), { result: again, planned: 1, asked: 1 });
   // There is nothing to ask before the first action, after one that changed nothing or in one part of a longer request.
   for (const change of [{ completed: [] }, { completed: [{ kind: "press", label: "Vegetarian", changed: false }] }, { after: ["Work in Notes"] }]) {
@@ -1259,6 +1299,23 @@ test("an answer in a provider's own form loses its empty fields, also in the act
   assert.deepEqual(normalizeStructuredArgs({ kind: "press", index: 2, value: null, ...empty, then: null }, "interact"), { kind: "press", index: 2 });
   assert.deepEqual(normalizeStructuredArgs({ kind: "wait", index: null, then: [] }, "interact"), { kind: "wait" });
   assert.deepEqual(normalizeStructuredArgs({ kind: "scrollDown", index: 1, value: "Tide table", then: [] }, "interact"), { kind: "scrollDown", index: 1, value: "Tide table" });
+});
+
+test("a clear answer that names its kind another way is taken without asking again", async () => {
+  const selected = interactionSchema.parse({ ...state, goal: "Select the file Crew names", controls: [{ role: "AXRow", label: "Crew names", actions: ["press", "select"], state: "selected" }],
+    completed: [{ kind: "select", label: "Crew names", changed: true }] });
+  const answers = async (given: unknown, change: object = {}) => {
+    let asked = 0;
+    const answer = await decideInteraction(settings, { ...selected, ...change }, async () => { asked += 1; return asked === 1 ? given : { kind: "blocked", reply: "Asked again" }; });
+    return [asked, answer];
+  };
+  const done = { kind: "done", reply: "Crew names is selected." };
+  for (const given of [done, { done: { reply: done.reply } }, { reply: done.reply }]) assert.deepEqual(await answers(given), [1, done]);
+  assert.deepEqual(await answers({ press: { label: "Crew names", index: 0 } }), [1, { kind: "press", index: 0 }]);
+  assert.deepEqual(await answers({ reply: "Which of the two?" }), [1, { kind: "blocked", reply: "Which of the two?" }]);
+  // Anything else still goes back to the planner, and so does a word that the work is done after an action without effect.
+  for (const given of [{}, { done: true }, { reply: done.reply, index: 0 }]) assert.equal((await answers(given))[0], 2, JSON.stringify(given));
+  assert.equal((await answers({ reply: done.reply }, { completed: [{ kind: "select", label: "Crew names", changed: false }] }))[0], 2);
 });
 
 test("keys that make another number than the goal has are looked at once more", async () => {
