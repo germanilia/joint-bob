@@ -371,3 +371,34 @@
     gap: 2px;
   }
 }
+
+.aidlc-versions {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.aidlc-versions dt {
+  color: var(--muted);
+}
+
+.aidlc-versions dd {
+  margin: 0;
+}
+
+[data-testid="aidlc-framework"] button,
+[data-testid="aidlc-framework"] a {
+  justify-self: start;
+}
+
+[data-testid="aidlc-framework"] a {
+  color: inherit;
+  font-size: 13px;
+}
+
+[data-testid="aidlc-framework"] button.ghost {
+  border: 1px solid var(--line);
+}

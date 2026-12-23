@@ -1,12 +1,12 @@
 // Connects AI-DLC's webhook automations to GitHub and GitLab: creates the webhook that calls an automation's
 // address, and removes it again. It only ever touches webhooks it created itself (`RegisteredHook`).
 import { isIP } from "node:net";
-import { connectPoints, setManagedHooks, type automationChanges, type AidlcAutomationCommands, type AidlcProjectBindings, type FailedJob, type ReconcileAidlcResult, type RegisteredHook } from "../aidlc/automations.js";
-import { taskTracker, tasksShareCodeAccount } from "../aidlc/connectors.js";
+import { connectPoints, setManagedHooks, sourceAccount, type automationChanges, type AidlcAutomationCommands, type AidlcProjectBindings, type FailedJob, type ReconcileAidlcResult, type RegisteredHook } from "../aidlc/automations.js";
+import { sharesCode, SOURCE_IDS, sourceProvider, type SourceId } from "../aidlc/connectors.js";
 import type { AidlcAutomationSlot, AidlcConfig } from "../aidlc/schema.js";
 import { projectOrigin } from "../agentcore/git.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
-import { githubAccountsForProject, gitlabApiAccount } from "../secrets.js";
+import { githubAccountsForProject, gitlabApiAccount, listSecretAccounts } from "../secrets.js";
 import type { ProjectRecord } from "../types.js";
 import { webhookPermission, type Permission, type ProviderAccess } from "./aidlc-permissions.js";
 import { urlBases } from "./routes/webhooks.js";
@@ -34,6 +34,15 @@ export function gitlabServer(accountId: string | null): string | null {
   if (!accountId) return null;
   try { return gitlabApiAccount(accountId).url; }
   catch { return null; }
+}
+
+/** Where the project's remote is: at GitLab when its host is gitlab.com or a saved account's server, else at GitHub. */
+export async function suggestedCodeHost(project: ProjectRecord): Promise<"github" | "gitlab"> {
+  const remote = await projectOrigin(project.path).catch(() => null);
+  if (!remote) return "github";
+  const { hostname } = new URL(remote);
+  const servers = (await listSecretAccounts()).filter((account) => account.provider === "gitlab").flatMap((account) => gitlabServer(account.id) ?? []);
+  return ["https://gitlab.com", ...servers].some((server) => new URL(server).hostname === hostname) ? "gitlab" : "github";
 }
 
 /** A GitLab that is not gitlab.com may share a network with this machine, so a private address can reach it. */
@@ -99,33 +108,37 @@ function hookBody(target: HookTarget, address: string): object {
   return { url: address, push_events: false, enable_ssl_verification: true, ...Object.fromEntries(target.events.map((event) => [event, true])) };
 }
 
-interface Location { place: string; events: string[]; forTasks: boolean; provider: string; repository: string | null; accountId: string | null; supported: boolean }
+/** The address of a source as the project names it: its own, or the code's when it shares that. */
+async function sourceAddress(project: ProjectRecord, config: AidlcConfig, bindings: AidlcProjectBindings, source: SourceId): Promise<string | null> {
+  if (source !== "code") {
+    const { location } = config.connections[source];
+    if (location) return location;
+    if (!sharesCode(config.connections, source)) return null;
+  }
+  return bindings.repoSlug ?? await projectOrigin(project.path).catch(() => null);
+}
+
+interface Location { place: string; events: string[]; source: SourceId | null; provider: string; repository: string | null; accountId: string | null; supported: boolean }
 
 /** Where each place of a job is: its tool, repository and account, and whether Joint Bob can create a webhook there. */
 async function locations(project: ProjectRecord, config: AidlcConfig, bindings: AidlcProjectBindings, slotKey: AidlcAutomationSlot): Promise<Location[]> {
-  const { connections } = config;
-  const shares = tasksShareCodeAccount(connections);
-  const server = (provider: string, accountId: string | null) => provider === "gitlab" ? gitlabServer(accountId) : null;
-  const codeAddress = bindings.repoSlug ?? await projectOrigin(project.path).catch(() => null);
-  const codeRepository = codeAddress && repositoryOf(codeAddress, server(connections.code.provider, bindings.implementerAccountId));
-  const tasksRepository = connections.tasks.location && repositoryOf(connections.tasks.location, server(connections.tasks.provider, shares ? bindings.implementerAccountId : bindings.tasksAccountId));
-  return connectPoints(project, config, bindings, slotKey).map((point) => {
-    const forTasks = point === taskTracker(connections).connect;
-    const shared = forTasks && shares;
-    const provider = forTasks ? connections.tasks.provider : connections.code.provider;
-    return {
-      ...point, forTasks, provider,
-      repository: forTasks ? tasksRepository || (shared ? codeRepository : null) : codeRepository,
-      accountId: forTasks && !shared ? bindings.tasksAccountId : bindings.implementerAccountId,
-      supported: point.events.length > 0 && (provider === "github" || provider === "gitlab"),
-    };
-  });
+  return Promise.all(connectPoints(project, config, bindings, slotKey).map(async (point) => {
+    const { source } = point;
+    if (source === null) return { ...point, provider: "any", repository: null, accountId: null, supported: false };
+    const provider = sourceProvider(config.connections, source);
+    const supported = point.events.length > 0 && (provider === "github" || provider === "gitlab");
+    const accountId = sourceAccount(config, bindings, source);
+    const address = supported ? await sourceAddress(project, config, bindings, source) : null;
+    return { ...point, provider, accountId, supported, repository: address && repositoryOf(address, provider === "gitlab" ? gitlabServer(accountId) : null) };
+  }));
 }
 
 /** What an address has to be given to. While this stays the same the address stays, also one the person added by hand. */
 export async function connectionNeeds(project: ProjectRecord, config: AidlcConfig, bindings: AidlcProjectBindings, slotKey: AidlcAutomationSlot): Promise<string> {
+  // A source nothing was chosen for reads "by hand", as it did before it could be chosen, so those addresses stay.
+  const chosen = ({ source }: Location) => source !== null && source !== "code" && !["code", "any"].includes(config.connections[source].provider);
   return (await locations(project, config, bindings, slotKey))
-    .map((item) => item.supported ? `${item.provider}:${item.repository ?? ""}:${item.events.join("+")}` : item.forTasks ? `tasks:${item.provider}` : "by hand")
+    .map((item) => item.supported ? `${item.provider}:${item.repository ?? ""}:${item.events.join("+")}` : chosen(item) ? `${item.source}:${item.provider}` : "by hand")
     .join(" ");
 }
 
@@ -136,10 +149,12 @@ async function hookTargets(project: ProjectRecord, config: AidlcConfig, bindings
   for (const { place, events, provider, repository, accountId, supported } of await locations(project, config, bindings, slotKey)) {
     if (!supported) { manual.push({ place, connected: false, problem: null }); continue; }
     if (!accountId || !repository) {
-      manual.push({ place, connected: false, problem: accountId ? "Fill in the repository in Code & tasks" : "To have this done for you, choose the account in Accounts & notifications" });
+      manual.push({ place, connected: false, problem: accountId ? "Fill in the repository in Tools & accounts" : "To have this done for you, choose the account in Tools & accounts" });
       continue;
     }
-    const known = targets.find((target) => target.provider === provider && target.repository === repository);
+    // Two GitLab servers can each have a project of the same name.
+    const server = (id: string) => provider === "gitlab" ? gitlabServer(id) : null;
+    const known = targets.find((target) => target.provider === provider && target.repository === repository && server(target.accountId) === server(accountId));
     if (known) { known.events.push(...events); known.places.push(place); }
     else targets.push({ provider: provider as HookTarget["provider"], repository, accountId, events: [...events], places: [place] });
   }
@@ -269,10 +284,12 @@ export async function planWebhooks(project: ProjectRecord, config: AidlcConfig, 
 
 /** Where a chosen GitLab account and the project's own address disagree, or the account cannot be used at all. */
 export async function serverProblems(project: ProjectRecord, config: AidlcConfig, bindings: AidlcProjectBindings): Promise<string[]> {
-  const { code, tasks } = config.connections;
   const chosen: Array<[string | null, string | null]> = [];
-  if (code.provider === "gitlab") chosen.push([bindings.implementerAccountId, bindings.repoSlug ?? await projectOrigin(project.path).catch(() => null)]);
-  if (tasks.provider === "gitlab" && !tasksShareCodeAccount(config.connections)) chosen.push([bindings.tasksAccountId, tasks.location]);
+  for (const source of SOURCE_IDS) {
+    // One that shares the code's place and account is covered by the code itself.
+    const own = source === "code" || !sharesCode(config.connections, source) || config.connections[source].location || bindings[`${source}AccountId`];
+    if (own && sourceProvider(config.connections, source) === "gitlab") chosen.push([sourceAccount(config, bindings, source), await sourceAddress(project, config, bindings, source)]);
+  }
   const problems: string[] = [];
   for (const [accountId, address] of chosen) {
     if (!accountId) continue;
@@ -281,9 +298,9 @@ export async function serverProblems(project: ProjectRecord, config: AidlcConfig
     catch (error) { problems.push(error instanceof Error ? error.message : String(error)); continue; }
     // A bare `group/project` names no server, so it cannot disagree.
     const named = address && /^https?:\/\//i.test(address) ? URL.parse(address) : null;
-    if (named && named.hostname !== server.hostname) problems.push(`The project is at ${named.origin}, but the chosen GitLab account signs in to ${server.origin}. Choose an account for that server`);
+    if (named && named.hostname !== server.hostname) problems.push(`${named.origin}${named.pathname} is on another server: the GitLab account chosen for it signs in to ${server.origin}. Choose an account for that server`);
   }
-  return problems;
+  return [...new Set(problems)];
 }
 
 /** Removes webhooks Joint Bob created. Returns what the person has to remove by hand. */

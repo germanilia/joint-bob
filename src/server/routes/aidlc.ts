@@ -44,7 +44,8 @@ import {
   recommendedAidlcConfig,
 } from "../../aidlc/schema.js";
 import { getClusterNode } from "../../cluster.js";
-import { connectAutomation, connectSavedAutomations, planWebhooks, removeHooks, whyNotConnectable, gitlabServer, serverProblems } from "../aidlc-hooks.js";
+import { FRAMEWORK_VERSION, frameworkStatus, frameworkWorking, pinFramework, updateFramework } from "../aidlc-framework.js";
+import { connectAutomation, connectSavedAutomations, planWebhooks, removeHooks, whyNotConnectable, gitlabServer, serverProblems, suggestedCodeHost } from "../aidlc-hooks.js";
 import { listProjectAutomations } from "../automation-peers.js";
 import { listRuntimePeers } from "../runtime-peers.js";
 import { sendError } from "../http-auth.js";
@@ -175,6 +176,13 @@ app.get("/api/aidlc/catalog", (_request, response) => {
   response.json(aidlcCatalog());
 });
 
+/** The recommended settings, with code and tasks where the project's own remote is. */
+async function firstConfig(project: ProjectRecord) {
+  const recommended = recommendedAidlcConfig();
+  const provider = await suggestedCodeHost(project);
+  return { ...recommended, connections: { ...recommended.connections, code: { ...recommended.connections.code, provider }, tasks: { ...recommended.connections.tasks, provider } } };
+}
+
 app.get("/api/projects/:projectId/aidlc", async (request, response, next) => {
   try {
     const project = await getProject(request.params.projectId);
@@ -188,9 +196,10 @@ app.get("/api/projects/:projectId/aidlc", async (request, response, next) => {
     const managedAutomations = listManagedAidlcAutomations(db, project.id);
     response.json({
       enabled: Boolean(config),
-      config: config ?? recommendedAidlcConfig(),
-      legacyDetected: legacyPaths.length > 0,
-      legacyPaths,
+      config: config ?? await firstConfig(project),
+      // In a project that is set up these are the framework it uses, not leftovers to delete.
+      legacyDetected: !config && legacyPaths.length > 0,
+      legacyPaths: config ? [] : legacyPaths,
       bindings,
       managedAutomations: managedSummary(managedAutomations),
       // The address is not a secret, and the person must see which server each account signs in to.
@@ -198,6 +207,44 @@ app.get("/api/projects/:projectId/aidlc", async (request, response, next) => {
         .flatMap((account) => { const server = gitlabServer(account.id); return server ? [[account.id, server]] : []; })),
     });
   } catch (error) {
+    next(error);
+  }
+});
+
+const frameworkActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("update") }).strict(),
+  z.object({ action: z.literal("pin"), version: z.string().trim().regex(FRAMEWORK_VERSION, "Fill in a version such as 2.12.0") }).strict(),
+  z.object({ action: z.literal("unpin") }).strict(),
+]);
+
+app.get("/api/projects/:projectId/aidlc/framework", async (request, response, next) => {
+  try {
+    const project = await getProject(request.params.projectId);
+    if (!project) { sendError(response, 404, "Project not found"); return; }
+    // While AWS's tool replaces itself its answers mean nothing.
+    response.json(frameworkWorking() ? { working: true } : await frameworkStatus(project));
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * Starts installing, updating, pinning or unpinning AWS's framework; it is not part of saving the settings. The
+ * download can take minutes, longer than a relay keeps a request open, so the result is read with GET.
+ */
+app.post("/api/projects/:projectId/aidlc/framework", async (request, response, next) => {
+  try {
+    const project = await getProject(request.params.projectId);
+    if (!project) { sendError(response, 404, "Project not found"); return; }
+    if (!await mayConfigure(project, request, response)) return;
+    const wanted = frameworkActionSchema.parse(request.body);
+    if (frameworkWorking()) { sendError(response, 409, "AI-DLC is being changed already. Wait until that is done"); return; }
+    const work = wanted.action === "update" ? updateFramework() : pinFramework(project, wanted.action === "pin" ? wanted.version : null);
+    // The status keeps the reason for the person.
+    work.catch((error) => console.warn("AI-DLC framework change failed", error));
+    response.status(202).json({ working: true });
+  } catch (error) {
+    if (refusedSettings(error, response)) return;
     next(error);
   }
 });

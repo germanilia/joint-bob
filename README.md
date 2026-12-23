@@ -428,15 +428,27 @@ Automations and their run history stay in the owner's SQLite database. They are 
 
 AI-DLC runs a project's feature work as a planned process built on [awslabs/aidlc-workflows](https://github.com/awslabs/aidlc-workflows): you plan in a conversation, then either build it there or hand it to automations.
 
-**Set up a project.** Tick **Set up AI-DLC workflow** when creating a project, or open the project's **⋮** menu and choose **AI-DLC**. The wizard asks where code and tasks are, then for roles, work types, delivery modules, merge rules and accounts, and ends with a plan you approve. It writes `.aidlc/config.json`, `.aidlc/workflows/` and, with core delivery on and the code on GitHub, two files in `.github/workflows/`, then commits only those. Push the commit. Secret accounts stay in Joint Bob and never enter the repository.
+**Set up a project.** Tick **Set up AI-DLC workflow** when creating a project, or open the project's **⋮** menu and choose **AI-DLC**. The wizard asks which tools and accounts the project uses, then for roles, work types, delivery modules, merge rules and notifications, and ends with a plan you approve. It writes `.aidlc/config.json`, `.aidlc/workflows/` and, with core delivery on and both code and pipelines on GitHub, two files in `.github/workflows/`, then commits only those. Push the commit. Secret accounts stay in Joint Bob and never enter the repository.
 
-**Code and tasks in any tool.** The first step chooses the code host (GitHub, GitLab or Other) and, separately, the task tool (GitHub Issues, GitLab Issues, Jira, Trello, Linear or Other). GitLab and Jira have their own secret account types; Trello (`TRELLO_API_KEY`, `TRELLO_TOKEN`) and Linear (`LINEAR_API_KEY`) use a Custom account. Update every machine that shares the project before you save these settings: older versions cannot read them.
+**Every source in its own tool.** The **Tools & accounts** step has one card for each thing the automations work with, and each card has its own tool, place, account and rules:
+
+| Source | Tools |
+| --- | --- |
+| Code | GitHub, GitLab, Other |
+| Tasks | GitHub Issues, GitLab Issues, Jira, Trello, Linear, Other |
+| CI pipelines | the same place as the code, GitHub Actions, GitLab CI/CD, Jenkins, Other |
+| Errors from your app | Sentry, Datadog, Grafana, AWS CloudWatch, Other, or whatever calls the address |
+| Deployments | GitHub Actions, GitLab CI/CD, Jenkins, Other, or whatever calls the address |
+
+They can be in different places: code on your own GitLab, tasks in Jira, errors in Sentry. A project whose remote is at GitLab starts with GitLab for code and tasks. When you change the code host, tasks that were there move along; tasks in another tool stay. In the code's own tool, a card uses the code's repository and account until you give it its own. A Custom secret account holds the variables of tools without an account type of their own; the card names them. Joint Bob creates webhooks in GitHub and GitLab; for the other tools it gives you the address and says where to add it. Update every machine that shares the project before you save these settings: older versions cannot read them.
 
 **What makes the AI start a task.** In the same step, choose a label, a status (column or list) or an assignee. Creating a task is not enough: the AI works only on tasks that match. **Extra rules** are plain sentences every automation reads first, such as "Use the issue type Story". For **Other** tools, describe there how to reach them. They are saved in the repository, so never put a secret there.
 
 **Your own GitLab.** Choose **GitLab** and put your server's address in the GitLab secret account as `GITLAB_URL` (`https://gitlab.example.com`, or with a path such as `https://example.com/gitlab`). The wizard shows which server each saved account signs in to, and never sends a token to an address read from the repository. **Repository** also takes the project's full address; the plan warns when it is on another server than the account. A certificate from your company's authority works when the machine's operating system trusts it (Node 24.5 or later; restart Joint Bob after adding it). If GitLab refuses a webhook to a private address, an administrator has to allow it under **Admin → Settings → Network → Outbound requests**.
 
-**Accounts & notifications.** Each account section says what the automations do with it and which rights it needs. For messages, choose a channel: an ntfy topic, a Telegram chat, a Slack channel or another way you describe, or none. This stays on the machine and never enters the repository.
+**Accounts and notifications.** Under each account the card says what the automations do with it and which rights it needs. For messages, the **Notifications** step offers an ntfy topic, a Telegram chat, a Slack channel, another way you describe, or none. Both stay on the machine and never enter the repository.
+
+**Following AWS's versions.** The **AWS updates** step shows the version of AWS's AI-DLC on this machine, the newest one, and the one the project's files have. **Update this machine** (or **Install**) runs AWS's own installer; projects on the machine then bring their files up to date in their next AI-DLC conversation. **Keep the project on it** holds the project on one version for everyone, in `.aidlc-version`, and changes its AI-DLC files at once, so commit them. Joint Bob looks for a new version once a day and tells you in the control center, or installs it when **Install new AWS versions by themselves** is on. A project kept on a version is never moved.
 
 **Start work.** In a configured project, New Conversation offers **Manage this conversation with AI-DLC**. Describe the work and it is classified with the decision model from **Settings → System AI** (by keywords when there is none); you can change the type. Tick who is taking part so each person is only asked about their own area. The interview starts by itself. If the AI-DLC tool is not installed in the project, the agent asks before installing it.
 
@@ -454,7 +466,7 @@ AI-DLC runs a project's feature work as a planned process built on [awslabs/aidl
 
 **Automations screen.** Filter by **Project**, **AI-DLC** or **General**. General automations belong to no single project.
 
-**Auto-merge** works only on GitHub; elsewhere you merge every approved change yourself. It happens only when a pull request has the `aidlc-auto-merge` label, an approval of its latest commit from a second GitHub account with access, a passing targeted-test run for that commit, no protected paths and a size within your limits. A change under `.aidlc/` or `.github/` always waits for a person. Turn on **Allow auto-merge** and branch protection in the repository.
+**Auto-merge** works only with the code on GitHub and the pipelines in GitHub Actions; elsewhere you merge every approved change yourself. It happens only when a pull request has the `aidlc-auto-merge` label, an approval of its latest commit from a second GitHub account with access, a passing targeted-test run for that commit, no protected paths and a size within your limits. A change under `.aidlc/` or `.github/` always waits for a person. Turn on **Allow auto-merge** and branch protection in the repository.
 
 ## Bob Master on Mac
 

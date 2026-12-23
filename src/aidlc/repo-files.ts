@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { codeHost, pickupRule, taskTracker } from "./connectors.js";
+import { codeHost, hasMergeGate, pickupRule, taskTracker } from "./connectors.js";
 import { aidlcConfigSchema, type AidlcConfig } from "./schema.js";
 
 const execFileAsync = promisify(execFile);
@@ -108,7 +108,7 @@ Upstream methodology source: https://github.com/awslabs/aidlc-workflows (${confi
 
 ## Part 2: Automated delivery and merge classification
 
-- ${codeHost(config.connections).hasMergeGate
+- ${hasMergeGate(config.connections)
     ? `**Auto-merge eligible** (after independent QA approval and passing targeted tests): ${autoCategories}.`
     : `**No auto-merge**: a person merges every ${codeHost(config.connections).change}, after independent QA approval and passing targeted tests.`}
 - **Final human signoff required**: ${[
@@ -236,7 +236,7 @@ jobs:
 
 /** Both workflows serve AI-DLC's own reviewer, so a project that reviews in another way does not get them. */
 function usesMergeGate(config: AidlcConfig, ownReviewer: boolean): boolean {
-  return ownReviewer && config.modules.coreDelivery.enabled && config.automations["core.pr_reviewer"]?.enabled !== false && codeHost(config.connections).hasMergeGate;
+  return ownReviewer && config.modules.coreDelivery.enabled && config.automations["core.pr_reviewer"]?.enabled !== false && hasMergeGate(config.connections);
 }
 
 export function buildAidlcRepoPlan(config: AidlcConfig, legacyPaths: string[], replaceLegacy: boolean, ownReviewer = true): AidlcRepoPlan {

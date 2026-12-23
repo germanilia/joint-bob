@@ -477,6 +477,33 @@ test("code and tasks can live in different tools, and only GitHub gets the merge
   assert.equal(existsSync(workflow), false);
 });
 
+test("pipelines, errors and deployments can each be in a tool of their own, with their own account", async () => {
+  const [code, builds, alerts] = ["1", "2", "3"].map((digit) => `${digit.repeat(8)}-0000-4000-8000-000000000000`);
+  const recommended = recommendedAidlcConfig();
+  const modules = Object.fromEntries(Object.keys(recommended.modules).map((id) => [id, { enabled: true }]));
+  const config = aidlcConfigSchema.parse({ ...recommended, modules, connections: {
+    code: { provider: "github" }, tasks: { provider: "github" },
+    pipelines: { provider: "jenkins", location: "shop/build" }, errors: { provider: "sentry", location: "acme/shop", notes: "Only production." }, deployments: { provider: "github", location: "acme/infra" },
+  } });
+  const db = new DatabaseSync(":memory:");
+  const project = { id: "p-sources", name: "Sources" };
+  const bindings = { repoSlug: "acme/shop", implementerAccountId: code, reviewerAccountId: null, tasksAccountId: null, pipelinesAccountId: builds, errorsAccountId: alerts, deploymentsAccountId: null, notificationsAccountId: null, notifications: { channel: "none" as const, serviceId: null, destination: "" }, existing: {}, engine: null };
+  setProjectAidlcBindings(db, project.id, bindings);
+  assert.deepEqual(getProjectAidlcBindings(db, project.id), bindings);
+  const { automations } = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
+  const job = (slotKey: string) => automations.find((item) => item.slotKey === slotKey)!.webhook;
+  assert.match(job("self_healing.pipeline_fixer").context, /CI pipelines: Jenkins, shop\/build/);
+  assert.deepEqual(job("self_healing.pipeline_fixer").secretAccountIds, [code, builds]);
+  assert.match(job("incident.error_intake").context, /Sentry, acme\/shop.*Only production\./);
+  assert.deepEqual(job("incident.error_intake").secretAccountIds, [code, alerts]);
+  assert.match(job("releases.notes").context, /Deployments: GitHub Actions, acme\/infra/);
+  assert.deepEqual(job("releases.notes").secretAccountIds, [code], "in the code's own tool the code's account is used");
+  assert.doesNotMatch(job("core.issue_implementer").context, /Jenkins|Sentry/, "a job is told only about what it works with");
+  assert.match(job("core.pr_reviewer").context, /Never merge and never turn on automatic merging/, "the merge gate needs its pipelines on GitHub");
+  assert.ok(!buildAidlcRepoPlan(config, [], false).filesToWrite.some((file) => file.path.startsWith(".github/")));
+  db.close();
+});
+
 test("unfinished connections are refused, and settings saved before they existed still mean GitHub", () => {
   const { connections, ...earlier } = recommendedAidlcConfig();
   assert.deepEqual(aidlcConfigSchema.parse(earlier).connections, connections);
@@ -485,6 +512,9 @@ test("unfinished connections are refused, and settings saved before they existed
   refused({ tasks: { provider: "trello" } }, /fill in where the Trello tasks are/);
   refused({ code: { provider: "gitlab" } }, /fill in where the GitHub Issues tasks are/);
   refused({ tasks: { provider: "other" } }, /describe how to reach your task tool/);
+  refused({ errors: { provider: "sentry" } }, /fill in “Sentry organization and project” for Errors from your app/);
+  refused({ pipelines: { provider: "gitlab" } }, /fill in “Project with the pipelines” for CI pipelines/);
+  refused({ deployments: { provider: "other" } }, /describe how to reach your tool for Deployments/);
   assert.ok(aidlcConfigSchema.parse({ ...earlier, connections: { code: { provider: "gitlab" }, tasks: { provider: "gitlab" } } }));
 
   const db = new DatabaseSync(":memory:");

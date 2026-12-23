@@ -199,7 +199,7 @@ test("a GitLab of one's own: its path, its certificate, its refusals and a wrong
   assert.ok(urls.includes("https://git.acme.test/gitlab/api/v4/projects/group%2Fapp/hooks"));
 
   assert.deepEqual(await serverProblems(project, config, bindings), []);
-  assert.match((await serverProblems(project, config, { ...bindings, repoSlug: "https://gitlab.com/group/app" }))[0], /is at https:\/\/gitlab\.com.*signs in to https:\/\/git\.acme\.test/);
+  assert.match((await serverProblems(project, config, { ...bindings, repoSlug: "https://gitlab.com/group/app" }))[0], /^https:\/\/gitlab\.com\/group\/app is on another server.*signs in to https:\/\/git\.acme\.test/);
   assert.match((await serverProblems(project, config, { ...bindings, implementerAccountId: plain.id }))[0], /must start with https/);
 
   answer = () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "SELF_SIGNED_CERT_IN_CHAIN" } }); };
@@ -210,4 +210,32 @@ test("a GitLab of one's own: its path, its certificate, its refusals and a wrong
   const created = createAutomation(db, automationChanges(db, project, config, bindings).save[0].input, { ownerNodeId: "n", engine: "pi" });
   const connected = await connectAutomation(project, config, bindings, { slotKey: "core.pr_reviewer", webhookId: created.webhook.id }, "SECRET", true);
   assert.match(connected.places[0].problem!, /Invalid url given.*Outbound requests/);
+});
+
+test("webhooks go to where each source is: another repository, another server, or beside the code", async (t) => {
+  const db: DatabaseSync = await clusterV2Database();
+  await updateClusterNode("Test", "https://bob.example.com");
+  const project = await addProject("Spread", await mkdtemp(path.join(os.tmpdir(), "aidlc-spread-")), { writeInstructions: false });
+  const gitlabAt = (label: string, url: string) => saveSecretAccount({ label, provider: "gitlab", replicate: false, variables: [{ name: "GITLAB_URL", kind: "value", value: url }, { name: "GITLAB_TOKEN", kind: "value", value: "fake" }] });
+  const code = await gitlabAt("Code", "https://git.acme.test");
+  const deploys = await gitlabAt("Deploys", "https://deploy.acme.test");
+  await setScopeSecretAccounts("project", project.id, [code.id, deploys.id]);
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  const asked = new Set<string>();
+  globalThis.fetch = (async (url: string) => {
+    asked.add(new URL(String(url)).hostname);
+    return new Response(JSON.stringify({ permissions: { project_access: { access_level: 40 }, group_access: null } }), { status: 200 });
+  }) as typeof fetch;
+
+  const recommended = recommendedAidlcConfig();
+  const modules = Object.fromEntries(Object.keys(recommended.modules).map((id) => [id, { enabled: true }]));
+  const config = aidlcConfigSchema.parse({ ...recommended, modules, connections: { code: { provider: "gitlab" }, tasks: { provider: "gitlab" }, deployments: { provider: "gitlab", location: "ops/infra" }, errors: { provider: "grafana", location: "https://grafana.acme.test" } } });
+  const bindings = aidlcProjectBindingsSchema.parse({ repoSlug: "shop/app", implementerAccountId: code.id, deploymentsAccountId: deploys.id });
+  const plan = await planWebhooks(project, config, bindings, automationChanges(db, project, config, bindings), true);
+  const hook = (slotKey: string) => plan.create.filter((item) => item.slotKey === slotKey).map((item) => [item.repository, item.accountId]);
+  assert.deepEqual(hook("self_healing.pipeline_fixer"), [["shop/app", code.id]], "pipelines are beside the code until chosen otherwise");
+  assert.deepEqual(hook("releases.notes"), [["ops/infra", deploys.id]]);
+  assert.match(plan.manual.find((item) => item.slotKey === "incident.error_intake")!.place, /Grafana/);
+  assert.deepEqual([...asked].sort(), ["deploy.acme.test", "git.acme.test"]);
 });

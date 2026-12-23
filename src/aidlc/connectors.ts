@@ -1,13 +1,23 @@
 /**
- * Where a project keeps its code and its tasks. Everything AI-DLC says or does differently per provider is in
- * these entries, so supporting another one means adding an entry here.
+ * Where a project keeps its code and tasks, and where its pipelines, errors and deployments are. Each can be in a
+ * tool of its own. Everything AI-DLC says or does differently per tool is in these entries, so supporting another
+ * one means adding an entry here.
  */
+
+export const SOURCE_IDS = ["code", "tasks", "pipelines", "errors", "deployments"] as const;
+export type SourceId = (typeof SOURCE_IDS)[number];
 
 export const CODE_HOST_IDS = ["github", "gitlab", "other"] as const;
 export type CodeHostId = (typeof CODE_HOST_IDS)[number];
 
 export const TASK_TRACKER_IDS = ["github", "gitlab", "jira", "trello", "linear", "other"] as const;
 export type TaskTrackerId = (typeof TASK_TRACKER_IDS)[number];
+
+/** "code": wherever the code is. */
+export const PIPELINE_TOOL_IDS = ["code", "github", "gitlab", "jenkins", "other"] as const;
+/** "any": nothing is assumed; whatever is given the address may call it. */
+export const ERROR_TOOL_IDS = ["any", "sentry", "datadog", "grafana", "cloudwatch", "other"] as const;
+export const DEPLOYMENT_TOOL_IDS = ["any", "github", "gitlab", "jenkins", "other"] as const;
 
 /** Where an automation's address goes: in words for the person, and as the provider's own event names when Joint Bob can add it. */
 export interface ConnectPoint { place: string; events: string[] }
@@ -28,7 +38,7 @@ export interface CodeHost extends Connector {
   /** What the host calls a proposed change. */
   change: string;
   repositoryPlaceholder: string;
-  /** Joint Bob installs a merge gate and a test workflow there. Without them a person merges everything. */
+  /** Joint Bob can install a merge gate and a test workflow there. */
   hasMergeGate: boolean;
   connect: { review: ConnectPoint; change: ConnectPoint; pipeline: ConnectPoint };
 }
@@ -49,11 +59,40 @@ const GITHUB = {
   permissions: "Read and write code, pull requests and issues (a classic token with repo, or a fine-grained token). To let Joint Bob create the webhooks, the user must be an admin of the repository; a fine-grained token also needs Webhooks: write",
   howTo: "The gh CLI and the GitHub API are signed in.",
 };
+const GITLAB_API = "Use the REST API at $GITLAB_URL/api/v4 with $GITLAB_TOKEN in the PRIVATE-TOKEN header.";
 const GITLAB = {
   label: "GitLab",
   accountProviders: ["gitlab", "custom"],
   accountHint: "GitLab account with GITLAB_URL and GITLAB_TOKEN",
   permissions: "A token with the api scope and at least the Developer role (Maintainer to let Joint Bob create the webhooks)",
+};
+
+/** A tool for pipelines, errors or deployments. */
+export interface SourceTool extends Connector {
+  id: string;
+  /** Null: it needs no place, account or rules of its own. */
+  locationLabel: string | null;
+  locationPlaceholder: string;
+  connect: ConnectPoint;
+}
+
+const OTHER_TOOL = {
+  id: "other",
+  label: "Other",
+  accountProviders: [],
+  accountHint: "Any account with the variables your notes name",
+  permissions: "Whatever your notes need",
+  howTo: "Follow the project's notes below to reach it.",
+};
+const JENKINS = {
+  id: "jenkins",
+  label: "Jenkins",
+  accountProviders: ["custom"],
+  accountHint: "Custom account with JENKINS_URL, JENKINS_USER and JENKINS_TOKEN",
+  permissions: "Read access to the job and its console output; Build as well to start it again",
+  howTo: "Use the REST API at $JENKINS_URL with basic *** from $JENKINS_USER and $JENKINS_TOKEN. A job's runs are at /job/NAME/api/json and the log of one is at /job/NAME/NUMBER/consoleText.",
+  locationLabel: "Jenkins job",
+  locationPlaceholder: "folder/job-name",
 };
 
 export const CODE_HOSTS: CodeHost[] = [
@@ -114,7 +153,7 @@ export const TASK_TRACKERS: TaskTracker[] = [
     ...GITLAB,
     id: "gitlab",
     label: "GitLab Issues",
-    howTo: "Use the REST API at $GITLAB_URL/api/v4 with $GITLAB_TOKEN in the PRIVATE-TOKEN header.",
+    howTo: GITLAB_API,
     item: "GitLab issue",
     locationLabel: "Project with the issues (empty: the code project)",
     locationPlaceholder: "group/project",
@@ -170,9 +209,80 @@ export const TASK_TRACKERS: TaskTracker[] = [
   },
 ];
 
+/** Pipelines, errors and deployments: what the wizard asks about each, and the tools it can be in. */
+export const OTHER_SOURCES: Array<{ id: "pipelines" | "errors" | "deployments"; title: string; purpose: string; moduleId: "selfHealing" | "incidentIntake" | "releases"; tools: SourceTool[] }> = [
+  {
+    id: "pipelines", title: "CI pipelines", moduleId: "selfHealing",
+    purpose: "Where failed runs are read, to repair them.",
+    tools: [
+      { ...OTHER_TOOL, id: "code", label: "The same place as the code", howTo: "", locationLabel: null, locationPlaceholder: "", connect: { place: "", events: [] } },
+      { ...GITHUB, id: "github", label: "GitHub Actions", locationLabel: "Repository with the pipelines (empty: the code repository)", locationPlaceholder: "owner/repository", connect: CODE_HOSTS[0].connect.pipeline },
+      { ...GITLAB, id: "gitlab", label: "GitLab CI/CD", howTo: GITLAB_API, locationLabel: "Project with the pipelines (empty: the code project)", locationPlaceholder: "group/project, or its full address", connect: CODE_HOSTS[1].connect.pipeline },
+      { ...JENKINS, connect: { place: "Jenkins → the job: a last step that sends the result to this address", events: [] } },
+      { ...OTHER_TOOL, locationLabel: "Pipeline or project", locationPlaceholder: "Where the runs are", connect: { place: "Your CI's webhook settings: finished pipelines", events: [] } },
+    ],
+  },
+  {
+    id: "errors", title: "Errors from your app", moduleId: "incidentIntake",
+    purpose: "Where error alerts come from, to turn them into tasks.",
+    tools: [
+      { ...OTHER_TOOL, id: "any", label: "Whatever calls the address", howTo: "", locationLabel: null, locationPlaceholder: "", connect: { place: "Your app or monitoring tool: error alerts", events: [] } },
+      {
+        id: "sentry", label: "Sentry", accountProviders: ["custom"], accountHint: "Custom account with SENTRY_AUTH_TOKEN (and SENTRY_URL for your own server)", permissions: "A token that can read issues and events of the project",
+        howTo: "Use the REST API at https://sentry.io/api/0, or at $SENTRY_URL/api/0 when that is set, with $SENTRY_AUTH_TOKEN as a bearer token. The project's issues are at /projects/ORGANIZATION/PROJECT/issues/.",
+        locationLabel: "Sentry organization and project", locationPlaceholder: "organization/project",
+        connect: { place: "Sentry → Settings → Custom Integrations: a webhook address, with alert rules that use it", events: [] },
+      },
+      {
+        id: "datadog", label: "Datadog", accountProviders: ["datadog", "custom"], accountHint: "Datadog account with DD_API_KEY and DD_APP_KEY (and DD_SITE outside datadoghq.com)", permissions: "Keys that can read logs and monitors",
+        howTo: "Use the API at https://api.datadoghq.com, or at https://api.$DD_SITE when that is set, with $DD_API_KEY in the DD-API-KEY header and $DD_APP_KEY in the DD-APPLICATION-KEY header.",
+        locationLabel: "Datadog service or log query", locationPlaceholder: "service:my-app",
+        connect: { place: "Datadog → Integrations → Webhooks, then name that webhook in the monitor's message", events: [] },
+      },
+      {
+        id: "grafana", label: "Grafana", accountProviders: ["grafana", "custom"], accountHint: "Grafana account with GRAFANA_API_KEY", permissions: "A service account token with the Viewer role",
+        howTo: "Use the Grafana HTTP API at the address above with $GRAFANA_API_KEY as a bearer token.",
+        locationLabel: "Address of your Grafana", locationPlaceholder: "https://grafana.example.com",
+        connect: { place: "Grafana → Alerting → Contact points: Webhook", events: [] },
+      },
+      {
+        id: "cloudwatch", label: "AWS CloudWatch", accountProviders: ["aws", "custom"], accountHint: "AWS account", permissions: "Read access to the log group and its alarms",
+        howTo: "The AWS CLI is signed in. Read the log group with aws logs filter-log-events.",
+        locationLabel: "Log group and region", locationPlaceholder: "/aws/lambda/my-app in eu-central-1",
+        connect: { place: "The SNS topic of your CloudWatch alarms: an HTTPS subscription. Its first call only asks to confirm it: open the SubscribeURL in it", events: [] },
+      },
+      { ...OTHER_TOOL, locationLabel: "Project or service", locationPlaceholder: "Where the errors are", connect: { place: "Your monitoring tool's webhook settings: error alerts", events: [] } },
+    ],
+  },
+  {
+    id: "deployments", title: "Deployments", moduleId: "releases",
+    purpose: "What releases your app, to start a release and to write about finished ones.",
+    tools: [
+      { ...OTHER_TOOL, id: "any", label: "Whatever calls the address", howTo: "", locationLabel: null, locationPlaceholder: "", connect: { place: "Your deployment pipeline: a call when it finishes", events: [] } },
+      {
+        ...GITHUB, id: "github", label: "GitHub Actions", howTo: `${GITHUB.howTo} Act only on deployments whose status is success.`,
+        locationLabel: "Repository that deploys (empty: the code repository)", locationPlaceholder: "owner/repository",
+        connect: { place: "GitHub repository → Settings → Webhooks: Deployment statuses", events: ["deployment_status"] },
+      },
+      {
+        ...GITLAB, id: "gitlab", label: "GitLab CI/CD", howTo: `${GITLAB_API} Act only on deployments whose status is success.`,
+        locationLabel: "Project that deploys (empty: the code project)", locationPlaceholder: "group/project, or its full address",
+        connect: { place: "GitLab project → Settings → Webhooks: Deployment events", events: ["deployment_events"] },
+      },
+      { ...JENKINS, connect: { place: "Jenkins → the job that deploys: a last step that calls this address", events: [] } },
+      { ...OTHER_TOOL, locationLabel: "Pipeline or environment", locationPlaceholder: "Where it is deployed from", connect: { place: "Your deployment tool's webhook settings: finished deployments", events: [] } },
+    ],
+  },
+];
+
+interface OtherSource<Id> { provider: Id; location: string; notes: string }
+
 export interface AidlcConnections {
   code: { provider: CodeHostId; notes: string };
   tasks: { provider: TaskTrackerId; location: string; notes: string; pickup: { by: "label" | "status" | "assignee"; value: string } };
+  pipelines: OtherSource<(typeof PIPELINE_TOOL_IDS)[number]>;
+  errors: OtherSource<(typeof ERROR_TOOL_IDS)[number]>;
+  deployments: OtherSource<(typeof DEPLOYMENT_TOOL_IDS)[number]>;
 }
 
 export function codeHost(connections: AidlcConnections): CodeHost {
@@ -183,9 +293,25 @@ export function taskTracker(connections: AidlcConnections): TaskTracker {
   return TASK_TRACKERS.find((tracker) => tracker.id === connections.tasks.provider)!;
 }
 
-/** Tasks kept on the code host use its account; a second one for the same provider would clash with it. */
-export function tasksShareCodeAccount(connections: AidlcConnections): boolean {
-  return connections.tasks.provider === connections.code.provider && connections.code.provider !== "other";
+export function otherSourceTool(connections: AidlcConnections, source: "pipelines" | "errors" | "deployments"): SourceTool {
+  return OTHER_SOURCES.find((item) => item.id === source)!.tools.find((tool) => tool.id === connections[source].provider)!;
+}
+
+/** The tool a source is in; "the same place as the code" is the code host. */
+export function sourceProvider(connections: AidlcConnections, source: SourceId): string {
+  const { provider } = connections[source];
+  return provider === "code" ? connections.code.provider : provider;
+}
+
+/** A source in the code's own tool uses the code's repository and account until it is given its own. */
+export function sharesCode(connections: AidlcConnections, source: SourceId): boolean {
+  const { provider } = connections[source];
+  return source !== "code" && (provider === "code" || provider === connections.code.provider && provider !== "other");
+}
+
+/** The generated gate and test workflow run in GitHub Actions. Without both on GitHub a person merges everything. */
+export function hasMergeGate(connections: AidlcConnections): boolean {
+  return codeHost(connections).hasMergeGate && sourceProvider(connections, "pipelines") === "github";
 }
 
 export function describeTasks(connections: AidlcConnections): string {
@@ -198,6 +324,14 @@ export function describeCode(connections: AidlcConnections, repository: string |
   const host = codeHost(connections);
   const { notes } = connections.code;
   return [`Code: ${host.label}, ${repository ? `repository ${repository}` : "the current repository remote"}.`, host.howTo, notes && `Project notes: ${notes}`].filter(Boolean).join(" ");
+}
+
+/** Null when nothing was chosen for it. */
+export function describeOtherSource(connections: AidlcConnections, source: "pipelines" | "errors" | "deployments"): string | null {
+  const tool = otherSourceTool(connections, source);
+  if (tool.locationLabel === null) return null;
+  const { location, notes } = connections[source];
+  return [`${OTHER_SOURCES.find((item) => item.id === source)!.title}: ${tool.label}${location ? `, ${location}` : ""}.`, tool.howTo, notes && `Project notes: ${notes}`].filter(Boolean).join(" ");
 }
 
 /** The rule that makes the AI start a task, as a condition and as what to do to meet it. */

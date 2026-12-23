@@ -139,8 +139,8 @@ function promptEditor(ctx, automation) {
   text.addEventListener("input", save);
   paint(Boolean(settingsOf(ctx, automation.slotKey)?.prompt));
   const labels = automation.secretAccountIds.map((id) => secretAccounts.find((account) => account.id === id)?.label ?? id);
-  wrap.append(label, note, reset, makeNode("div", "aidlc-example", labels.length ? `Signs in with: ${labels.join(", ")}` : "No account chosen. Choose one in Accounts & notifications."));
-  if (automation.notifies) wrap.append(makeNode("div", "aidlc-example", "Where its messages go is set in Accounts & notifications. That is added when it runs and stays out of the repository."));
+  wrap.append(label, note, reset, makeNode("div", "aidlc-example", labels.length ? `Signs in with: ${labels.join(", ")}` : "No account chosen. Choose one in Tools & accounts."));
+  if (automation.notifies) wrap.append(makeNode("div", "aidlc-example", "Where its messages go is set in Notifications. That is added when it runs and stays out of the repository."));
   details.append(summary, wrap);
   return details;
 }
@@ -254,7 +254,7 @@ function overview(ctx, automations) {
     const by = doneBy(ctx, automation);
     return by === "existing" ? `Your ${linksOf(ctx.wizard, slotKey).map((link) => `“${link.name}”`).join(" and ")}` : by === "aidlc" ? "AI-DLC" : "You (no automation)";
   };
-  const autoMerge = host.hasMergeGate && config.mergePolicy.autoMergeCategories.length && doneBy(ctx, automations.find((item) => item.slotKey === "core.pr_reviewer")) === "aidlc";
+  const autoMerge = ctx.hasMergeGate() && config.mergePolicy.autoMergeCategories.length && doneBy(ctx, automations.find((item) => item.slotKey === "core.pr_reviewer")) === "aidlc";
   const steps = [
     ["Plan", "You", "In a conversation managed with AI-DLC. At the end you choose Hand off."],
     ["Task", "The agent you planned with", `Creates a ${ctx.taskTracker().item} with the plan. A task starts when it ${pickupText(config)}.`],

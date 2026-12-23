@@ -69,8 +69,8 @@ export function pickupWarning(ctx, slotKey, item) {
   const { connections, labels } = ctx.wizard.config;
   const wanted = connections.tasks.pickup.by === "label" ? labels.aiTask : connections.tasks.pickup.value;
   if (slotKey !== "core.issue_implementer" || !wanted || item.instructions.toLowerCase().includes(wanted.toLowerCase())) return null;
-  const note = tagged(makeNode("div", "aidlc-warning", `Its instructions do not mention “${wanted}”, which AI-DLC gives a task to hand it over. If it waits for something else, set that in Code & tasks. `), `aidlc-pickup-warning-${item.id}`);
-  note.append(makeButton("Open Code & tasks", `aidlc-pickup-warning-open-${item.id}`, () => ctx.openStep("connections")));
+  const note = tagged(makeNode("div", "aidlc-warning", `Its instructions do not mention “${wanted}”, which AI-DLC gives a task to hand it over. If it waits for something else, set that in Tools & accounts. `), `aidlc-pickup-warning-${item.id}`);
+  note.append(makeButton("Open Tools & accounts", `aidlc-pickup-warning-open-${item.id}`, () => ctx.openStep("connections")));
   return note;
 }
 

@@ -35,6 +35,7 @@ import { applyTempDirectory } from "./temp-directory.js";
 import { installBackendErrorCapture } from "./server/error-capture.js";
 import { flushPushSubscriptionOutbox } from "./server/push-flush.js";
 import { syncNtfyServiceShares } from "./server/ntfy-share.js";
+import { scheduleFrameworkReleaseChecks } from "./server/aidlc-framework.js";
 import { scheduleGitSourceUpdateChecks, syncGitResourceShares } from "./server/git-resources.js";
 import { scheduleProjectGitSync } from "./server/project-git-sync.js";
 import { flushV2ClusterAdministration } from "./server/cluster-manager.js";
@@ -312,6 +313,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     setInterval(() => { if (clusterWorkAllowed()) inBackground(refreshSharedCommands).catch((error) => console.warn("Command sync failed", error)); }, 30_000).unref();
     // Git repositories cannot announce new commits, so their remotes are asked every six hours.
     scheduleGitSourceUpdateChecks();
+    scheduleFrameworkReleaseChecks();
     scheduleProjectGitSync(() => flags.startupReady);
     // Empty drafts go an hour after their last activity; the first sweep waits out the release health check.
     const sweepRetention = (): void => { sweepConversationRetention().catch((error) => console.warn("Conversation retention sweep failed", error)); };

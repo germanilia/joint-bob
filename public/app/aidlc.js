@@ -1,19 +1,22 @@
 import { connectionResults, pickupText, renderAutomationsStep } from "./aidlc-flow.js";
+import { renderFrameworkStep } from "./aidlc-framework.js";
 import { keepImportedOn, preselectExisting, renderImportStep } from "./aidlc-import.js";
 import { renderPlanStep } from "./aidlc-plan.js";
+import { accountSelect, card, field, helpText, renderSourcesStep } from "./aidlc-sources.js";
 import { api } from "./api.js";
 import { refreshProjectsQuietly } from "./project-selection.js";
-import { loadSecretAccounts, secretAccounts } from "./secrets.js";
+import { loadSecretAccounts } from "./secrets.js";
 import { toast } from "./shell.js";
 import { state } from "./state.js";
 
 const STEPS = [
-  { key: "connections", title: "Code & tasks", hint: "Choose where this project keeps its code and where its tasks are. They can be two different tools." },
+  { key: "connections", title: "Tools & accounts", hint: "Choose where this project has its code, tasks, pipelines, errors and deployments, and which saved account the automations use there. Each can be in a tool of its own." },
   { key: "roles", title: "Default roles pool", hint: "Choose which human roles exist on this project. Missing roles collapse cleanly onto Tech Lead or automated QA." },
   { key: "scopes", title: "AWS AI-DLC scopes", hint: "Pick which awslabs/aidlc-workflows scopes are enabled and the default planning depth." },
   { key: "modules", title: "Delivery modules", hint: "Choose the kinds of work to automate. In the Automations step you decide who does each job and what starts it." },
   { key: "merge", title: "Merge classification", hint: "Decide what auto-merges after independent QA review and passing tests vs what stops for final human signoff." },
-  { key: "identities", title: "Accounts & notifications", hint: "Which saved accounts the automations sign in with, and where they send you messages. This stays on this machine and never enters the repository." },
+  { key: "identities", title: "Notifications", hint: "Where the automations send you messages. This stays on this machine and never enters the repository." },
+  { key: "framework", title: "AWS updates", hint: "AI-DLC is built on AWS's awslabs/aidlc-workflows. See which version you use, update it, or keep this project on one version." },
   { key: "import", title: "Your automations", hint: "Bring automations this project already has into the process, so AI-DLC does not create a second one for the same job." },
   { key: "automations", title: "Automations", hint: "How work moves through this project, who does each job and what starts it. Imported automations are shown in the job they do." },
   { key: "preview", title: "Plan & approve", hint: "Everything that saving would create, change or remove. Nothing happens until you approve it." },
@@ -97,126 +100,10 @@ function taskTracker() {
   return wizardState.catalog.taskTrackers.find((tracker) => tracker.id === wizardState.config.connections.tasks.provider);
 }
 
-/** Tasks kept on the code host use the implementer's account. */
-function tasksShareCodeAccount() {
-  const { code, tasks } = wizardState.config.connections;
-  return code.provider === tasks.provider && code.provider !== "other";
-}
-
-function field(labelText, control, testid) {
-  const label = document.createElement("label");
-  label.textContent = labelText;
-  control.dataset.testid = testid;
-  label.append(control);
-  return label;
-}
-
-function helpText(text) {
-  return Object.assign(document.createElement("p"), { className: "muted compact-copy", textContent: text });
-}
-
-/** Where a GitLab of one's own is named: in the account, so its token is never sent to an address from the repository. */
-function gitlabServerHelp() {
-  const saved = secretAccounts.filter((account) => wizardState.gitlabServers[account.id]).map((account) => `${account.label}: ${wizardState.gitlabServers[account.id]}`);
-  const help = helpText(`GitLab.com or your own GitLab server. The address is the one in the GitLab account you choose in Accounts & notifications (GITLAB_URL, https). ${saved.length ? `Saved accounts: ${saved.join("; ")}.` : "No GitLab account is saved yet: add one in Settings → Secrets with GITLAB_URL, for example https://gitlab.example.com, and GITLAB_TOKEN, then reopen this wizard."}`);
-  help.dataset.testid = "aidlc-gitlab-server";
-  return help;
-}
-
-function connectionNotes(connection, required, example, testid) {
-  const notes = document.createElement("textarea");
-  notes.rows = 3;
-  notes.maxLength = 4000;
-  notes.value = connection.notes;
-  notes.placeholder = required ? "Its address and API, the variables its account has, and how to propose or update things there" : `Example: ${example}`;
-  notes.addEventListener("input", () => { connection.notes = notes.value; });
-  return [
-    field(required ? "How to reach it" : "Extra rules (optional)", notes, testid),
-    helpText(`${required ? "The automations follow this to work with it." : "Plain sentences that every automation reads before it works here. Leave it empty if you have none."} Saved in the repository, so never put a secret here.`),
-  ];
-}
-
-const PICKUP_WAYS = [["label", "it has a label"], ["status", "it is moved to a status, column or list"], ["assignee", "it is assigned to someone"]];
-
-/** What makes the AI start a task, and the labels that stop it. */
-function pickupRows() {
-  const { config } = wizardState;
-  const { pickup } = config.connections.tasks;
-  const sentence = helpText("");
-  sentence.dataset.testid = "aidlc-pickup-summary";
-  const paint = () => { sentence.textContent = `The AI starts working on a ${taskTracker().item} when it ${pickupText(config)}. Creating one is not enough, and it ignores every other one.`; };
-  const way = document.createElement("select");
-  way.append(...PICKUP_WAYS.map(([id, text]) => new Option(text, id)));
-  way.value = pickup.by;
-  way.addEventListener("change", () => { pickup.by = way.value; pickup.value = ""; renderWizardStep().catch((error) => toast.error(error.message)); });
-  const textInput = (value, onInput) => {
-    const input = document.createElement("input");
-    input.value = value;
-    input.addEventListener("input", () => { onInput(input.value.trim()); paint(); });
-    return input;
-  };
-  const names = { label: "Label name", status: "Status, column or list name", assignee: "User name" };
-  const value = pickup.by === "label" ? textInput(config.labels.aiTask, (text) => { config.labels.aiTask = text; }) : textInput(pickup.value, (text) => { pickup.value = text; });
-  paint();
-  return [
-    field("The AI starts a task when", way, "aidlc-pickup-by"),
-    field(names[pickup.by], value, "aidlc-pickup-value"),
-    sentence,
-    field("Label the AI adds when it needs your decision", textInput(config.labels.needsDecision, (text) => { config.labels.needsDecision = text; }), "aidlc-label-needs-decision"),
-    field("Label you add to make the AI leave something alone", textInput(config.labels.keepOpen, (text) => { config.labels.keepOpen = text; }), "aidlc-label-keep-open"),
-  ];
-}
-
-function connectionSelect(options, connection, onChange) {
-  const select = document.createElement("select");
-  select.append(...options.map((option) => new Option(option.label, option.id)));
-  select.value = connection.provider;
-  select.addEventListener("change", () => {
-    connection.provider = select.value;
-    onChange();
-    renderWizardStep().catch((error) => toast.error(error.message));
-  });
-  return select;
-}
-
-function renderConnectionsStep(container) {
-  const { code, tasks } = wizardState.config.connections;
-  const { bindings } = wizardState;
-  const section = (title, ...rows) => {
-    const box = document.createElement("section");
-    box.className = "aidlc-connection";
-    box.append(Object.assign(document.createElement("strong"), { textContent: title }), ...rows);
-    return box;
-  };
-
-  const repository = document.createElement("input");
-  repository.value = bindings.repoSlug ?? "";
-  repository.placeholder = codeHost().repositoryPlaceholder;
-  repository.addEventListener("input", () => { bindings.repoSlug = repository.value.trim() || null; });
-  // Another tool needs other accounts, so the ones chosen for the previous tool are let go.
-  const codeRows = [
-    field("Code host", connectionSelect(wizardState.catalog.codeHosts, code, () => { bindings.implementerAccountId = null; bindings.reviewerAccountId = null; }), "aidlc-code-provider"),
-    field("Repository (empty: the project's own remote)", repository, "aidlc-repo-slug-input"),
-    ...(code.provider === "gitlab" ? [gitlabServerHelp()] : []),
-    ...connectionNotes(code, code.provider === "other", "Run make test before you propose a change. Branch names start with ai/.", "aidlc-code-notes"),
-  ];
-  if (!codeHost().hasMergeGate) {
-    codeRows.push(Object.assign(document.createElement("p"), { className: "muted compact-copy", textContent: `Automatic merging works only on GitHub. Here you merge every ${codeHost().change} yourself after the reviewer approves it.` }));
-  }
-
-  const location = document.createElement("input");
-  location.value = tasks.location;
-  location.placeholder = taskTracker().locationPlaceholder;
-  location.addEventListener("input", () => { tasks.location = location.value.trim(); });
-  container.append(
-    section("Code", ...codeRows),
-    section("Tasks",
-      field("Task tool", connectionSelect(wizardState.catalog.taskTrackers, tasks, () => { bindings.tasksAccountId = null; tasks.location = ""; tasks.pickup = { by: "label", value: "" }; }), "aidlc-tasks-provider"),
-      field(taskTracker().locationLabel, location, "aidlc-tasks-location"),
-      ...(tasks.provider === "gitlab" && code.provider !== "gitlab" ? [gitlabServerHelp()] : []),
-      ...pickupRows(),
-      ...connectionNotes(tasks, tasks.provider === "other", "Use the issue type Story. Move a task to Done only after the release.", "aidlc-tasks-notes")),
-  );
+/** The gate that merges by itself runs in GitHub Actions, so both the code and the pipelines have to be there. */
+function hasMergeGate() {
+  const { pipelines } = wizardState.config.connections;
+  return codeHost().hasMergeGate && (pipelines.provider === "code" || pipelines.provider === "github");
 }
 
 function renderRolesStep(container) {
@@ -377,11 +264,11 @@ function renderModulesStep(container) {
 }
 
 function renderMergePolicyStep(container) {
-  if (!codeHost().hasMergeGate) {
+  if (!hasMergeGate()) {
     const note = document.createElement("p");
     note.className = "aidlc-suggestion-banner";
     note.dataset.testid = "aidlc-merge-by-person";
-    note.textContent = `Nothing merges by itself on ${codeHost().label}: you merge every ${codeHost().change} after the reviewer approves it.`;
+    note.textContent = `Nothing merges by itself here: that works only with the code on GitHub and the pipelines in GitHub Actions. You merge every ${codeHost().change} after the reviewer approves it.`;
     container.append(note);
     return;
   }
@@ -439,26 +326,6 @@ function renderMergePolicyStep(container) {
   container.append(wrap);
 }
 
-function accountSelect(labelText, testid, currentValue, onChange, providers = []) {
-  const select = document.createElement("select");
-  select.append(new Option("Choose an account", ""));
-  for (const account of secretAccounts) {
-    if (providers.length && !providers.includes(account.provider) && account.id !== currentValue) continue;
-    const server = wizardState.gitlabServers[account.id]?.replace("https://", "");
-    select.append(new Option(`${account.label} (${server ? `${account.provider}: ${server}` : account.provider})`, account.id));
-  }
-  select.value = currentValue ?? "";
-  select.addEventListener("change", () => onChange(select.value || null));
-  return field(labelText, select, testid);
-}
-
-function accountSection(title, purpose, ...rows) {
-  const box = document.createElement("section");
-  box.className = "aidlc-connection";
-  box.append(Object.assign(document.createElement("strong"), { textContent: title }), helpText(purpose), ...rows);
-  return box;
-}
-
 const CHANNELS = [["none", "Nowhere: I read the reports in their conversations"], ["ntfy", "ntfy"], ["telegram", "Telegram"], ["slack", "Slack"], ["other", "Another way"]];
 
 function notificationRows() {
@@ -478,7 +345,7 @@ function notificationRows() {
     control.addEventListener("input", () => { notifications.destination = control.value.trim(); });
     return field(label, control, "aidlc-notify-destination");
   };
-  const account = (label) => accountSelect(label, "aidlc-binding-notifications", bindings.notificationsAccountId, (val) => { bindings.notificationsAccountId = val; });
+  const account = (label) => accountSelect(wizardState, label, "aidlc-binding-notifications", bindings.notificationsAccountId, (val) => { bindings.notificationsAccountId = val; });
   const rows = [field("Send messages to", channel, "aidlc-notify-channel")];
   if (notifications.channel === "ntfy") {
     const server = document.createElement("select");
@@ -495,24 +362,10 @@ function notificationRows() {
 }
 
 function renderIdentitiesStep(container) {
-  const { bindings } = wizardState;
-  const host = codeHost();
-  const tracker = taskTracker();
   const wrap = document.createElement("div");
   wrap.className = "aidlc-accounts";
   wrap.dataset.testid = "aidlc-identities";
-  wrap.append(
-    helpText("An account is a saved sign-in from Settings → Secrets. The automations use it instead of your own login. If one is missing, add it there and reopen this wizard."),
-    accountSection(`The AI developer on ${host.label}`, `Reads the code, pushes changes and opens every ${host.change} as this user${tasksShareCodeAccount() ? `, and reads and updates each ${tracker.item}` : ""}. It needs: ${host.permissions}.`,
-      accountSelect(host.accountHint, "aidlc-binding-implementer", bindings.implementerAccountId, (val) => { bindings.implementerAccountId = val; }, host.accountProviders)),
-    accountSection(`The AI reviewer on ${host.label}`, `Reviews and approves as this user. Use a different ${host.label} user than the developer, because nobody can approve their own ${host.change}. If you leave it empty, the developer account reviews and ${host.hasMergeGate ? "nothing can merge by itself" : "its approval does not count"}.`,
-      accountSelect(host.accountHint, "aidlc-binding-reviewer", bindings.reviewerAccountId, (val) => { bindings.reviewerAccountId = val; }, host.accountProviders)),
-  );
-  if (!tasksShareCodeAccount()) {
-    wrap.append(accountSection(`Tasks in ${tracker.label}`, `Reads, creates and updates each ${tracker.item} as this user. It needs: ${tracker.permissions}.`,
-      accountSelect(tracker.accountHint, "aidlc-binding-tasks", bindings.tasksAccountId, (val) => { bindings.tasksAccountId = val; }, tracker.accountProviders)));
-  }
-  wrap.append(accountSection("Notifications", "Where the status report, release and release-notes automations send their messages. The other automations send none.", ...notificationRows()));
+  wrap.append(card("Notifications", "Where the status report, release and release-notes automations send their messages. The other automations send none.", ...notificationRows()));
   container.append(wrap);
 }
 
@@ -546,10 +399,13 @@ async function loadPlan() {
 
 /** Joint Bob can create webhooks at GitHub and GitLab, with an account it may use there. */
 function canConnect() {
-  const { code, tasks } = wizardState.config.connections;
-  const { implementerAccountId, tasksAccountId } = wizardState.bindings;
-  const creates = (provider) => provider === "github" || provider === "gitlab";
-  return Boolean(creates(code.provider) && implementerAccountId || creates(tasks.provider) && tasksAccountId);
+  const { connections } = wizardState.config;
+  const { bindings } = wizardState;
+  return Object.entries(connections).some(([source, { provider }]) => {
+    const tool = provider === "code" ? connections.code.provider : provider;
+    const account = source === "code" ? bindings.implementerAccountId : bindings[`${source}AccountId`] ?? (tool === connections.code.provider ? bindings.implementerAccountId : null);
+    return Boolean((tool === "github" || tool === "gitlab") && account);
+  });
 }
 
 function showConnections(connections, leftovers, failed = []) {
@@ -561,7 +417,7 @@ function showConnections(connections, leftovers, failed = []) {
 
 const flowContext = {
   get wizard() { return wizardState; },
-  codeHost, taskTracker, canConnect, loadPreview, loadPlan, showConnections, unfinishedNote, openStep,
+  codeHost, taskTracker, hasMergeGate, canConnect, loadPreview, loadPlan, showConnections, unfinishedNote, openStep,
   approvable(ok) { wizardApplyBtn.disabled = !ok; },
   rerender() {
     const top = wizardBody.scrollTop;
@@ -576,7 +432,7 @@ function unfinishedNote(message) {
   note.dataset.testid = "aidlc-unfinished";
   const open = Object.assign(document.createElement("button"), { type: "button", className: "ghost compact", textContent: "Fill it in" });
   open.dataset.testid = "aidlc-unfinished-open";
-  open.addEventListener("click", () => openStep("identities"));
+  open.addEventListener("click", () => openStep(message.startsWith("Notifications:") ? "identities" : "connections"));
   note.append(`Before you can save: ${message} `, open);
   return note;
 }
@@ -601,12 +457,13 @@ async function renderWizardStep() {
   // A change on the Automations step redraws in place, so the window does not jump.
   if (wizardState.step !== "automations") wizardBody.replaceChildren();
 
-  if (wizardState.step === "connections") renderConnectionsStep(wizardBody);
+  if (wizardState.step === "connections") renderSourcesStep(wizardBody, flowContext);
   else if (wizardState.step === "roles") renderRolesStep(wizardBody);
   else if (wizardState.step === "scopes") renderScopesStep(wizardBody);
   else if (wizardState.step === "modules") renderModulesStep(wizardBody);
   else if (wizardState.step === "merge") renderMergePolicyStep(wizardBody);
   else if (wizardState.step === "identities") renderIdentitiesStep(wizardBody);
+  else if (wizardState.step === "framework") await renderFrameworkStep(wizardBody, flowContext);
   else if (wizardState.step === "import") await renderImportStep(wizardBody, flowContext);
   else if (wizardState.step === "automations" || wizardState.step === "preview") {
     try { await (wizardState.step === "automations" ? renderAutomationsStep : renderPlanStep)(wizardBody, flowContext); }
@@ -629,7 +486,7 @@ async function loadExisting(wizard) {
   }
 }
 
-export async function openAidlcWizard(project, { slotKey = null } = {}) {
+export async function openAidlcWizard(project, { slotKey = null, step = null } = {}) {
   const [catalog, status, , ntfy] = await Promise.all([
     getCatalog(),
     api(`/api/projects/${encodeURIComponent(project.id)}/aidlc`),
@@ -655,7 +512,7 @@ export async function openAidlcWizard(project, { slotKey = null } = {}) {
     connect: true,
     ntfyServices: ntfy.services,
     // A configured project opens on the automations map, the part people come back to change.
-    step: status.enabled ? "automations" : status.legacyDetected ? "existing" : "connections",
+    step: step ?? (status.enabled ? "automations" : status.legacyDetected ? "existing" : "connections"),
   };
   wizardState.existingReady = loadExisting(wizardState);
   wizardProjectLabel.textContent = `AI-DLC · ${project.name}`;
@@ -671,7 +528,7 @@ export async function openAidlcWizard(project, { slotKey = null } = {}) {
 
 wizardSelectRecommendedBtn.addEventListener("click", () => {
   if (!wizardState) return;
-  wizardState.config = { ...deepClone(wizardState.catalog.recommended), connections: wizardState.config.connections, labels: wizardState.config.labels };
+  wizardState.config = { ...deepClone(wizardState.catalog.recommended), connections: wizardState.config.connections, labels: wizardState.config.labels, upstream: wizardState.config.upstream };
   keepImportedOn(wizardState);
   toast("Applied all recommended AI-DLC defaults");
   renderWizardStep().catch((error) => toast.error(error.message));

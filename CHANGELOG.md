@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.400.0 — 2026-12-23
+
+- Every source AI-DLC works with has its own tool, place and account: code, tasks, CI pipelines, errors and deployments. For example, code on your own GitLab, tasks in Jira, builds in Jenkins and errors in Sentry. They are together in one step, **Tools & accounts**.
+- Tasks follow the code host: choosing GitLab for the code also chooses GitLab Issues, until you pick another tool. A project whose remote is at GitLab starts with GitLab.
+- A new **AWS updates** step shows which version of AWS's AI-DLC you use and the newest one, updates it, or keeps a project on one version. Joint Bob looks for new versions daily and tells you in the control center, or installs them by itself if you ask for that.
+- AI-DLC files of a project that is set up are no longer offered for deletion as leftovers.
+
 ## 2.399.0 — 2026-12-23
 
 - A webhook's address can be read again: **Show address** on the automation's **Trigger** tab. The machine keeps it encrypted with its own key. An address made before this version shows after the next call to it, or once you paste it under **Use an old address**.

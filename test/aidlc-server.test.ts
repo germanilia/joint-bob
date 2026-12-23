@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
+import { installFakeAidlc } from "./fake-aidlc.js";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "./dev-nodes.js";
 
 const execFileAsync = promisify(execFile);
@@ -13,7 +14,9 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
   const root = await mkdtemp(path.join(os.tmpdir(), "jb-aidlc-srv-"));
   const environment = await seedDevEnvironment(root, 1);
   const node = environment.nodes[0];
-  const server = await startDevNode(environment, node);
+  const bin = await mkdtemp(path.join(root, "bin-"));
+  await installFakeAidlc(bin);
+  const server = await startDevNode(environment, node, { PATH: `${bin}${path.delimiter}${process.env.PATH}` });
   t.after(async () => {
     try { await stopDevNode(server); }
     finally { await rm(root, { recursive: true, force: true }); }
@@ -195,4 +198,32 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
     },
   );
   assert.equal(traversalRes.status, 400);
+
+  // 9. AWS's framework: its files are no leftovers once the project is set up, and a pin runs in the background
+  const configured = await api<{ enabled: boolean; legacyDetected: boolean }>(node, session, "GET", `/projects/${encodeURIComponent(project.id)}/aidlc`);
+  assert.deepEqual([configured.body.enabled, configured.body.legacyDetected], [true, false]);
+  const framework = `/projects/${encodeURIComponent(project.id)}/aidlc/framework`;
+  type Framework = { working?: boolean; installed: string; latest: string; pinned: string | null; outcome: { ok: boolean } | null };
+  const settled = async () => {
+    for (;;) {
+      const { body } = await api<Framework>(node, session, "GET", framework);
+      if (!body.working) return body;
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+    }
+  };
+  const before = await settled();
+  assert.deepEqual([before.installed, before.latest, before.pinned], ["2.11.5", "2.12.0", null]);
+  assert.equal((await api(node, session, "POST", framework, { action: "pin", version: "2.9; rm" })).status, 400);
+  assert.equal((await api(node, session, "POST", framework, { action: "pin", version: "2.9.0" })).status, 202);
+  const pinned = await settled();
+  assert.deepEqual([pinned.pinned, pinned.outcome?.ok], ["2.9.0", true]);
+  assert.equal((await api(node, session, "POST", framework, { action: "update" })).status, 202);
+  assert.equal((await settled()).installed, "2.12.0");
+
+  // 10. A project that is at GitLab is offered GitLab for its code and tasks
+  const other = projectsRes.body.projects[1];
+  await execFileAsync("git", ["init", "-q"], { cwd: other.path });
+  await execFileAsync("git", ["remote", "add", "origin", "https://git.acme.test/gitlab/team/app.git"], { cwd: other.path });
+  const first = await api<{ config: { connections: { code: { provider: string }; tasks: { provider: string } } } }>(node, session, "GET", `/projects/${encodeURIComponent(other.id)}/aidlc`);
+  assert.deepEqual([first.body.config.connections.code.provider, first.body.config.connections.tasks.provider], ["gitlab", "gitlab"]);
 });
