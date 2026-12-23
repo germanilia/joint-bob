@@ -353,16 +353,24 @@ function routineQuestions(routines: Routine[], apps: App[], textSpans: string[])
 // Asked when the wording of a request names an action that takes words from it: what to search for, what to play,
 // what to type. The wording says which action and no more. Jev says whether that action is what the person asks for,
 // whether they ask for more than it, and which words each value is. `asks` holds the question for each value.
-export function valueQuestions(request: string, action: string, asks: Record<string, string>) {
-  const place = "A person said `request` to an assistant that operates their Mac for them. `action` is what the assistant is about to do for it.";
+// `heard` are the values as the wording takes them: "search for dentist" fits "Search the reminders for words" only
+// once Jev reads what is searched for. Of 632 wordings of the built-in flows 514 were taken before the question named
+// them and 586 after, and of 70 requests that only share words with a flow two before and one after.
+export function valueQuestions(request: string, action: string, asks: Record<string, string>, heard: Record<string, string>) {
+  const said = "A person said `request` to an assistant that operates their Mac for them. ";
+  const place = said + "`action` is what the assistant is about to do for it.";
   const textSpans = spans(request);
   const lists: Record<string, Options> = {};
+  const words = Object.values(heard).map(value => "“" + value + "”").join(", ");
   const questions: Record<string, JevQuestion> = {
-    fits: { type: "noul", instructions: place + " Is `action` what the person is asking for?",
+    // Only this question names the values. In `action` they led Jev to the same words again, with an "um" among them.
+    fits: { type: "noul", instructions: said + "The assistant is about to do this for it: " + action + (words ? ": " + words : "")
+        + ". Is that what the person is asking for?",
       criteria: {
         true: "`action` is what the person asks for, or the first thing they ask for, in whatever words they say it",
         false: "The person asks for something else that only shares words with `action`, such as skipping a song when `action` "
-          + "searches for one, or a question about the thing when `action` opens it",
+          + "searches for one, or a question about the thing when `action` opens it. Or the words in quotes only describe a "
+          + "thing the assistant would have to find first, such as “the selected text” or “the one I opened last”",
       } },
     more: { type: "noul", instructions: place + " Does the person also ask for something that `action` does not do?",
       criteria: {

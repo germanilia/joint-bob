@@ -248,8 +248,8 @@ export async function drive(input: { request: string; app: string; apps: App[]; 
 
 // The words an action takes from the request, when the wording of the request named the action. `values` holds the
 // ones Jev is sure of, `fits` whether the action is what the person asks for, and `more` whether they ask for more.
-export async function saidValues(request: string, action: string, asks: Record<string, string>, ask: AskJev) {
-  const { state, questions, lists } = valueQuestions(request, action, asks);
+export async function saidValues(request: string, action: string, asks: Record<string, string>, heard: Record<string, string>, ask: AskJev) {
+  const { state, questions, lists } = valueQuestions(request, action, asks, heard);
   const read = readings(questions, lists, await ask(state, questions));
   const values: Record<string, string> = {};
   for (const name of Object.keys(asks)) {

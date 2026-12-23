@@ -1382,7 +1382,7 @@ export async function resolveMasterRequest(
     const ask = services?.jev ?? (async (state, questions) => (await import("./providers.js")).askJev(config.decision, state, questions, waiting));
     let read: Awaited<ReturnType<typeof saidValues>>;
     // Jev is a service on the network. When it does not answer, the request is read as a whole.
-    try { read = await saidValues(text, said.action, said.asks, ask); }
+    try { read = await saidValues(text, said.action, said.asks, said.values, ask); }
     catch (error) {
       signal?.throwIfAborted();
       note?.("Jev did not answer about the words: " + (error instanceof Error ? error.message : String(error)));
