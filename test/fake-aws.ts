@@ -70,7 +70,7 @@ const items = (name: string, list: Xml[], entry = "item"): Xml => box(name, ...l
 const named = (name: string | undefined): Xml => name ? items("tagSet", [tag("key", "Name") + tag("value", name)]) : "";
 
 /** What the services that answer in XML say, by "service:Action". */
-const XML: Record<string, (account: FakeAccount, region: string, form: URLSearchParams) => Xml> = {
+const XML = new Map(Object.entries<(account: FakeAccount, region: string, form: URLSearchParams) => Xml>({
   "sts:GetCallerIdentity": ({ id, arn }) => box("GetCallerIdentityResult", tag("Arn", arn), tag("UserId", "AIDATEST"), tag("Account", id)),
   "ec2:DescribeRegions": ({ regions }) => items("regionInfo", regions.map((region) => tag("regionName", region))),
   "ec2:DescribeInstances": ({ instances }, region) => items("reservationSet", instances.filter((item) => item.region === region).map((item) => items("instancesSet", [
@@ -92,7 +92,7 @@ const XML: Record<string, (account: FakeAccount, region: string, form: URLSearch
       + tag("InstanceCreateTime", "2026-01-01T00:00:00Z")), "DBInstance")),
   "elasticache:DescribeCacheClusters": () => box("DescribeCacheClustersResult", items("CacheClusters", [])),
   "redshift:DescribeClusters": () => box("DescribeClustersResult", items("Clusters", [])),
-};
+}));
 
 const DAY = 86_400_000;
 const daysOf = ({ Start, End }: { Start: string; End: string }): string[] => {
@@ -150,12 +150,12 @@ function metricData(account: FakeAccount, region: string, { StartTime, EndTime, 
 }
 
 /** The one thing CloudTrail can be asked for at a time. */
-const ASKED: Record<string, (event: FakeEvent) => string | undefined> = {
+const ASKED = new Map(Object.entries<(event: FakeEvent) => string | undefined>({
   ReadOnly: ({ name }) => String(/^(Get|List|Describe|Lookup)/.test(name)), EventName: ({ name }) => name, EventSource: ({ source }) => `${source}.amazonaws.com`, Username: ({ user }) => user,
-};
+}));
 
 function lookupEvents(account: FakeAccount, region: string, { LookupAttributes: [{ AttributeKey, AttributeValue }], StartTime, EndTime, MaxResults, NextToken }: any): object {
-  const found = account.events.filter((event) => event.region === region && ASKED[AttributeKey](event) === AttributeValue && event.at >= StartTime * 1000 && event.at <= EndTime * 1000).sort((left, right) => right.at - left.at), first = Number(NextToken ?? 0);
+  const found = account.events.filter((event) => event.region === region && ASKED.get(AttributeKey)!(event) === AttributeValue && event.at >= StartTime * 1000 && event.at <= EndTime * 1000).sort((left, right) => right.at - left.at), first = Number(NextToken ?? 0);
   return { ...(found.length > first + MaxResults ? { NextToken: String(first + MaxResults) } : {}), Events: found.slice(first, first + MaxResults).map((event) => ({
     EventId: event.id, EventName: event.name, EventTime: event.at / 1000, EventSource: `${event.source}.amazonaws.com`, Username: event.user, Resources: (event.resources ?? []).map((ResourceName) => ({ ResourceName })),
     CloudTrailEvent: JSON.stringify({ errorCode: event.error, sourceIPAddress: event.from ?? "198.51.100.7", requestParameters: event.request ?? null, responseElements: event.response ?? null, additionalEventData: event.extra,
@@ -163,7 +163,7 @@ function lookupEvents(account: FakeAccount, region: string, { LookupAttributes: 
 }
 
 /** What the services that speak JSON say, by "service:Action". */
-const JSONS: Record<string, (account: FakeAccount, region: string, body: any) => object> = {
+const JSONS = new Map(Object.entries<(account: FakeAccount, region: string, body: any) => object>({
   "ce:GetCostAndUsage": (account, _region, body) => costAndUsage(account, body),
   "ce:GetCostForecast": ({ forecast }, _region, { TimePeriod }) => ({ ForecastResultsByTime: daysOf(TimePeriod).map((day) => ({ TimePeriod: { Start: day }, MeanValue: String(forecast!(day)), PredictionIntervalLowerBound: String(forecast!(day) * 0.8), PredictionIntervalUpperBound: String(forecast!(day) * 1.25) })) }),
   "ce:GetAnomalies": ({ anomalies }) => ({ Anomalies: anomalies }),
@@ -184,7 +184,7 @@ const JSONS: Record<string, (account: FakeAccount, region: string, body: any) =>
   "sagemaker:DescribeEndpoint": ({ endpoints }, _region, { EndpointName }) => ({ EndpointConfigName: EndpointName, ProductionVariants: [{ VariantName: "main", CurrentInstanceCount: endpoints.find((item) => item.name === EndpointName)!.count }] }),
   "sagemaker:DescribeEndpointConfig": ({ endpoints }, _region, { EndpointConfigName }) => ({ ProductionVariants: [{ VariantName: "main", InstanceType: endpoints.find((item) => item.name === EndpointConfigName)!.type }] }),
   "sagemaker:ListNotebookInstances": () => ({ NotebookInstances: [] }),
-};
+}));
 
 /** The services with a REST address, by path. */
 function rest(account: FakeAccount, service: string, region: string, path: string, body: any): object {
@@ -235,8 +235,8 @@ export async function startFakeAws(account: FakeAccount): Promise<FakeAws> {
       return;
     }
     if (name === "ce:GetCostForecast" && !fake.account.forecast) { refuse(response, false, "DataUnavailableException", "Insufficient amount of historical data to generate forecast."); return; }
-    if (inXml) { response.writeHead(200, { "Content-Type": "text/xml" }).end(box(`${action}Response`, XML[name](fake.account, region, form))); return; }
-    response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(target ? JSONS[name](fake.account, region, body) : rest(fake.account, service, region, request.url!, body)));
+    if (inXml) { response.writeHead(200, { "Content-Type": "text/xml" }).end(box(`${action}Response`, XML.get(name)!(fake.account, region, form))); return; }
+    response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(target ? JSONS.get(name)!(fake.account, region, body) : rest(fake.account, service, region, request.url!, body)));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   fake.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
