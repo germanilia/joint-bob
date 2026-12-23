@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.402.2 — 2026-12-23
+
+- Bob Master works at full speed with Google's Gemini Live as its planning model, for example when your OpenAI credits run out: answers that took up to 14 seconds now come in one to three. When one Gemini Live model reaches its limit per minute, another one goes on, where the work used to stop with an error. Choose it in **Settings → Bob Master → Planning**.
+- Bob Master recognises more requests at once, where it used to think about them first, such as **Open the folder Holiday photos** in Finder or **Open the article about lighthouses** on Wikipedia.
+- **Open the folder …** works in Finder wherever that folder lies in your home folder. Bob Master used to say it was done while Finder's **Go to Folder** box still stood open. It now asks your Mac where the folder is, goes there and tells you the place.
+- Bob Master stops when what you asked for is done. After it had selected a file it sometimes opened it as well, and after it had closed a window it could go on and close the next one. When a window you name is not open, it says so and no longer switches between the open ones.
+- Bob Master types into a search that a narrow window folds into a button, as Finder does, in one go. It used to look at the window three more times first. It also takes an entry of the suggestions below a search field, which some apps only give to a real click, and can press **Escape** to close a box or a list that is in the way. When an open dialog has switched a menu command off, it tells you so.
+- Bob Master understands an answer of the planning model that comes in a slightly different form. Some requests ended with “The model returned an unsupported action.”
+- Updates always bring the newest version. When two releases finished at nearly the same time, the older one could be offered.
+
 ## 2.402.1 — 2026-12-23
 
 - Choose **Refresh from owner** on a shared dashboard to fetch the latest published results. The script stays on the owner's machine. If that machine is offline, the last successful snapshot stays visible. Dashboards that need your credentials still refresh locally.
