@@ -66,7 +66,8 @@ test("the Automations tab lists every scheduled task, webhook and Bob report, fi
   await page.getByTestId("workspace-automations-button").click();
   await page.getByTestId("automation-row").first().waitFor();
 
-  // It pages to the height it has and never scrolls.
+  // It pages to the height it has and never scrolls. It first shows a guess and then fits it to the rows it measured.
+  await page.waitForFunction(() => { const list = document.querySelector('[data-testid="automations-list"]')!; return list.scrollHeight <= list.clientHeight + 1; });
   const rowsOnPage = await page.getByTestId("automation-row").count();
   assert.ok(rowsOnPage >= 3 && rowsOnPage < TOTAL, `a page holds some of the rows, got ${rowsOnPage}`);
   const fits = await page.getByTestId("automations-list").evaluate((list) => list.scrollHeight <= list.clientHeight + 1 && getComputedStyle(list).overflowY !== "scroll");
@@ -184,6 +185,13 @@ test("the Automations tab lists every scheduled task, webhook and Bob report, fi
   await page.getByTestId("automation-form").waitFor({ state: "hidden" });
   await page.getByTestId("automations-filter-all").click();
   await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="automation-row"][data-kind="bob"] [data-testid="automation-name"]')].some((name) => name.textContent === "Evening report"));
+  // General automations and those of one project are told apart, on the row and by a filter.
+  await page.getByTestId("automations-scope-project").click();
+  assert.equal(await page.locator('[data-testid="automation-row"][data-kind="bob"]').count(), 0, "Bob's report on every project belongs to no project");
+  await page.getByTestId("automations-scope-general").click();
+  const scopes = await page.locator('[data-testid="automation-row"] [data-testid="automation-scope"]').allTextContents();
+  assert.ok(scopes.length > 0 && scopes.every((text) => text === "General"), scopes.join());
+  await page.getByTestId("automations-scope-all").click();
   const bobRow = page.locator('[data-testid="automation-row"][data-kind="bob"]').first();
   assert.equal(await bobRow.getByTestId("automation-kind").textContent(), "Bob");
   assert.match(await bobRow.innerText(), /All projects[\s\S]*Daily 19:00 · Bob's chat/);

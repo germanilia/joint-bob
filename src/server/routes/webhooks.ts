@@ -88,6 +88,8 @@ async function handleHook(request: IncomingMessage, response: ServerResponse, se
   const webhook = webhookForSecret(database, secret);
   if (!webhook) { request.resume(); reply(response, 404, "Not found"); return; }
   if (!webhook.enabled) { request.resume(); reply(response, 403, "This webhook is turned off"); return; }
+  // GitHub tests a new webhook with a ping that carries the address itself, which must not reach a conversation.
+  if (request.headers["x-github-event"] === "ping") { request.resume(); reply(response, 200, ""); return; }
   // A connected bot's calls must prove they come from Telegram before anything is read.
   if (webhook.reply === "telegram" && !handleTelegramCallHeader(database, webhook.id, request.headers["x-telegram-bot-api-secret-token"])) {
     request.resume();

@@ -1,3 +1,4 @@
+import { connectionResults, pickupText, preselectExisting, renderAutomationsStep } from "./aidlc-flow.js";
 import { api } from "./api.js";
 import { refreshProjectsQuietly } from "./project-selection.js";
 import { loadSecretAccounts, secretAccounts } from "./secrets.js";
@@ -8,10 +9,10 @@ const STEPS = [
   { key: "connections", title: "Code & tasks", hint: "Choose where this project keeps its code and where its tasks are. They can be two different tools." },
   { key: "roles", title: "Default roles pool", hint: "Choose which human roles exist on this project. Missing roles collapse cleanly onto Tech Lead or automated QA." },
   { key: "scopes", title: "AWS AI-DLC scopes", hint: "Pick which awslabs/aidlc-workflows scopes are enabled and the default planning depth." },
-  { key: "modules", title: "Delivery modules", hint: "Toggle which Part 2 automation modules run after handoff. You adjust each automation in the Automations step." },
+  { key: "modules", title: "Delivery modules", hint: "Choose the kinds of work to automate. In the Automations step you decide who does each job and what starts it." },
   { key: "merge", title: "Merge classification", hint: "Decide what auto-merges after independent QA review and passing tests vs what stops for final human signoff." },
-  { key: "identities", title: "Identities & secrets", hint: "Choose the Joint Bob secret accounts the automations sign in with. Secrets stay in Joint Bob and never enter Git. Give the reviewer its own account, because code hosts refuse or ignore a self-approval." },
-  { key: "automations", title: "Automations", hint: "How work moves through this project. Press Edit on any automation to change when it runs or what it does, then save." },
+  { key: "identities", title: "Accounts & notifications", hint: "Which saved accounts the automations sign in with, and where they send you messages. This stays on this machine and never enters the repository." },
+  { key: "automations", title: "Automations", hint: "How work moves through this project, who does each job and what starts it. Automations you already have are listed too, and AI-DLC never changes them." },
   { key: "preview", title: "Preview & commit", hint: "Review the exact repo files and managed automations before committing into the project repository." },
 ];
 
@@ -105,14 +106,52 @@ function field(labelText, control, testid) {
   return label;
 }
 
-function connectionNotes(connection, required, testid) {
+function helpText(text) {
+  return Object.assign(document.createElement("p"), { className: "muted compact-copy", textContent: text });
+}
+
+function connectionNotes(connection, required, example, testid) {
   const notes = document.createElement("textarea");
   notes.rows = 3;
   notes.maxLength = 4000;
   notes.value = connection.notes;
-  notes.placeholder = required ? "Its address and API, the variables its account has, and how to propose or update things there" : "Anything the automations should know, such as board columns or issue types";
+  notes.placeholder = required ? "Its address and API, the variables its account has, and how to propose or update things there" : `Example: ${example}`;
   notes.addEventListener("input", () => { connection.notes = notes.value; });
-  return field(`${required ? "How to reach it" : "Notes for the automations (optional)"} — saved in the repository, never put a secret here`, notes, testid);
+  return [
+    field(required ? "How to reach it" : "Extra rules (optional)", notes, testid),
+    helpText(`${required ? "The automations follow this to work with it." : "Plain sentences that every automation reads before it works here. Leave it empty if you have none."} Saved in the repository, so never put a secret here.`),
+  ];
+}
+
+const PICKUP_WAYS = [["label", "it has a label"], ["status", "it is moved to a status, column or list"], ["assignee", "it is assigned to someone"]];
+
+/** What makes the AI start a task, and the labels that stop it. */
+function pickupRows() {
+  const { config } = wizardState;
+  const { pickup } = config.connections.tasks;
+  const sentence = helpText("");
+  sentence.dataset.testid = "aidlc-pickup-summary";
+  const paint = () => { sentence.textContent = `The AI starts working on a ${taskTracker().item} when it ${pickupText(config)}. Creating one is not enough, and it ignores every other one.`; };
+  const way = document.createElement("select");
+  way.append(...PICKUP_WAYS.map(([id, text]) => new Option(text, id)));
+  way.value = pickup.by;
+  way.addEventListener("change", () => { pickup.by = way.value; pickup.value = ""; renderWizardStep().catch((error) => toast.error(error.message)); });
+  const textInput = (value, onInput) => {
+    const input = document.createElement("input");
+    input.value = value;
+    input.addEventListener("input", () => { onInput(input.value.trim()); paint(); });
+    return input;
+  };
+  const names = { label: "Label name", status: "Status, column or list name", assignee: "User name" };
+  const value = pickup.by === "label" ? textInput(config.labels.aiTask, (text) => { config.labels.aiTask = text; }) : textInput(pickup.value, (text) => { pickup.value = text; });
+  paint();
+  return [
+    field("The AI starts a task when", way, "aidlc-pickup-by"),
+    field(names[pickup.by], value, "aidlc-pickup-value"),
+    sentence,
+    field("Label the AI adds when it needs your decision", textInput(config.labels.needsDecision, (text) => { config.labels.needsDecision = text; }), "aidlc-label-needs-decision"),
+    field("Label you add to make the AI leave something alone", textInput(config.labels.keepOpen, (text) => { config.labels.keepOpen = text; }), "aidlc-label-keep-open"),
+  ];
 }
 
 function connectionSelect(options, connection, onChange) {
@@ -145,7 +184,7 @@ function renderConnectionsStep(container) {
   const codeRows = [
     field("Code host", connectionSelect(wizardState.catalog.codeHosts, code, () => { bindings.implementerAccountId = null; bindings.reviewerAccountId = null; }), "aidlc-code-provider"),
     field("Repository (empty: the project's own remote)", repository, "aidlc-repo-slug-input"),
-    connectionNotes(code, code.provider === "other", "aidlc-code-notes"),
+    ...connectionNotes(code, code.provider === "other", "Run make test before you propose a change. Branch names start with ai/.", "aidlc-code-notes"),
   ];
   if (!codeHost().hasMergeGate) {
     codeRows.push(Object.assign(document.createElement("p"), { className: "muted compact-copy", textContent: `Automatic merging works only on GitHub. Here you merge every ${codeHost().change} yourself after the reviewer approves it.` }));
@@ -158,9 +197,10 @@ function renderConnectionsStep(container) {
   container.append(
     section("Code", ...codeRows),
     section("Tasks",
-      field("Task tool", connectionSelect(wizardState.catalog.taskTrackers, tasks, () => { bindings.tasksAccountId = null; tasks.location = ""; }), "aidlc-tasks-provider"),
+      field("Task tool", connectionSelect(wizardState.catalog.taskTrackers, tasks, () => { bindings.tasksAccountId = null; tasks.location = ""; tasks.pickup = { by: "label", value: "" }; }), "aidlc-tasks-provider"),
       field(taskTracker().locationLabel, location, "aidlc-tasks-location"),
-      connectionNotes(tasks, tasks.provider === "other", "aidlc-tasks-notes")),
+      ...pickupRows(),
+      ...connectionNotes(tasks, tasks.provider === "other", "Use the issue type Story. Move a task to Done only after the release.", "aidlc-tasks-notes")),
   );
 }
 
@@ -373,45 +413,83 @@ function renderMergePolicyStep(container) {
 }
 
 function accountSelect(labelText, testid, currentValue, onChange, providers = []) {
-  const row = document.createElement("label");
-  row.textContent = labelText;
   const select = document.createElement("select");
-  select.dataset.testid = testid;
-  select.append(new Option("(Not bound yet)", ""));
+  select.append(new Option("Choose an account", ""));
   for (const account of secretAccounts) {
     if (providers.length && !providers.includes(account.provider) && account.id !== currentValue) continue;
     select.append(new Option(`${account.label} (${account.provider})`, account.id));
   }
   select.value = currentValue ?? "";
   select.addEventListener("change", () => onChange(select.value || null));
-  row.append(select);
-  return row;
+  return field(labelText, select, testid);
+}
+
+function accountSection(title, purpose, ...rows) {
+  const box = document.createElement("section");
+  box.className = "aidlc-connection";
+  box.append(Object.assign(document.createElement("strong"), { textContent: title }), helpText(purpose), ...rows);
+  return box;
+}
+
+const CHANNELS = [["none", "Nowhere: I read the reports in their conversations"], ["ntfy", "ntfy"], ["telegram", "Telegram"], ["slack", "Slack"], ["other", "Another way"]];
+
+function notificationRows() {
+  const { bindings } = wizardState;
+  const { notifications } = bindings;
+  const channel = document.createElement("select");
+  channel.append(...CHANNELS.map(([id, text]) => new Option(text, id)));
+  channel.value = notifications.channel;
+  channel.addEventListener("change", () => {
+    bindings.notifications = { channel: channel.value, serviceId: channel.value === "ntfy" ? wizardState.ntfyServices[0]?.id ?? null : null, destination: "" };
+    bindings.notificationsAccountId = null;
+    renderWizardStep().catch((error) => toast.error(error.message));
+  });
+  const destination = (label, placeholder, control = document.createElement("input")) => {
+    control.value = notifications.destination;
+    control.placeholder = placeholder;
+    control.addEventListener("input", () => { notifications.destination = control.value.trim(); });
+    return field(label, control, "aidlc-notify-destination");
+  };
+  const account = (label) => accountSelect(label, "aidlc-binding-notifications", bindings.notificationsAccountId, (val) => { bindings.notificationsAccountId = val; });
+  const rows = [field("Send messages to", channel, "aidlc-notify-channel")];
+  if (notifications.channel === "ntfy") {
+    const server = document.createElement("select");
+    server.append(...wizardState.ntfyServices.map((service) => new Option(service.name, service.id)));
+    server.value = notifications.serviceId ?? "";
+    server.addEventListener("change", () => { notifications.serviceId = server.value; });
+    rows.push(field("ntfy server", server, "aidlc-notify-server"), destination("Topic", "my-project"));
+    if (!wizardState.ntfyServices.length) rows.push(helpText("No ntfy server is saved yet. Add one in Settings → Notifications, then reopen this wizard."));
+  }
+  if (notifications.channel === "telegram") rows.push(destination("Chat ID or @channel name", "@my_team"), account("Bot account (Custom, with TELEGRAM_BOT_TOKEN)"));
+  if (notifications.channel === "slack") rows.push(destination("Channel (empty: the webhook's own)", "#releases"), account("Slack account (Custom, with SLACK_WEBHOOK_URL or SLACK_BOT_TOKEN)"));
+  if (notifications.channel === "other") rows.push(destination("How to send a message", "Post to the Teams webhook in $TEAMS_WEBHOOK_URL", document.createElement("textarea")), account("Account with what it needs (optional)"));
+  return rows;
 }
 
 function renderIdentitiesStep(container) {
-  const wrap = document.createElement("div");
-  wrap.dataset.testid = "aidlc-identities";
-  wrap.style.display = "grid";
-  wrap.style.gap = "10px";
-
   const { bindings } = wizardState;
   const host = codeHost();
   const tracker = taskTracker();
+  const wrap = document.createElement("div");
+  wrap.className = "aidlc-accounts";
+  wrap.dataset.testid = "aidlc-identities";
   wrap.append(
-    accountSelect(`${host.label}: account that writes the code (${host.accountHint})`, "aidlc-binding-implementer", bindings.implementerAccountId, (val) => { bindings.implementerAccountId = val; }, host.accountProviders),
-    accountSelect(`${host.label}: separate account that reviews it`, "aidlc-binding-reviewer", bindings.reviewerAccountId, (val) => { bindings.reviewerAccountId = val; }, host.accountProviders),
+    helpText("An account is a saved sign-in from Settings → Secrets. The automations use it instead of your own login. If one is missing, add it there and reopen this wizard."),
+    accountSection(`The AI developer on ${host.label}`, `Reads the code, pushes changes and opens every ${host.change} as this user${tasksShareCodeAccount() ? `, and reads and updates each ${tracker.item}` : ""}. It needs: ${host.permissions}.`,
+      accountSelect(host.accountHint, "aidlc-binding-implementer", bindings.implementerAccountId, (val) => { bindings.implementerAccountId = val; }, host.accountProviders)),
+    accountSection(`The AI reviewer on ${host.label}`, `Reviews and approves as this user. Use a different ${host.label} user than the developer, because nobody can approve their own ${host.change}. If you leave it empty, the developer account reviews and ${host.hasMergeGate ? "nothing can merge by itself" : "its approval does not count"}.`,
+      accountSelect(host.accountHint, "aidlc-binding-reviewer", bindings.reviewerAccountId, (val) => { bindings.reviewerAccountId = val; }, host.accountProviders)),
   );
   if (!tasksShareCodeAccount()) {
-    wrap.append(accountSelect(`${tracker.label}: account for the tasks (${tracker.accountHint})`, "aidlc-binding-tasks", bindings.tasksAccountId, (val) => { bindings.tasksAccountId = val; }, tracker.accountProviders));
+    wrap.append(accountSection(`Tasks in ${tracker.label}`, `Reads, creates and updates each ${tracker.item} as this user. It needs: ${tracker.permissions}.`,
+      accountSelect(tracker.accountHint, "aidlc-binding-tasks", bindings.tasksAccountId, (val) => { bindings.tasksAccountId = val; }, tracker.accountProviders)));
   }
-  wrap.append(
-    accountSelect("Notifications (optional)", "aidlc-binding-notifications", bindings.notificationsAccountId, (val) => { bindings.notificationsAccountId = val; }),
-    Object.assign(document.createElement("p"), { className: "muted compact-copy", textContent: "Missing an account? Add it in Settings → Secrets, then reopen this wizard." }),
-  );
+  wrap.append(accountSection("Notifications", "Where the status report, release and release-notes automations send their messages. The other automations send none.", ...notificationRows()));
   container.append(wrap);
 }
 
-function loadPreview() {
+async function loadPreview() {
+  await wizardState.existingReady;
   return api(`/api/projects/${encodeURIComponent(wizardState.project.id)}/aidlc/preview`, {
     method: "POST",
     // The step itself shows what is still missing.
@@ -424,204 +502,29 @@ function loadPreview() {
   });
 }
 
-/** Creates the project's settings for one automation the first time something about it changes. */
-function changeAutomation(slotKey, changes) {
-  const automations = wizardState.config.automations;
-  automations[slotKey] = { enabled: true, ...automations[slotKey], ...changes };
+/** Joint Bob can create webhooks at GitHub and GitLab, with an account it may use there. */
+function canConnect() {
+  const { code, tasks } = wizardState.config.connections;
+  const { implementerAccountId, tasksAccountId } = wizardState.bindings;
+  const creates = (provider) => provider === "github" || provider === "gitlab";
+  return Boolean(creates(code.provider) && implementerAccountId || creates(tasks.provider) && tasksAccountId);
 }
 
-function automationScheduleRow(automation) {
-  const schedule = wizardState.config.automations[automation.slotKey]?.schedule ?? automation.schedule;
-  const row = document.createElement("div");
-  row.className = "aidlc-automation-schedule";
-  const input = document.createElement("input");
-  input.dataset.testid = `aidlc-automation-schedule-${automation.slotKey}`;
-  if (schedule.frequency === "hourly") {
-    input.type = "number";
-    input.min = "1";
-    input.max = "168";
-    input.value = String(schedule.intervalHours);
-    input.setAttribute("aria-label", `Hours between runs of ${automation.name}`);
-    input.addEventListener("change", () => {
-      if (!input.reportValidity() || !input.value) return;
-      changeAutomation(automation.slotKey, { schedule: { ...schedule, intervalHours: Number(input.value) } });
-    });
-    row.append("Runs every", input, "hours");
-    return row;
-  }
-  const times = [`${String(schedule.hour).padStart(2, "0")}:${String(schedule.minute).padStart(2, "0")}`, ...(schedule.additionalTimes ?? [])];
-  input.value = times.join(", ");
-  input.pattern = "([01][0-9]|2[0-3]):[0-5][0-9](, *([01][0-9]|2[0-3]):[0-5][0-9])*";
-  input.required = true;
-  input.title = "Times such as 08:00, 15:00";
-  input.setAttribute("aria-label", `Daily run times of ${automation.name}`);
-  input.addEventListener("change", () => {
-    if (!input.reportValidity()) return;
-    const [first, ...others] = [...new Set(input.value.split(",").map((time) => time.trim()))];
-    const [hour, minute] = first.split(":").map(Number);
-    const { additionalTimes: _previous, ...rest } = schedule;
-    changeAutomation(automation.slotKey, { schedule: { ...rest, hour, minute, ...(others.length ? { additionalTimes: others } : {}) } });
-  });
-  row.append("Runs daily at", input, schedule.timezone);
-  return row;
+function showConnections(connections, leftovers, failed = []) {
+  const nameOf = (slotKey) => wizardState.catalog.modules.flatMap((module) => module.jobs).find((job) => job.slotKey === slotKey).name;
+  wizardResultBox.hidden = false;
+  const named = (items) => items.map((item) => ({ ...item, name: nameOf(item.slotKey) }));
+  wizardResultBox.append(...connectionResults(named(connections), leftovers, named(failed)));
 }
 
-function flowBox(label, text) {
-  const box = document.createElement("div");
-  box.className = "aidlc-flow-end";
-  const caption = document.createElement("strong");
-  caption.textContent = label;
-  box.append(caption, text);
-  return box;
-}
-
-function automationStatus(automation, enabled, moduleOn) {
-  const hook = wizardState.managed.find((item) => item.slotKey === automation.slotKey)?.webhook;
-  if (!moduleOn || !enabled) return hook ? "Removed when you save" : "Off";
-  if (!hook) return "Created when you save";
-  return hook.enabled ? "Running" : "Paused in Automations";
-}
-
-/** The full instructions, editable; only a text that differs from the built-in one is saved. */
-function automationPrompt(automation, onChange) {
-  const wrap = document.createElement("div");
-  wrap.className = "aidlc-flow-edit";
-  const label = document.createElement("label");
-  label.textContent = "Instructions the agent follows";
-  const text = document.createElement("textarea");
-  text.rows = 8;
-  text.maxLength = 20000;
-  text.value = wizardState.config.automations[automation.slotKey]?.prompt ?? automation.instructions;
-  text.dataset.testid = `aidlc-automation-prompt-${automation.slotKey}`;
-  label.append(text);
-  const reset = document.createElement("button");
-  reset.type = "button";
-  reset.className = "ghost compact";
-  reset.textContent = "Reset to built-in";
-  reset.dataset.testid = `aidlc-automation-reset-${automation.slotKey}`;
-  const note = document.createElement("p");
-  note.className = "muted compact-copy";
-  const save = () => {
-    const own = text.value.trim() && text.value.trim() !== automation.instructions.trim();
-    changeAutomation(automation.slotKey, { prompt: own ? text.value.trim() : undefined });
-    reset.hidden = !own;
-    note.textContent = own ? "Your own text. Later changes to merge rules or labels no longer update it." : "Built-in text. It follows your merge rules and labels.";
-    onChange();
-  };
-  text.addEventListener("input", save);
-  reset.addEventListener("click", () => { text.value = automation.instructions; save(); });
-  save();
-  wrap.append(label, note, reset);
-  return wrap;
-}
-
-function automationCard(automation, moduleOn) {
-  const card = document.createElement("div");
-  card.className = "aidlc-option-card aidlc-automation-card";
-  card.dataset.testid = `aidlc-automation-${automation.slotKey}`;
-  const isEnabled = () => wizardState.config.automations[automation.slotKey]?.enabled !== false;
-
-  const head = document.createElement("div");
-  head.className = "aidlc-option-head";
-  const title = document.createElement("label");
-  title.className = "aidlc-option-title";
-  const enabled = document.createElement("input");
-  enabled.type = "checkbox";
-  enabled.checked = isEnabled();
-  enabled.disabled = !moduleOn;
-  enabled.dataset.testid = `aidlc-automation-enabled-${automation.slotKey}`;
-  title.append(enabled, automation.name);
-  const status = document.createElement("span");
-  status.className = "aidlc-badge";
-  status.dataset.testid = `aidlc-automation-status-${automation.slotKey}`;
-  head.append(title, status);
-
-  const description = document.createElement("div");
-  description.textContent = automation.description;
-
-  const edit = document.createElement("details");
-  edit.dataset.testid = `aidlc-automation-edit-${automation.slotKey}`;
-  edit.open = wizardState.openSlot === automation.slotKey;
-  edit.addEventListener("toggle", () => { if (edit.open) wizardState.openSlot = automation.slotKey; });
-  const summary = document.createElement("summary");
-  const paint = () => {
-    const on = moduleOn && isEnabled();
-    card.classList.toggle("selected", on);
-    status.textContent = automationStatus(automation, isEnabled(), moduleOn);
-    summary.textContent = wizardState.config.automations[automation.slotKey]?.prompt ? "Edit (customised)" : "Edit";
-  };
-  enabled.addEventListener("change", () => { changeAutomation(automation.slotKey, { enabled: enabled.checked }); paint(); });
-  const accounts = document.createElement("div");
-  accounts.className = "aidlc-example";
-  const labels = automation.secretAccountIds.map((id) => secretAccounts.find((account) => account.id === id)?.label ?? id);
-  accounts.textContent = labels.length ? `Uses: ${labels.join(", ")}` : "No account bound. Choose one in Identities & secrets.";
-  const connect = document.createElement("div");
-  connect.className = "aidlc-example";
-  connect.dataset.testid = `aidlc-automation-connect-${automation.slotKey}`;
-  connect.textContent = `Add its address in: ${automation.connect.join("; ")}.`;
-  edit.append(summary, ...(automation.schedule ? [automationScheduleRow(automation)] : []), automationPrompt(automation, paint), accounts, ...(automation.connect.length ? [connect] : []));
-  paint();
-  card.append(head, description, edit);
-  return card;
-}
-
-function flowRow(automation, moduleOn) {
-  const row = document.createElement("div");
-  row.className = "aidlc-flow-row";
-  const schedule = wizardState.config.automations[automation.slotKey]?.schedule ?? automation.schedule;
-  const when = schedule
-    ? schedule.frequency === "hourly" ? `Every ${schedule.intervalHours} h` : `Daily at ${[`${String(schedule.hour).padStart(2, "0")}:${String(schedule.minute).padStart(2, "0")}`, ...(schedule.additionalTimes ?? [])].join(", ")} ${schedule.timezone}`
-    : automation.when;
-  const arrow = () => Object.assign(document.createElement("span"), { className: "aidlc-flow-arrow", textContent: "→", ariaHidden: "true" });
-  row.append(flowBox("When", when), arrow(), automationCard(automation, moduleOn), arrow(), flowBox("Then", automation.then));
-  return row;
-}
-
-function flowLane(module, automations) {
-  const moduleOn = wizardState.config.modules[module.id].enabled;
-  const lane = document.createElement("section");
-  lane.className = `aidlc-flow-lane${moduleOn ? "" : " off"}`;
-  const head = document.createElement("label");
-  head.className = "aidlc-option-title";
-  const input = document.createElement("input");
-  input.type = "checkbox";
-  input.checked = moduleOn;
-  input.dataset.testid = `aidlc-lane-${module.id}`;
-  input.addEventListener("change", () => {
-    wizardState.config.modules[module.id].enabled = input.checked;
-    lane.replaceWith(flowLane(module, automations));
-  });
-  head.append(input, module.label);
-  lane.append(head);
-  if (moduleOn) lane.append(...automations.map((automation) => flowRow(automation, true)));
-  else lane.append(Object.assign(document.createElement("p"), { className: "muted compact-copy", textContent: module.summary }));
-  if (moduleOn && module.id === "coreDelivery") {
-    const merge = document.createElement("p");
-    merge.className = "aidlc-example";
-    const names = { hotfix: "hotfixes", small_fix: "small bug fixes", non_user_facing: "changes users do not see" };
-    const merging = wizardState.config.mergePolicy.autoMergeCategories.map((id) => names[id]).filter(Boolean);
-    merge.textContent = !codeHost().hasMergeGate
-      ? `Merging: you merge every ${codeHost().change} yourself.`
-      : merging.length
-      ? `Merging: ${merging.join(", ")} can merge by themselves. Everything else waits for your signoff (change in Merge classification).`
-      : "Merging: everything waits for your signoff (change in Merge classification).";
-    lane.append(merge);
-  }
-  return lane;
-}
-
-async function renderAutomationsStep(container) {
-  const map = document.createElement("div");
-  map.className = "aidlc-flow";
-  map.dataset.testid = "aidlc-automations-list";
-  map.textContent = "Loading automations...";
-  container.append(map);
-  const { automations } = await loadPreview();
-  const start = document.createElement("p");
-  start.className = "aidlc-suggestion-banner";
-  start.textContent = `It starts in a conversation: you plan the work, choose Hand off, and it becomes a ${taskTracker().item} that these automations pick up.`;
-  map.replaceChildren(start, ...wizardState.catalog.modules.map((module) => flowLane(module, automations.filter((item) => item.moduleId === module.id))));
-}
+const flowContext = {
+  get wizard() { return wizardState; },
+  codeHost, taskTracker, canConnect, loadPreview, showConnections,
+  rerender() {
+    const top = wizardBody.scrollTop;
+    renderWizardStep().then(() => { wizardBody.scrollTop = top; }).catch((error) => toast.error(error.message));
+  },
+};
 
 async function renderPreviewStep(container) {
   const wrap = document.createElement("div");
@@ -631,8 +534,16 @@ async function renderPreviewStep(container) {
   const preview = await loadPreview();
   wrap.replaceChildren();
   const summary = document.createElement("p");
-  summary.textContent = `Ready to write ${preview.filesToWrite.length} repo files and reconcile ${preview.automationsCount} AI-DLC managed automations.`;
+  const kept = Object.values(wizardState.bindings.existing).map((link) => link.name);
+  summary.textContent = `Saving writes ${preview.filesToWrite.length} files to the repository and leaves AI-DLC running ${preview.automationsCount} automations of its own.`;
   wrap.append(summary);
+  if (wizardState.existingErrors.length) {
+    const unread = document.createElement("p");
+    unread.className = "aidlc-warning";
+    unread.textContent = `Some automations of this project could not be read, so check for duplicates before you save. ${wizardState.existingErrors.join(" ")}`;
+    wrap.append(unread);
+  }
+  if (kept.length) wrap.append(Object.assign(document.createElement("p"), { textContent: `Your own automations keep doing their jobs, unchanged: ${kept.join(", ")}.` }));
 
   const filesTitle = document.createElement("strong");
   filesTitle.textContent = "Files committed to repository";
@@ -674,7 +585,8 @@ async function renderWizardStep() {
   wizardApplyBtn.textContent = wizardState.enabled ? "Save changes" : "Commit & Sync AI-DLC";
   wizardForm.classList.toggle("wide", wizardState.step === "automations");
   wizardLegacyBanner.hidden = wizardState.step !== "existing";
-  wizardBody.replaceChildren();
+  // A change on the Automations step redraws in place, so the window does not jump.
+  if (wizardState.step !== "automations") wizardBody.replaceChildren();
 
   if (wizardState.step === "connections") renderConnectionsStep(wizardBody);
   else if (wizardState.step === "roles") renderRolesStep(wizardBody);
@@ -683,7 +595,7 @@ async function renderWizardStep() {
   else if (wizardState.step === "merge") renderMergePolicyStep(wizardBody);
   else if (wizardState.step === "identities") renderIdentitiesStep(wizardBody);
   else if (wizardState.step === "automations" || wizardState.step === "preview") {
-    try { await (wizardState.step === "automations" ? renderAutomationsStep : renderPreviewStep)(wizardBody); }
+    try { await (wizardState.step === "automations" ? renderAutomationsStep(wizardBody, flowContext) : renderPreviewStep(wizardBody)); }
     catch (error) {
       // The server refuses unfinished settings; its message says which step to complete.
       wizardBody.replaceChildren(Object.assign(document.createElement("p"), { className: "aidlc-suggestion-banner", textContent: error.message }));
@@ -691,11 +603,23 @@ async function renderWizardStep() {
   }
 }
 
+async function loadExisting(wizard) {
+  try {
+    const { existing, errors } = await api(`/api/projects/${encodeURIComponent(wizard.project.id)}/aidlc/existing`);
+    wizard.existing = existing;
+    wizard.existingErrors = errors;
+    preselectExisting(wizard);
+  } catch (error) {
+    wizard.existingErrors = [error.message];
+  }
+}
+
 export async function openAidlcWizard(project, { slotKey = null } = {}) {
-  const [catalog, status] = await Promise.all([
+  const [catalog, status, , ntfy] = await Promise.all([
     getCatalog(),
     api(`/api/projects/${encodeURIComponent(project.id)}/aidlc`),
     loadSecretAccounts().catch(() => {}),
+    api("/api/ntfy/services"),
   ]);
   wizardState = {
     project,
@@ -706,10 +630,17 @@ export async function openAidlcWizard(project, { slotKey = null } = {}) {
     config: deepClone(status.config),
     bindings: deepClone(status.bindings),
     managed: status.managedAutomations,
-    openSlot: slotKey,
+    openSlots: new Set(slotKey ? [slotKey] : []),
+    // Automations the project already has, read from every machine while the first steps are filled in.
+    existing: [],
+    existingErrors: [],
+    preselected: new Set(),
+    connect: true,
+    ntfyServices: ntfy.services,
     // A configured project opens on the automations map, the part people come back to change.
     step: status.enabled ? "automations" : status.legacyDetected ? "existing" : "connections",
   };
+  wizardState.existingReady = loadExisting(wizardState);
   wizardProjectLabel.textContent = `AI-DLC · ${project.name}`;
   wizardSyncRepoBtn.hidden = !status.enabled;
   // These folders can hold a current install and its specs, so deleting them is always the person's own choice.
@@ -723,7 +654,7 @@ export async function openAidlcWizard(project, { slotKey = null } = {}) {
 
 wizardSelectRecommendedBtn.addEventListener("click", () => {
   if (!wizardState) return;
-  wizardState.config = { ...deepClone(wizardState.catalog.recommended), connections: wizardState.config.connections };
+  wizardState.config = { ...deepClone(wizardState.catalog.recommended), connections: wizardState.config.connections, labels: wizardState.config.labels };
   toast("Applied all recommended AI-DLC defaults");
   renderWizardStep().catch((error) => toast.error(error.message));
 });
@@ -732,13 +663,12 @@ wizardSyncRepoBtn.addEventListener("click", async () => {
   if (!wizardState) return;
   wizardSyncRepoBtn.disabled = true;
   try {
-    const synced = await api(`/api/projects/${encodeURIComponent(wizardState.project.id)}/aidlc/sync`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
-    wizardState.config = deepClone(synced.config);
-    wizardState.managed = synced.managedAutomations;
-    toast(`Synced ${synced.managedAutomations.length} managed automations from .aidlc/config.json`);
+    // Only reads the file. Saving is a step of its own, after the person has seen who does each job.
+    const { config } = await api(`/api/projects/${encodeURIComponent(wizardState.project.id)}/aidlc`);
+    await wizardState.existingReady;
+    wizardState.config = deepClone(config);
+    preselectExisting(wizardState);
+    toast("Read .aidlc/config.json. Check the Automations step, then choose Save changes.");
     renderWizardStep().catch((error) => toast.error(error.message));
   } catch (error) {
     toast.error(error.message);
@@ -758,6 +688,7 @@ wizardForm.addEventListener("submit", async (event) => {
   if (!wizardState) return;
   wizardApplyBtn.disabled = true;
   try {
+    await wizardState.existingReady;
     const result = await api(`/api/projects/${encodeURIComponent(wizardState.project.id)}/aidlc/apply`, {
       method: "POST",
       body: JSON.stringify({
@@ -765,6 +696,7 @@ wizardForm.addEventListener("submit", async (event) => {
         bindings: wizardState.bindings,
         replaceLegacy: wizardReplaceLegacy.checked,
         commit: true,
+        connect: wizardState.connect && canConnect(),
       }),
     });
     wizardState.enabled = true;
@@ -786,11 +718,7 @@ wizardForm.addEventListener("submit", async (event) => {
       push.textContent = "The commit is local. Push it so the rest of the team and the automations have it.";
       wizardResultBox.append(push);
     }
-    if (result.reconcile.newAddresses) {
-      const note = document.createElement("p");
-      note.textContent = `Created ${result.reconcile.newAddresses} webhook triggers (open each in Automations, use New address, and add it where its Edit panel here says).`;
-      wizardResultBox.append(note);
-    }
+    showConnections(result.connections, result.leftovers, result.failed);
     toast("AI-DLC configured for project");
     await renderWizardStep();
     await refreshProjectsQuietly();

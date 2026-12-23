@@ -47,7 +47,17 @@ function matchesFilter(row, filter) {
   return row.projectIds.some((id) => filter.includes(id));
 }
 
-const visibleRows = () => data.rows.filter((row) => matchesFilter(row, state.controlCenter.filter));
+/** Whose automations the list shows. */
+const SCOPES = [
+  ["all", "Everything", () => true, "Every automation and report"],
+  ["project", "Project", (row) => row.scope === "project" && !row.aidlc, "Made for one project by you or an agent"],
+  ["aidlc", "AI-DLC", (row) => row.aidlc, "Created by a project's AI-DLC setup, which keeps their instructions"],
+  ["general", "General", (row) => row.scope === "general", "Not tied to a project: your assistants' automations and reports on every project"],
+];
+let scopeFilter = "all";
+
+const inScope = (row) => SCOPES.find(([id]) => id === scopeFilter)[2](row);
+const visibleRows = () => data.rows.filter((row) => matchesFilter(row, state.controlCenter.filter) && inScope(row));
 
 // ── Layout ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -89,7 +99,10 @@ flowViewBtn.dataset.testid = "automations-view-flow";
 tableViewBtn.addEventListener("click", () => setViewMode("table"));
 flowViewBtn.addEventListener("click", () => setViewMode("flow"));
 viewSwitch.append(tableViewBtn, flowViewBtn);
-bar.append(filters, viewSwitch);
+const scopes = testid(makeNode("div", "control-filters automations-scopes"), "automations-scopes");
+scopes.setAttribute("role", "group");
+scopes.setAttribute("aria-label", "Filter by what automations belong to");
+bar.append(scopes, filters, viewSwitch);
 
 // What could not be read: one line naming the machines or projects, the full messages under Details.
 const problems = testid(makeNode("details", "automations-problems"), "automations-problems");
@@ -220,6 +233,11 @@ function renderRow(row) {
   const nameLine = makeNode("span", "automation-name-line");
   if (row.character) nameLine.append(renderCharacterAvatar(row.character, { size: 22, running: (row.activeRuns ?? 0) > 0 || row.last?.state === "running" }));
   nameLine.append(testid(makeNode("strong", "", row.name), "automation-name"));
+  if (row.aidlc || row.scope === "general") {
+    const owner = testid(makeNode("span", "aflow-plan-chip", row.aidlc ? "AI-DLC" : "General"), "automation-scope");
+    owner.title = SCOPES.find(([id]) => id === (row.aidlc ? "aidlc" : "general"))[3];
+    nameLine.append(owner);
+  }
   if (row.plan?.phases?.length) {
     const count = row.plan.phases.length;
     const stages = row.plan.automatic && !row.plan.draftedAt;
@@ -274,6 +292,17 @@ async function sendNow(button, row) {
   } catch (error) { toast.error(error.message); } finally { button.disabled = false; }
 }
 
+function renderScopes() {
+  const rows = data.rows.filter((row) => matchesFilter(row, state.controlCenter.filter));
+  scopes.replaceChildren(...SCOPES.map(([id, label, matches, hint]) => {
+    const chip = makeButton(`${label} ${rows.filter(matches).length}`, `automations-scope-${id}`, () => { scopeFilter = id; paint(); }, "control-chip");
+    chip.title = hint;
+    chip.classList.toggle("active", id === scopeFilter);
+    chip.setAttribute("aria-pressed", String(id === scopeFilter));
+    return chip;
+  }));
+}
+
 function renderFilters() {
   const withRows = new Set(data.rows.flatMap((row) => row.projectIds));
   const chosen = state.controlCenter.filter;
@@ -305,6 +334,7 @@ function setFilter(next) {
 function paint(page = "first") {
   paintAlertsButton();
   filterKey = JSON.stringify(state.controlCenter.filter);
+  renderScopes();
   renderFilters();
   renderProblems(data.errors);
   renderNotices(data.notices, data.conflicts);
@@ -421,7 +451,7 @@ async function editAutomation(row) {
     eyebrow: "AI-DLC automation",
     title: row.name,
     options: [
-      { value: "flow", label: "Instructions and schedule", hint: "Opens the project's AI-DLC flow. Saved in the repository." },
+      { value: "flow", label: "Instructions and what starts it", hint: "Opens the project's AI-DLC flow. Saved in the repository." },
       { value: "settings", label: "Agent, model and address", hint: "Opens the automation editor. AI-DLC keeps these." },
     ],
   });
@@ -521,6 +551,7 @@ mountAutomationEditor({
 export function openAutomationsFor(projectId) {
   closeAutomationEditor();
   if (!isControlCenterOpen()) setMobileView("control");
+  scopeFilter = "all";
   setFilter(projectId ? [projectId] : []);
   showControlView("automations");
 }

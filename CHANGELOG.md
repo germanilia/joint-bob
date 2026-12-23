@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.394.0 — 2026-12-23
+
+- AI-DLC works with the automations a project already has. The wizard reads them from every machine and, for each job, lets you choose AI-DLC, your own automation or nobody. One whose name fits a job is chosen for you. AI-DLC never changes or deletes an automation it did not create.
+- Each AI-DLC automation can start from a webhook or on a schedule, and you can switch both ways.
+- Joint Bob creates the GitHub and GitLab webhooks for you when the chosen account may and the machine has a public address or a relay. Otherwise the wizard shows the address and where to add it.
+- An address stays as it is until its automation has to listen somewhere else. If one automation cannot be changed, for example because it is running, the others are still saved and the wizard says which one to save again.
+- **Read from repo** only reads the file. Nothing changes until you save, so it can no longer add a second automation for a job that already has one.
+- GitHub’s test call to a new webhook is answered and no longer starts a run. It contains the webhook’s own secret address.
+- Choose what makes the AI start a task: a label, a status or an assignee.
+- The accounts step explains what each account is for, and notifications go to a channel you choose: ntfy, Telegram, Slack or another way.
+- The Automations screen tells project, AI-DLC and general automations apart, with a filter for each.
+
 ## 2.393.4 — 2026-12-23
 
 - **Model routing:** Simple questions that Bob Auto sends to Claude Haiku now run at medium reasoning instead of low, so it stops less often before checking (14 of 71 judged turns fell short).

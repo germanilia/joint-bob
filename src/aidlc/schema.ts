@@ -80,6 +80,8 @@ const automationSettingsSchema = z.object({
   enabled: z.boolean().default(true),
   /** Replaces the built-in instructions. */
   prompt: z.string().trim().min(1).max(20_000).optional(),
+  /** What starts it, when that differs from the built-in choice. */
+  trigger: z.enum(["webhook", "schedule"]).optional(),
   schedule: scheduleSchema.optional(),
 }).strict();
 
@@ -124,10 +126,16 @@ const connectionsSchema = z.object({
   tasks: z.object({
     provider: z.enum(TASK_TRACKER_IDS).default("github"),
     location: z.string().trim().max(300).default(""),
+    /** What makes the AI pick a task up. For a label, the label is `labels.aiTask`. */
+    pickup: z.object({
+      by: z.enum(["label", "status", "assignee"]).default("label"),
+      value: z.string().trim().max(120).regex(/^[^"`\r\n]*$/, "Use one line without quotes").default(""),
+    }).strict().prefault({}),
     notes: z.string().trim().max(4000).default(""),
   }).strict().prefault({}),
 }).strict().superRefine((connections, context) => {
   const { code, tasks } = connections;
+  if (tasks.pickup.by !== "label" && !tasks.pickup.value) context.addIssue({ code: "custom", path: ["tasks", "pickup"], message: "Code & tasks: fill in what makes the AI pick a task up" });
   if (code.provider === "other" && !code.notes) context.addIssue({ code: "custom", path: ["code", "notes"], message: "Code & tasks: describe how to reach your code host" });
   if (tasks.provider === "other" && !tasks.notes) context.addIssue({ code: "custom", path: ["tasks", "notes"], message: "Code & tasks: describe how to reach your task tool" });
   if (tasks.provider !== "other" && !tasks.location && !tasksShareCodeAccount(connections)) {
@@ -197,7 +205,7 @@ export interface AidlcCatalogModule {
   recommended: boolean;
   summary: string;
   example: string;
-  automations: string[];
+  jobs: Array<{ slotKey: AidlcAutomationSlot; name: string }>;
 }
 
 export const AIDLC_ROLES: AidlcCatalogRole[] = [
@@ -306,43 +314,43 @@ export const AIDLC_WORK_TYPES: AidlcCatalogWorkType[] = [
 export const AIDLC_MODULES: AidlcCatalogModule[] = [
   {
     id: "coreDelivery",
-    label: "Core delivery loop",
+    label: "Build and review",
     recommended: true,
     summary: "Implements tasks in worktrees, reviews every change independently, runs targeted tests and applies your merge rules.",
     example: "Hand off a planned feature -> task -> change -> independent QA review -> merged or waiting for you.",
-    automations: ["AI-DLC Issue Implementer", "AI-DLC PR Reviewer"],
+    jobs: [{ slotKey: "core.issue_implementer", name: "AI-DLC Issue Implementer" }, { slotKey: "core.pr_reviewer", name: "AI-DLC PR Reviewer" }],
   },
   {
     id: "selfHealing",
-    label: "Self-healing & hygiene",
+    label: "Fix and clean up",
     recommended: true,
-    summary: "Failed CI pipeline fixer and scheduled stale PR cleanup.",
+    summary: "Repairs failed CI runs and closes or nudges forgotten changes.",
     example: "Targeted test fails on PR -> fixer diagnoses logs and pushes a tested fix without weakening tests.",
-    automations: ["AI-DLC Failed Pipeline Fixer", "AI-DLC Stale PR Cleanup"],
+    jobs: [{ slotKey: "self_healing.pipeline_fixer", name: "AI-DLC Failed Pipeline Fixer" }, { slotKey: "self_healing.stale_pr_cleanup", name: "AI-DLC Stale PR Cleanup" }],
   },
   {
     id: "opsReliability",
-    label: "Built-in ops reliability",
+    label: "Status reports",
     recommended: true,
-    summary: "Native webhook recovery sweep, stuck automation alarm, heartbeat, and pending-decisions digest.",
-    example: "Replaces loose ~/.local/share/jb-ops scripts with managed scheduled checks and decision digests.",
-    automations: ["AI-DLC Ops Reliability & Digest"],
+    summary: "Tells you what is stuck and which decisions wait for you.",
+    example: "Every hour: two changes wait for your signoff, one task is stuck.",
+    jobs: [{ slotKey: "ops.reliability_digest", name: "AI-DLC Ops Reliability & Digest" }],
   },
   {
     id: "incidentIntake",
-    label: "Incident intake",
+    label: "Errors from your app",
     recommended: false,
-    summary: "Prod and dev error webhooks deduplicated by SHA-256 fingerprint into one task per incident.",
+    summary: "Turns error alerts into tasks, one per problem.",
     example: "Backend exception hits webhook -> deduplicates via fp-<hash> -> routes fix or flags needs-decision.",
-    automations: ["AI-DLC Error Alert Intake"],
+    jobs: [{ slotKey: "incident.error_intake", name: "AI-DLC Error Alert Intake" }],
   },
   {
     id: "releases",
-    label: "Releases & promotion",
+    label: "Releases",
     recommended: false,
-    summary: "Scheduled production promotion honoring release-hold plus dev/prod release notes.",
+    summary: "Releases verified work to production on a schedule and tells the team what changed.",
     example: "Promotes dev-verified main commit twice daily after full regression unless release-hold is open.",
-    automations: ["AI-DLC Scheduled Release", "AI-DLC Release Notes"],
+    jobs: [{ slotKey: "releases.scheduled_promotion", name: "AI-DLC Scheduled Release" }, { slotKey: "releases.notes", name: "AI-DLC Release Notes" }],
   },
 ];
 

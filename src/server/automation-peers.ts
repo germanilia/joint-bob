@@ -28,7 +28,7 @@ export async function signedAutomationFetch(peer: { id: string; url: string }, c
 }
 
 /** The automations of one project on every machine that holds some, as other lists and the history filter read them. A slow machine shows its last answer. */
-export async function listProjectAutomations(projectId: string): Promise<{ automations: Webhook[]; errors: Array<{ nodeId: string; error: string }> }> {
+export async function listProjectAutomations(projectId: string): Promise<{ automations: Array<Webhook & { nodeId: string }>; errors: Array<{ nodeId: string; error: string }> }> {
   const local = await getClusterNode();
   const nodes = [local, ...await listRuntimePeers(projectId)];
   const results = await Promise.all(nodes.map(async (node) => {
@@ -40,5 +40,5 @@ export async function listProjectAutomations(projectId: string): Promise<{ autom
       return { nodeId: node.id, automations: [] as Webhook[], error: error instanceof Error ? error.message : String(error) };
     }
   }));
-  return { automations: results.flatMap((result) => result.automations), errors: results.flatMap((result) => "error" in result && result.error ? [{ nodeId: result.nodeId, error: result.error }] : []) };
+  return { automations: results.flatMap((result) => result.automations.map((automation) => ({ ...automation, nodeId: result.nodeId }))), errors: results.flatMap((result) => "error" in result && result.error ? [{ nodeId: result.nodeId, error: result.error }] : []) };
 }

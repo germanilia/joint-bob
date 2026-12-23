@@ -19,6 +19,7 @@
 .automations-conflict { color: var(--text); }
 .automations-conflict button { margin: 4px 6px 0 0; }
 
+.control-bar .automations-scopes { flex: none; max-width: 100%; padding-inline-end: 10px; border-inline-end: 1px solid var(--line-strong); }
 .automations-table { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 8px 14px 10px; container: automations / inline-size; }
 .automations-table[hidden], .automations-form[hidden] { display: none; }
 .automation-columns, .automation-row {

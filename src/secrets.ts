@@ -663,6 +663,16 @@ function ensureAskPassHelper(): string {
 
 /** GitHub is a provider, not a code path: this reads the already-resolved variable map and
     fans one token out to every name the tooling expects. No token means no GitHub variables. */
+/** What a GitLab API call needs from a saved account the acting person may use. */
+export function gitlabApiAccount(accountId: string): { url: string; token: string } {
+  const row = visibleAccountRow(accountId);
+  const variables = Object.fromEntries(storedVariables(row).map(({ name, value }) => [name, value]));
+  if (row.provider !== "gitlab" || !variables.GITLAB_URL || !variables.GITLAB_TOKEN) throw new Error("GitLab account needs GITLAB_URL and GITLAB_TOKEN");
+  const url = new URL(variables.GITLAB_URL);
+  if (url.protocol !== "https:") throw new Error("GITLAB_URL must start with https://");
+  return { url: url.origin + url.pathname.replace(/\/+$/, ""), token: variables.GITLAB_TOKEN };
+}
+
 export function gitlabGitEnvironment(accountId: string, repositoryUrl: string): NodeJS.ProcessEnv {
   const row = visibleAccountRow(accountId);
   if (row.provider !== "gitlab") throw new Error("Select a GitLab secret account");

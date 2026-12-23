@@ -71,7 +71,8 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
   const applyRes = await api<{
     enabled: boolean;
     repo: { committed: boolean; commitSha: string | null; deletedPaths: string[]; writtenPaths: string[] };
-    reconcile: { createdCount: number; updatedCount: number; deletedCount: number; newAddresses: number };
+    reconcile: { createdCount: number; updatedCount: number; deletedCount: number };
+    connections: Array<{ slotKey: string; places: Array<{ connected: boolean }>; address: string | null }>;
     managedAutomations: Array<{ slotKey: string; webhook: { enabled: boolean } }>;
   }>(
     node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/apply`,
@@ -90,11 +91,18 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
   assert.equal(applyRes.body.reconcile.createdCount, 5);
   assert.equal(applyRes.body.managedAutomations.length, 5);
 
+  // GitHub's test call carries the address itself, so it is answered and starts nothing; HEAD is Trello's test.
+  const address = applyRes.body.connections[0].address!;
+  const ping = await fetch(address, { method: "POST", headers: { "content-type": "application/json", "x-github-event": "ping" }, body: JSON.stringify({ hook: { config: { url: address } } }) });
+  assert.equal(ping.status, 200);
+  const called = await api<{ automations: Array<{ name: string; receivedCount: number }> }>(node, session, "GET", "/automations");
+  assert.deepEqual(called.body.automations.filter((item) => item.receivedCount > 0), []);
+
   // Project list now reports aidlcEnabled: true
   const projectsAfter = await api<{ projects: Array<{ id: string; aidlcEnabled?: boolean }> }>(node, session, "GET", "/projects");
   assert.equal(projectsAfter.body.projects.find((item) => item.id === project.id)?.aidlcEnabled, true);
 
-  // 6. Manual edit to .aidlc/config.json + POST /sync updates managed automations cleanly
+  // 6. Manual edit to .aidlc/config.json + saving it updates managed automations cleanly
   const configPath = path.join(project.path, ".aidlc", "config.json");
   const edited = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown> & { modules: Record<string, { enabled: boolean }> };
   edited.modules.selfHealing.enabled = false;
@@ -102,7 +110,8 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
   await writeFile(configPath, JSON.stringify(edited, null, 2), "utf8");
 
   const syncRes = await api<{ reconcile: { createdCount: number; deletedCount: number }; managedAutomations: Array<{ slotKey: string }> }>(
-    node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/sync`, {},
+    node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/apply`,
+    { config: (await api<{ config: object }>(node, session, "GET", `/projects/${encodeURIComponent(project.id)}/aidlc`)).body.config },
   );
   assert.equal(syncRes.status, 200);
   assert.equal(syncRes.body.reconcile.createdCount, 1);

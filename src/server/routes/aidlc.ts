@@ -9,13 +9,16 @@ import {
   aidlcProjectBindingsSchema,
   describeAidlcAutomations,
   desiredAidlcAutomations,
+  doneByExisting,
   getProjectAidlcBindings,
   listManagedAidlcAutomations,
   reconcileProjectAidlcAutomations,
+  setManagedHooks,
   setProjectAidlcBindings,
   type AidlcAutomationCommands,
 } from "../../aidlc/automations.js";
 import { classifyAidlcWork } from "../../aidlc/classify.js";
+import { suggestJobs, type ExistingAutomation } from "../../aidlc/existing.js";
 import {
   buildAidlcConversationPrompt,
   buildHandoffIssuePayload,
@@ -29,12 +32,17 @@ import {
   retiredAidlcWorkflows,
 } from "../../aidlc/repo-files.js";
 import {
+  AIDLC_AUTOMATION_SLOTS,
   AIDLC_ROLE_IDS,
   AIDLC_WORK_TYPE_IDS,
   aidlcCatalog,
   aidlcConfigSchema,
   recommendedAidlcConfig,
 } from "../../aidlc/schema.js";
+import { getClusterNode } from "../../cluster.js";
+import { connectAutomation, connectSavedAutomations, removeHooks } from "../aidlc-hooks.js";
+import { listProjectAutomations } from "../automation-peers.js";
+import { listRuntimePeers } from "../runtime-peers.js";
 import { sendError } from "../http-auth.js";
 import { assertProjectEditable, projectView } from "../projects.js";
 import { broadcastToProject, projectAudience } from "../realtime.js";
@@ -53,6 +61,8 @@ const applySchema = z.object({
   bindings: aidlcProjectBindingsSchema.optional(),
   replaceLegacy: z.boolean().default(false),
   commit: z.boolean().default(true),
+  /** Create the webhooks at GitHub or GitLab for the addresses this save makes. */
+  connect: z.boolean().default(false),
 }).strict();
 
 const suggestSchema = z.object({
@@ -82,15 +92,25 @@ const handoffSchema = z.object({
   securityRelated: z.boolean().optional(),
 }).strict();
 
-/** The same create, change and delete as the Automations screen, on this machine. */
-const automationCommands: AidlcAutomationCommands = {
-  async create(input) {
-    const saved = await runAutomationCommand(undefined, { action: "create", input }) as { automation: { id: string }; secret: string | null };
-    return { id: saved.automation.id, secret: saved.secret };
-  },
-  async update(id, input) { await runAutomationCommand(undefined, { action: "update", id, input }); },
-  async remove(id) { await runAutomationCommand(undefined, { action: "delete", id }); },
-};
+/** The same create, change and delete as the Automations screen, on this machine. Webhooks the person has to remove go in `leftovers`. */
+function automationCommands(project: ProjectRecord, leftovers: string[]): AidlcAutomationCommands {
+  return {
+    async create(input) {
+      const saved = await runAutomationCommand(undefined, { action: "create", input }) as { automation: { id: string }; secret: string | null };
+      return { id: saved.automation.id, secret: saved.secret };
+    },
+    async update(id, input) {
+      const saved = await runAutomationCommand(undefined, { action: "update", id, input }) as { secret: string | null };
+      return { secret: saved.secret };
+    },
+    async remove(id) { await runAutomationCommand(undefined, { action: "delete", id }); },
+    async disconnect(hooks) { leftovers.push(...await removeHooks(project, hooks)); },
+  };
+}
+
+async function regenerate(id: string): Promise<string> {
+  return (await runAutomationCommand(undefined, { action: "regenerate", id }) as { secret: string }).secret;
+}
 
 /** Saving creates webhooks and writes into the repository, so it needs what both of those need. Sends the refusal itself. */
 async function mayConfigure(project: ProjectRecord, request: Request, response: Response): Promise<boolean> {
@@ -117,16 +137,25 @@ function refusedSettings(error: unknown, response: Response): boolean {
 
 /** Only what the wizard shows: an automation's address and sender list stay out. */
 function managedSummary(automations: ReturnType<typeof listManagedAidlcAutomations>) {
-  return automations.map(({ slotKey, webhookId, webhook }) => ({ slotKey, webhookId, webhook: { enabled: webhook.enabled } }));
+  return automations.map(({ slotKey, webhookId, webhook, hooks }) => ({
+    slotKey, webhookId, webhook: { enabled: webhook.enabled, trigger: webhook.trigger },
+    connectedTo: hooks.map((hook) => hook.repository),
+  }));
 }
 
-async function saveAutomations(project: ProjectRecord, config: z.infer<typeof aidlcConfigSchema>) {
+async function saveAutomations(project: ProjectRecord, config: z.infer<typeof aidlcConfigSchema>, connect: boolean) {
   const db = await clusterV2Database();
-  const reconcile = await reconcileProjectAidlcAutomations(db, project, config, automationCommands);
+  const leftovers: string[] = [];
+  const commands = automationCommands(project, leftovers);
+  const reconcile = await reconcileProjectAidlcAutomations(db, project, config, commands);
   broadcastToProject(project.id, { type: "aidlcChanged", projectId: project.id });
+  const { connections, failed } = await connectSavedAutomations(project, config, getProjectAidlcBindings(db, project.id), reconcile, connect, { ...commands, regenerate });
   return {
-    reconcile: { createdCount: reconcile.created.length, updatedCount: reconcile.updated.length, deletedCount: reconcile.deleted.length, newAddresses: reconcile.newAddresses },
-    managedAutomations: managedSummary(reconcile.automations),
+    reconcile: { createdCount: reconcile.created.length, updatedCount: reconcile.updated.length, deletedCount: reconcile.deleted.length },
+    connections,
+    leftovers,
+    failed: [...reconcile.failed, ...failed],
+    managedAutomations: managedSummary(listManagedAidlcAutomations(db, project.id)),
   };
 }
 
@@ -158,6 +187,47 @@ app.get("/api/projects/:projectId/aidlc", async (request, response, next) => {
   }
 });
 
+/** Every automation of the project that AI-DLC did not create, on every machine, so none is duplicated or disturbed. */
+app.get("/api/projects/:projectId/aidlc/existing", async (request, response, next) => {
+  try {
+    const project = await getProject(request.params.projectId);
+    if (!project) { sendError(response, 404, "Project not found"); return; }
+    if (!await mayConfigure(project, request, response)) return;
+    const [{ automations, errors }, local, peers, db] = await Promise.all([listProjectAutomations(project.id), getClusterNode(), listRuntimePeers(project.id), clusterV2Database()]);
+    const nodeNames = new Map([[local.id, local.name], ...peers.map((peer) => [peer.id, peer.name] as const)]);
+    const own = new Set(listManagedAidlcAutomations(db, project.id).map((item) => item.webhookId));
+    const others = [...new Map(automations.filter((item) => !own.has(item.id)).map((item) => [item.id, item])).values()];
+    const suggested = suggestJobs(others);
+    const existing: ExistingAutomation[] = others.map((item) => ({
+      id: item.id, nodeId: item.nodeId, nodeName: nodeNames.get(item.nodeId) ?? "another machine", name: item.name, description: item.description ?? "",
+      trigger: item.trigger, schedule: item.schedule, enabled: item.enabled, suggestedSlot: suggested.get(item.id) ?? null,
+    }));
+    response.json({ existing, errors: errors.map(({ nodeId, error }) => `${nodeNames.get(nodeId) ?? "A machine"}: ${error}`) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Gives one automation a new address and creates the webhooks that call it. The old address stops working. */
+app.post("/api/projects/:projectId/aidlc/automations/:slotKey/connect", async (request, response, next) => {
+  try {
+    const project = await getProject(request.params.projectId);
+    if (!project) { sendError(response, 404, "Project not found"); return; }
+    if (!await mayConfigure(project, request, response)) return;
+    const config = await readProjectAidlcConfig(project.path);
+    const db = await clusterV2Database();
+    const managed = listManagedAidlcAutomations(db, project.id).find((item) => item.slotKey === request.params.slotKey && item.webhook.trigger === "webhook");
+    if (!config || !managed) { sendError(response, 404, "Save this automation first"); return; }
+    const leftovers = await removeHooks(project, managed.hooks);
+    setManagedHooks(db, managed.webhookId, [], "");
+    const secret = await regenerate(managed.webhookId);
+    const connection = await connectAutomation(project, config, getProjectAidlcBindings(db, project.id), { slotKey: managed.slotKey as (typeof AIDLC_AUTOMATION_SLOTS)[number], webhookId: managed.webhookId }, secret, true);
+    response.json({ connection, leftovers, managedAutomations: managedSummary(listManagedAidlcAutomations(db, project.id)) });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.post("/api/projects/:projectId/aidlc/preview", async (request, response, next) => {
   try {
     const project = await getProject(request.params.projectId);
@@ -165,8 +235,8 @@ app.post("/api/projects/:projectId/aidlc/preview", async (request, response, nex
     const body = previewSchema.parse(request.body);
     const legacyPaths = body.replaceLegacy ? await detectLegacyAidlc(project.path) : [];
     const bindings = body.bindings ?? getProjectAidlcBindings(await clusterV2Database(), project.id);
-    const plan = buildAidlcRepoPlan(body.config, legacyPaths, body.replaceLegacy);
-    const retired = await retiredAidlcWorkflows(project.path, body.config);
+    const plan = buildAidlcRepoPlan(body.config, legacyPaths, body.replaceLegacy, !doneByExisting(bindings, "core.pr_reviewer"));
+    const retired = await retiredAidlcWorkflows(project.path, body.config, !doneByExisting(bindings, "core.pr_reviewer"));
     response.json({
       filesToWrite: plan.filesToWrite.map(({ path: filePath, summary }) => ({ path: filePath, summary })),
       pathsToDelete: [...plan.pathsToDelete, ...retired],
@@ -191,28 +261,14 @@ app.post("/api/projects/:projectId/aidlc/apply", async (request, response, next)
     const desired = desiredAidlcAutomations(project, body.config, requested);
     for (const { input } of desired) validateProjectSecretAccounts(project.id, input.secretAccountIds);
     if (desired.length) defaultAutomationEngine();
-    const repo = await applyAidlcRepoPlan(project.path, body.config, { replaceLegacy: body.replaceLegacy, commit: body.commit });
+    const repo = await applyAidlcRepoPlan(project.path, body.config, { replaceLegacy: body.replaceLegacy, commit: body.commit, ownReviewer: !doneByExisting(requested, "core.pr_reviewer") });
     const bindings = body.bindings ? setProjectAidlcBindings(db, project.id, body.bindings) : requested;
-    const saved = await saveAutomations(project, body.config);
+    const saved = await saveAutomations(project, body.config, body.connect);
     (await projectAudience(project.id))({ type: "projectsChanged" });
     response.json({ enabled: true, config: body.config, bindings, repo, ...saved });
   } catch (error) {
     if (refusedSettings(error, response)) return;
     if (error instanceof AidlcRepoError) { sendError(response, 409, error.message); return; }
-    next(error);
-  }
-});
-
-app.post("/api/projects/:projectId/aidlc/sync", async (request, response, next) => {
-  try {
-    const project = await getProject(request.params.projectId);
-    if (!project) { sendError(response, 404, "Project not found"); return; }
-    if (!await mayConfigure(project, request, response)) return;
-    const config = await readProjectAidlcConfig(project.path);
-    if (!config) { sendError(response, 404, "AI-DLC is not configured in this project repository"); return; }
-    const bindings = getProjectAidlcBindings(await clusterV2Database(), project.id);
-    response.json({ enabled: true, config, bindings, ...await saveAutomations(project, config) });
-  } catch (error) {
     next(error);
   }
 });

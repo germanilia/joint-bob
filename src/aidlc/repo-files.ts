@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { codeHost, taskTracker } from "./connectors.js";
+import { codeHost, pickupRule, taskTracker } from "./connectors.js";
 import { aidlcConfigSchema, type AidlcConfig } from "./schema.js";
 
 const execFileAsync = promisify(execFile);
@@ -104,7 +104,7 @@ Upstream methodology source: https://github.com/awslabs/aidlc-workflows (${confi
 3. Collapse missing roles onto \`tech_lead\` or automated QA rather than blocking progress.
 4. At the end of Planning, before Construction begins, stop and offer the per-feature implementation choice:
    - **Implement locally**: continue Construction guided in this session.
-   - **Hand off to automation**: create a ${taskTracker(config.connections).item} labeled \`${config.labels.handoff}\` and \`${config.labels.aiTask}\` carrying all generated workspace AI-DLC artifacts.
+   - **Hand off to automation**: create a ${taskTracker(config.connections).item} with the label \`${config.labels.handoff}\`, then ${pickupRule(config).apply}, carrying all generated workspace AI-DLC artifacts.
 
 ## Part 2: Automated delivery and merge classification
 
@@ -234,11 +234,12 @@ jobs:
 `;
 }
 
-function usesMergeGate(config: AidlcConfig): boolean {
-  return config.modules.coreDelivery.enabled && codeHost(config.connections).hasMergeGate;
+/** Both workflows serve AI-DLC's own reviewer, so a project that reviews in another way does not get them. */
+function usesMergeGate(config: AidlcConfig, ownReviewer: boolean): boolean {
+  return ownReviewer && config.modules.coreDelivery.enabled && config.automations["core.pr_reviewer"]?.enabled !== false && codeHost(config.connections).hasMergeGate;
 }
 
-export function buildAidlcRepoPlan(config: AidlcConfig, legacyPaths: string[], replaceLegacy: boolean): AidlcRepoPlan {
+export function buildAidlcRepoPlan(config: AidlcConfig, legacyPaths: string[], replaceLegacy: boolean, ownReviewer = true): AidlcRepoPlan {
   const validated = aidlcConfigSchema.parse(config);
   const filesToWrite: AidlcRepoFileEntry[] = [
     {
@@ -263,7 +264,7 @@ export function buildAidlcRepoPlan(config: AidlcConfig, legacyPaths: string[], r
     },
   ];
 
-  if (usesMergeGate(validated)) {
+  if (usesMergeGate(validated, ownReviewer)) {
     filesToWrite.push(
       {
         path: ".github/workflows/aidlc-targeted-tests.yml",
@@ -294,8 +295,8 @@ async function isGitRepo(projectPath: string): Promise<boolean> {
 }
 
 /** Workflows this feature wrote earlier that the current settings no longer use. */
-export async function retiredAidlcWorkflows(projectPath: string, config: AidlcConfig): Promise<string[]> {
-  if (usesMergeGate(config)) return [];
+export async function retiredAidlcWorkflows(projectPath: string, config: AidlcConfig, ownReviewer = true): Promise<string[]> {
+  if (usesMergeGate(config, ownReviewer)) return [];
   const present = CORE_WORKFLOW_PATHS.filter((rel) => existsSync(path.join(projectPath, rel)));
   const ours = await Promise.all(present.map(async (rel) => (await readFile(path.join(projectPath, rel), "utf8")).includes(MANAGED_MARKER)));
   return present.filter((_rel, index) => ours[index]);
@@ -323,14 +324,14 @@ async function assertCommittable(projectPath: string, files: AidlcRepoFileEntry[
 export async function applyAidlcRepoPlan(
   projectPath: string,
   config: AidlcConfig,
-  options: { replaceLegacy?: boolean; commit?: boolean } = {},
+  options: { replaceLegacy?: boolean; commit?: boolean; ownReviewer?: boolean } = {},
 ): Promise<AidlcApplyRepoResult> {
   const replaceLegacy = options.replaceLegacy === true;
   const legacyPaths = replaceLegacy ? await detectLegacyAidlc(projectPath) : [];
-  const plan = buildAidlcRepoPlan(config, legacyPaths, replaceLegacy);
+  const plan = buildAidlcRepoPlan(config, legacyPaths, replaceLegacy, options.ownReviewer);
   const commit = options.commit !== false && await isGitRepo(projectPath);
   if (commit) await assertCommittable(projectPath, plan.filesToWrite);
-  const removals = [...plan.pathsToDelete, ...await retiredAidlcWorkflows(projectPath, config)].filter((rel) => existsSync(path.join(projectPath, rel)));
+  const removals = [...plan.pathsToDelete, ...await retiredAidlcWorkflows(projectPath, config, options.ownReviewer)].filter((rel) => existsSync(path.join(projectPath, rel)));
   // Git can only record the removal of what it tracks.
   const trackedRemovals: string[] = [];
   if (commit) for (const rel of removals) if (await git(projectPath, ["ls-files", "--", rel])) trackedRemovals.push(rel);

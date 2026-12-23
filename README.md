@@ -430,13 +430,23 @@ AI-DLC runs a project's feature work as a planned process built on [awslabs/aidl
 
 **Set up a project.** Tick **Set up AI-DLC workflow** when creating a project, or open the project's **⋮** menu and choose **AI-DLC**. The wizard asks where code and tasks are, then for roles, work types, delivery modules, merge rules and accounts, and shows every file and automation before you commit. It writes `.aidlc/config.json`, `.aidlc/workflows/` and, with core delivery on and the code on GitHub, two files in `.github/workflows/`, then commits only those. Push the commit. Secret accounts stay in Joint Bob and never enter the repository.
 
-**Code and tasks in any tool.** The first step chooses the code host (GitHub, GitLab or Other) and, separately, the task tool (GitHub Issues, GitLab Issues, Jira, Trello, Linear or Other). For **Other**, describe in the notes how to reach it. GitLab and Jira have their own secret account types; Trello (`TRELLO_API_KEY`, `TRELLO_TOKEN`) and Linear (`LINEAR_API_KEY`) use a Custom account. The notes are saved in the repository, so never put a secret there. Update every machine that shares the project before you save these settings: older versions cannot read them.
+**Code and tasks in any tool.** The first step chooses the code host (GitHub, GitLab or Other) and, separately, the task tool (GitHub Issues, GitLab Issues, Jira, Trello, Linear or Other). GitLab and Jira have their own secret account types; Trello (`TRELLO_API_KEY`, `TRELLO_TOKEN`) and Linear (`LINEAR_API_KEY`) use a Custom account. Update every machine that shares the project before you save these settings: older versions cannot read them.
+
+**What makes the AI start a task.** In the same step, choose a label, a status (column or list) or an assignee. Creating a task is not enough: the AI works only on tasks that match. **Extra rules** are plain sentences every automation reads first, such as "Use the issue type Story". For **Other** tools, describe there how to reach them. They are saved in the repository, so never put a secret there.
+
+**Accounts & notifications.** Each account section says what the automations do with it and which rights it needs. For messages, choose a channel: an ntfy topic, a Telegram chat, a Slack channel or another way you describe, or none. This stays on the machine and never enters the repository.
 
 **Start work.** In a configured project, New Conversation offers **Manage this conversation with AI-DLC**. Describe the work and it is classified with the decision model from **Settings → System AI** (by keywords when there is none); you can change the type. Tick who is taking part so each person is only asked about their own area. The interview starts by itself. If the AI-DLC tool is not installed in the project, the agent asks before installing it.
 
-**Automations.** Reopening **AI-DLC** shows each automation as *When → what runs → Then*. Edit its instructions or schedule there and save. Agent and model choices made in the Automations screen are kept.
+**Automations.** The Automations step shows how work moves from plan to merge, then each job as *When → who does it → Then*. Reopen **AI-DLC** to change it. Agent and model choices made in the Automations screen are kept.
 
-**You still connect the tools.** For each webhook automation, open it in **Automations**, choose **New address**, and add that address where the automation's **Edit** panel in the wizard says, for example in the repository's and in Jira's webhook settings. The wizard is for the machine that owns the project, signed in at home.
+**Automations you already have.** The wizard reads the project's automations from every machine. For each job, **Done by** is AI-DLC, one of your own automations, or nobody. When the name of one of yours fits a job, it is chosen for you, so AI-DLC does not add a second one. AI-DLC never changes, pauses or deletes an automation it did not create. When your own automation reviews changes, the merge-gate files are not added.
+
+**What starts an automation.** Each job starts at once through a webhook, or on a schedule that looks for work. You can switch both ways; its built-in instructions follow. A webhook gets a new address when you switch back to it, or when it has to listen in another tool or repository.
+
+**Webhooks.** Joint Bob can create them in GitHub (an admin of the repository, with a classic `repo` token or a fine-grained one with **Webhooks: write**) and GitLab (Maintainer role, `api` scope) when the machine has a public address or a relay. Otherwise the wizard shows the address once, says where to add it and why it could not. Joint Bob removes only webhooks it created. The wizard is for the machine that owns the project, signed in at home.
+
+**Automations screen.** Filter by **Project**, **AI-DLC** or **General**. General automations belong to no single project.
 
 **Auto-merge** works only on GitHub; elsewhere you merge every approved change yourself. It happens only when a pull request has the `aidlc-auto-merge` label, an approval of its latest commit from a second GitHub account with access, a passing targeted-test run for that commit, no protected paths and a size within your limits. A change under `.aidlc/` or `.github/` always waits for a person. Turn on **Allow auto-merge** and branch protection in the repository.
 

@@ -33,6 +33,10 @@ export interface AutomationRow {
   projectName: string;
   /** The projects it covers; empty for a Bob schedule that covers all of them. */
   projectIds: string[];
+  /** Whether it works for the projects it names, or generally: an assistant's, or a report on every project. */
+  scope: "project" | "general";
+  /** AI-DLC created it for its project and keeps its instructions and trigger. */
+  aidlc: boolean;
   /** The machine that stores and runs it. */
   nodeId: string | null;
   nodeName: string | null;
@@ -153,12 +157,17 @@ export interface RowContext {
   nodeName(nodeId: string): string | null;
 }
 
+/** AI-DLC tags what it creates, which is also how another machine's automations are recognised. */
+function scopeOf(automation: Webhook): Pick<AutomationRow, "scope" | "aidlc"> {
+  return { scope: automation.target.kind === "assistant" ? "general" : "project", aidlc: automation.tags.manualTags.includes("aidlc") };
+}
+
 export function scheduleRow(task: AutomationItem, context: RowContext & { nodeId: string }): AutomationRow {
   const schedule = task.schedule!;
   const projectId = task.target.projectId;
   return {
     kind: "schedule", id: task.id, name: task.name, detail: automationDescription(task), enabled: task.enabled,
-    projectId, projectName: context.projectName(projectId), projectIds: [projectId],
+    projectId, projectName: context.projectName(projectId), projectIds: [projectId], ...scopeOf(task),
     nodeId: context.nodeId, nodeName: context.nodeName(context.nodeId), when: task.executionMode === "command" ? `${describeSchedule(schedule)} · command` : describeSchedule(schedule), last: lastOfTask(task),
     editable: true,
     character: characterOf(task.id, task.character),
@@ -191,7 +200,7 @@ export function webhookRow(hook: AutomationItem, context: RowContext & { nodeId:
     : { state: hook.lastReceivedAt ? "ok" : "never", at: hook.lastReceivedAt, detail: null };
   return {
     kind: "webhook", id: hook.id, name: hook.name, detail: automationDescription(hook), enabled: hook.enabled,
-    projectId: hook.target.projectId, projectName: context.projectName(hook.target.projectId), projectIds: [hook.target.projectId],
+    projectId: hook.target.projectId, projectName: context.projectName(hook.target.projectId), projectIds: [hook.target.projectId], ...scopeOf(hook),
     nodeId: context.nodeId, nodeName: context.nodeName(context.nodeId), when: `${targetText(hook)} · ${senders}`, last,
     editable: true,
     character: characterOf(hook.id, hook.character),
@@ -214,7 +223,7 @@ export function bobRow(schedule: BobSchedule, context: Pick<RowContext, "project
   return {
     kind: "bob", id: schedule.id, name: schedule.name,
     detail: schedule.report === "morning" ? "What finished overnight, what is still running, what waits for you, failed runs, spend" : "What got done today, what is still running, what waits for you, failed runs, cost by project",
-    enabled: schedule.enabled, projectId: null, projectName: where, projectIds: schedule.projectIds, nodeId: context.nodeId, nodeName: context.nodeName,
+    enabled: schedule.enabled, projectId: null, projectName: where, projectIds: schedule.projectIds, scope: schedule.projectIds.length ? "project" : "general", aidlc: false, nodeId: context.nodeId, nodeName: context.nodeName,
     when: `Daily ${clock(schedule.hour, schedule.minute)} · Bob's chat`, last: schedule.enabled ? last : { ...last, state: "paused" }, editable: true,
     character: characterOf(schedule.id, null),
     characterAssigned: null,

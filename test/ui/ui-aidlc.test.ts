@@ -63,6 +63,14 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   const wizard = page.getByTestId("aidlc-wizard-dialog");
   await wizard.waitFor({ state: "visible" });
 
+  // What makes the AI pick a task up is a field of its own.
+  await page.getByTestId("aidlc-pickup-value").fill("claude-please");
+  await page.getByTestId("aidlc-pickup-value").press("Tab");
+  assert.match(await page.getByTestId("aidlc-pickup-summary").innerText(), /claude-please/);
+  await page.getByTestId("aidlc-pickup-by").selectOption("status");
+  await page.getByTestId("aidlc-pickup-by").selectOption("label");
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/tasks.png` });
+
   // Code and tasks can be in different tools; the wizard follows the choice.
   await page.getByTestId("aidlc-code-provider").selectOption("gitlab");
   await page.getByTestId("aidlc-tasks-provider").selectOption("jira");
@@ -76,6 +84,9 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/connections.png` });
   await page.getByTestId("aidlc-step-identities").click();
   await page.getByTestId("aidlc-binding-tasks").waitFor({ state: "visible" });
+  await page.getByTestId("aidlc-notify-channel").selectOption("other");
+  await page.getByTestId("aidlc-notify-destination").fill("the #builds channel");
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/accounts.png` });
   await page.getByTestId("aidlc-step-automations").click();
   await page.getByTestId("aidlc-automation-edit-core.issue_implementer").locator("summary").click();
   assert.match(await page.getByTestId("aidlc-automation-connect-core.issue_implementer").innerText(), /Jira .*GitLab /);
@@ -106,12 +117,18 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   // Only automations of enabled modules are offered; change one of each kind.
   await page.getByTestId("aidlc-automation-core.pr_reviewer").waitFor({ state: "visible" });
   assert.equal(await page.getByTestId("aidlc-automation-releases.notes").count(), 0, "a module that is off shows no automations");
-  await page.getByTestId("aidlc-automation-enabled-self_healing.pipeline_fixer").uncheck();
+  await page.getByTestId("aidlc-automation-by-self_healing.pipeline_fixer").selectOption("nobody");
+  const showsText = (testid: string, text: string) => page.getByTestId(testid).filter({ hasText: text }).waitFor({ state: "visible" });
+  await showsText("aidlc-automation-status-self_healing.pipeline_fixer", "Off");
+  // The reviewer looks for work every 20 minutes instead of waiting for a webhook.
+  await page.getByTestId("aidlc-automation-trigger-core.pr_reviewer").selectOption("schedule");
+  await page.getByTestId("aidlc-automation-schedule-core.pr_reviewer").fill("20");
+  await page.getByTestId("aidlc-automation-schedule-core.pr_reviewer").press("Tab");
   await page.getByTestId("aidlc-automation-edit-core.pr_reviewer").locator("summary").click();
   await page.getByTestId("aidlc-automation-prompt-core.pr_reviewer").fill("Always check the changelog.");
-  await page.getByTestId("aidlc-automation-edit-self_healing.stale_pr_cleanup").locator("summary").click();
   await page.getByTestId("aidlc-automation-schedule-self_healing.stale_pr_cleanup").fill("12");
   await page.getByTestId("aidlc-automation-schedule-self_healing.stale_pr_cleanup").press("Tab");
+  await page.waitForFunction(() => /Every 20 minutes/.test(document.querySelector('[data-testid="aidlc-automations-list"]')?.textContent ?? ""));
   if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/automations.png` });
 
   await page.getByTestId("aidlc-wizard-next").click();
@@ -145,6 +162,8 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
 
   assert.equal(writtenConfig.automations["self_healing.pipeline_fixer"].enabled, false);
   assert.equal(writtenConfig.automations["core.pr_reviewer"].prompt, "Always check the changelog.");
+  assert.deepEqual([writtenConfig.automations["core.pr_reviewer"].trigger, writtenConfig.automations["core.pr_reviewer"].schedule.intervalMinutes], ["schedule", 20]);
+  assert.equal(writtenConfig.labels.aiTask, "claude-please");
   assert.equal(writtenConfig.automations["self_healing.stale_pr_cleanup"].schedule.intervalHours, 12);
 
   // Reopening a configured project lands on the flow, where one automation is changed and saved.
@@ -215,6 +234,22 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   assert.match(sentPrompts[1], /Work type: feature \(classified automatically\)/);
   assert.match(sentPrompts[1], /has not said who is taking part/);
 
+  // The project already has automations of its own, made before AI-DLC.
+  const own = await page.evaluate(async (projectId) => {
+    const { api } = await import("/app/api.js" as string);
+    const made = [];
+    for (const name of ["PR review bot", "Customer mail"]) {
+      made.push((await api("/api/automations", { method: "POST", body: JSON.stringify({ trigger: "webhook", name, target: { kind: "project", projectId }, context: `Rules of ${name}`, enabled: true }) })).automation);
+    }
+    return made;
+  }, legacyProject.id);
+  const readOwn = () => page.evaluate(async (ids) => {
+    const { api } = await import("/app/api.js" as string);
+    const { automations } = await api("/api/automations");
+    return ids.map((id: string) => { const item = automations.find((row: { id: string }) => row.id === id); return [item.name, item.context, item.enabled, item.trigger, item.updatedAt]; });
+  }, own.map((item: { id: string }) => item.id));
+  const ownBefore = await readOwn();
+
   // 3. Existing project with legacy AI-DLC -> open Project menu -> AI-DLC -> wipe & replace.
   const teamToggle = page.locator("#teamSidebarToggle");
   if (await teamToggle.isVisible() && await teamToggle.getAttribute("aria-expanded") === "true") {
@@ -235,6 +270,24 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   await page.getByTestId("aidlc-code-provider").waitFor({ state: "visible" });
   assert.equal(await page.getByTestId("aidlc-legacy-banner").isVisible(), false, "the deletion choice stays on its own step");
 
+  // Its reviewer is found and chosen; the other automation is listed and left alone.
+  await page.getByTestId("aidlc-step-automations").click();
+  const reviewer = page.getByTestId("aidlc-automation-core.pr_reviewer");
+  await reviewer.waitFor({ state: "visible" });
+  assert.equal(await page.getByTestId("aidlc-automation-by-core.pr_reviewer").inputValue(), own[0].id);
+  assert.equal(await page.getByTestId("aidlc-automation-status-core.pr_reviewer").innerText(), "Yours");
+  assert.match(await page.getByTestId("aidlc-overview").innerText(), /PR review bot/);
+  assert.match(await page.getByTestId("aidlc-other-automations").innerText(), /Customer mail/);
+  if (process.env.AIDLC_SHOTS) {
+    await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/existing.png` });
+    await page.getByTestId("aidlc-other-automations").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/existing-end.png` });
+  }
+  // Choosing AI-DLC beside it warns about two automations doing one job.
+  await page.getByTestId("aidlc-automation-by-core.pr_reviewer").selectOption("aidlc");
+  await showsText("aidlc-automation-twin-core.pr_reviewer", "PR review bot");
+  await page.getByTestId("aidlc-automation-by-core.pr_reviewer").selectOption(own[0].id);
+
   await page.getByTestId("aidlc-step-preview").click();
   await page.waitForFunction(() => {
     const el = document.querySelector('[data-testid="aidlc-preview-panel"]');
@@ -243,6 +296,8 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   const legacyPreviewText = await preview.innerText();
   assert.match(legacyPreviewText, /\.aidlc-version/);
   assert.match(legacyPreviewText, /aidlc-docs/);
+  assert.match(legacyPreviewText, /PR review bot/);
+  assert.doesNotMatch(legacyPreviewText, /aidlc-merge-gate/, "the project reviews in its own way");
 
   await page.getByTestId("aidlc-apply-button").click();
   await resultBox.waitFor({ state: "visible" });
@@ -252,6 +307,9 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   assert.equal(existsSync(path.join(legacyProject.path, ".aidlc-version")), false);
   assert.equal(existsSync(path.join(legacyProject.path, "aidlc-docs")), false);
   assert.equal(existsSync(path.join(legacyProject.path, ".aidlc", "config.json")), true);
+
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/result.png` });
+  assert.deepEqual(await readOwn(), ownBefore, "the project's own automations are untouched");
 
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
   assert.deepEqual(failedApiCalls, [], `Unexpected failed API calls: ${failedApiCalls.join("; ")}`);

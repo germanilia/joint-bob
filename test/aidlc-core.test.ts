@@ -9,20 +9,23 @@ import test from "node:test";
 import { aidlcCatalog, aidlcConfigSchema, recommendedAidlcConfig } from "../src/aidlc/schema.js";
 import { applyAidlcRepoPlan, buildAidlcRepoPlan, detectLegacyAidlc, readProjectAidlcConfig } from "../src/aidlc/repo-files.js";
 import { DatabaseSync } from "node:sqlite";
-import { createAutomation, deleteWebhook, listWebhooks, updateAutomation, webhookInputSchema } from "../src/webhooks.js";
-import { describeAidlcAutomations, getProjectAidlcBindings, reconcileProjectAidlcAutomations, setProjectAidlcBindings, type AidlcAutomationCommands } from "../src/aidlc/automations.js";
+import { createAutomation, deleteWebhook, getWebhook, listWebhooks, updateAutomation, webhookInputSchema } from "../src/webhooks.js";
+import { aidlcProjectBindingsSchema, describeAidlcAutomations, desiredAidlcAutomations, getProjectAidlcBindings, listManagedAidlcAutomations, setManagedHooks, reconcileProjectAidlcAutomations, setProjectAidlcBindings, type AidlcAutomationCommands } from "../src/aidlc/automations.js";
 import { classifyAidlcWork } from "../src/aidlc/classify.js";
+import { suggestJobs } from "../src/aidlc/existing.js";
 import { buildAidlcConversationPrompt, buildHandoffIssuePayload, evaluateMergeClassification, suggestAidlcSetup } from "../src/aidlc/launch.js";
 
 const execFileAsync = promisify(execFile);
 
 /** Saves straight to the database, standing in for the server's automation commands. */
+const disconnected: number[] = [];
 function commands(db: DatabaseSync): AidlcAutomationCommands {
   const engine = (input: { trigger: string; target: unknown }) => input.trigger === "schedule" ? (input.target as { engine?: string }).engine ?? "pi" : undefined;
   return {
     async create(input) { const saved = createAutomation(db, input, { ownerNodeId: "node-1", engine: engine(input) }); return { id: saved.webhook.id, secret: saved.secret }; },
-    async update(id, input) { updateAutomation(db, id, input, { ownerNodeId: "node-1", engine: engine(input) }); },
+    async update(id, input) { return { secret: updateAutomation(db, id, input, { ownerNodeId: "node-1", engine: engine(input) }).secret }; },
     async remove(id) { deleteWebhook(db, id); },
+    async disconnect(hooks) { disconnected.push(...hooks.map((hook) => hook.id)); },
   };
 }
 
@@ -135,7 +138,7 @@ test("reconcileProjectAidlcAutomations creates, updates idempotently preserving 
   assert.equal(first.created.length, 5);
   assert.equal(first.updated.length, 0);
   assert.equal(first.deleted.length, 0);
-  assert.ok(first.newAddresses >= 3);
+  assert.ok(first.secrets.size >= 3);
 
   const secretHashBefore = (db.prepare("SELECT secret_hash FROM webhooks WHERE name = ?").get("AI-DLC Issue Implementer") as { secret_hash: string }).secret_hash;
 
@@ -336,7 +339,7 @@ test("changing or clearing a bound account takes back the earlier one and keeps 
   const config = recommendedAidlcConfig();
   const [first, second, added] = ["1", "2", "3"].map((digit) => `${digit.repeat(8)}-1111-4111-8111-111111111111`);
   const bind = (implementerAccountId: string | null) => setProjectAidlcBindings(db, project.id, {
-    repoSlug: null, implementerAccountId, reviewerAccountId: null, tasksAccountId: null, notificationsAccountId: null, engine: null,
+    repoSlug: null, implementerAccountId, reviewerAccountId: null, tasksAccountId: null, notificationsAccountId: null, notifications: { channel: "none", serviceId: null, destination: "" }, existing: {}, engine: null,
   });
   const implementer = async () => (await reconcileProjectAidlcAutomations(db, project, config, commands(db)))
     .automations.find((item) => item.slotKey === "core.issue_implementer")!.webhook;
@@ -448,7 +451,7 @@ test("code and tasks can live in different tools, and only GitHub gets the merge
   const [code, tasks] = ["1", "2"].map((digit) => `${digit.repeat(8)}-1111-4111-8111-111111111111`);
   const db = new DatabaseSync(":memory:");
   const project = { id: "p-mixed", name: "Mixed" };
-  setProjectAidlcBindings(db, project.id, { repoSlug: "team/app", implementerAccountId: code, reviewerAccountId: null, tasksAccountId: tasks, notificationsAccountId: null, engine: null });
+  setProjectAidlcBindings(db, project.id, { repoSlug: "team/app", implementerAccountId: code, reviewerAccountId: null, tasksAccountId: tasks, notificationsAccountId: null, notifications: { channel: "none", serviceId: null, destination: "" }, existing: {}, engine: null });
   const { automations } = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
   for (const { webhook } of automations) {
     assert.match(webhook.context, /GitLab, repository team\/app/);
@@ -460,7 +463,7 @@ test("code and tasks can live in different tools, and only GitHub gets the merge
   assert.doesNotMatch(reviewer.context, /aidlc-auto-merge/);
   const described = describeAidlcAutomations(project, config, getProjectAidlcBindings(db, project.id));
   assert.deepEqual(described.find((item) => item.slotKey === "core.issue_implementer")!.connect.map((place) => place.split(" ")[0]), ["Jira", "GitLab"]);
-  assert.match(buildAidlcConversationPrompt({ workType: "feature", roles: "auto", initialSpecs: "x" }, config, suggestAidlcSetup("x", config)), /onto a Jira issue labeled/);
+  assert.match(buildAidlcConversationPrompt({ workType: "feature", roles: "auto", initialSpecs: "x" }, config, suggestAidlcSetup("x", config)), /onto a Jira issue with the label `aidlc-handoff`/);
   db.close();
 
   // Moving a project off GitHub takes the GitHub-only workflows out of the repository.
@@ -489,5 +492,176 @@ test("unfinished connections are refused, and settings saved before they existed
   db.exec("INSERT INTO aidlc_project_bindings(project_id, repo_slug, updated_at) VALUES('p', 'o/r', 'now')");
   assert.equal(getProjectAidlcBindings(db, "p").repoSlug, "o/r");
   assert.equal(getProjectAidlcBindings(db, "p").tasksAccountId, null);
+  db.close();
+});
+
+test("a job done by one of the project's own automations is left to it", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  const project = { id: "p-own", name: "Own" };
+  const config = recommendedAidlcConfig();
+  const mine = createAutomation(db, webhookInputSchema.parse({ name: "PR review bot", target: { kind: "project", projectId: project.id }, context: "My own rules" })).webhook;
+  const bindings = (existing: object) => aidlcProjectBindingsSchema.parse({ existing });
+
+  setProjectAidlcBindings(db, project.id, bindings({}));
+  const first = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
+  const created = first.automations.find((item) => item.slotKey === "core.pr_reviewer")!.webhookId;
+
+  setProjectAidlcBindings(db, project.id, bindings({ "core.pr_reviewer": { id: mine.id, nodeId: "node-1", name: mine.name } }));
+  const second = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
+  assert.deepEqual(second.deleted, [created], "only the one AI-DLC made goes");
+  assert.equal(second.automations.some((item) => item.slotKey === "core.pr_reviewer"), false);
+  assert.deepEqual(getWebhook(db, mine.id), mine, "the project's own automation is untouched");
+
+  // Turning everything off removes AI-DLC's automations and nothing else.
+  for (const module of Object.values(config.modules)) module.enabled = false;
+  await reconcileProjectAidlcAutomations(db, project, config, commands(db));
+  assert.deepEqual(listWebhooks(db).map((hook) => hook.id), [mine.id]);
+  assert.deepEqual(getWebhook(db, mine.id), mine);
+  db.close();
+
+  // A project that reviews in its own way does not get the workflows of AI-DLC's reviewer.
+  const paths = (ownReviewer: boolean) => buildAidlcRepoPlan(recommendedAidlcConfig(), [], false, ownReviewer).filesToWrite.map((file) => file.path);
+  assert.ok(paths(true).some((file) => file.startsWith(".github/")));
+  assert.equal(paths(false).some((file) => file.startsWith(".github/")), false);
+});
+
+test("existing automations are matched to jobs by name, each job once and one that is on first", () => {
+  const names = ["PR reviewer (old)", "PR reviewer", "Stale PR cleanup", "Fix failed pipelines", "Implement GitHub issues", "Prod release notes", "Daily customer conversations", "Billing alerts"];
+  const suggested = suggestJobs(names.map((name) => ({ id: name, name, enabled: !name.includes("old") })));
+  assert.deepEqual(Object.fromEntries(suggested), {
+    "PR reviewer": "core.pr_reviewer", "Stale PR cleanup": "self_healing.stale_pr_cleanup", "Fix failed pipelines": "self_healing.pipeline_fixer",
+    "Implement GitHub issues": "core.issue_implementer", "Prod release notes": "releases.notes",
+  });
+});
+
+test("what starts an automation can be changed both ways, and its instructions follow", async () => {
+  const db = new DatabaseSync(":memory:");
+  const project = { id: "p-trigger", name: "Trigger" };
+  const config = recommendedAidlcConfig();
+  const fixer = async () => {
+    const result = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
+    const { webhook } = result.automations.find((item) => item.slotKey === "self_healing.pipeline_fixer")!;
+    return { webhook, secret: result.secrets.get(webhook.id) };
+  };
+  const before = await fixer();
+  assert.match(before.webhook.context, /payload is attached/);
+  assert.ok(before.secret);
+  db.prepare("UPDATE webhooks SET attachments=1 WHERE id=?").run(before.webhook.id);
+
+  config.automations["self_healing.pipeline_fixer"] = { enabled: true, trigger: "schedule" };
+  const scheduled = await fixer();
+  assert.equal(scheduled.webhook.id, before.webhook.id);
+  assert.deepEqual([scheduled.webhook.trigger, scheduled.webhook.schedule?.intervalMinutes], ["schedule", 30]);
+  assert.match(scheduled.webhook.context, /Find the work yourself: list the CI runs that failed/);
+  assert.doesNotMatch(scheduled.webhook.context, /payload is attached/);
+  assert.equal(scheduled.secret, undefined);
+
+  config.automations["self_healing.pipeline_fixer"] = { enabled: true };
+  const back = await fixer();
+  assert.equal(back.webhook.trigger, "webhook");
+  assert.ok(back.secret && back.secret !== before.secret, "it gets a new address");
+  db.close();
+});
+
+test("the pickup rule and the notification channel reach the instructions", () => {
+  const project = { id: "p", name: "P" };
+  const config = recommendedAidlcConfig();
+  const text = (bindings: object, slot: string) => describeAidlcAutomations(project, aidlcConfigSchema.parse(config), aidlcProjectBindingsSchema.parse(bindings)).find((item) => item.slotKey === slot)!.instructions;
+  config.labels.aiTask = "claude-please";
+  assert.match(text({}, "core.issue_implementer"), /Act on an open GitHub issue that has the label "claude-please"/);
+  config.connections.tasks.pickup = { by: "status", value: "Ready for AI" };
+  assert.match(text({}, "core.issue_implementer"), /is in the status, column or list "Ready for AI"/);
+  assert.match(buildAidlcConversationPrompt({ workType: "feature", roles: "auto", initialSpecs: "x" }, config, suggestAidlcSetup("x", config)), /move it to "Ready for AI"/);
+  config.connections.tasks.pickup.value = "";
+  assert.throws(() => aidlcConfigSchema.parse(config), /what makes the AI pick a task up/);
+  config.connections.tasks.pickup = { by: "label", value: "" };
+
+  // The channel is private: it is added to what runs, never to the text the wizard shows and saves in the repository.
+  const runs = (bindings: object) => desiredAidlcAutomations(project, aidlcConfigSchema.parse(config), aidlcProjectBindingsSchema.parse(bindings)).find((item) => item.slotKey === "ops.reliability_digest")!.input.context;
+  const ntfy = { notifications: { channel: "ntfy", serviceId: "s1", destination: "team-topic" } };
+  assert.match(runs({}), /send nothing/);
+  assert.match(runs(ntfy), /send --service s1 --topic team-topic/);
+  assert.doesNotMatch(text(ntfy, "ops.reliability_digest"), /team-topic/);
+  config.automations["ops.reliability_digest"] = { enabled: true, prompt: "Report in Hebrew." };
+  assert.match(runs(ntfy), /^Report in Hebrew\.\nSend it with: .*team-topic/);
+  assert.equal(runs({}), "Report in Hebrew.");
+  assert.throws(() => aidlcProjectBindingsSchema.parse({ notifications: { channel: "ntfy", serviceId: "s1", destination: "a; rm -rf" } }), /topic/);
+});
+
+test("a project set up with an earlier release keeps its automations, addresses and accounts", async () => {
+  const db = new DatabaseSync(":memory:");
+  const project = { id: "p-old", name: "Old" };
+  const config = recommendedAidlcConfig();
+  const first = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
+  const secrets = () => db.prepare("SELECT id, secret_hash FROM webhooks ORDER BY id").all();
+  const before = secrets();
+  // The tables as the earlier release made them.
+  db.exec("ALTER TABLE aidlc_managed_automations DROP COLUMN hooks; ALTER TABLE aidlc_managed_automations DROP COLUMN connected; DROP TABLE aidlc_project_bindings");
+  db.exec("CREATE TABLE aidlc_project_bindings(project_id TEXT PRIMARY KEY, repo_slug TEXT, implementer_account_id TEXT, reviewer_account_id TEXT, notifications_account_id TEXT, engine TEXT, updated_at TEXT NOT NULL)");
+  const account = "33333333-3333-4333-8333-333333333333";
+  db.prepare("INSERT INTO aidlc_project_bindings VALUES (?, 'acme/app', NULL, NULL, ?, NULL, '2026-12-22')").run(project.id, account);
+
+  const bindings = getProjectAidlcBindings(db, project.id);
+  assert.deepEqual([bindings.repoSlug, bindings.notificationsAccountId, bindings.notifications.channel, bindings.existing], ["acme/app", account, "other", {}]);
+  const oldConfig = JSON.parse(JSON.stringify(config));
+  delete oldConfig.connections.tasks.pickup;
+  const again = await reconcileProjectAidlcAutomations(db, project, aidlcConfigSchema.parse(oldConfig), commands(db));
+  assert.deepEqual([again.created, again.deleted, again.secrets.size], [[], [], 0]);
+  assert.deepEqual(again.automations.map((item) => item.webhookId).sort(), first.automations.map((item) => item.webhookId).sort());
+  assert.deepEqual(secrets(), before, "no address changes");
+  assert.ok(again.automations.every((item) => item.webhook.trigger === "schedule" || item.connected === null), "an address the person connected by hand is told apart");
+  db.close();
+});
+
+test("one job that cannot change does not stop the others, and its webhooks stay known until they are removed", async () => {
+  const db = new DatabaseSync(":memory:");
+  const project = { id: "p-busy", name: "Busy" };
+  const config = recommendedAidlcConfig();
+  const first = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
+  const idOf = (slot: string) => first.automations.find((item) => item.slotKey === slot)!.webhookId;
+  const [fixer, cleanup] = [idOf("self_healing.pipeline_fixer"), idOf("self_healing.stale_pr_cleanup")];
+  const hook = (id: number) => ({ provider: "github" as const, repository: "acme/app", id, accountId: "a" });
+  setManagedHooks(db, fixer, [hook(7)], "x");
+  setManagedHooks(db, cleanup, [hook(8)], "x");
+  disconnected.length = 0;
+
+  config.modules.selfHealing.enabled = false;
+  config.modules.incidentIntake.enabled = true;
+  const busy = commands(db);
+  const remove = busy.remove;
+  busy.remove = async (id) => { if (id === cleanup) throw new Error("Wait for the scheduled run to finish"); await remove(id); };
+  const second = await reconcileProjectAidlcAutomations(db, project, config, busy);
+  assert.deepEqual(second.failed, [{ slotKey: "self_healing.stale_pr_cleanup", error: "Wait for the scheduled run to finish" }]);
+  assert.deepEqual(second.deleted, [fixer]);
+  assert.deepEqual(disconnected, [7]);
+  assert.equal(second.secrets.size, 1, "the new error intake still gets its address");
+
+  const third = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
+  assert.deepEqual([third.deleted, third.failed, disconnected], [[cleanup], [], [7, 8]]);
+  db.close();
+});
+
+test("an automation somebody changed outside the wizard leaves no dead webhook behind", async () => {
+  const db = new DatabaseSync(":memory:");
+  const project = { id: "p-outside", name: "Outside" };
+  const config = recommendedAidlcConfig();
+  const first = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
+  const idOf = (slot: string) => first.automations.find((item) => item.slotKey === slot)!.webhookId;
+  const [fixer, reviewer, implementer] = [idOf("self_healing.pipeline_fixer"), idOf("core.pr_reviewer"), idOf("core.issue_implementer")];
+  [fixer, reviewer, implementer].forEach((id, index) => setManagedHooks(db, id, [{ provider: "github", repository: "acme/app", id: index + 1, accountId: "a" }], "x"));
+  disconnected.length = 0;
+
+  // The fixer was moved to a schedule in the Automations screen, and the reviewer to another machine.
+  const { webhook } = { webhook: getWebhook(db, fixer)! };
+  updateAutomation(db, fixer, webhookInputSchema.parse({ name: webhook.name, target: webhook.target, context: webhook.context, trigger: "schedule", schedule: { frequency: "hourly", intervalHours: 1, hour: 0, minute: 0, weekday: 1, timezone: "UTC" } }), { ownerNodeId: "node-1", engine: "pi" });
+  db.prepare("UPDATE webhooks SET transferred=1 WHERE id=?").run(reviewer);
+  assert.equal(listManagedAidlcAutomations(db, project.id).some((item) => item.webhookId === reviewer), false, "the moved one counts as one of the project's others");
+
+  setProjectAidlcBindings(db, project.id, aidlcProjectBindingsSchema.parse({ existing: { "core.pr_reviewer": { id: reviewer, nodeId: "node-2", name: "AI-DLC PR Reviewer" } } }));
+  const second = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
+  assert.ok(second.secrets.has(fixer));
+  assert.deepEqual(disconnected.sort(), [1, 2], "only the two whose address died");
+  assert.ok(getWebhook(db, reviewer), "the moved automation is not deleted");
+  assert.equal(second.created.length, 0);
   db.close();
 });
