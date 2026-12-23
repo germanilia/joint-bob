@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.396.1 — 2026-12-23
+
+- A browser tab that crashes no longer sends a "Browser login detection failed" error report at every status check. The agent using the tab is still told that it crashed.
+
 ## 2.396.0 — 2026-12-23
 
 - AI-DLC shows a plan before it does anything: every automation it would create, change or delete, every webhook and every repository file. **Save** is now **Review plan…**, then **Approve and apply**.
