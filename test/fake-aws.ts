@@ -235,8 +235,11 @@ export async function startFakeAws(account: FakeAccount): Promise<FakeAws> {
       return;
     }
     if (name === "ce:GetCostForecast" && !fake.account.forecast) { refuse(response, false, "DataUnavailableException", "Insufficient amount of historical data to generate forecast."); return; }
-    if (inXml) { response.writeHead(200, { "Content-Type": "text/xml" }).end(box(`${action}Response`, XML.get(name)!(fake.account, region, form))); return; }
-    response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(target ? JSONS.get(name)!(fake.account, region, body) : rest(fake.account, service, region, request.url!, body)));
+    const xml = XML.get(name), json = JSONS.get(name);
+    if (typeof xml === "function") { response.writeHead(200, { "Content-Type": "text/xml" }).end(box(`${action}Response`, xml(fake.account, region, form))); return; }
+    if (typeof json === "function") { response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(json(fake.account, region, body))); return; }
+    if (inXml || target) { refuse(response, inXml, "UnknownOperationException", `The stand-in for AWS has no answer to ${name}.`); return; }
+    response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(rest(fake.account, service, region, request.url!, body)));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   fake.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
