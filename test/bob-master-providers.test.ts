@@ -456,7 +456,7 @@ test("Google Realtime uses header auth, AUDIO modality, inlineData images, and t
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
 });
 
-test("Google Realtime nudges once on the same socket after an audio-only turn without a tool call", async () => {
+test("Google Realtime asks again on the same socket after a turn without a tool call", async () => {
   const { WebSocket, WebSocketServer } = await import("ws");
   const { googleRealtimeAnswer } = await import("../src/bob-master/google-realtime.js");
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
@@ -483,7 +483,7 @@ test("Google Realtime nudges once on the same socket after an audio-only turn wi
         client.send(JSON.stringify({ serverContent: { turnComplete: true } }));
         return;
       }
-      assert.equal(turn, 2);
+      assert.ok(turn <= (mode === "recover" ? 2 : 4));
       assert.match(text, /Call submit_json once now/);
       if (mode === "recover") {
         client.send(JSON.stringify({ toolCall: { functionCalls: [{ name: "submit_json", args: { json: '{"steps":[],"reply":"ok"}' } }] } }));
@@ -504,4 +504,64 @@ test("Google Realtime nudges once on the same socket after an audio-only turn wi
     );
     assert.equal(connections, 2);
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
+});
+
+test("an answer that Gemini begins to say aloud is cut off and asked for in the form", async () => {
+  const { WebSocket, WebSocketServer } = await import("ws");
+  const { googleRealtimeAnswer } = await import("../src/bob-master/google-realtime.js");
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const asked: string[] = [];
+  server.on("connection", client => {
+    const tell = (...messages: object[]) => { for (const message of messages) client.send(JSON.stringify(message)); };
+    const sound = { serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm", data: "AAAA" } }] } } };
+    const cut = [sound, { serverContent: { interrupted: true } }, { serverContent: { turnComplete: true } }];
+    const form = { toolCall: { functionCalls: [{ name: "submit_interact", args: { kind: "done", reply: "Selected." } }] } };
+    client.on("message", data => {
+      const msg = JSON.parse(data.toString());
+      if (msg.setup) return tell({ setupComplete: {} });
+      asked.push(msg.clientContent.turns[0].parts[0].text);
+      const always = asked[0].includes("always");
+      if (asked.length === 1) tell(sound);
+      else if (asked.length < (always ? 4 : 3)) tell(...cut, sound);
+      else tell(...cut, ...(always ? [sound, sound] : []), form);
+    });
+  });
+  try {
+    const answer = (prompt: string) => {
+      asked.length = 0;
+      const socket = new WebSocket("ws://127.0.0.1:" + address.port, { headers: { "x-goog-api-key": "synthetic-key" } });
+      return googleRealtimeAnswer(socket, "gemini-4-live", prompt, AbortSignal.timeout(2000), undefined, undefined, undefined, "interact");
+    };
+    assert.deepEqual(await answer("twice"), { kind: "done", reply: "Selected." });
+    assert.equal(asked.length, 3);
+    assert.match(asked[2], /Do not speak\. Call submit_interact once now/);
+    // One that goes on speaking is heard out: its form comes after the words.
+    assert.deepEqual(await answer("always"), { kind: "done", reply: "Selected." });
+    assert.equal(asked.length, 4);
+  } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
+});
+
+test("another Gemini Live model goes on when one reaches its limit per minute", async () => {
+  const { closeReason, withinLimits } = await import("../src/bob-master/google-realtime.js");
+  const limit = () => closeReason(1011, Buffer.from("You exceeded your current quota, please check your plan and billing details."));
+  const asked: string[] = [];
+  const ask = (full: string[]) => (model: string) => {
+    asked.push(model);
+    return full.includes(model) ? Promise.reject(limit()) : Promise.resolve(model);
+  };
+  assert.equal(await withinLimits("gemini-3.8-live", "one", ask(["gemini-3.8-live"])), "gemini-4-live");
+  // The one at its limit is left alone for a minute, and another key has a limit of its own.
+  assert.equal(await withinLimits("gemini-3.8-live", "one", ask([])), "gemini-4-live");
+  assert.equal(await withinLimits("gemini-3.8-live", "two", ask([])), "gemini-3.8-live");
+  assert.deepEqual(asked.splice(0), ["gemini-3.8-live", "gemini-4-live", "gemini-4-live", "gemini-3.8-live"]);
+  // With every model at its limit the person is told, and the next request tries the chosen model again.
+  const all = ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview"];
+  await assert.rejects(withinLimits("gemini-4-live", "two", ask(all)), /quota or billing.*ask again in a minute/i);
+  await assert.rejects(withinLimits("gemini-4-live", "two", ask(all)), /quota or billing/i);
+  assert.deepEqual(asked.splice(0), [...all, "gemini-4-live"]);
+  // Any other failure is none of its business.
+  await assert.rejects(withinLimits("gemini-4-live", "three", () => Promise.reject(closeReason(1008, Buffer.from("")))), /rejected the key/);
 });

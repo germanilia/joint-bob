@@ -12,6 +12,35 @@ export const GOOGLE_REALTIME_MODELS = [
 const GEMINI_LIVE_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 const IDLE_MS = 45_000;
 const REQUEST_TIMEOUT_MS = 25_000;
+// Gemini Live likes to say its answer aloud before it fills in the form, and a closing answer took up to 14 seconds.
+// A new message cuts it off, and the form then comes in about half a second. Forbidding it to speak in the
+// instruction made it quicker still, but it then left fields out and pressed again what was already done.
+const NUDGES = 3;
+// Google counts tokens per minute for each Live model by itself, and a busy minute reaches the limit: a decision about a
+// window counts 14,000. The next model then goes on, so that the work does not stop in the middle.
+const LIMIT_MS = 60_000;
+const atLimit = new Map<string, number>();
+class AtLimit extends Error {}
+
+function inReach(model: string, accountId: string) {
+  return [model, ...GOOGLE_REALTIME_MODELS.filter(other => other !== model)]
+    .find(one => (atLimit.get(one + "\n" + accountId) ?? 0) < Date.now());
+}
+
+export async function withinLimits<T>(model: string, accountId: string, ask: (model: string) => Promise<T>): Promise<T> {
+  let using = inReach(model, accountId) ?? model;
+  for (;;) {
+    try {
+      return await ask(using);
+    } catch (error) {
+      if (!(error instanceof AtLimit)) throw error;
+      atLimit.set(using + "\n" + accountId, Date.now() + LIMIT_MS);
+      const next = inReach(model, accountId);
+      if (!next) throw error;
+      using = next;
+    }
+  }
+}
 
 type Line = { key: string; socket: WebSocket; setup: Promise<void> };
 
@@ -33,13 +62,13 @@ export function closeGoogleRealtime() {
   existing?.socket.terminate();
 }
 
-function closeReason(code: number, rawReason: Buffer): Error {
+export function closeReason(code: number, rawReason: Buffer): Error {
   const detail = rawReason.toString("utf8").replace(/\s+/g, " ").trim().slice(0, 160);
   if (code === 1008 || /api[_ ]?key|unauth|permission|forbidden/i.test(detail)) {
     return new Error("Google AI Studio rejected the key or model access. Check Settings → Secrets and the selected Gemini Live model.");
   }
   if (/quota|resource[_ ]?exhausted|429|rate[_ ]?limit|billing/i.test(detail)) {
-    return new Error("Google AI Studio quota or billing limit reached. Check your API usage limits, or choose another planning model in Settings → Bob Master.");
+    return new AtLimit("Google AI Studio quota or billing limit reached. The limit per minute clears by itself: ask again in a minute. Otherwise check your API usage limits, or choose another planning model in Settings → Bob Master.");
   }
   if (code === 1007) {
     return new Error(detail ? `Google Realtime rejected the request (${detail}).` : "Google Realtime rejected the request.");
@@ -92,9 +121,12 @@ function connect(model: string, accountId: string): Line {
   return { key: model + "\n" + accountId, socket, setup: setupReady(socket, model) };
 }
 
+// Only the chosen model gets a line in advance. Once Google has refused one, it refuses the second of two lines that open
+// together, and at times both: with a spare line each, the other models refused after five answers, and without one they
+// gave 34 in a row (measured).
 export function prepareGoogleRealtime(model: string, accountId: string) {
   const key = model + "\n" + accountId;
-  if (prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN) return;
+  if (inReach(model, accountId) !== model || prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN) return;
   closeGoogleRealtime();
   prepared = connect(model, accountId);
   idleTimer = setTimeout(() => {
@@ -104,7 +136,7 @@ export function prepareGoogleRealtime(model: string, accountId: string) {
 }
 
 export function askGoogleRealtime(
-  model: string,
+  chosen: string,
   accountId: string,
   prompt: string,
   output: ModelOutput,
@@ -114,25 +146,27 @@ export function askGoogleRealtime(
   autoWarm = false,
   silence?: number,
 ) {
-  signal?.throwIfAborted();
-  const key = model + "\n" + accountId;
-  clearIdleTimer();
-  const waiting = prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN ? prepared : undefined;
-  if (!waiting) prepared?.socket.terminate();
-  prepared = undefined;
-  const line = waiting ?? connect(model, accountId);
-  // Pre-warm the next clean session immediately in persistent mode so back-to-back steps skip the handshake.
-  if (autoWarm && !signal?.aborted) prepareGoogleRealtime(model, accountId);
-  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-  const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  return googleRealtimeAnswer(line.socket, model, prompt, active, output, image, line.setup, schema, silence);
+  return withinLimits(chosen, accountId, async model => {
+    signal?.throwIfAborted();
+    const key = model + "\n" + accountId;
+    clearIdleTimer();
+    const waiting = prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN ? prepared : undefined;
+    if (!waiting) prepared?.socket.terminate();
+    prepared = undefined;
+    const line = waiting ?? connect(model, accountId);
+    // Pre-warm the next clean session immediately in persistent mode so back-to-back steps skip the handshake.
+    if (autoWarm && !signal?.aborted) prepareGoogleRealtime(chosen, accountId);
+    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    return googleRealtimeAnswer(line.socket, model, prompt, active, output, image, line.setup, schema, silence);
+  });
 }
 
 interface GeminiMessage {
   toolCall?: { functionCalls?: { name?: string; args?: Record<string, unknown> }[] };
   serverContent?: {
     turnComplete?: boolean;
-    modelTurn?: { parts?: { text?: string; thought?: boolean }[] };
+    modelTurn?: { parts?: { text?: string; thought?: boolean; inlineData?: unknown }[] };
   };
   error?: { message?: string; status?: string };
 }
@@ -159,7 +193,18 @@ export async function googleRealtimeAnswer(
     },
   };
   let text = "";
-  let nudged = false;
+  let nudges = 0;
+  let cutOff = false;
+  const nudge = () => {
+    nudges++;
+    text = "";
+    socket.send(JSON.stringify({
+      clientContent: {
+        turns: [{ role: "user", parts: [{ text: `Do not speak. Call ${toolName} once now with the structured JSON result.` }] }],
+        turnComplete: true,
+      },
+    }));
+  };
   let abortListener: (() => void) | undefined;
   let receiveListener: ((data: Buffer) => void) | undefined;
   let closeListener: ((code: number, reason: Buffer) => void) | undefined;
@@ -181,7 +226,18 @@ export async function googleRealtimeAnswer(
         catch (error) { reject(error); }
         return;
       }
-      for (const part of msg.serverContent?.modelTurn?.parts ?? []) {
+      if (cutOff) {
+        // The rest of the answer that was cut off, up to its own end.
+        cutOff = !msg.serverContent?.turnComplete;
+        return;
+      }
+      const spoken = msg.serverContent?.modelTurn?.parts ?? [];
+      if (nudges < NUDGES && spoken.some(part => part.inlineData)) {
+        cutOff = !msg.serverContent?.turnComplete;
+        nudge();
+        return;
+      }
+      for (const part of spoken) {
         if (!part.thought && typeof part.text === "string") text += part.text;
       }
       if (msg.serverContent?.turnComplete) {
@@ -191,17 +247,7 @@ export async function googleRealtimeAnswer(
             if (parsed !== undefined) { resolve(normalizeStructuredArgs(parsed, schema)); return; }
           } catch (error) { reject(error); return; }
         }
-        if (!nudged && socket.readyState === WebSocket.OPEN) {
-          nudged = true;
-          text = "";
-          socket.send(JSON.stringify({
-            clientContent: {
-              turns: [{ role: "user", parts: [{ text: `Do not speak. Call ${toolName} once now with the structured JSON result.` }] }],
-              turnComplete: true,
-            },
-          }));
-          return;
-        }
+        if (nudges < NUDGES && socket.readyState === WebSocket.OPEN) { nudge(); return; }
         try { resolve(normalizeStructuredArgs(output.finish(text), schema)); }
         catch (error) { reject(error); }
       }
