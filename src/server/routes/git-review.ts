@@ -169,6 +169,11 @@ const githubQuery = githubAccountQuery.extend({
   id: z.coerce.number().int().positive().optional(),
 });
 const githubAction = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("reply"), number: z.number().int().positive(), body: z.string().trim().min(1).max(65536),
+    url: z.string().url().max(512), updated: z.string().datetime(), comments: z.number().int().nonnegative(),
+    head: z.string().regex(/^[0-9a-f]{40}$/).nullable(), decision: z.boolean(),
+  }).strict(),
   z.object({ action: z.literal("edit-issue"), number: z.number().int().positive(), title: z.string().trim().min(1).max(256), body: z.string().max(65536), state: z.enum(["open", "closed"]) }).strict(),
   z.object({ action: z.literal("create"), head: z.string().min(1).max(200), base: z.string().min(1).max(200), title: z.string().trim().min(1).max(256), body: z.string().max(65536), draft: z.boolean() }).strict(),
   z.object({ action: z.literal("comment"), number: z.number().int().positive(), body: z.string().trim().min(1).max(65536) }).strict(),
@@ -214,6 +219,11 @@ async function githubWrite(projectId: string, cwd: string, body: unknown, query:
   const action = parsed.data;
   if (action.action === "edit-issue") return github.editIssue(action.number, action.title, action.body, action.state);
   if (action.action === "create") return github.create(action.head, action.base, action.title, action.body, action.draft);
+  if (action.action === "reply") {
+    const account = actingAccount();
+    if (!account || !credentials.data.accountId) throw new GitReviewError(403, "Sign in and select a GitHub account before replying");
+    return github.reply(action, account.username);
+  }
   if (action.action === "comment") return github.comment(action.number, action.body);
   if (action.action === "close") return github.close(action.number);
   if (action.action === "reopen") return github.reopen(action.number);

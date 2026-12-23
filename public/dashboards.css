@@ -156,3 +156,40 @@
   .dashboard-stage-tools button { padding: 4px 10px; }
   .dashboard-empty { margin-top: 8px; padding: 18px; }
 }
+
+/* The signed-in GitHub reader sits above a project dashboard in either viewer. */
+.dashboard-thread .dialog-card {
+  width: min(880px, calc(100vw - 24px)); height: min(920px, calc(100dvh - 40px));
+  padding: clamp(12px, 3vw, 24px); gap: 12px; background: var(--panel);
+}
+.dashboard-thread .thread-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.dashboard-thread header a { color: var(--accent); font-weight: 600; font-size: 13px; overflow-wrap: anywhere; margin-right: auto; }
+.dashboard-thread header select { width: auto; max-width: 55%; font-size: 13px; min-height: 32px; padding-block: 4px; }
+.dashboard-thread h2 { font-size: 19px; line-height: 1.3; margin: 0; max-height: 4em; overflow: auto; overflow-wrap: anywhere; }
+.dashboard-thread h3 { font-size: 14px; margin: 4px 0 0; }
+.dashboard-thread .dialog-body { flex: 1; gap: 10px; border-block: 1px solid var(--line); padding-block: 12px; }
+.dashboard-thread :is(.thread-meta, .thread-entry > strong) { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.dashboard-thread .thread-entry, .dashboard-thread .thread-question {
+  padding: 12px 14px; border-radius: var(--radius-ctl); background: var(--surface); border: 1px solid var(--line);
+}
+.dashboard-thread .thread-question { background: color-mix(in srgb, var(--amber) 7%, var(--surface)); border-left: 3px solid var(--amber); }
+.dashboard-thread .thread-question h3 { margin: 0 0 8px; }
+.dashboard-thread .thread-question .thread-actions { margin-top: 10px; }
+.dashboard-thread button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.dashboard-thread .thread-markdown, .dashboard-thread .thread-markdown p { color: var(--text); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.dashboard-thread .thread-markdown > :last-child { margin-bottom: 0; }
+.dashboard-thread .thread-markdown :is(h1, h2, h3) { font-size: 15px; max-height: none; }
+.dashboard-thread :is(pre, .table-scroll) { overflow: auto; max-width: 100%; }
+.dashboard-thread summary { cursor: pointer; font-size: 13px; padding: 6px 0; font-weight: 600; overflow-wrap: anywhere; }
+.dashboard-thread details details { border-top: 1px solid var(--line); }
+.dashboard-thread .thread-files pre { max-height: 360px; font-size: 12px; }
+.dashboard-thread footer { display: grid; gap: 8px; font-size: 13px; overflow: auto; max-height: 40dvh; }
+.dashboard-thread footer textarea { min-height: 64px; width: 100%; resize: vertical; }
+.dashboard-thread footer .thread-actions > div { flex: 1; min-width: 130px; }
+.dashboard-thread footer .thread-actions > button { margin-left: auto; }
+@media (max-width: 580px) {
+  .dashboard-thread .dialog-card { height: calc(100dvh - 24px); }
+  .dashboard-thread header a { flex-basis: calc(100% - 80px); }
+  .dashboard-thread header select { order: 1; width: 100%; max-width: none; }
+  .dashboard-thread h2 { font-size: 16px; }
+}

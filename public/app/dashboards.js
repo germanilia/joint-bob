@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { bindDashboardGitHub } from "./dashboard-github.js";
 import { createCreatorView } from "./dashboard-creator.js";
 import { pickerEntries } from "./dashboard-picker.js";
 import { menuIcon } from "./icons.js";
@@ -84,6 +85,13 @@ async function loadDetail() {
   const index = view.listing.dashboards.findIndex((dashboard) => dashboard.id === view.currentId);
   if (index >= 0) view.listing.dashboards[index] = view.detail.dashboard;
 }
+
+window.addEventListener("app-signed-in", guarded(async () => {
+  if (state.initialAction !== "project-dashboard" || !state.initialProjectId) return;
+  state.initialAction = null;
+  const projectId = state.initialProjectId;
+  await openDashboardMode({ kind: "project", id: projectId, projectId });
+}));
 
 /** Opens the dashboard an entity shows; with none, the description form. Optional `dashboardId` and `initialMode` ("creator" | "empty") jump straight to editing or creating. */
 export async function openDashboardMode(target) {
@@ -299,6 +307,7 @@ function renderView() {
   if (dashboard.publishedAt) parts.push(el("p", "dashboard-note", `Showing results published by ${dashboard.ownerNodeId} at ${new Date(dashboard.publishedAt).toLocaleString()}.`));
   notices.replaceChildren(...parts);
   const key = `${dashboard.definitionDigest}:${dashboard.lastRefresh?.at ?? ""}:${dashboard.approved}`;
+  bindDashboardGitHub(frame, dashboard);
   if (key !== view.live.key) { view.live.key = key; setFrameSource(frame, false); }
   stage.querySelector(".dashboard-activity-strip")?.remove();
   if (dashboard.running) {

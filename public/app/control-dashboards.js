@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { bindDashboardGitHub } from "./dashboard-github.js";
 import { registerProjectAction } from "./control-cards.js";
 import { refreshControlCenter } from "./control-center.js";
 import { createControlViewElement, registerControlView, showControlView } from "./control-views.js";
@@ -328,6 +329,7 @@ function renderFrame() {
   viewer.frameKey = key;
   const frame = el("iframe", "dashboard-frame");
   frame.dataset.testid = "control-dashboard-frame";
+  bindDashboardGitHub(frame, dashboard);
   frame.setAttribute("sandbox", "allow-scripts");
   frame.setAttribute("referrerpolicy", "no-referrer");
   frame.title = "Dashboard";

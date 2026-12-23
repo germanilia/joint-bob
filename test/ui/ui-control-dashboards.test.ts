@@ -19,7 +19,10 @@ export default async (input) => {
   const ai = request.includes("refresh with AI");
   await writeFile(path.join(draft, "manifest.json"), JSON.stringify({ title, refresh: ai ? { method: "ai", prompt: "Count bugs" } : { method: "script", command: 'node "$JOINT_BOB_DASHBOARD_DIR/refresh.mjs"' } }));
   await writeFile(path.join(draft, "refresh.mjs"), "console.log(JSON.stringify({ generatedAt: new Date().toISOString(), bugs: 7 }))");
-  await writeFile(path.join(draft, "index.html"), "<script>const data = JointBobKit.payload(); JointBobKit.mount(JointBobKit.kpi({ label: 'Bugs', value: data.bugs ?? 0 }))</script>");
+  const page = title === "Decisions"
+    ? "<button onclick=\\\"JointBobKit.openGitHub('https://github.com/acme/widget/issues/7')\\\">Issue</button><button onclick=\\\"JointBobKit.openGitHub('https://github.com/acme/widget/pull/8')\\\">PR</button>"
+    : "<script>const data = JointBobKit.payload(); JointBobKit.mount(JointBobKit.kpi({ label: 'Bugs', value: data.bugs ?? 0 }))</script>";
+  await writeFile(path.join(draft, "index.html"), page);
   return "I built the dashboard.";
 };
 `;
@@ -304,4 +307,100 @@ test("the Dashboards tab pages instead of scrolling, labels what Bob made, and B
   await page.getByRole("button", { name: "Open dashboards" }).click();
   await page.waitForFunction(() => document.querySelector('[data-testid="control-tab-dashboards"]')?.classList.contains("active"));
   assert.equal(await page.getByTestId("control-dashboard-card").first().isVisible(), true);
+});
+
+test("dashboard review reads live GitHub content and posts only a person's explicit reply", { timeout: 100_000 }, async (t) => {
+  const fixture = await signedIn(t, false);
+  const { page, node } = fixture;
+  const boardBody = board(fixture);
+  const project = boardBody.projects[0];
+  const id = await makeDashboard(page, { kind: "project", id: project.id }, project.id, "Title: Decisions", true);
+  await mockBoard(page, boardBody);
+  const writes: Array<Record<string, unknown>> = [];
+  const account = "3554db26-0621-4314-8b4c-2296f66c2121";
+  const updated = "2026-12-21T07:00:00Z";
+  const user = { login: "alex", type: "User" };
+  const issue = { number: 7, html_url: "https://github.com/acme/widget/issues/7", state: "open", title: "Choose a plan", body: "Plan description", updated_at: updated, comments: 1, user, labels: [{ name: "needs-decision" }] };
+  const question = { user: { login: "reviewer", type: "Bot" }, body: "<!-- jb:question -->\n**Which plan?**\nA) Basic\nB) Full", created_at: updated };
+  const pull = { ...issue, number: 8, html_url: "https://github.com/acme/widget/pull/8", labels: [], title: "Improve search", head: { ref: "search", sha: "d".repeat(40) }, additions: 4, deletions: 2, changed_files: 1 };
+  let answered = false;
+  await page.route("**/git/github*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    assert.equal(url.pathname, `/api/projects/${project.id}/git/github`);
+    if (request.method() === "POST") {
+      writes.push({ account: url.searchParams.get("accountId"), ...request.postDataJSON() });
+      if (writes.length === 2) return route.fulfill({ status: 409, json: { error: "Discussion changed" } });
+      answered = true;
+      return route.fulfill({ json: { id: 12, user, body: "Decision from Sam: B" } });
+    }
+    switch (url.searchParams.get("op")) {
+      case "accounts": return route.fulfill({ json: { accounts: [{ id: account, label: "Sam" }, { id: "other", label: "Other account" }] } });
+      case "issue": return route.fulfill({ json: { issue, comments: answered ? [question, { user, body: "B" }] : [question] } });
+      case "pull": return route.fulfill({ json: { pull, comments: [{ user, body: "See the migration" }], reviews: [{ user, body: "Keep the tests", state: "CHANGES_REQUESTED" }], inline: [], files: [{ filename: "search.ts", additions: 4, deletions: 2, patch: "+newSearch" }], truncated: {} } });
+      default: throw Error("unexpected request");
+    }
+  });
+  await page.getByTestId("projects-open-control-center-button").click();
+  await page.getByTestId("control-tab-dashboards").click();
+  await page.locator(`[data-testid="control-dashboard-card"][data-id="${id}"]`).click();
+  const frame = page.frameLocator('[data-testid="control-dashboard-frame"]');
+  const panel = page.getByTestId("dashboard-github");
+  // Chrome discards clicks in a cross-origin frame while its parent dialog moves into place.
+  await frame.getByText("Issue").waitFor();
+  await page.waitForTimeout(650);
+  await page.evaluate(() => window.postMessage({ type: "dashboard-open-github", url: "https://github.com/acme/widget/issues/7" }));
+  await frame.getByText("Issue").evaluate(() => {
+    parent.postMessage({ type: "reply", url: "https://github.com/acme/widget/issues/7", body: "no" }, "*");
+    parent.postMessage({ type: "dashboard-open-github", url: "https://other.example/acme/widget/issues/7" }, "*");
+  });
+  assert.equal(await panel.count(), 0);
+  assert.equal(writes.length, 0);
+  await frame.getByText("Issue").click();
+  await panel.getByText("Which plan?").first().waitFor({ timeout: 6000 });
+  await panel.getByText("Plan description").waitFor();
+  const send = panel.getByRole("button", { name: "Send answer" });
+  assert.ok(await send.isDisabled());
+  await panel.getByRole("button", { name: "B", exact: true }).click();
+  const draft = panel.getByRole("textbox");
+  assert.equal(await draft.inputValue(), "B");
+  assert.ok(await send.isDisabled(), "multiple linked accounts require choosing the sender");
+  await panel.getByRole("combobox").selectOption(account);
+  assert.equal(writes.length, 0);
+  await send.click();
+  await panel.getByText(/posted on GitHub/i).waitFor();
+  assert.deepEqual(writes, [{ action: "reply", number: 7, head: null, url: issue.html_url, updated, comments: 1, decision: true, body: "B", account }]);
+  await panel.getByRole("button", { name: "Close" }).click();
+  await panel.waitFor({ state: "detached" });
+  await frame.getByText("Issue").press("Enter");
+  await panel.getByText(/already answered/i).waitFor();
+  assert.equal(await send.count(), 0);
+  await panel.getByRole("button", { name: "Close" }).click();
+  await page.getByTestId("control-dashboard-full").click();
+  const full = page.frameLocator('[data-testid="dashboard-frame"]');
+  await full.getByText("PR", { exact: true }).press("Enter");
+  await panel.getByText("Keep the tests").waitFor();
+  await panel.getByText("See the migration").waitFor();
+  await panel.getByText(/Files changed/).click();
+  await panel.getByText(/search\.ts/).click();
+  await panel.getByText("+newSearch").waitFor();
+  await panel.getByRole("combobox").selectOption(account);
+  await draft.fill("Ready for another look");
+  await panel.getByRole("button", { name: "Send comment" }).click();
+  await panel.getByText(/Discussion changed/).first().waitFor();
+  assert.equal(await draft.inputValue(), "Ready for another look");
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].decision, false);
+  assert.equal(writes[1].head, pull.head.sha);
+  await panel.getByRole("button", { name: "Reload discussion" }).click();
+  await panel.getByRole("button", { name: "Send comment" }).waitFor();
+  assert.equal(await draft.inputValue(), "Ready for another look");
+  assert.equal(writes.length, 2, "a refresh never resubmits the draft");
+  await panel.getByRole("button", { name: "Close" }).click();
+  await page.goto(node.url + "/?action=project-dashboard&projectId=" + project.id);
+  await full.getByText("Issue").waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await full.getByText("PR", { exact: true }).press("Enter");
+  await panel.getByText("Keep the tests").first().waitFor();
+  assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= innerHeight));
 });
