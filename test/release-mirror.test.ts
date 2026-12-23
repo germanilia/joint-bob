@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { parse } from "yaml";
 
-async function fixture(t: any, state = { exists: false, assets: [] as string[], draft: true, corrupt: false, uploads: [] as string[], target: "" }) {
+async function fixture(t: any, state: Record<string, unknown> = { exists: false, assets: [], draft: true, corrupt: false, uploads: [], target: "" }) {
   const root = await mkdtemp(path.join(os.tmpdir(), "release-mirror-"));
   const stateFile = path.join(root, "state.json");
   await writeFile(stateFile, JSON.stringify(state));
@@ -22,7 +22,10 @@ const repo = args[args.indexOf('--repo') + 1];
 const source = args[0] === 'api' ? args[1].includes('/source/') : repo === 'source/app';
 if (process.env.GH_TOKEN !== (source ? 'source-fixture' : 'target-fixture')) throw new Error('wrong credential selected');
 const names = ['joint-bob.tar.gz', 'joint-bob.tar.gz.sha256'];
-if (args[0] === 'api') {
+if (args[1].endsWith('/releases/latest')) {
+  if (!state.latest) { console.error('gh: Not Found (HTTP 404)'); process.exit(1); }
+  console.log(state.latest);
+} else if (args[0] === 'api') {
   if (!source && !state.exists) { console.error('gh: Not Found (HTTP 404)'); process.exit(1); }
   console.log(JSON.stringify({ draft: source ? false : state.draft, prerelease: false, assets: (source ? names : state.assets).map(name => ({name})) }));
 } else if (args[1] === 'download') {
@@ -33,7 +36,7 @@ if (args[0] === 'api') {
   state.exists = true; state.draft = true; state.target = args[args.indexOf('--target') + 1];
 } else if (args[1] === 'upload') {
   const name = path.basename(args[3]); state.assets.push(name); state.uploads.push(name);
-} else if (args[1] === 'edit') state.draft = false;
+} else if (args[1] === 'edit') { state.draft = false; state.marked = args.includes('--latest=true'); }
 else throw new Error('unexpected gh command');
 writeFileSync(stateFile, JSON.stringify(state));
 `, { mode: 0o700 });
@@ -66,6 +69,14 @@ test("release mirroring uploads identical assets and creates no private source r
   assert.equal(state.draft, false);
   await f.run();
   assert.deepEqual((await f.state()).uploads, state.uploads, "a retry verifies existing assets instead of replacing them");
+});
+
+test("a release that finishes after a newer one is not marked as the latest", async (t) => {
+  for (const [latest, marked] of [["", true], ["v1.2.2", true], ["v1.1.10", true], ["v1.2.10", false], ["v1.10.0", false]]) {
+    const f = await fixture(t, { exists: false, assets: [], draft: true, corrupt: false, uploads: [], target: "", latest });
+    await f.run();
+    assert.equal((await f.state()).marked, marked, `v1.2.3 after ${latest || "nothing"}`);
+  }
 });
 
 test("release mirroring repairs a partial draft without re-uploading completed assets", async (t) => {

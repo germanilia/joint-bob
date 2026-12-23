@@ -61,7 +61,12 @@ export async function mirrorRelease({ sourceRepository, targetRepository, tag, s
         if (!existing.equals(await readFile(path.join(sourceDir, name)))) throw new Error(`Mirror already contains different bytes for ${name}; refusing to overwrite`);
       } else gh(["release", "upload", tag, path.join(sourceDir, name), "--repo", targetRepository], targetToken);
     }
-    if (target.draft) gh(["release", "edit", tag, "--repo", targetRepository, "--draft=false", "--latest"], targetToken);
+    if (target.draft) {
+      // Machines install what is marked as latest, and two release runs can finish out of order.
+      const latest = gh(["api", `repos/${targetRepository}/releases/latest`, "--jq", ".tag_name"], targetToken, true)?.trim();
+      const newest = !latest || tag.localeCompare(latest, "en", { numeric: true }) > 0;
+      gh(["release", "edit", tag, "--repo", targetRepository, "--draft=false", `--latest=${newest}`], targetToken);
+    }
   } finally { await rm(root, { recursive: true, force: true }); }
 }
 
