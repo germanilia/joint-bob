@@ -6,6 +6,7 @@ import test from "node:test";
 import { type Browser } from "playwright-core";
 import { launchChrome } from "./launch-chrome.js";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "../dev-nodes.js";
+import { showProjects } from "./workspace-menus.js";
 
 test("a secret account created from the project picker belongs to that project only", { timeout: 240_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-project-secrets-"));
@@ -23,7 +24,7 @@ test("a secret account created from the project picker belongs to that project o
     await page.getByTestId("login-username-input").fill(environment.username);
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).waitFor();
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
 
     // Create straight from the project's picker: the form opens on top of it.
     await page.locator(`[data-project-id="${project.id}"] [data-testid="project-menu-button"]`).click();
@@ -139,7 +140,8 @@ test("a secret account created from the project picker belongs to that project o
 
     // Conversation picker also accepts both accounts.
     await page.getByTestId("settings-cancel-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).first().click();
+    await showProjects(page);
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
     await page.locator('#sessionList [data-testid="session-menu-button"]').first().click();
     await page.getByTestId("session-secrets-button").click();
     await picker.waitFor();

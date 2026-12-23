@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { openControlCenter } from "./open-control-center.js";
 import test from 'node:test';
 import { nativeUiFixture } from './native-ui-fixture.js';
 import { api, signIn } from '../dev-nodes.js';
@@ -12,7 +13,7 @@ test('an offline machine does not stop a new team: the steps open at once', { ti
   await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
   await page.goto(node.url);
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
-  await page.getByTestId('projects-open-control-center-button').click();
+  await openControlCenter(page);
   await page.getByTestId('team-sidebar-new').click();
   await page.getByTestId('team-wizard-back').waitFor({ state: 'visible', timeout: 30_000 });
   assert.equal(await page.getByTestId('confirm-dialog').isVisible(), false, 'no offline warning');

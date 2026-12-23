@@ -133,8 +133,10 @@ export async function loadProjects() {
 
   renderProjects();
   void refreshProjectsQuietly();
+  // On page load without a link the view is already chosen (auth.js), and the person may have opened something since.
+  const keepsView = !state.preferencesLoaded && !state.initialProjectId && !state.initialSessionPath && !state.initialSessionId;
   if (!state.activeProjectId) {
-    setMobileView("projects");
+    if (!keepsView) setMobileView("projects");
     return;
   }
 
@@ -157,7 +159,7 @@ export async function loadProjects() {
     if (state.preferencesLoaded) savePreferencesInBackground({ activeSessionPath: null, activeSessionId: null });
   }
 
-  setMobileView(conversationListView());
+  if (!keepsView) setMobileView(conversationListView());
 }
 
 /** The choice of a project that is still fetching its list. */

@@ -19,7 +19,7 @@ test("resource settings explicitly publish and reload skills", { timeout: 120_00
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error" && !message.text().includes("400 (Bad Request)")) errors.push(message.text()); });
     await page.goto(node.url); await page.getByTestId("login-username-input").fill(environment.username); await page.getByTestId("login-password-input").fill(environment.password); await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).waitFor(); await page.getByTestId("settings-open-button").click(); await page.getByTestId("settings-tab-resources").click();
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" }); await page.getByTestId("settings-open-button").click(); await page.getByTestId("settings-tab-resources").click();
     await page.waitForFunction(() => document.querySelector("#settingsForm")?.getAttribute("aria-busy") !== "true");
     await page.getByTestId("resources-tab-paths").click();
     await page.getByTestId("settings-resource-skills-paths").fill(source);

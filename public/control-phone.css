@@ -81,7 +81,7 @@
   .phone-grab { align-self: center; width: 40px; height: 4px; margin-bottom: 4px; border-radius: 2px; background: var(--line-strong); }
   .phone-sheet-head { display: flex; align-items: center; justify-content: space-between; }
   .phone-sheet-list { min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
-  .phone-heading { padding: 8px 2px 4px; color: var(--muted); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
+  .phone-heading { padding: 8px 2px 4px; color: var(--muted); font-size: 11px; }
   .phone-heading b { color: var(--text); }
   .phone-heading.ok b { color: #ff9d9d; }
   .phone-heading.you b { color: #f2b44b; }

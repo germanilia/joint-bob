@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -44,7 +45,7 @@ test("Bob's settings connect the Telegram bot with a token, show the one-time li
     };
   })()`);
 
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.getByTestId("control-chat").waitFor();
   const settings = page.getByTestId("control-chat-settings");
   assert.equal(await settings.isHidden(), true);

@@ -6,7 +6,7 @@ import path from "node:path";
 import test, { after, before } from "node:test";
 import { type Browser, type BrowserContext, type Page } from "playwright-core";
 import { launchChrome } from "./launch-chrome.js";
-import { reach } from "./workspace-menus.js";
+import { reach, showProjects } from "./workspace-menus.js";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode, type DevEnvironment, type SeededNode, type SignedIn } from "../dev-nodes.js";
 
 const NOTE_IMAGE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
@@ -46,7 +46,7 @@ before(async () => {
   page = await context.newPage();
   page.setDefaultTimeout(60_000);
   await page.goto(node.url, { waitUntil: "domcontentloaded" });
-  await page.getByText("Internal Assistant", { exact: true }).waitFor();
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
 }, { timeout: 180_000 });
 
 after(async () => {
@@ -117,9 +117,6 @@ test("a narrow window keeps creation in New and switches conversations and notes
   await page.setViewportSize({ width: 720, height: 844 });
   const projectId = node.projects.find((project) => project.name === "Internal Assistant")!.id;
   await page.getByTestId("workspace-projects-button").click();
-  // This narrow, the left column is its rail beside an open project's conversations; its button unfolds it.
-  const unfold = page.getByTestId("projects-panel-expand-button");
-  if (await unfold.isVisible()) await unfold.click();
   await page.locator(`[data-project-id="${projectId}"] .project-card`).click();
   await page.getByTestId("session-list-loading-bar").waitFor({ state: "hidden" });
 
@@ -163,6 +160,7 @@ test("quick note project picker filters every project and changes the note desti
 
 test("a quick note can move, start a conversation, and be deleted", async () => {
   const activeProjectId = node.projects.find((project) => project.name === "Internal Assistant")!.id;
+  await page.getByTestId("workspace-projects-button").click();
   await page.locator(`[data-project-id="${activeProjectId}"] .project-card`).click();
   await page.getByTestId("session-list-loading-bar").waitFor({ state: "hidden" });
   const conversationCount = await page.locator("#sessionList .session-card").count();
@@ -210,6 +208,7 @@ test("a quick note can move, start a conversation, and be deleted", async () => 
   const movedItem = page.locator(".quick-note-row-wrap").filter({ has: movedRow });
   assert.equal(await movedItem.getByTestId("quick-note-start-button").isVisible(), true, "each note has a start shortcut");
 
+  await page.getByTestId("workspace-projects-button").click();
   await page.locator(`[data-project-id="${jointBobId}"] .project-card`).click();
   assert.equal(await page.getByTestId("conversations-tab").getAttribute("aria-selected"), "true", "a project opens on conversations");
   await page.getByTestId("notes-tab").click();
@@ -236,6 +235,8 @@ test("a quick note can move, start a conversation, and be deleted", async () => 
 });
 
 async function openNotesTab(projectId: string) {
+  await showProjects(page);
+  await page.getByTestId("workspace-projects-button").click();
   await page.locator(`[data-project-id="${projectId}"] .project-card`).click();
   await page.getByTestId("session-list-loading-bar").waitFor({ state: "hidden" });
   await page.getByTestId("notes-tab").click();

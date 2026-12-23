@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Joint Bob</title>
-    <meta name="theme-color" content="#f2f2f0" />
+    <meta name="theme-color" content="#ffffff" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Joint Bob" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -43,11 +43,11 @@
     <link rel="stylesheet" href="/bob-page.css" />
     <link rel="stylesheet" href="/workspace-cards.css" />
     <link rel="stylesheet" href="/phone-inbox.css" />
-    <link rel="stylesheet" href="/nav-layout.css" />
     <link rel="stylesheet" href="/aidlc.css" />
     <link rel="stylesheet" href="/aws-cost-charts.css" />
     <link rel="stylesheet" href="/aws-costs.css" />
     <link rel="stylesheet" href="/paper.css" />
+    <link rel="stylesheet" href="/native.css" />
   </head>
   <body class="view-projects ws-column-inbox booting">
     <div class="app-boot" id="appBoot" role="status" aria-label="Loading Joint Bob">
@@ -132,6 +132,8 @@
 
     </nav>
     <!-- Phone: New (the desktop New menu, #workspaceNewMenu) and the tabs. public/phone.css, app/phone-ui.js. -->
+    <!-- Bob floats over every page (app/bob-page.js): his button, and the window it opens. -->
+    <button class="bob-fab" id="openControlCenterButton" type="button" aria-label="Ask Bob" title="Ask Bob" data-shortcut-hint="toggleView" data-testid="projects-open-control-center-button"><i class="bob-orb" aria-hidden="true"></i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v2.6M12 17.9v2.6M3.5 12h2.6M17.9 12h2.6"/></svg></button>
     <button class="ph-fab" id="phoneNewButton" type="button" popovertarget="workspaceNewMenu" aria-haspopup="menu" aria-label="New" title="New" data-testid="phone-new-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg><span class="sr-only">New</span></button>
     <nav class="ph-tabs" id="phoneTabs" aria-label="Places" data-testid="phone-tabs">
       <button type="button" id="phoneTabInbox" data-tab="inbox" data-testid="phone-tab-inbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13h4l1.6 2.5h4.8L16 13h4"/><path d="M4 13 6.4 5.6A2 2 0 0 1 8.3 4.2h7.4a2 2 0 0 1 1.9 1.4L20 13v4.3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span>Inbox</span><b class="ph-tab-badge" id="phoneInboxBadge" data-testid="phone-inbox-badge" hidden></b></button>
@@ -185,7 +187,6 @@
         </label>
         <button class="ghost icon-button ws-search-rail" id="workspaceSearchRailButton" type="button" aria-label="Search or ask Bob" title="Search or ask Bob" data-testid="workspace-search-rail-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></button>
         <nav class="ws-places" aria-label="Places" data-testid="workspace-places">
-          <button class="ghost icon-button ws-place ws-place-bob" id="openControlCenterButton" type="button" aria-label="Open the control center" title="Bob: the control center (Bob's chat and every agent that runs)" data-shortcut-hint="toggleView" data-place="bob" data-testid="projects-open-control-center-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v2.6M12 17.9v2.6M3.5 12h2.6M17.9 12h2.6"/></svg><img class="ws-bob-mark" src="/icon-mark.svg" alt="" width="22" height="22" /><span class="ws-place-label">Bob</span><span class="ws-bob-line">Acts as you in every project</span></button>
           <button class="ghost ws-place" id="workspaceNavHomeButton" type="button" data-place="home" aria-pressed="false" title="Home: your customizable welcome page" data-testid="workspace-nav-home-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H14.5v-5.5h-5v5.5H5.5A1.5 1.5 0 0 1 4 19z"/></svg><span class="ws-place-label">Home</span></button>
           <button class="ghost ws-place" id="workspaceInboxButton" type="button" data-place="inbox" aria-pressed="false" title="What needs you, what runs and what waits for review, in every project" data-testid="workspace-inbox-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13h4l1.6 2.5h4.8L16 13h4"/><path d="M4 13 6.4 5.6A2 2 0 0 1 8.3 4.2h7.4a2 2 0 0 1 1.9 1.4L20 13v4.3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span class="ws-place-label">Inbox</span><i class="ws-place-note" id="workspaceInboxNote" data-testid="workspace-inbox-note"></i></button>
           <button class="ghost ws-place" id="workspaceProjectsButton" type="button" data-place="projects" aria-pressed="false" title="Choose a project, then its conversations and notes" data-testid="workspace-projects-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg><span class="ws-place-label">Projects</span><i class="ws-place-note" id="workspaceProjectNote"></i></button>
@@ -207,6 +208,16 @@
         <h1 class="ph-greeting" id="phoneGreeting" data-testid="phone-greeting">Hello</h1>
         <p class="ph-counts" id="phoneCounts" data-testid="phone-counts"></p>
       </header>
+      <!-- Desktop: the list column. In Inbox it holds its head and the groups, which app/workspace.js moves in here;
+           in Projects the project list or a project's conversations take its place. -->
+      <section class="ws-list" id="workspaceInboxColumn" aria-label="Inbox" data-testid="workspace-inbox-column">
+        <header class="ws-list-head">
+          <div class="ws-list-title"><h1>Inbox</h1><p id="workspaceListNote" data-testid="workspace-list-note"></p></div>
+          <button class="ghost ws-list-button" id="workspaceListFilter" type="button" aria-label="Filter the list" title="Filter" aria-controls="workspaceColumnFilters" data-testid="workspace-list-filter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg></button>
+          <button class="ghost ws-list-button" id="workspaceListNew" type="button" aria-label="New" title="New" aria-haspopup="menu" popovertarget="workspaceNewMenu" data-testid="workspace-list-new"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h8M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+        </header>
+      </section>
+      <div class="ws-recent" id="workspaceRecent"><nav id="workspaceRecentProjects" aria-label="Recent projects" data-testid="workspace-recent"></nav></div>
       <section class="ws-groups" id="workspaceGroups" aria-label="Needs you, running and to review, in every project" data-testid="workspace-groups"></section>
       <section class="panel view-panel" id="projectsPanel" aria-label="Projects">
         <header class="panel-bar">
@@ -245,7 +256,7 @@
 
       <section class="panel view-panel" id="chatsPanel" aria-label="Conversations">
         <header class="panel-bar">
-          <button class="ghost icon-button back-button" id="backToProjectsButton" type="button" aria-label="Back to projects" data-testid="chats-back-button">‹</button>
+          <button class="ghost icon-button back-button" id="backToProjectsButton" type="button" aria-label="Back to projects" title="Back to projects" data-testid="chats-back-button">‹</button>
           <div class="panel-title">
             <h1 id="projectName">No project selected</h1>
             <p id="projectPath">Create or select a local folder.</p>
@@ -429,6 +440,7 @@
             </div>
           </div>
           <!-- Desktop: Stop, Mark done, the details toggle and the ⋯ menu move here (app/workspace.js). -->
+          <div class="ws-head-tools" id="chatHeadTools" role="group" aria-label="Open beside the conversation" data-testid="chat-head-tools"></div>
           <div class="ws-head-actions" id="chatHeadActions" data-testid="chat-head-actions"></div>
         </header>
         <!-- Phone: agent, model and machine as chips under the title (app/focus-ui.js fills it). -->
@@ -606,7 +618,6 @@
                 <div class="ws-git-branch-right">
                   <span class="ws-badge is-live" id="detailsGitCiBadge" data-testid="details-git-ci-badge" hidden></span>
                   <button type="button" class="ws-btn-sm" id="detailsGitRefresh" data-testid="details-git-refresh" title="Refresh Git, PRs and pipelines" aria-label="Refresh Git">↻</button>
-                  <div class="ws-pane-actions ws-pane-actions-compact" id="detailsGitActions"></div>
                 </div>
               </div>
               <div class="ws-subtabs" id="detailsGitSubtabs" role="tablist" aria-label="Git sections" data-testid="details-git-subtabs">
@@ -707,16 +718,20 @@
                 <p class="ws-home-sub" id="homeCounts" data-testid="home-counts"></p>
               </div>
               <div class="ws-home-head-right">
+                <div class="ws-home-focus-tabs" id="homeFocusTabs" role="tablist" aria-label="Home views" data-testid="home-focus-tabs"></div>
                 <div class="ws-home-customize-wrap" id="homeCustomizeWrap">
-                  <button class="ghost ws-home-customize-btn" id="homeCustomizeButton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="homeCustomizePopover" data-testid="home-customize-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span>Customize Home</span></button>
+                  <button class="ghost ws-home-customize-btn" id="homeCustomizeButton" type="button" aria-label="Customize Home" title="Customize Home" aria-haspopup="dialog" aria-expanded="false" aria-controls="homeCustomizePopover" data-testid="home-customize-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg></button>
                   <div class="ws-home-customize-pop" id="homeCustomizePopover" role="dialog" aria-label="Show on Home" data-testid="home-customize-popover" hidden></div>
                 </div>
                 <!-- Only while Home is shown over an open conversation: back to that conversation (also Esc). -->
                 <button class="ghost icon-button ws-home-close" id="homeCloseButton" type="button" aria-label="Back to the conversation" title="Back to the conversation (Esc)" data-testid="home-close-button" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
               </div>
             </header>
-            <div class="ws-home-glance-strip" id="homeGlanceStrip" role="group" aria-label="Home summary" data-testid="home-glance-strip"></div>
-            <div class="ws-home-focus-tabs" id="homeFocusTabs" role="tablist" aria-label="Home views" data-testid="home-focus-tabs"></div>
+            <form class="ws-home-ask" id="homeAsk" data-testid="home-ask">
+              <i class="bob-orb" aria-hidden="true"></i>
+              <input id="homeAskInput" type="text" placeholder="What should we do today?" aria-label="Ask Bob" autocomplete="off" data-testid="home-ask-input" />
+              <button class="ws-home-ask-send" type="submit" aria-label="Ask Bob" title="Ask Bob"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+            </form>
           </div>
           <div class="ws-home-sections" id="homeSections" data-testid="home-sections">
             <div class="ws-home-activity" id="homeActivitySection" data-home-section="activity" data-testid="home-section-activity">
@@ -728,21 +743,23 @@
                 </div>
                 <div class="ws-home-cards" id="homeNeedCards" data-testid="home-need-cards"></div>
               </section>
-              <div class="ws-home-two">
-                <section class="ws-home-list" aria-labelledby="homeRunTitle" data-testid="home-running">
-                  <div class="ws-home-sechead"><h2 id="homeRunTitle">Running</h2><span class="ws-home-count" id="homeRunCount" data-testid="home-count-running"></span><span class="ws-home-spacer"></span><button class="ghost ws-home-all" type="button" data-group="running" data-testid="home-show-all-running">Show all<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></div>
-                  <div class="ws-home-table" id="homeRunList" data-testid="home-run-list"></div>
-                </section>
-                <section class="ws-home-list" aria-labelledby="homeReviewTitle" data-testid="home-review">
-                  <div class="ws-home-sechead"><h2 id="homeReviewTitle">Ready to review</h2><span class="ws-home-count" id="homeReviewCount" data-testid="home-count-review"></span><span class="ws-home-spacer"></span><button class="ghost ws-home-all" type="button" data-group="review" data-testid="home-show-all-review">Show all<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></div>
-                  <div class="ws-home-table" id="homeReviewList" data-testid="home-review-list"></div>
-                </section>
-              </div>
+              <section class="ws-home-list" aria-labelledby="homeRunTitle" data-testid="home-running">
+                <div class="ws-home-sechead"><h2 id="homeRunTitle">Working now</h2><span class="ws-home-count" id="homeRunCount" data-testid="home-count-running"></span><span class="ws-home-spacer"></span><button class="ghost ws-home-all" type="button" data-group="running" data-testid="home-show-all-running">Show all<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></div>
+                <div class="ws-home-table" id="homeRunList" data-testid="home-run-list"></div>
+              </section>
+              <section class="ws-home-list" aria-labelledby="homeReviewTitle" data-testid="home-review">
+                <div class="ws-home-sechead"><h2 id="homeReviewTitle">Ready to review</h2><span class="ws-home-count" id="homeReviewCount" data-testid="home-count-review"></span><span class="ws-home-spacer"></span><button class="ghost ws-home-all" type="button" data-group="review" data-testid="home-show-all-review">Show all<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></div>
+                <div class="ws-home-table" id="homeReviewList" data-testid="home-review-list"></div>
+              </section>
             </div>
             <section class="ws-home-panel" id="homeAutomationsSection" aria-labelledby="homeAutomationsTitle" data-home-section="automations" data-testid="home-section-automations" hidden></section>
             <section class="ws-home-panel" id="homeClustersSection" aria-labelledby="homeClustersTitle" data-home-section="clusters" data-testid="home-section-clusters" hidden></section>
             <section class="ws-home-panel" id="homeDashboardSection" aria-labelledby="homeDashboardTitle" data-home-section="dashboard" data-testid="home-section-dashboard" hidden></section>
             <section class="ws-home-empty-all" id="homeEmptySelection" data-testid="home-empty-selection" hidden></section>
+            <section class="ws-home-overview" aria-labelledby="homeOverviewTitle">
+              <div class="ws-home-sechead"><h2 id="homeOverviewTitle">Overview</h2></div>
+              <div class="ws-home-glance-strip" id="homeGlanceStrip" role="group" aria-label="Home summary" data-testid="home-glance-strip"></div>
+            </section>
           </div>
         </div>
       </section>
@@ -1212,10 +1229,6 @@
         <section class="settings-panel" id="settingsPanel-appearance" role="tabpanel" aria-labelledby="settingsTab-appearance" tabindex="0" hidden>
           <fieldset class="phase-settings settings-appearance" data-testid="settings-appearance">
             <legend>Theme, motion and size</legend>
-            <div class="settings-appearance-row settings-nav-layout-row">
-              <div class="settings-row-text"><strong>Layout</strong><span class="settings-hint">How the menu, projects and conversations are arranged on a wide window. Kept in this browser.</span></div>
-              <div class="nav-tiles" id="settingsNavLayouts" role="group" aria-label="Layout" data-testid="settings-nav-layouts"></div>
-            </div>
             <div class="settings-appearance-row">
               <div class="settings-row-text"><strong>Theme</strong><span class="settings-hint">Colours only. Kept in this browser.</span></div>
               <div class="theme-tiles" id="settingsThemeTiles" role="radiogroup" aria-label="Theme" data-testid="settings-theme-tiles"></div>
@@ -1278,7 +1291,7 @@
           <fieldset class="phase-settings">
             <legend>Account</legend>
             <p>Signed in as <output id="settingsUsername" data-testid="settings-username"></output>.</p>
-            <div id="settingsEmailField" data-testid="settings-email-field">
+            <div class="account-email" id="settingsEmailField" data-testid="settings-email-field">
               <label>Email
                 <input id="settingsEmail" type="email" autocomplete="email" maxlength="254" required data-testid="settings-email-input" />
               </label>
@@ -1704,16 +1717,8 @@
             </div>
           </div>
           <div class="cluster-layout" id="fieldsetClusters" data-testid="cluster-section">
-            <section class="cluster-map-pane" aria-label="Cluster map">
+            <section class="cluster-map-pane" aria-label="Machines and clusters">
               <div class="cluster-map" id="clusterCanvas" data-testid="cluster-canvas"></div>
-              <div class="cluster-map-foot">
-                <p class="cluster-map-legend" aria-hidden="true"><span class="cluster-legend-twin"></span>twin <span class="cluster-legend-star">★</span>manager · select a cluster, a twin or this machine</p>
-                <div class="cluster-map-pager" id="clusterMapPager" data-testid="cluster-map-pager" hidden>
-                  <button class="ghost compact" type="button" data-page-step="-1" data-testid="cluster-map-previous">Previous</button>
-                  <span id="clusterMapPage"></span>
-                  <button class="ghost compact" type="button" data-page-step="1" data-testid="cluster-map-next">Next</button>
-                </div>
-              </div>
             </section>
             <aside class="cluster-inspector" id="clusterInspector" data-testid="cluster-inspector">
               <section class="cluster-detail" id="clusterDetailPane" data-testid="cluster-detail-pane" hidden>
@@ -1744,6 +1749,8 @@
                 <header class="cluster-machine-head" id="clusterMachineHead"></header>
                 <div class="settings-subtabs cluster-tabs" id="clusterMachineTabs" role="tablist" aria-label="This machine">
                   <button class="settings-subtab" type="button" role="tab" data-machine-tab="machine" data-testid="cluster-machine-tab-machine" aria-controls="clusterMachineSection">This machine</button>
+                  <button class="settings-subtab" type="button" role="tab" data-machine-tab="shares" data-testid="cluster-machine-tab-shares" aria-controls="clusterMachineShares">What I share</button>
+                  <button class="settings-subtab" type="button" role="tab" data-machine-tab="permissions" data-testid="cluster-machine-tab-permissions" aria-controls="clusterMachinePermissions" data-admin-only>Permissions</button>
                   <button class="settings-subtab" type="button" role="tab" data-machine-tab="twins" data-testid="cluster-machine-tab-twins" aria-controls="clusterTwinsSection">Twins <span class="cluster-tab-count"></span></button>
                   <button class="settings-subtab" type="button" role="tab" data-machine-tab="browser" data-testid="cluster-machine-tab-browser" aria-controls="clusterBrowserSettings">Browser defaults</button>
                 </div>
@@ -1759,6 +1766,8 @@
                   <p class="cluster-muted">The address other nodes use to reach this machine. Any URL they can reach works: a Tailscale name, a LAN address or a public domain. A change is sent to every cluster and every twin.</p>
                   <button class="ghost" type="button" id="clusterSaveButton" data-testid="cluster-save-button">Save this machine</button>
                 </div>
+                <div class="cluster-tab-panel" id="clusterMachineShares" role="tabpanel" data-machine-panel="shares" data-testid="cluster-machine-shares" hidden></div>
+                <div class="cluster-tab-panel" id="clusterMachinePermissions" role="tabpanel" data-machine-panel="permissions" data-testid="cluster-machine-permissions" data-admin-only hidden></div>
                 <div class="cluster-tab-panel" id="clusterTwinsSection" role="tabpanel" data-machine-panel="twins" data-testid="cluster-twins-section" hidden>
                   <p class="cluster-muted">Twins copy everything they own to each other: projects, conversations, files and credentials. To pair with a node in one of your clusters, choose Make twin next to it. To pair with a node outside your clusters, use a link.</p>
                   <div class="cluster-inventory" id="clusterNodes" data-testid="cluster-nodes"></div>
@@ -2223,43 +2232,51 @@
         <section class="settings-panel" id="settingsPanel-learning" role="tabpanel" aria-labelledby="settingsTab-learning" tabindex="0" hidden>
           <p id="learningStatus" data-testid="learning-status" role="status"></p>
           <div id="learningContent" hidden>
-            <div class="learning-summary" id="learningSummary"></div>
-            <div class="learning-toolbar">
+            <fieldset class="phase-settings">
+              <legend id="learningNode">This machine</legend>
+              <label class="checkbox-row" id="learningContributeRow">
+                <input id="learningContributes" type="checkbox" data-testid="learning-contributes" />
+                Contribute to learning
+              </label>
+              <p id="learningContributeState" hidden></p>
+              <p class="settings-hint">Off stops reviews here. This machine still applies shared lessons.</p>
+            </fieldset>
+            <fieldset class="phase-settings">
+              <legend>What Bob learned</legend>
               <label>Cluster <select id="learningCluster" data-testid="learning-cluster"></select></label>
+              <div class="learning-projects" id="learningClusterProjects" aria-label="Cluster projects"></div>
+              <div class="learning-summary" id="learningSummary"></div>
+            </fieldset>
+            <div class="learning-bar">
+              <div class="learning-scopes" role="group" aria-label="What Bob learns">
+                <button type="button" data-learning-scope="general" data-testid="learning-scope-general" aria-pressed="true">General</button>
+                <button type="button" data-learning-scope="project" data-testid="learning-scope-project" aria-pressed="false">Projects</button>
+                <button type="button" data-learning-scope="routing" data-testid="learning-scope-routing" aria-pressed="false">Routing</button>
+              </div>
+              <div class="learning-toolbar" id="learningListToolbar">
+                <label id="learningProjectLabel" hidden><span class="sr-only">Project</span> <select id="learningProject" data-testid="learning-project"></select></label>
+                <button id="learningNew" type="button" class="ghost" data-testid="learning-new">Add lesson</button>
+              </div>
               <button class="ghost" id="learningRefresh" type="button" data-testid="learning-refresh">Refresh</button>
             </div>
-            <div class="learning-projects" id="learningClusterProjects" aria-label="Cluster projects"></div>
-            <div class="learning-scopes" role="group" aria-label="What Bob learns">
-              <button class="ghost" type="button" data-learning-scope="general" data-testid="learning-scope-general" aria-pressed="true">General</button>
-              <button class="ghost" type="button" data-learning-scope="project" data-testid="learning-scope-project" aria-pressed="false">Projects</button>
-              <button class="ghost" type="button" data-learning-scope="routing" data-testid="learning-scope-routing" aria-pressed="false">Routing</button>
-            </div>
-            <div class="learning-columns">
-              <div>
-                <div class="learning-toolbar" id="learningListToolbar">
-                  <label id="learningProjectLabel" hidden>Project <select id="learningProject" data-testid="learning-project"></select></label>
-                  <button id="learningNew" type="button" class="ghost" data-testid="learning-new">Add lesson</button>
-                </div>
-                <div class="learning-editor" id="learningEditor" hidden>
-                  <label id="learningSubjectLabel">Subject <input id="learningSubject" maxlength="60" placeholder="e.g. verification" data-testid="learning-subject" /></label>
-                  <label>Lesson <input id="learningText" maxlength="600" data-testid="learning-text" /></label>
-                  <label id="learningEvidenceLabel">Why <input id="learningEvidence" maxlength="600" data-testid="learning-evidence" /></label>
-                  <div class="learning-toolbar">
-                    <button id="learningSave" class="primary" type="button" data-testid="learning-save">Save lesson</button>
-                    <button id="learningCancel" class="ghost" type="button" data-testid="learning-cancel">Cancel</button>
-                  </div>
-                </div>
-                <div id="learningList" data-testid="learning-list"></div>
+            <div class="learning-editor" id="learningEditor" hidden>
+              <label id="learningSubjectLabel">Subject <input id="learningSubject" maxlength="60" placeholder="e.g. verification" data-testid="learning-subject" /></label>
+              <label>Lesson <input id="learningText" maxlength="600" data-testid="learning-text" /></label>
+              <label id="learningEvidenceLabel">Why <input id="learningEvidence" maxlength="600" data-testid="learning-evidence" /></label>
+              <div class="learning-toolbar">
+                <button id="learningSave" class="primary" type="button" data-testid="learning-save">Save lesson</button>
+                <button id="learningCancel" class="ghost" type="button" data-testid="learning-cancel">Cancel</button>
               </div>
-              <aside class="learning-ask" aria-labelledby="learningAskTitle">
-                <h3 id="learningAskTitle">Ask an agent</h3>
-                <p>Ask why a rule exists, or request a change for you to review here.</p>
-                <label>Harness <select id="learningHarness" data-testid="learning-harness"></select></label>
-                <label>Question <textarea id="learningQuestion" maxlength="4000" rows="3" placeholder="What should Bob do differently?" data-testid="learning-question"></textarea></label>
-                <button id="learningAsk" class="primary" type="button" data-testid="learning-ask">Ask agent</button>
-                <div id="learningAnswer" data-testid="learning-answer" aria-live="polite"></div>
-              </aside>
             </div>
+            <div id="learningList" data-testid="learning-list"></div>
+            <fieldset class="phase-settings learning-ask">
+              <legend id="learningAskTitle">Ask an agent</legend>
+              <p class="settings-hint">Ask why a rule exists, or request a change for you to review here.</p>
+              <label>Harness <select id="learningHarness" data-testid="learning-harness"></select></label>
+              <label>Question <textarea id="learningQuestion" maxlength="4000" rows="3" placeholder="What should Bob do differently?" data-testid="learning-question"></textarea></label>
+              <button id="learningAsk" class="primary" type="button" data-testid="learning-ask">Ask agent</button>
+              <div id="learningAnswer" data-testid="learning-answer" aria-live="polite"></div>
+            </fieldset>
           </div>
         </section>
 

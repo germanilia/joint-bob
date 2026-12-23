@@ -9,9 +9,10 @@ import { api } from "./api.js";
 // the person does (Exit, Esc twice, the toggle shortcut). The tab strip and the team context move into the page and back, by markers.
 // Styles: public/bob-page.css.
 
-import { closeConversationPopup, saveControlCenter, toggleFolded } from "./control-center.js";
+import { closeConversationPopup, isControlCenterOpen, saveControlCenter } from "./control-center.js";
 import { currentControlView, showControlView } from "./control-views.js";
 import { initFloatingChat } from "./bob-float.js";
+import { currentScreen } from "./current-screen.js";
 import { elements } from "./elements.js";
 import { setMobileView } from "./layout.js";
 import { state } from "./state.js";
@@ -93,18 +94,76 @@ const chatFold = button("ghost compact bob-fold", "control-chat-fold", "–");
 chatFold.title = "Close Bob's chat window";
 elements.controlChatSide.after(chatFold);
 
+/** An open dialog covers the page and takes every press, so Bob moves into it: he stays in reach in Settings too. */
+const BOB_DIALOGS = ["settingsDialog", "usageDialog"].map((id) => document.getElementById(id));
+const layer = () => BOB_DIALOGS.filter((dialog) => dialog.open && dialog.matches(":modal")).at(-1) ?? body;
+for (const dialog of BOB_DIALOGS) new MutationObserver(() => {
+  layer().append(elements.openControlCenterButton);
+  applyFolds();
+  showScreen();
+}).observe(dialog, { attributes: true, attributeFilter: ["open"] });
+
+// Bob floats over every page: his button opens this window, and the window stays while the person moves around the app.
+let chatOpen = false;
 function applyFolds() {
-  body.classList.toggle("bob-chat-folded", state.controlCenter.collapsed.includes("chat"));
+  body.classList.toggle("bob-chat-folded", !chatOpen);
+  // Over the page it belongs to the window, not to the control center, which is hidden on the other pages.
+  const floats = chatOpen && body.classList.contains("bob-desk") && !body.classList.contains("bob-chat-page");
+  const home = floats ? layer() : elements.controlCenterMain;
+  if (elements.controlChat.parentElement !== home) home.append(elements.controlChat);
+  body.classList.toggle("bob-floating", floats);
   float.sync();
 }
-function fold(id) {
-  toggleFolded(id);
+function openChat(open) {
+  if (chatOpen === open) return;
+  chatOpen = open;
   applyFolds();
+  if (open && !isControlCenterOpen()) window.dispatchEvent(new CustomEvent("bob-chat-opened"));
 }
-chatFold.addEventListener("click", () => fold("chat"));
-const float = initFloatingChat({ panel, chat: elements.controlChat });
+chatFold.addEventListener("click", () => openChat(false));
+elements.controlChat.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !body.classList.contains("bob-floating")) return;
+  event.stopPropagation();
+  event.preventDefault(); // over Settings, Esc in his window closes only his window
+  openChat(false);
+  fab.focus();
+});
+
+// The whole page for Bob: his chat with what he raised on his own beside it, his memory and his settings.
+const wholePage = button("ghost compact bob-whole-page", "bob-open-page", "⤢");
+wholePage.title = "Open Bob on the whole page";
+wholePage.setAttribute("aria-label", wholePage.title);
+wholePage.addEventListener("click", () => {
+  chatOpen = false; // the window became the page, so leaving the page does not bring it back
+  if (isControlCenterOpen()) { showControlView("live"); return; }
+  state.controlCenter.view = "live";
+  setMobileView("control");
+});
+chatFold.before(wholePage);
+
+// Bob's button floats too: it is the app's one way to him, on every page and on the phone.
+const fab = elements.openControlCenterButton;
+fab.addEventListener("click", (event) => {
+  if (!body.classList.contains("bob-desk")) return;
+  event.stopImmediatePropagation();
+  openChat(true);
+  elements.controlChatInput.focus();
+}, { capture: true });
+
+// What Bob is told about the screen, shown over his message box.
+const sees = element("p", "bob-sees");
+sees.dataset.testid = "bob-sees";
+document.getElementById("controlChatForm").prepend(sees);
+function showScreen() {
+  const screen = currentScreen();
+  sees.textContent = `Bob sees: ${screen.label}`;
+  sees.hidden = !body.classList.contains("bob-floating");
+}
+for (const name of ["app-view-changed", "control-view-changed", "bob-chat-opened"]) window.addEventListener(name, () => setTimeout(showScreen));
+elements.controlChat.addEventListener("focusin", showScreen);
+const float = initFloatingChat({ chat: elements.controlChat });
 // Code that writes into Bob's chat (Spotlight's "Ask Bob", "Ask Bob for a dashboard", a trigger's triage) opens it first.
-window.addEventListener("bob-chat-wanted", () => { if (state.controlCenter.collapsed.includes("chat")) fold("chat"); });
+window.addEventListener("bob-chat-wanted", () => { openChat(true); });
 
 // On a phone Bob's settings are a screen of their own (phone.css): its head says so and goes back to the chat.
 const settingsHead = element("div", "bob-settings-head");
@@ -118,7 +177,7 @@ elements.controlChatSettings.prepend(settingsHead);
 
 /** Bob's settings open over his chat, where they always were; a folded chat opens first. Pressed again, they close. */
 function openSettings() {
-  if (state.controlCenter.collapsed.includes("chat")) fold("chat");
+  openChat(true);
   elements.controlChatSettingsButton.click();
   if (!elements.controlChatSettings.hidden) elements.controlChatSettings.scrollIntoView?.({ block: "nearest" });
 }
@@ -157,11 +216,42 @@ function icon(view) {
 /** The tab strip is drawn anew whenever a count changes; each tab gets its icon (only shown on Bob's page). */
 function decorateTabs() {
   for (const tab of tabs.querySelectorAll(".control-tab")) {
+    if (tab.dataset.view === "dashboards") {
+      tab.classList.add("control-tab-second");
+      dashboardCount.textContent = tab.querySelector(".control-tab-badge")?.textContent ?? "";
+    }
+    if (tab.dataset.view === "my-dashboard") tab.classList.toggle("holds-current", currentControlView() === "dashboards");
     if (!tab.querySelector(".bob-tab-icon")) tab.prepend(icon(tab.dataset.view));
   }
 }
+const dashboardCount = element("i", "dashboard-switch-count");
 new MutationObserver(decorateTabs).observe(tabs, { childList: true });
 decorateTabs();
+
+/* ---------- Dashboards: one place, the person's own and the projects' ---------- */
+
+const dashboardHead = element("header", "dashboard-places-head");
+const dashboardSwitch = element("div", "dashboard-switch");
+dashboardHead.append(element("h1", "", "Dashboards"), dashboardSwitch);
+dashboardSwitch.setAttribute("role", "group");
+dashboardSwitch.setAttribute("aria-label", "Which dashboards");
+const dashboardChoices = [["my-dashboard", "Mine"], ["dashboards", "Projects and workspaces"]].map(([view, label]) => {
+  const button = element("button", "dashboard-switch-choice", label);
+  button.type = "button";
+  button.dataset.testid = `dashboard-switch-${view}`;
+  button.addEventListener("click", () => showControlView(view));
+  dashboardSwitch.append(button);
+  return { view, button };
+});
+dashboardChoices[1].button.append(" ", dashboardCount);
+stage.prepend(dashboardHead);
+function syncDashboardSwitch() {
+  const view = currentControlView();
+  dashboardHead.hidden = !dashboardChoices.some((choice) => choice.view === view);
+  for (const choice of dashboardChoices) choice.button.setAttribute("aria-pressed", String(choice.view === view));
+}
+window.addEventListener("control-view-changed", syncDashboardSwitch);
+syncDashboardSwitch();
 
 /* ---------- the page around the control center ---------- */
 
@@ -214,44 +304,24 @@ function apply() {
   body.classList.toggle("bob-desk", page);
   if (changed) window.dispatchEvent(new CustomEvent("bob-desk-changed"));
   if (page) {
-    // His pages are places of their own, after Automations; Bob himself is the first conversation of the column's list.
+    // His pages are places of their own, after Automations; Bob himself comes before it.
     moveInto(tabs, document.querySelector(".ws-places"), { before: document.querySelector(".ws-places > [data-usage-open]") });
-    moveInto(elements.openControlCenterButton, document.getElementById("workspaceSide"));
     if (!memoryButton.isConnected) elements.controlChatSettingsButton.before(memoryButton);
-    moveInto(document.querySelector(".team-sidebar-section"), document.getElementById("workspaceSide"));
+    // The teams page has its teams alone in the column; elsewhere they follow the recent projects and scroll with them.
+    moveInto(document.querySelector(".team-sidebar-section"), document.getElementById(state.teamsPage ? "workspaceSide" : "workspaceRecent"));
     if (giveBack.parentElement !== popupBar) moveInto(giveBack, popupBar);
     popupBar.append(document.getElementById("controlPopupClose"));
     placePopup();
   } else restore();
-  float.sync();
+  applyFolds();
   nameHead();
 }
 
 // The view opened last opens again; a view asked for right as the control center opens (Automations in the left column,
 // a dashboard Bob opens) follows this and wins. Any wide window keeps it (the page's own classes may come later); a
 // phone always starts at the chat (control-phone.js), so it neither restores nor saves the view.
-// The page opens at its full width: Bob's chat starts folded. Only entering folds it: the control
-// center is activated again while it is open (a conversation closing, a search), and that must not close a chat the person opened.
-let entered = false;
-/** The column's list before Bob's page showed the Inbox in it: leaving puts it back. */
-let columnBefore = null;
-window.addEventListener("app-view-changed", () => {
-  if (body.classList.contains("view-control")) return;
-  entered = false;
-  if (columnBefore === "projects") window.dispatchEvent(new CustomEvent("workspace-place", { detail: { place: "projects" } }));
-  columnBefore = null;
-});
 window.addEventListener("control-center-activated", () => {
   apply();
-  // Bob and the Inbox are one place: entering his page shows the Inbox (what he watches) as the column's list, and leaving it
-  // gives the column back as it was.
-  if (wide.matches && !entered) {
-    columnBefore = body.classList.contains("ws-column-projects") ? "projects" : null;
-    window.dispatchEvent(new CustomEvent("workspace-place", { detail: { place: "inbox" } }));
-  }
-  if (wide.matches && !entered && !state.controlCenter.collapsed.includes("chat")) toggleFolded("chat");
-  entered = true;
-  applyFolds();
   if (wide.matches && state.controlCenter.view !== currentControlView()) showControlView(state.controlCenter.view);
 });
 window.addEventListener("control-view-changed", (event) => {
@@ -305,7 +375,7 @@ applyFolds();
 // His own view is "Bob" with what he does; his other pages are named in the head, as a conversation or Costs names itself.
 function nameHead() {
   // Read when called: apply() runs while this module is still loading.
-  const PAGE_NAMES = { "my-dashboard": "Dashboard", automations: "Automations", memory: "Bob's memory", dashboards: "Dashboards", assistants: "Assistants" };
+  const PAGE_NAMES = { "my-dashboard": "Dashboards", automations: "Automations", memory: "Bob's memory", dashboards: "Dashboards", assistants: "Assistants" };
   if (!body.classList.contains("bob-desk")) { heading.textContent = "Control center"; return; }
   if (body.classList.contains("team-context-active")) {
     heading.textContent = body.dataset.teamName || "Assistant Team";
@@ -323,28 +393,30 @@ window.addEventListener("team-context-changed", nameHead);
 
 /* ---------- Bob's own view: his chat alone, in the middle, like a conversation ---------- */
 
-// "Bob" in the left column always opens his chat. It runs before the button's own handler (layout.js opens the control
-// center), so the view the opening restores is his.
-elements.openControlCenterButton.addEventListener("click", () => {
+// On a phone his button opens his chat, which is a page there; the view the opening restores is his. It runs before the
+// button's own handler (layout.js opens the control center).
+fab.addEventListener("click", () => {
   if (body.classList.contains("team-context-active")) window.dispatchEvent(new CustomEvent("exit-team-context"));
   state.controlCenter.view = "live";
-  if (!body.classList.contains("view-control")) return;
-  showControlView("live");
-  // Pressed on his page after Projects filled the column: Bob is the Inbox again (its own place is hidden in the column).
-  if (wide.matches) window.dispatchEvent(new CustomEvent("workspace-place", { detail: { place: "inbox" } }));
 }, { capture: true });
 
 // The "live" view is Bob himself (control-center.js registers it as "Bob"): the stage steps aside and the chat takes the page
-// (bob-page.css, body.bob-chat-page). It opens unfolded, and goes back to the folded "Ask Bob" button when another view is opened.
-let unfoldedByView = false;
+// (bob-page.css, body.bob-chat-page).
+let onHisPage = false;
+let openBefore = false;
 function syncBobChatPage() {
-  const on = !body.classList.contains("focus-ui") && body.classList.contains("view-control") && !body.classList.contains("team-context-active") && currentControlView() === "live";
+  // Costs opens over his page, so there he is a window like on every other page.
+  const on = !body.classList.contains("focus-ui") && !body.classList.contains("costs-page") && body.classList.contains("view-control") && !body.classList.contains("team-context-active") && currentControlView() === "live";
   body.classList.toggle("bob-chat-page", on);
-  const folded = state.controlCenter.collapsed.includes("chat");
-  if (on && folded) { unfoldedByView = true; toggleFolded("chat"); applyFolds(); }
-  else if (!on && unfoldedByView && !folded) { unfoldedByView = false; toggleFolded("chat"); applyFolds(); }
+  // The control center may pass through his page on its way to another view: the window comes back as it was.
+  if (on && !onHisPage) { openBefore = chatOpen; chatOpen = true; }
+  // Asked on his page to open something, or in a conversation by voice, he goes along in his window.
+  else if (!on && onHisPage) chatOpen = openBefore || body.classList.contains("bob-answering") || body.classList.contains("bob-talking");
+  onHisPage = on;
+  applyFolds();
 }
 window.addEventListener("control-view-changed", syncBobChatPage);
 window.addEventListener("control-center-activated", syncBobChatPage);
 window.addEventListener("app-view-changed", syncBobChatPage);
 window.addEventListener("team-context-changed", syncBobChatPage);
+window.addEventListener("workspace-places-changed", syncBobChatPage);

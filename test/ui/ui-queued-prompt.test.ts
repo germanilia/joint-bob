@@ -4,6 +4,7 @@
 //
 // Run with `npm run test:ui`.
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import { type ChildProcess } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -99,11 +100,11 @@ if (process.argv.includes('--input-format')) {
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 20_000 });
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached", timeout: 20_000 });
 }, { timeout: 120_000 });
 
 after(async () => {
-  await Promise.all(["hold the line", "and this one waits", "edited while waiting", "second queued", "third queued", "edited while waiting\n\nthird queued", "hold the second line", "with a picture", "hold the third line", "typed on Bob's page"].map((prompt) => releaseTurn(prompt).catch(() => undefined)));
+  await Promise.all(["hold the line", "and this one waits", "edited while waiting", "second queued", "third queued", "edited while waiting\n\nthird queued", "hold the second line", "with a picture", "hold the third line", "typed from the Inbox"].map((prompt) => releaseTurn(prompt).catch(() => undefined)));
   if (browser) await browser.close();
   if (server) await stopDevNode(server);
   if (root) await rm(root, { recursive: true, force: true });
@@ -220,26 +221,23 @@ test("a picture pasted while editing a queued message joins it, and deleting the
   await releaseTurn("hold the second line");
 }, { timeout: 120_000 });
 
-test("on Bob's page a conversation opened from the Inbox is its own chat, with its queued messages and their controls", async () => {
+test("from Bob's page a conversation opened in the Inbox is its own chat, with its queued messages and their controls", async () => {
   await page.getByTestId("chat-message-input").fill("hold the third line");
   await page.keyboard.press("Enter");
   await page.locator(".message.user:not(.queued)", { hasText: "hold the third line" }).first().waitFor({ timeout: 20_000 });
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.locator("body.view-control.bob-chat-page").waitFor();
+  await page.getByTestId("workspace-inbox-button").click();
   await page.getByTestId("workspace-group-row").filter({ hasText: CONVERSATION }).first().click();
-  await page.locator("body.control-popup").waitFor();
-  // It covers Bob's page, beside the left column, with the person in it.
   const box = async (selector: string) => (await page.locator(selector).boundingBox())!;
-  const area = await box("#controlCenterMain");
-  const chat = await box("#chatPanel");
-  assert.ok(Math.abs(chat.x - area.x) < 2 && Math.abs(chat.width - area.width) < 2, "the chat covers Bob's page");
   await page.getByTestId("chat-message-input").waitFor({ state: "visible" });
-  assert.match(await page.getByTestId("control-popup-mode").innerText(), /You're in it/);
+  const list = await box("#workspaceInboxColumn");
+  assert.ok((await box("#chatPanel")).x >= list.x + list.width - 2, "the chat opens beside the Inbox");
 
   // Typed here, a message waits its turn like in the conversation: with its controls and the editor that takes pictures.
-  await page.getByTestId("chat-message-input").fill("typed on Bob's page");
+  await page.getByTestId("chat-message-input").fill("typed from the Inbox");
   await page.keyboard.press("Enter");
-  const queued = page.locator(".message.user.queued", { hasText: "typed on Bob's page" });
+  const queued = page.locator(".message.user.queued", { hasText: "typed from the Inbox" });
   await queued.waitFor();
   for (const control of ["force-start", "move-earlier", "move-later", "edit", "cancel"]) await queued.getByTestId(`queued-message-${control}-button`).waitFor({ state: "visible" });
   await queued.getByTestId("queued-message-edit-button").click();
@@ -248,9 +246,5 @@ test("on Bob's page a conversation opened from the Inbox is its own chat, with i
   await queued.getByTestId("queued-message-cancel-button").click();
   await queued.waitFor({ state: "detached" });
 
-  // Close takes the chat away and leaves Bob's page as it was.
-  await page.getByTestId("control-popup-close").click();
-  assert.equal(await page.evaluate(() => document.body.classList.contains("control-popup")), false);
-  assert.equal(await page.evaluate(() => document.body.classList.contains("view-control")), true);
   await releaseTurn("hold the third line");
 }, { timeout: 120_000 });

@@ -1,4 +1,5 @@
 import { waitForAppStarted } from "./wait-in-page.js";
+import { openControlCenter } from "./open-control-center.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -23,7 +24,8 @@ test("Master Bob in Inbox groups local CLI turns, shows the failure, and deletes
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
   await waitForAppStarted(page);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
+  await page.getByTestId("workspace-inbox-button").click();
   await page.getByTestId("master-inbox-open").click({ timeout: 5000 });
   const dialog = page.getByTestId("master-history");
   await dialog.getByText("Open a website", { exact: true }).click();
@@ -88,7 +90,8 @@ test("the flow of each request shows what Bob heard, how it read the request and
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
   await waitForAppStarted(page);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
+  await page.getByTestId("workspace-inbox-button").click();
   await page.getByTestId("master-inbox-open").click({ timeout: 15_000 });
   const dialog = page.getByTestId("master-history");
   // The call is named after its first request, not after the speech Bob missed before it.

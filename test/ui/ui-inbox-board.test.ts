@@ -3,9 +3,10 @@
 //
 // Run with `npm run test:file -- test/ui/ui-inbox-board.test.ts`.
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import path from "node:path";
 import test from "node:test";
-import { nativeUiFixture, openBobChat } from "./native-ui-fixture.js";
+import { nativeUiFixture } from "./native-ui-fixture.js";
 
 const card = (overrides: Record<string, unknown>) => ({
   projectId: "p1", projectName: "Joint Bob", sessionId: "c1", path: "/c1", harnessId: "claude", agentId: "claude", agentLabel: "Claude", agentModel: null, executionNodeId: null,
@@ -64,22 +65,22 @@ async function open(t: Parameters<typeof nativeUiFixture>[0], extraEnv?: Paramet
       return originalFetch(...args);
     };
   })()`);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.locator("body.view-control.bob-chat-page").waitFor();
+  await page.getByTestId("workspace-inbox-button").click();
   return page;
 }
 
-test("the system messages are one line above the Inbox that opens each of them, and they leave when their cause is gone", { timeout: 120_000 }, async (t) => {
+test("the system messages are one line in the sidebar that opens each of them, and they leave when their cause is gone", { timeout: 120_000 }, async (t) => {
   const page = await open(t);
   // Read again at once (the page reads them every minute, and when the board changes).
   await page.evaluate(async () => (await import("/app/inbox-system.js")).refreshSystemStrip(true));
   const line = page.getByTestId("inbox-system-line");
   await line.waitFor();
   assert.equal(await line.locator("b").textContent(), "2 things to fix");
-  const places = (await page.getByTestId("workspace-places").boundingBox())!;
-  const groups = (await page.getByTestId("workspace-groups").boundingBox())!;
+  const side = (await page.getByTestId("workspace-side").boundingBox())!;
   const box = (await line.boundingBox())!;
-  assert.ok(box.y >= places.y + places.height - 1 && box.y + box.height <= groups.y + 1, "under the places, above the Inbox");
+  assert.ok(box.x >= side.x && box.x + box.width <= side.x + side.width + 1 && box.y >= side.y, "in the sidebar, on every page");
 
   await line.click();
   const dialog = page.getByTestId("inbox-system-dialog");
@@ -123,7 +124,7 @@ test("a row's own menu stars and pins it, and Delete in the Inbox leaves a starr
   await page.getByTestId("inboxPage-select").click();
   await page.getByTestId("workspace-group-page-row").filter({ hasText: "Mobile menu" }).click();
   await page.getByTestId("inboxPage-delete").click();
-  await page.locator(".toast-message", { hasText: "Pinned, starred, running and other people's conversations are not deleted here." }).waitFor();
+  await page.locator(".toast-message", { hasText: "Pinned, starred, running and read-only conversations are not deleted here." }).waitFor();
   assert.deepEqual(await page.evaluate(() => (window as unknown as Mocked).__deleted), []);
 });
 
@@ -140,7 +141,7 @@ test("Delete from a row's menu takes the row out at once, opens nothing, and say
   await page.locator("#confirmDialog").getByRole("button", { name: "Delete conversation" }).click();
   await mobile.waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => document.body.classList.contains("control-popup")), false, "nothing was opened");
-  assert.ok(await page.locator("body.view-control").count(), "the view did not change");
+  assert.equal(await page.locator("body.ws-column-inbox").count(), 1, "the view did not change");
   assert.deepEqual(await page.evaluate(() => (window as unknown as Mocked).__deleted), [], "the server has not answered yet");
   await page.evaluate(() => { const mocked = window as unknown as Mocked; mocked.__holdDelete = false; mocked.__releaseDelete(); });
   await page.waitForFunction(() => (window as unknown as Mocked).__deleted.length === 1);
@@ -229,7 +230,7 @@ test("Quick Reply shows the last four messages and sends without leaving the Inb
   await input.fill("Please check the tablet layout too.");
   const send = dialog.getByRole("button", { name: "Send reply" });
   await send.click();
-  await dialog.getByRole("alert").filter({ hasText: "The conversation is busy." }).waitFor();
+  await dialog.locator(".inbox-reply-error", { hasText: "The conversation is busy." }).waitFor();
   assert.equal(await input.inputValue(), "Please check the tablet layout too.");
   await send.click();
   await dialog.waitFor({ state: "hidden" });
@@ -243,37 +244,22 @@ test("Quick Reply shows the last four messages and sends without leaving the Inb
   await dialog.waitFor({ state: "hidden" });
   assert.equal(await quickReply.evaluate((element) => document.activeElement === element), true);
   await quickReply.click();
-  await page.evaluate(() => window.addEventListener("control-popup-opened", (event) => {
-    document.body.dataset.openedCard = (event as CustomEvent).detail.conversationId;
-  }, { once: true }));
   await dialog.getByRole("button", { name: "Open", exact: true }).click();
-  await search.waitFor({ state: "hidden" });
-  await page.locator('body[data-opened-card="c2"]').waitFor();
+  await page.waitForFunction(async () => (await import("/app/state.js")).state.activeSessionId === "c2");
 });
 
-test("Bob's chat stays accessible from the column without a floating button", { timeout: 120_000 }, async (t) => {
+test("Bob's chat has his own page, and his button reaches him from every other one", { timeout: 120_000 }, async (t) => {
   const page = await open(t);
-  // His own page: the chat fills the page beside the left column, the updates beside it, no button.
-  await openBobChat(page);
-  assert.equal(await page.getByTestId("bob-fab-chat").isVisible(), false);
-  // What Bob and the system raise is read here, beside the chat; with nothing raised there is no empty column.
-  assert.equal(await page.evaluate(() => { const updates = document.querySelector("#controlChatUpdates")!; return updates.childElementCount === 0 ? updates.closest("details")!.getClientRects().length === 0 : updates.closest("details")!.getClientRects().length > 0; }), true, "the updates show beside the chat when there are any");
-  // Projects fills the column on his page; pressing Bob again brings the Inbox back (its own place is not in the column).
+  await openControlCenter(page);
+  await page.locator("body.bob-chat-page").waitFor();
+  assert.equal(await page.locator(".bob-fab").isVisible(), false, "no button on his own page");
+  const chat = (await page.getByTestId("control-chat").boundingBox())!;
+  const side = (await page.getByTestId("workspace-side").boundingBox())!;
+  assert.ok(chat.x >= side.x + side.width - 1, "the chat sits beside the places");
   await page.getByTestId("workspace-projects-button").click();
   await page.locator("body.ws-column-projects").waitFor();
-  await page.getByTestId("projects-open-control-center-button").click();
-  await page.locator("body.ws-column-inbox.bob-chat-page").waitFor();
-  const chat = (await page.getByTestId("control-chat").boundingBox())!;
-  const column = (await page.getByTestId("workspace-side").boundingBox())!;
-  assert.ok(chat.x >= column.x + column.width - 1, "the chat sits beside the column");
-
-  for (const view of ["dashboards", "my-dashboard", "assistants"]) {
-    await page.getByTestId(`control-tab-${view}`).click();
-    await page.locator(`#controlView-${view}`).waitFor({ state: "visible" });
-    assert.equal(await page.getByTestId("bob-fab-chat").count(), 0, "no floating button on other pages");
-    assert.notEqual(await page.locator(".control-stage").evaluate((node) => getComputedStyle(node).paddingBottom), "80px", "no space reserved for the removed button");
-  }
-  await page.getByTestId("projects-open-control-center-button").click();
+  await page.locator(".bob-fab").waitFor();
+  await openControlCenter(page);
   await page.locator("body.bob-chat-page").waitFor();
   assert.equal(await page.getByTestId("control-chat-input").isVisible(), true);
 });
@@ -283,6 +269,7 @@ test("the column's project filter lists only the chosen projects, and the choice
   const review = page.getByTestId("workspace-group-review").getByTestId("workspace-group-row");
   await review.filter({ hasText: "Mobile menu" }).waitFor();
   await review.filter({ hasText: "Invoice totals" }).waitFor();
+  await page.getByTestId("workspace-list-filter").click();
   await page.getByTestId("inboxColumn-projects-trigger").click();
   await page.getByTestId("inboxColumn-projects-options").locator("[role=option]", { hasText: "Billing" }).click();
   await page.keyboard.press("Escape");

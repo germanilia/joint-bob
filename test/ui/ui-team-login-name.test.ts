@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { openControlCenter } from "./open-control-center.js";
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import test from 'node:test';
@@ -41,7 +42,7 @@ test('a login name another member uses is a warning in the sign-in form and the 
   await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
   await page.goto(node.url);
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
-  await page.getByTestId('projects-open-control-center-button').click();
+  await openControlCenter(page);
   await page.getByTestId(`team-sidebar-item-${team.id}`).click();
   await page.getByTestId('team-work').waitFor({ state: 'visible' });
 

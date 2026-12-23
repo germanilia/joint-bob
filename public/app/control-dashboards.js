@@ -79,7 +79,7 @@ const intro = el("div");
 intro.append(el("h2", "", "Dashboards"), el("p", "control-hint", "For projects and for you. Click a card to see it."));
 heading.append(intro, button("Ask Bob for a dashboard", "control-dashboards-new", () => askBob("Create a dashboard for ")));
 root.append(heading, list, pager);
-const tab = registerControlView({ id: "dashboards", title: "Dashboards", order: 40, element: root, onShow: () => { void load().catch((error) => toast.error(error.message)); } });
+const tab = registerControlView({ id: "dashboards", title: "Project dashboards", order: 40, element: root, onShow: () => { void load().catch((error) => toast.error(error.message)); } });
 
 /** What the board's project filter leaves: a project's dashboards, and a personal one whose workspace holds a chosen project. */
 function filtered() {

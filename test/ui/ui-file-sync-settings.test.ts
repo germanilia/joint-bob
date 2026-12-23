@@ -99,7 +99,7 @@ async function signInAsAdmin(target: Page): Promise<void> {
   await target.getByTestId("login-username-input").fill(environment.username);
   await target.getByTestId("login-password-input").fill(environment.password);
   await target.getByTestId("login-submit-button").click();
-  await target.getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 30_000 });
+  await target.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 30_000 });
 }
 
 /** Back to the project list. */

@@ -214,6 +214,10 @@ export async function initializeApplication() {
     showLogin();
     return;
   }
+  // The app can be used while this loads: what the person opened meanwhile stays open.
+  let personActed = false;
+  const acted = () => { personActed = true; };
+  for (const type of ["pointerdown", "keydown"]) document.addEventListener(type, acted, { capture: true, once: true });
   let [preferences, pins, recents] = await Promise.all([
     api("/api/preferences", { signal: AbortSignal.timeout(BOOT_REQUEST_TIMEOUT_MS) }),
     api("/api/pins", { signal: AbortSignal.timeout(BOOT_REQUEST_TIMEOUT_MS) }),
@@ -250,16 +254,16 @@ export async function initializeApplication() {
   state.controlCenter = preferences.controlCenter;
   syncShortcutHints();
   setShortcutKeymap(state.keymap);
-  setMobileView(startingView(preferences));
+  if (!personActed) setMobileView(startingView(preferences));
   revealApplication();
   // Home and the Inbox can draw the board kept from the last visit now (workspace.js), before the projects are read.
   window.dispatchEvent(new CustomEvent("app-preferences-applied"));
   void watchVisitorProfile();
   await loadWorkspaces();
   await loadProjects();
-  if (!state.initialSessionId && !state.initialSessionPath) setMobileView(startingView(preferences));
+  for (const type of ["pointerdown", "keydown"]) document.removeEventListener(type, acted, { capture: true });
+  if (!personActed && !state.initialSessionId && !state.initialSessionPath) setMobileView(startingView(preferences));
   state.preferencesLoaded = true;
-  // A person who has not chosen a navigation layout is asked now (nav-layout.js).
   window.dispatchEvent(new CustomEvent("app-signed-in"));
   void showWhatsNew(preferences.lastSeenVersion).catch((error) => console.warn("Could not load the changelog", error));
   if (state.initialProjectId || state.initialSessionPath) {

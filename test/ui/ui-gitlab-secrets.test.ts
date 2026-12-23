@@ -20,7 +20,7 @@ test("GitLab is selectable with its Tanuki logo and saves its URL and token", { 
     await page.getByTestId("login-username-input").fill(environment.username);
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).waitFor();
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
     await page.getByTestId("settings-open-button").click();
     await page.getByTestId("settings-tab-secrets").click();
     await page.getByTestId("secret-type-select").click();

@@ -5,6 +5,7 @@ import test from "node:test";
 import type { WebSocketRoute } from "playwright-core";
 import { signIn } from "../dev-nodes.js";
 import { nativeUiFixture } from "./native-ui-fixture.js";
+import { showProjects } from "./workspace-menus.js";
 
 const sessionId = "11111111-1111-4111-8111-111111111111";
 const ownerNodeId = "22222222-2222-4222-8222-222222222222";
@@ -147,6 +148,7 @@ test("pending browser login popup preserves ownership through failure, dismissal
     assert.equal(await dialog.count(), 0, "a background conversation's sign-in must not mount here");
     assert.deepEqual(await page.evaluate(() => import("/app/state.js").then(({ state }) => [state.activeProjectId, state.activeConversationId, state.activeSessionId])), [null, null, null], "background discovery must not select a conversation");
 
+    await showProjects(page);
     await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
     await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
     await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();
@@ -357,7 +359,7 @@ test("signing out during global browser discovery cannot mount or control a late
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.goto(node.url);
-  await page.getByText("Internal Assistant", { exact: true }).waitFor();
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
 
   let releaseDiscovery!: () => void;
   let discoveryEntered!: () => void;
@@ -398,7 +400,7 @@ test("a connection lost while naming another conversation's sign-in shows the co
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.goto(node.url);
-  await page.getByText("Internal Assistant", { exact: true }).waitFor();
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
 
   const reports: string[] = [];
   await page.route("**/api/client-errors", async route => { reports.push(route.request().postData() || ""); await route.fulfill({ json: {} }); });

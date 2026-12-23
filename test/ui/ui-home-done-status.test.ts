@@ -65,7 +65,7 @@ test("marking a Needs you conversation done survives a redraw of an older Contro
       await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       assert.equal(await card.count(), 0, `the closed conversation must not reappear at ${width}px`);
       const counts = await page.getByTestId(width <= 700 ? "phone-counts" : "home-counts").innerText();
-      assert.match(counts, /^0 need(?:s)? you/, "Needs you counts must stay cleared too");
+      assert.match(counts, /^(0 needs? you|Nothing needs you)/, "Needs you counts must stay cleared too");
     }
   } finally {
     await browser?.close();

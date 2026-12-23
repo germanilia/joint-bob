@@ -75,7 +75,7 @@
 
 .dashboard-messages { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 14px; overflow: auto; list-style: none; }
 .dashboard-message { display: grid; gap: 4px; max-width: 100%; }
-.dashboard-message-who { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; }
+.dashboard-message-who { color: var(--muted); font-size: 11px; font-weight: 600; }
 .dashboard-message-text { padding: 9px 12px; border-radius: 12px; background: var(--field); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .dashboard-message.user { justify-items: end; }
 .dashboard-message.user .dashboard-message-text { max-width: 92%; background: color-mix(in srgb, var(--accent) 15%, var(--surface)); white-space: pre-wrap; }

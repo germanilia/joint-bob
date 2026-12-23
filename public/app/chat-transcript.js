@@ -5,7 +5,7 @@ import { completedConversationDuration, formatDateTime, formatDuration } from ".
 import { openQueuedModelPicker, queuedReasoningLevels } from "./composer-dialogs.js";
 import { renderMarkdown } from "../markdown.js";
 import { markAutoReply } from "./auto-respond.js";
-import { activityGroupSkills, activityStatsChanged, appendToActivityGroup, clearActivity, currentActivityGroup, revealActivityGroup, setActivityPanelOpen, startActivityGroup, syncActivityGroup } from "./activity-panel.js";
+import { activityGroupSkills, activityStatsChanged, appendToActivityGroup, clearActivity, currentActivityGroup, revealActivityGroup, setActivityPanelOpen, syncLiveWork, startActivityGroup, syncActivityGroup } from "./activity-panel.js";
 import { elements } from "./elements.js";
 import { addConversationErrorPublishAction } from "./error-publication.js";
 import { brandIcon, menuIcon } from "./icons.js";
@@ -58,6 +58,7 @@ function renderLiveActivityTime(now = Date.now()) {
 
 /** Shows, updates or removes the working row from the running steps and the turn state. */
 export function syncLiveActivity() {
+  syncLiveWork();
   const step = [...state.toolBubbles.values()].at(-1) ?? null;
   if (state.guardianPending || (!state.sessionBusy && !step)) {
     liveActivity?.remove();

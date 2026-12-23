@@ -6,6 +6,11 @@ import { attachmentsFromFiles, renderAttachmentChips, showAttachmentError } from
 import { elements } from "./elements.js";
 import { focusProject, newConversation, openConversation, projectColor, refreshControlCenter, saveControlCenter } from "./control-center.js";
 import { takeControl } from "./control-lease.js";
+import { answerHands, handsNow, stopHands, undoHands, workOnScreen } from "./bob-hands.js";
+import { initBobVoice } from "./bob-voice.js";
+import { currentScreen } from "./current-screen.js";
+import { selectProject } from "./project-selection.js";
+import { placeNamed } from "./spotlight.js";
 import { vanish } from "./control-vanish.js";
 import { fillModelOptions, fillThinkingOptions, selectedModel } from "./git-reviewer-options.js";
 import { state } from "./state.js";
@@ -345,6 +350,49 @@ function renderBusy({ words, since }) {
   return line;
 }
 
+/** What Bob is doing on the screen, with a way to stop him, or the step he waits on with its two buttons. */
+function renderHands({ last, question }) {
+  const wrap = element("div", "control-entry bob bob-hands");
+  wrap.dataset.testid = "bob-hands";
+  const row = element("div", "control-actions");
+  const press = (label, testid, className, run) => {
+    const button = element("button", `control-action ${className}`, label);
+    button.type = "button";
+    button.dataset.testid = testid;
+    button.addEventListener("click", run);
+    row.append(button);
+  };
+  if (question) {
+    wrap.append(element("div", "control-msg bob", question));
+    press("Yes, do it", "bob-hands-yes", "primary", () => void settleHands(true));
+    press("No", "bob-hands-no", "", () => void settleHands(false));
+  } else {
+    const line = element("div", "control-busy");
+    line.setAttribute("role", "status");
+    line.append(element("span", "control-spinner"), element("span", "", last));
+    wrap.append(line);
+    press("Stop", "bob-hands-stop", "", stopHands);
+  }
+  wrap.append(row);
+  return wrap;
+}
+window.addEventListener("bob-hands-changed", () => renderMessages());
+
+/** What the hands ended with goes into the chat (the server kept it already); resolves with the words. */
+async function handsResult(working) {
+  try {
+    const { text, reply } = await working;
+    if (reply && matchesFilter(reply) && !messages.some((shown) => shown.id === reply.id)) messages.push(reply);
+    renderMessages();
+    return text;
+  } catch (error) {
+    sendError = error.message;
+    renderMessages();
+    return error.message;
+  }
+}
+const settleHands = (yes) => handsResult(answerHands(yes));
+
 /** Runs a press on an item, showing at once that it is being done. */
 async function whileBusy(message, words, run) {
   const typed = replying?.id === message.id ? replying : null;
@@ -389,7 +437,7 @@ let drawnPending = 0;
 
 function renderMessages() {
   const visible = messages.filter(matchesFilter);
-  const drawing = JSON.stringify([visible, [...pending.keys()], working.map((work) => work.id), [...busy.keys()], sendError, replying?.id ?? null, replying?.push?.id ?? null, filter.importance]);
+  const drawing = JSON.stringify([visible, [...pending.keys()], working.map((work) => work.id), [...busy.keys()], sendError, handsNow(), replying?.id ?? null, replying?.push?.id ?? null, filter.importance]);
   if (drawing === drawnMessages) return;
   drawnMessages = drawing;
   const list = elements.controlChatMessages;
@@ -401,7 +449,7 @@ function renderMessages() {
   const writing = Boolean(document.activeElement?.closest?.(".control-reply"));
   // A message sent from this page shows its own working line; the server's list covers the ones this page did not send (after a reload, or from another window).
   const waitingOn = pending.size ? [...pending.values()] : working;
-  const extra = [...waitingOn.map(renderPending), ...(sendError ? [element("div", "control-msg error", sendError)] : [])];
+  const extra = [...waitingOn.map(renderPending), ...(handsNow() ? [renderHands(handsNow())] : []), ...(sendError ? [element("div", "control-msg error", sendError)] : [])];
   const updates = document.getElementById("controlChatUpdates");
   const updateTop = updates.scrollTop;
   const background = visible.filter((message) => !inChat(message));
@@ -490,14 +538,17 @@ async function runAction(message, action, note = "") {
   if (action.data?.open) { openFrom(message, action.data.open).catch((error) => toast.error(error.message)); return; }
   if (action.id === "team.open" && action.data?.teamId) { window.dispatchEvent(new CustomEvent("open-team-workspace", { detail: { teamId: action.data.teamId, requestId: action.data.requestId ?? null } })); return; }
   if (action.data?.appearance) { applyAppearance(action.data.appearance); toast("Display settings put back"); return; }
+  if (action.id === "app.undo") { toast(undoHands() ? "Put back as it was" : "That can only be put back in the window where it was done, before it is reloaded"); return; }
   if (action.data?.create) { newConversation(action.data.create.content).catch((error) => toast.error(error.message)); return; }
   // A secret an assistant's setup asks for is entered in its own box, never through the chat.
   if (action.data?.secretRequest) { window.dispatchEvent(new CustomEvent("control-secret-request", { detail: { messageId: message.id, request: action.data.secretRequest } })); return; }
   const words = action.id === PUSH ? (note ? "Telling it to go on, with your instructions" : "Telling it to go on") : `Working on “${action.label}”`;
+  let said = "";
   await whileBusy(message, words, async () => {
     const result = await api("/api/control-center/bob/action", { method: "POST", body: JSON.stringify({ messageId: message.id, actionId: action.id, ...note ? { note } : {} }) });
     // A button runs once: the server took the pressed message's buttons away, and so does the page.
     Object.assign(message, result.pressed);
+    said = result.messages?.[0]?.text ?? "";
     if (result.messages?.length) messages.push(...result.messages.filter((added) => matchesFilter(added) && !messages.some((shown) => shown.id === added.id)));
     // Features whose button also changes the page (open a tab, see a card off the board) listen for the one that ran.
     window.dispatchEvent(new CustomEvent("control-bob-action", { detail: { actionId: action.id, label: action.label, data: action.data } }));
@@ -505,6 +556,33 @@ async function runAction(message, action, note = "") {
     // A settled item leaves, while the board changes beside it.
     if (message.resolvedAt && entryOf(message.id)) await vanish(entryOf(message.id), settledWord(message), { collapse: true });
   });
+  return said;
+}
+
+const YES = /^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|confirm|please do|כן)(?:[\s,]+(?:please|do it|go ahead|bob))*[\s.!]*$/i;
+const NO = /^(?:no|nope|cancel|never ?mind|don'?t|don'?t do it|leave it|stop|לא|עזוב)(?:[\s,]+(?:thanks|thank you|bob))*[\s.!]*$/i;
+const UNDO = /^(?:please\s+)?(?:undo|undo (?:that|it|this)|take (?:that|it) back|put it back|revert (?:that|it)|בטל)(?:[\s,]+please)?[\s.!]*$/i;
+/** The buttons a plain "yes" presses: the ones that wait for the person to agree to one thing. */
+const AGREE = new Set(["organize.run", "operate.run", "team.run", "automations.create", "automations.change", "automations.delete"]);
+const UNDOABLE = new Set(["organize.undo", "operate.undo", "display.undo", "app.undo"]);
+
+/**
+ * "Yes", "no" and "undo" answer what Bob last said, as its buttons do, typed or spoken. "Open Costs" opens the page at once.
+ * Resolves with what to say, or null when the words are for Bob himself.
+ */
+async function quickAnswer(text) {
+  if (handsNow()?.question && (YES.test(text) || NO.test(text))) return settleHands(YES.test(text));
+  const said = messages.filter((message) => inChat(message) && message.role === "bob" && !message.resolvedAt);
+  const last = messages.filter(inChat).at(-1);
+  const waiting = last?.role === "bob" && !last.resolvedAt && last.actions.find((action) => AGREE.has(action.id)) ? last : null;
+  if (waiting && YES.test(text)) return runAction(waiting, waiting.actions.find((action) => AGREE.has(action.id)));
+  if (waiting && NO.test(text)) return runAction(waiting, waiting.actions.find((action) => action.id.endsWith(".cancel")));
+  const undoable = UNDO.test(text) && said.slice(-6).reverse().find((message) => message.actions.some((action) => UNDOABLE.has(action.id)));
+  if (undoable) return (await runAction(undoable, undoable.actions.find((action) => UNDOABLE.has(action.id)))) || "Put back.";
+  const place = placeNamed(text);
+  if (!place) return null;
+  await place.action();
+  return place.title;
 }
 
 /** Dismiss clears a message; Done also closes the conversation it is about. */
@@ -560,32 +638,54 @@ async function addChatAttachments(files) {
 
 const ofKind = (list, kind) => list.filter((attachment) => attachment.kind === kind).map(({ name, mimeType, data }) => ({ name, mimeType, data }));
 
-async function send(text, sent, answerOnly) {
+/** Resolves with what Bob answered, for the voice conversation to say; empty when it failed. */
+async function send(text, sent, answerOnly, spoken = false) {
   const projectId = elements.controlChatProject.value || undefined;
   elements.controlChatSend.disabled = true;
+  document.body.classList.add("bob-answering"); // he stays in view when his answer opens another page (bob-page.js)
   const key = crypto.randomUUID();
   pending.set(key, { text, startedAt: Date.now() });
   sendError = null;
   renderMessages();
   const files = sent.length ? { images: ofKind(sent, "image"), files: ofKind(sent, "file") } : {};
   try {
+    const quick = !answerOnly && !sent.length ? await quickAnswer(text) : null;
+    if (quick !== null) return quick;
     // The display settings go along, so Bob's display agent can change them in this page.
-    const result = await api("/api/control-center/bob/message", { method: "POST", body: JSON.stringify({ message: text, ...files, appearance: appearanceContext(), ...(projectId ? { projectId } : {}), ...(answerOnly ? { answerOnly: true } : {}) }) });
+    const result = await api("/api/control-center/bob/message", { method: "POST", body: JSON.stringify({ message: text, ...files, appearance: appearanceContext(), screen: currentScreen().text, ...(projectId ? { projectId } : {}), ...(answerOnly ? { answerOnly: true } : {}), ...(spoken ? { spoken: true } : {}) }) });
     if (result.appearance) applyAppearance(result.appearance);
     // The timeline may already hold the person's message: it was read again while Bob worked.
     for (const message of [result.user, result.reply]) if (matchesFilter(message) && !messages.some((shown) => shown.id === message.id)) messages.push(message);
     if (result.action === "started") void refreshControlCenter().catch(() => undefined);
+    if (result.screen) {
+      // The message is answered: what follows on the screen has its own line.
+      pending.delete(key);
+      return await onScreen(result.screen, result.reply.text);
+    }
+    return result.reply.text;
   } catch (error) {
     sendError = error.message;
     // Nothing reached Bob, so what was sent comes back to the box unless the person already wrote something new.
     if (!elements.controlChatInput.value) elements.controlChatInput.value = text;
     if (!attachments.length) { attachments = sent; renderChatAttachments(); }
+    return spoken ? error.message : "";
   } finally {
     pending.delete(key);
     renderMessages();
     elements.controlChatSend.disabled = false;
+    document.body.classList.remove("bob-answering");
   }
 }
+
+/** What a message asked to see or to have done in the app, done in this page. */
+async function onScreen(work, said) {
+  if (work.goal) return handsResult(workOnScreen(work.goal));
+  if (work.open.conversationId) await openConversation(work.open);
+  else { await selectProject(work.open.projectId); window.dispatchEvent(new CustomEvent("workspace-place", { detail: { place: "project" } })); }
+  return said;
+}
+
+initBobVoice({ answer: (words) => send(words, [], false, true) });
 
 // ── Settings ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -790,10 +890,10 @@ window.addEventListener("control-center-rendered", (event) => {
 
 // A new message from Bob (a question for you, a report) appears while the chat is open.
 window.addEventListener("control-center-changed", () => {
-  if (document.body.classList.contains("view-control")) void loadMessages().catch((error) => console.warn("Could not refresh Bob's chat", error));
+  if (document.body.matches(".view-control, .bob-floating")) void loadMessages().catch((error) => console.warn("Could not refresh Bob's chat", error));
 });
 
-window.addEventListener("control-center-activated", () => {
+for (const opened of ["control-center-activated", "bob-chat-opened"]) window.addEventListener(opened, () => {
   void (async () => {
     settings = await api("/api/control-center/bob/settings");
     renderMonitoring();

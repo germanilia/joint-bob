@@ -32,7 +32,7 @@ test("secret account save errors show on the dialog on top and leave a trace in 
     await page.getByTestId("login-username-input").fill(environment.username);
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).waitFor();
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
     await page.getByTestId("settings-open-button").click();
     await page.getByTestId("settings-tab-secrets").click();
     await page.getByTestId("secret-account-add-button").click();

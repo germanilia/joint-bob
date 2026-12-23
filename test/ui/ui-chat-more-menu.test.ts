@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { signIn } from "../dev-nodes.js";
 import { nativeUiFixture } from "./native-ui-fixture.js";
+import { showProjects } from "./workspace-menus.js";
 
 test("the ⋯ menu groups its actions and the details column holds tabs, content and the two switches", { timeout: 300_000 }, async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
@@ -15,6 +16,7 @@ test("the ⋯ menu groups its actions and the details column holds tabs, content
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Thread-Based Agent Builder" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Thread-Based Agent Builder" }).waitFor();

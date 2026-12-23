@@ -1,7 +1,8 @@
-import { execFile } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createInterface, type Interface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { resolveDataDirectory } from "../data-directory.js";
 import { elevenLabsKey, openAiKey } from "../secrets.js";
@@ -86,13 +87,47 @@ export async function transcribeWithElevenLabs(apiKey: string, audio: Buffer, na
   return text.trim();
 }
 
-function runLocalWorker(audioFile: string, language: VoiceSettings["language"]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(process.execPath, [LOCAL_WORKER, localVoiceLoaderFile(), path.join(resolveDataDirectory(), "whisper-models"), audioFile, language], { timeout: LOCAL_TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error) { reject(new Error(`Whisper stopped: ${stderr.trim().split("\n").at(-1) || error.message}`)); return; }
-      const { text, cut } = JSON.parse(stdout) as { text: string; cut: boolean };
-      resolve(`${text.trim()}${cut ? "\n[Only the first 10 minutes were transcribed.]" : ""}`);
-    });
+/** Whisper stays loaded this long after a recording, so a spoken conversation does not load it again for every sentence. */
+const LOCAL_KEPT_MS = 2 * 60_000;
+let worker: { child: ChildProcessWithoutNullStreams; lines: Interface; lastError: string; idle?: NodeJS.Timeout } | undefined;
+
+function localWorker(): NonNullable<typeof worker> {
+  if (worker) return worker;
+  const child = spawn(process.execPath, [LOCAL_WORKER, localVoiceLoaderFile(), path.join(resolveDataDirectory(), "whisper-models")]);
+  const started = { child, lines: createInterface({ input: child.stdout }), lastError: "" };
+  child.stderr.on("data", (chunk) => { started.lastError = String(chunk).trim().split("\n").at(-1) || started.lastError; });
+  // A write to one that just ended fails here; the recording's own promise says so.
+  child.stdin.on("error", () => undefined);
+  child.once("close", () => { if (worker?.child === child) worker = undefined; });
+  worker = started;
+  return started;
+}
+
+/** Ended with a kill: on a Mac the speech runtime aborts when it exits by itself. */
+function endLocalWorker(): void {
+  worker?.child.kill("SIGKILL");
+  worker = undefined;
+}
+process.once("exit", endLocalWorker);
+
+function runLocalWorker(file: string, language: VoiceSettings["language"]): Promise<string> {
+  const current = localWorker();
+  clearTimeout(current.idle);
+  return new Promise<string>((resolve, reject) => {
+    const settle = () => { clearTimeout(limit); current.lines.off("line", answered); current.child.off("close", closed); };
+    const closed = () => { settle(); reject(new Error(`Whisper stopped: ${current.lastError || "it ended early"}`)); };
+    const answered = (line: string) => {
+      settle();
+      current.idle = setTimeout(endLocalWorker, LOCAL_KEPT_MS);
+      current.idle.unref();
+      const answer = JSON.parse(line) as { text: string; cut: boolean } | { error: string };
+      if ("error" in answer) { reject(new Error(answer.error)); return; }
+      resolve(`${answer.text.trim()}${answer.cut ? "\n[Only the first 10 minutes were transcribed.]" : ""}`);
+    };
+    const limit = setTimeout(endLocalWorker, LOCAL_TIMEOUT_MS);
+    current.lines.once("line", answered);
+    current.child.once("close", closed);
+    current.child.stdin.write(`${JSON.stringify({ file, language })}\n`);
   });
 }
 

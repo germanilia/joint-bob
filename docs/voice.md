@@ -16,3 +16,6 @@ microphone in the message box, a team's chat and Telegram.
 
 The message box microphone records while held, or from one tap until the next, and adds the transcribed words to the
 box to read over before sending.
+
+Talking with Bob ([control-center.md](control-center.md)) uses the same engines, with the key of the first project that has
+one. Whisper stays loaded for two minutes after a recording, so a spoken conversation does not load it for every sentence.

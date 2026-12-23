@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import { signIn } from "../dev-nodes.js";
 import { nativeUiFixture, openBobChat } from "./native-ui-fixture.js";
+import { showProjects } from "./workspace-menus.js";
 
 test("Bob's floating chat stays above a conversation popup it overlaps", { timeout: 120_000 }, async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
@@ -10,6 +12,7 @@ test("Bob's floating chat stays above a conversation popup it overlaps", { timeo
   await page.goto(node.url);
   await page.waitForFunction(() => !document.body.classList.contains("booting"));
   await page.getByTestId("workspace-projects-button").click();
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Thread-Based Agent Builder" }) }).first().click();
   await page.locator("#messages .message.assistant").first().waitFor();
@@ -48,10 +51,11 @@ test("a place chosen while a conversation is open over Bob's page closes the con
   await page.goto(node.url);
   await page.waitForFunction(() => !document.body.classList.contains("booting"));
   await page.getByTestId("workspace-projects-button").click();
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Thread-Based Agent Builder" }) }).first().click();
   await page.locator("#messages .message.assistant").first().waitFor();
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.locator("body.view-control.bob-chat-page").waitFor();
   await page.evaluate(async () => {
     const { state } = await import("/app/state.js");

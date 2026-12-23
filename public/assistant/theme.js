@@ -4,9 +4,9 @@
 (() => {
   const STORAGE_KEY = "jointBobAppearance";
   const THEMES = {
-    light: { theme: "light", color: "#f2ebdf" },
+    light: { theme: "light", color: "#f7f7f9" },
     sepia: { theme: "light", palette: "sepia", color: "#efe6d4" },
-    dark: { theme: "dark", color: "#171412" },
+    dark: { theme: "dark", color: "#1b1b1d" },
     midnight: { theme: "dark", palette: "midnight", color: "#0e1320" },
     graphite: { theme: "dark", palette: "graphite", color: "#1a1a1b" },
     dracula: { theme: "dark", palette: "dracula", color: "#1e1f29" },

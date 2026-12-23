@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { openControlCenter } from "./open-control-center.js";
 import test from 'node:test';
 import { nativeUiFixture } from './native-ui-fixture.js';
 import { api } from '../dev-nodes.js';
@@ -12,9 +13,10 @@ test('an automation is set to report its runs to a team hosted on its machine', 
   const cluster = await api<any>(node, auth, 'POST', '/clusters', { name: 'Ninjas' });
   const teamId = (await api<any>(node, auth, 'POST', '/assistant-teams', { clusterId: cluster.body.snapshot.body.clusterId })).body.team.id;
 
-  await page.getByTestId('projects-open-control-center-button').click();
+  await openControlCenter(page);
   await page.getByTestId('control-tab-automations').waitFor({ state: 'attached' });
   await page.getByTestId('workspace-automations-button').click();
+  await page.getByTestId('automations-view-table').click();
   await newAutomation(page);
   await page.getByTestId('automation-trigger-schedule').click();
   await fillSetup(page, 'Nightly fix', 'Fix what broke');

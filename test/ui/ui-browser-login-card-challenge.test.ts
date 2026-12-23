@@ -7,6 +7,7 @@ import { nativeUiFixture } from "./native-ui-fixture.js";
 import { chromeExecutable } from "./launch-chrome.js";
 import { api, signIn } from "../dev-nodes.js";
 import { waitForAssertion } from "../async-assertion.js";
+import { showProjects } from "./workspace-menus.js";
 
 for (const width of [412, 1280, 3437]) {
   test(`MFA opens as a live conversation message at ${width}px`, { timeout: 120_000 }, async t => {
@@ -36,6 +37,7 @@ for (const width of [412, 1280, 3437]) {
       if (message.type === "browserCommand") viewerCommands.push(message.command.action);
     }));
     await page.goto(node.url);
+    await showProjects(page);
     await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
     await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
     await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();

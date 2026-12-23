@@ -81,7 +81,7 @@
 .control-asst-side { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; border-left: 1px solid var(--line); padding-left: 12px; font-size: 12px; }
 .control-asst-side-section { display: flex; flex-direction: column; gap: 4px; }
 .control-asst-side-section p { margin: 0; }
-.control-asst-lbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.control-asst-lbl { font-size: 10.5px; color: var(--muted); }
 .control-asst-ask-row { display: flex; justify-content: space-between; gap: 8px; text-align: left; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-size: 12px; padding: 4px 0; cursor: pointer; }
 .control-asst-ask-row small { color: var(--muted); flex: none; }
 .control-asst-ask-row:hover { color: color-mix(in srgb, #7b8cff 70%, var(--text)); }

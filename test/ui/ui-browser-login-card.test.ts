@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
 import { signIn } from "../dev-nodes.js";
+import { showProjects } from "./workspace-menus.js";
 
 for (const width of [412, 1440]) {
   test(`conversation login card follows steps without a full-screen viewer at ${width}px`, { timeout: 120_000 }, async t => {
@@ -30,6 +31,7 @@ for (const width of [412, 1440]) {
       await route.fulfill({ json: { session, result } });
     });
     await page.goto(node.url);
+    await showProjects(page);
     await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
     await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
     await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();

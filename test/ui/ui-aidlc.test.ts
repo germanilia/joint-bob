@@ -242,6 +242,7 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   assert.equal(writtenConfig.automations["self_healing.stale_pr_cleanup"].schedule.intervalHours, 12);
 
   // Reopening a configured project lands on the flow, where one automation is changed and saved.
+  await page.getByTestId("workspace-projects-button").click();
   const newProjectMenu = page.locator(".project-card", { hasText: "Aidlc E2E App" }).first().locator("..").getByTestId("project-menu-button");
   await newProjectMenu.click();
   await page.getByTestId("project-aidlc-button").click();
@@ -273,6 +274,7 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   await wizard.waitFor({ state: "hidden" });
 
   // 2a. New conversation wizard -> Skip AI-DLC escape hatch starts normal conversation.
+  await page.locator(".project-card", { hasText: "Aidlc E2E App" }).first().click();
   const newChatBtn = page.getByTestId("session-create-button");
   await newChatBtn.waitFor({ state: "visible" });
   await page.waitForFunction(() => !(document.querySelector('[data-testid="session-create-button"]') as HTMLButtonElement | null)?.disabled);
@@ -346,6 +348,7 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   if (await teamToggle.isVisible() && await teamToggle.getAttribute("aria-expanded") === "true") {
     await teamToggle.click();
   }
+  await page.getByTestId("workspace-projects-button").click();
   await page.getByTestId("project-list-search-input").fill(legacyProject.name);
   const legacyMenuBtn = page.locator(`[data-project-id="${legacyProject.id}"] [data-testid="project-menu-button"]`);
   await legacyMenuBtn.waitFor({ state: "visible" });

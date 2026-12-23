@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { openControlCenter } from "./open-control-center.js";
 import test from 'node:test';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,7 +16,7 @@ async function openTeams(page: any, environment: any, node: any) {
   await page.locator('#loginPasswordInput').fill(environment.password);
   await page.locator('#loginSubmitButton').click();
   await page.waitForFunction(() => !document.body.classList.contains('booting') && document.querySelectorAll('#projectList .list-row').length > 0);
-  await page.getByTestId('projects-open-control-center-button').click();
+  await openControlCenter(page);
   await page.getByTestId('control-tab-assistants').click();
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="team-select"] option').length > 1);
   // The page asks for the team list several times as it boots, and a late answer clears the picker's choice

@@ -2,19 +2,29 @@
    Home, the phone's Home and Bob's chat share. Markup: #homePage in public/index.html; behaviour: app/home.js.
    Mock: mocks/ui-redo "Desktop · Home" (.dN.v2.ed). Loaded before paper.css. */
 
-/* The waiting card: project, time and agent; the title; the question; Answer, Push it on, Done … Open. */
+/* The waiting card: the agent, title and project; the question; Answer and Snooze, and quiet Push it on, Done and Open. */
 .ws-wait {
-  display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 18px 20px 14px;
-  border-radius: 16px; background: var(--field); color: var(--text);
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 16px 18px;
+  border-radius: 18px; background: var(--panel); box-shadow: var(--shadow-soft); color: var(--text);
 }
-.ws-wait-top { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: 12.5px; font-weight: 600; }
-.ws-wait-top .ws-dot { margin-top: 0; }
-.ws-wait-project { min-width: 0; overflow: hidden; color: var(--text); opacity: 0.8; text-overflow: ellipsis; white-space: nowrap; }
-.ws-wait-top time { flex: none; margin-left: auto; font-weight: 500; }
-.ws-wait-title { overflow: hidden; color: var(--heading); font: 400 18px/1.3 var(--serif); text-overflow: ellipsis; white-space: nowrap; }
-/* Hover summary: while a mouse is on a card that has a summary, the question gives way to the whole summary, in place. It stops
-   at a height and scrolls when longer. Touch screens never show it (a tap opens the detail sheet). */
-.ws-wait-summary { display: none; max-height: 240px; overflow-y: auto; overscroll-behavior: contain; color: var(--muted); font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.ws-wait-top { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.ws-wait-copy { display: grid; flex: 1; min-width: 0; }
+.ws-wait-title { overflow: hidden; color: var(--heading); font: 650 15px/1.3 var(--sans); letter-spacing: -0.012em; text-overflow: ellipsis; white-space: nowrap; }
+.ws-wait-where { display: flex; min-width: 0; color: var(--muted); font-size: 12.5px; font-weight: 400; white-space: nowrap; }
+.ws-wait-project { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ws-wait-where time { flex: none; }
+.ws-wait-project + time:not(:empty)::before { content: "·"; margin: 0 5px; }
+/* What is less often pressed waits until the card is looked at. */
+.ws-wait-quiet { display: flex; gap: 0; }
+.ws-wait-quiet > button { display: grid; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; place-items: center; border: 0; border-radius: 8px; background: transparent; box-shadow: none; color: var(--muted); }
+.ws-wait-quiet > button:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--text); }
+.ws-wait-quiet .ws-wait-action-icon { display: block; width: 16px; height: 16px; margin: 0; }
+.ws-wait-quiet :is(.ws-wait-action-label, .ws-wait-open-chevron) { display: none; }
+@media (hover: hover) {
+  .ws-wait:not(.compact) .ws-wait-quiet { opacity: 0; transition: opacity 120ms ease; }
+  .ws-wait:is(:hover, :focus-within) .ws-wait-quiet { opacity: 1; }
+}
+.ws-wait-summary { display: none; max-height: 120px; overflow-y: auto; overscroll-behavior: contain; color: var(--muted); font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .ws-wait-summary > :first-child { margin-top: 0; }
 .ws-wait-summary > :last-child { margin-bottom: 0; }
 .ws-home-cards { align-items: start; }
@@ -26,15 +36,11 @@
   display: -webkit-box; min-height: 2.9em; margin: 0; overflow: hidden; color: var(--muted); font-size: 13.5px; line-height: 1.45;
   -webkit-box-orient: vertical; -webkit-line-clamp: 2;
 }
-.ws-wait-actions { display: flex; align-items: center; gap: 6px; margin-top: 6px; min-width: 0; }
-.ws-wait-actions > button { min-height: 30px; height: 30px; padding: 0 11px; border-radius: 10px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.ws-wait-actions { display: flex; align-items: center; gap: 6px; margin-top: auto; padding-top: 6px; min-width: 0; }
+.ws-wait-actions > button { min-height: 28px; height: 28px; padding: 0 12px; border-radius: 14px; font-size: 12.5px; font-weight: 550; white-space: nowrap; }
 .ws-wait-actions > button > .ws-wait-action-icon { display: none; }
-.ws-wait-actions > .soft { border: 0; background: color-mix(in srgb, var(--accent) 13%, transparent); color: var(--accent); box-shadow: none; }
-.ws-wait-actions > .soft:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 20%, transparent); }
-.ws-wait-actions > .ghost:not(.ws-wait-open) { border: 0; background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text); }
-.ws-wait-open { display: inline-flex; align-items: center; gap: 2px; border: 0; background: transparent; box-shadow: none; color: var(--muted); }
-.ws-wait-open:hover:not(:disabled) { color: var(--text); background: transparent; }
-.ws-wait-open svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ws-wait-actions > .soft { border: 0; background: var(--field); color: var(--text); box-shadow: none; }
+.ws-wait-actions > .soft:hover:not(:disabled) { background: color-mix(in srgb, var(--paper-raised) 85%, var(--ink)); }
 .ws-wait .ws-home-spacer, .ws-home-spacer { flex: 1; }
 .ws-wait-push { display: grid; gap: 6px; margin-top: 4px; }
 .ws-wait-push textarea { min-height: 54px; resize: none; border-radius: 12px; font-size: 13.5px; }
@@ -44,25 +50,20 @@
 
 /* The phone's Home: one calm Paper card under the greeting, with 44 px buttons. */
 body.focus-ui .ws-wait.compact { gap: 5px; margin: 0 4px 8px; padding: 15px 16px 13px; border-radius: 18px; background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
-body.focus-ui .ws-wait.compact .ws-wait-top { font-size: 13px; font-weight: 500; }
-body.focus-ui .ws-wait.compact .ws-wait-title { font: 600 16px/1.3 var(--sans); }
 body.focus-ui .ws-wait.compact .ws-wait-question { font-size: 14px; line-height: 1.45; min-height: 0; }
 body.focus-ui .ws-wait.compact .ws-wait-actions { gap: 4px; flex-wrap: nowrap; margin-top: 6px; }
 body.focus-ui .ws-wait.compact .ws-wait-actions > button { min-height: 44px; height: 44px; padding: 0 10px; border-radius: 999px; font-size: 14px; }
-body.focus-ui .ws-wait.compact .ws-wait-open { padding: 0 4px; }
+body.focus-ui .ws-wait.compact .ws-wait-quiet > button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+/* On the narrowest phones Answer and Snooze are their icons too; Open is a tap on the card, whose sheet has it. */
+@media (max-width: 374px) {
+  body.focus-ui .ws-wait.compact .ws-wait-open { display: none; }
+  body.focus-ui .ws-wait.compact .ws-wait-actions > button { display: grid; width: 44px; min-width: 44px; padding: 0; place-items: center; }
+  body.focus-ui .ws-wait.compact .ws-wait-actions > button > .ws-wait-action-icon { display: block; width: 20px; height: 20px; margin: 0; }
+  body.focus-ui .ws-wait.compact .ws-wait-actions > button > .ws-wait-action-label { display: none; }
+}
+body.focus-ui .ws-wait.compact .ws-wait-title { font-size: 16px; }
 body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
 
-@media (max-width: 700px) {
-  .ws-wait .ws-wait-actions { flex-wrap: wrap; }
-  .ws-wait-actions > .ws-home-spacer { display: none; }
-  .ws-wait > .ws-wait-actions > button {
-    display: inline-flex; align-items: center; justify-content: center; flex: 0 0 44px;
-    width: 44px; min-width: 44px; min-height: 44px; height: 44px; padding: 0;
-  }
-  body.focus-ui .ws-wait.compact .ws-wait-actions > button { padding: 0; }
-  .ws-wait-actions > button > .ws-wait-action-icon { display: block; width: 20px; height: 20px; margin: 0; }
-  .ws-wait-actions .ws-wait-action-label, .ws-wait-actions .ws-wait-open-chevron { display: none; }
-}
 
 /* The desktop only: the phone has its own Home (phone.css). */
 #homePage { display: none; }
@@ -78,33 +79,27 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
   body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-home-button { flex: none; justify-content: center; }
   body:not(.focus-ui).ws-home .shell > :is(#chatPanel, #controlCenterPanel) { display: none; }
   body:not(.focus-ui).ws-home #homePage:not([hidden]) {
-    display: flex; grid-area: main; min-width: 0; min-height: 0; overflow: hidden;
+    display: block; grid-area: main; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
     border: 0; border-radius: var(--ws-card-radius, 24px); background: var(--panel); box-shadow: var(--shadow-soft);
   }
-  :root[data-theme="dark"] body:not(.focus-ui).ws-home #homePage { box-shadow: 0 0 0 1px var(--line); }
+  :root[data-theme="dark"] body:not(.focus-ui).ws-home #homePage { box-shadow: none; }
 
   .ws-home-in {
-    display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 0;
-    width: min(1120px, 100%); height: 100%; margin: 0 auto; padding: clamp(22px, 4.5vh, 44px) clamp(24px, 4.2vw, 60px) clamp(18px, 3vh, 32px);
-    zoom: var(--ui-zoom-conversation, 1);
+    width: min(1040px, 100%); margin: 0 auto; padding: 44px 32px 96px; zoom: var(--ui-zoom-conversation, 1);
   }
   .ws-home-top { display: flex; flex-direction: column; min-width: 0; }
   .ws-home-head { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
   .ws-home-head-copy { flex: 1; min-width: 0; }
   .ws-home-head-right { display: flex; align-items: center; gap: 8px; flex: none; }
-  .ws-home-close { flex: none; width: 44px; height: 44px; }
+  .ws-home-close { display: grid; flex: none; width: 32px; min-width: 32px; height: 30px; min-height: 30px; padding: 0; place-items: center; border-radius: 9px; background: var(--field); }
+  .ws-home-close svg { width: 15px; height: 15px; }
   .ws-home-close[hidden] { display: none; }
-  .ws-home-greet { margin: 0; overflow: hidden; color: var(--heading); font: 400 clamp(32px, 3.2vw, 46px)/1.05 var(--serif); letter-spacing: -0.01em; text-overflow: ellipsis; white-space: nowrap; }
-  .ws-home-sub { min-height: 1.5em; margin: 8px 0 0; color: var(--muted); font-size: 16.5px; }
-  .ws-home-sub b { color: var(--ws-need, #b86e00); font-weight: 650; }
+  .ws-home-greet { margin: 0; overflow: hidden; color: var(--heading); font: 650 32px/1.15 var(--sans); letter-spacing: -0.028em; text-overflow: ellipsis; white-space: nowrap; }
+  .ws-home-sub { min-height: 1.5em; margin: 6px 0 0; color: var(--muted); font-size: 17px; }
 
   /* Option C: Customize Home popover, Glance Strip & Focus Tabs. */
   .ws-home-customize-wrap { position: relative; }
-  .ws-home-customize-btn {
-    display: inline-flex; align-items: center; gap: 7px; min-height: 34px; height: 34px; padding: 0 13px;
-    border: 1px solid var(--line-strong); border-radius: 11px; background: var(--field); box-shadow: none;
-    color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap;
-  }
+  .ws-home-customize-btn { display: grid; width: 32px; min-width: 32px; height: 30px; min-height: 30px; padding: 0; place-items: center; border: 0; border-radius: 9px; background: var(--field); box-shadow: none; color: var(--text); }
   .ws-home-customize-btn svg { width: 15px; height: 15px; flex: none; }
   .ws-home-customize-btn:hover:not(:disabled), .ws-home-customize-btn.on {
     border-color: var(--line-strong);
@@ -119,7 +114,6 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
   .ws-home-customize-pop[hidden] { display: none; }
   .ws-home-customize-head {
     margin: 0 0 2px; color: var(--muted); font: 700 11px/1.2 var(--sans);
-    letter-spacing: 0.08em; text-transform: uppercase;
   }
   .ws-home-check-row {
     display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border-radius: 10px;
@@ -131,34 +125,38 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
   .ws-home-check-copy b { font-size: 13px; font-weight: 600; color: var(--heading); }
   .ws-home-check-copy small { color: var(--muted); font-size: 11.5px; line-height: 1.3; }
 
-  .ws-home-glance-strip {
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px;
-  }
+  /* Overview: one plain card for each other place, with its one fact in large type. */
+  .ws-home-glance-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
   .ws-home-glance {
-    display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-width: 0; padding: 10px 13px;
-    border: 1px solid transparent; border-radius: 14px; background: var(--field); box-shadow: none;
-    color: var(--text); text-align: left; cursor: pointer; place-items: initial; justify-content: flex-start;
-    transition: background-color 120ms ease, border-color 120ms ease;
+    display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; min-width: 0; height: auto; padding: 16px 18px;
+    border: 0; border-radius: 18px; background: var(--panel); box-shadow: var(--shadow-soft); color: var(--text); text-align: left; cursor: pointer; place-items: initial;
   }
-  .ws-home-glance:hover:not(:disabled) { border-color: var(--line-strong); background: var(--field); }
-  .ws-home-glance.active {
-    border-color: var(--muted);
-    background: color-mix(in srgb, var(--accent) 10%, var(--field));
-  }
-  .ws-home-glance-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
-  .ws-home-glance strong { overflow: hidden; color: var(--heading); font-size: 15.5px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
-  .ws-home-glance small { overflow: hidden; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+  .ws-home-glance:hover:not(:disabled) { background: var(--field); }
+  .ws-home-glance.active { background: var(--field); }
+  .ws-home-glance-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+  .ws-home-glance strong { overflow: hidden; color: var(--heading); font-size: 22px; font-weight: 650; line-height: 1.25; letter-spacing: -0.02em; text-overflow: ellipsis; white-space: nowrap; }
+  .ws-home-glance small { overflow: hidden; color: var(--muted); font-size: 12.5px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 
-  .ws-home-focus-tabs {
-    display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
-    margin-top: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line);
-  }
+  .ws-home-focus-tabs { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--field); }
   .ws-home-ftab {
-    min-height: 30px; height: 30px; padding: 0 12px; border: 0; border-radius: 9px;
-    background: transparent; box-shadow: none; color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap;
+    min-height: 26px; height: 26px; padding: 0 10px; border: 0; border-radius: 7px;
+    background: transparent; box-shadow: none; color: var(--muted); font-size: 12.5px; font-weight: 500; white-space: nowrap;
   }
-  .ws-home-ftab:hover:not(:disabled) { color: var(--text); background: color-mix(in srgb, var(--field) 80%, transparent); }
-  .ws-home-ftab.on { background: var(--paper-raised, var(--field)); color: var(--heading); }
+  .ws-home-ftab:hover:not(:disabled) { background: transparent; color: var(--text); }
+  .ws-home-ftab.on { background: var(--panel); box-shadow: 0 1px 2px rgba(0, 0, 0, .14); color: var(--heading); }
+  :root[data-theme="dark"] .ws-home-ftab.on { background: var(--paper-raised); box-shadow: none; }
+
+  /* The box that asks Bob: one wide pill with his mark. */
+  .ws-home-ask {
+    display: flex; align-items: center; gap: 14px; height: 60px; margin: 24px 0 0; padding: 0 12px 0 18px; border-radius: 30px;
+    background: var(--panel); box-shadow: var(--shadow-soft), 0 10px 30px rgba(0, 0, 0, .05);
+  }
+  .ws-home-ask:focus-within { box-shadow: 0 0 0 2px var(--focus-ring), 0 10px 30px rgba(0, 0, 0, .05); }
+  .ws-home-ask > input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; box-shadow: none; color: var(--text); font-size: 17px; }
+  .ws-home-ask > input::placeholder { color: var(--muted); opacity: 1; }
+  .ws-home-ask-send { display: grid; flex: none; width: 36px; min-width: 36px; height: 36px; min-height: 36px; padding: 0; place-items: center; border: 0; border-radius: 50%; background: var(--field); box-shadow: none; color: var(--muted); }
+  .ws-home-ask > input:not(:placeholder-shown) + .ws-home-ask-send { background: var(--btn-bg); color: var(--btn-fg); }
+  .ws-home-ask-send svg { width: 17px; height: 17px; }
 
   /* Pill chips reused inside the Dashboard overview switcher. */
   .ws-home-pick {
@@ -174,62 +172,38 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
     color: var(--accent);
   }
 
-  /* Default Activity-only layout fits the window cleanly without outer scroll. */
-  .ws-home-sections { display: grid; grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; }
-  .ws-home-activity { display: grid; grid-template-rows: minmax(0, 1.35fr) minmax(0, 1fr); min-width: 0; min-height: 0; }
-  .ws-home-activity[hidden] { display: none; }
-  #homePage.need-empty:not(.ws-home-custom) .ws-home-activity { grid-template-rows: auto minmax(0, 1fr); }
-
-  /* Custom / multi-section layout scrolls smoothly inside .ws-home-sections while #homePage keeps overflow: hidden. */
-  #homePage.ws-home-custom .ws-home-sections {
-    display: flex; flex-direction: column; gap: 6px; min-height: 0;
-    overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; padding-bottom: 12px;
-  }
-  #homePage.ws-home-custom .ws-home-activity { display: flex; flex-direction: column; flex: none; min-height: auto; }
-  #homePage.ws-home-custom .ws-home-need { display: flex; flex-direction: column; flex: none; }
-  #homePage.ws-home-custom .ws-home-cards { max-height: 440px; }
-  #homePage.ws-home-custom .ws-home-two { flex: none; min-height: auto; }
-  #homePage.ws-home-custom .ws-home-list { display: flex; flex-direction: column; min-height: auto; }
-  #homePage.ws-home-custom .ws-home-table { overflow: visible; }
-
-  .ws-home-need, .ws-home-list { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
-  .ws-home-sechead { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: clamp(14px, 2.8vh, 24px) 0 10px; flex-wrap: wrap; }
+  .ws-home-sections { display: flex; flex-direction: column; min-width: 0; }
+  .ws-home-activity[hidden], .ws-home-list[hidden] { display: none; }
+  .ws-home-sechead { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 34px 0 12px; flex-wrap: wrap; }
   .ws-home-panel-head { align-items: center; }
-  .ws-home-sechead h2 { margin: 0; color: var(--heading); font: 400 22px/1.2 var(--serif); white-space: nowrap; }
+  .ws-home-sechead h2 { margin: 0; color: var(--heading); font: 650 18px/1.25 var(--sans); letter-spacing: -0.022em; white-space: nowrap; }
   .ws-home-count { color: var(--muted); font-size: 13px; font-weight: 600; }
   .ws-home-head-actions { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-  .ws-home-all, .ws-home-pager button {
+  .ws-home-all {
     display: inline-flex; align-items: center; gap: 2px; min-height: 28px; height: 28px; padding: 0 6px; border: 0;
     background: transparent; box-shadow: none; color: var(--muted); font-size: 13px; font-weight: 600; align-self: center;
   }
-  .ws-home-all:hover, .ws-home-pager button:hover:not(:disabled) { color: var(--text); background: transparent; }
-  .ws-home-all svg, .ws-home-pager svg { width: 14px; height: 14px; }
-  .ws-home-all[hidden], .ws-home-pager[hidden] { display: none; }
-  .ws-home-pager { display: inline-flex; align-items: center; gap: 2px; align-self: center; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-  .ws-home-pager button { width: 28px; justify-content: center; padding: 0; }
+  .ws-home-all:hover { color: var(--text); background: transparent; }
+  .ws-home-all svg { width: 14px; height: 14px; }
+  .ws-home-all[hidden] { display: none; }
 
-  .ws-home-cards { display: grid; grid-template-columns: repeat(var(--home-columns, 2), minmax(0, 1fr)); align-content: start; gap: 12px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .ws-home-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
   .ws-home-cards > .ws-empty, .ws-home-table > .ws-empty { height: auto; padding: 4px 0; }
 
-  .ws-home-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; min-height: 0; }
-  .ws-home-table { display: grid; align-content: start; min-height: 0; overflow: hidden; }
-  .ws-home-row { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 56px; padding: 6px 14px 6px 4px; background: var(--field); }
-  .ws-home-row:first-child { border-radius: 16px 16px 0 0; }
-  .ws-home-row:last-child { border-radius: 0 0 16px 16px; }
-  .ws-home-row:only-child { border-radius: 16px; }
-  .ws-home-row + .ws-home-row { box-shadow: inset 0 1px 0 var(--line); }
+  .ws-home-table { border-radius: 14px; background: var(--panel); box-shadow: var(--shadow-soft); overflow: hidden; }
+  .ws-home-row { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 58px; padding: 0 16px 0 0; }
+  .ws-home-row:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+  .ws-home-row + .ws-home-row { border-top: 1px solid var(--line); }
   .ws-home-row-main {
-    display: flex; gap: 12px; min-width: 0; flex: 1; min-height: 44px; padding: 0 0 0 10px; border: 0;
+    display: flex; gap: 12px; min-width: 0; flex: 1; min-height: 58px; padding: 8px 0 8px 16px; border: 0;
     background: transparent; box-shadow: none; color: var(--text); text-align: left; font: inherit; place-items: initial; align-items: center; justify-content: flex-start;
   }
   .ws-home-row-main:hover:not(:disabled) { background: transparent; }
-  .ws-home-row-main:hover b { text-decoration: underline; text-underline-offset: 3px; }
-  .ws-home-row-main .ws-dot { margin-top: 0; }
   .ws-home-row-copy { display: grid; min-width: 0; }
   .ws-home-row-copy b { overflow: hidden; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
   .ws-home-row-copy small { overflow: hidden; color: var(--muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
   .ws-home-row time { flex: none; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-  .ws-home-row > .soft { flex: none; min-height: 30px; height: 30px; padding: 0 11px; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--accent) 13%, transparent); color: var(--accent); box-shadow: none; font-size: 13px; font-weight: 600; }
+  .ws-home-row > .soft { flex: none; min-height: 30px; height: 30px; padding: 0 11px; border: 0; border-radius: 10px; background: var(--paper-raised); color: var(--text); box-shadow: none; font-size: 13px; font-weight: 600; }
 
   /* Shared badges, notices, and empty cards for selectable Home panels. */
   .ws-home-panel { display: flex; flex-direction: column; flex: none; min-width: 0; }
@@ -264,7 +238,7 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
     padding: 24px; border-radius: 18px; background: var(--field);
   }
   .ws-home-empty-all[hidden] { display: none; }
-  .ws-home-empty-all h2 { margin: 0; color: var(--heading); font: 400 22px/1.2 var(--serif); }
+  .ws-home-empty-all h2 { margin: 0; color: var(--heading); font: 650 22px/1.2 var(--serif); }
   .ws-home-empty-all .ws-empty { margin: 0; padding: 0; }
   .ws-home-empty-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 
@@ -307,7 +281,7 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
   .ws-home-cluster-card:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
   .ws-home-cluster-card:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
   .ws-home-cluster-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
-  .ws-home-cluster-name { overflow: hidden; color: var(--heading); font: 400 18px/1.25 var(--serif); text-overflow: ellipsis; white-space: nowrap; }
+  .ws-home-cluster-name { overflow: hidden; color: var(--heading); font: 650 18px/1.25 var(--serif); text-overflow: ellipsis; white-space: nowrap; }
   .ws-home-cluster-meta { margin: 0; color: var(--muted); font-size: 13px; }
   .ws-home-cluster-members { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
   .ws-home-member {
@@ -364,15 +338,13 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
   .ws-home-dash-card:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
   .ws-home-dash-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
   .ws-home-dash-where { overflow: hidden; color: var(--muted); font-size: 12.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-  .ws-home-dash-card-title { overflow: hidden; color: var(--heading); font: 400 17px/1.25 var(--serif); text-overflow: ellipsis; white-space: nowrap; }
+  .ws-home-dash-card-title { overflow: hidden; color: var(--heading); font: 650 17px/1.25 var(--serif); text-overflow: ellipsis; white-space: nowrap; }
   .ws-home-dash-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
   .ws-home-dash-card-foot small { color: var(--muted); font-size: 12px; }
 
-  /* Narrow middles: one column of cards, 2x2 glance strip, the two lists one over the other. */
+  /* Narrow middles: two columns of places, one of clusters. */
   @media (max-width: 1023px) {
     .ws-home-glance-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .ws-home-two { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
-    .ws-home-two .ws-home-sechead { margin-top: 12px; }
     .ws-home-cluster-grid { grid-template-columns: minmax(0, 1fr); }
   }
 }
@@ -404,7 +376,7 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
 .need-sheet-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px 18px 8px; }
 .need-sheet-heading { min-width: 0; flex: 1; }
 .need-sheet-meta { margin: 0 0 4px; color: var(--muted); font-size: 14px; font-weight: 600; }
-.need-sheet-head h2 { margin: 0; color: var(--heading); font: 400 22px/1.25 var(--serif); overflow-wrap: anywhere; }
+.need-sheet-head h2 { margin: 0; color: var(--heading); font: 650 22px/1.25 var(--serif); overflow-wrap: anywhere; }
 .need-sheet-close { flex: none; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--field); box-shadow: none; color: var(--text); }
 .need-sheet-close svg { width: 18px; height: 18px; }
 .need-sheet-body { flex: 1; min-height: 0; padding: 4px 18px 12px; overflow-y: auto; overscroll-behavior: contain; }
@@ -427,7 +399,7 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
 .need-sheet-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .need-sheet-actions[hidden], .need-sheet-box[hidden] { display: none; }
 .need-sheet-actions > button { min-height: 44px; padding: 0 12px; border-radius: 12px; font-size: 15px; font-weight: 600; white-space: nowrap; }
-.need-sheet-actions > .soft { border: 0; background: color-mix(in srgb, var(--accent) 13%, transparent); color: var(--accent); box-shadow: none; }
+.need-sheet-actions > .soft { border: 0; background: var(--paper-raised); color: var(--text); box-shadow: none; }
 .need-sheet-actions > .ghost { border: 0; background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text); }
 .need-sheet-box { display: grid; gap: 8px; }
 .need-sheet-box textarea { min-height: 84px; resize: none; border-radius: 12px; font-size: 16px; }

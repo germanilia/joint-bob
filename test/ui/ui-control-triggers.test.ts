@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -74,7 +75,7 @@ test("the webhook log lists every call a page at a time with how it ended; a cal
     };
   })()`);
 
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.getByTestId("control-chat").waitFor();
 
   // The log's button sits next to the monitoring switch in Bob's header, with nothing counting on it.
@@ -150,6 +151,7 @@ test("the webhook log lists every call a page at a time with how it ended; a cal
   const startingTab = await page.locator('[data-testid^="control-tab-"][aria-selected="true"]').getAttribute("data-view");
   await button.click();
   await page.getByTestId("control-trigger-open").first().click();
+  await page.getByTestId("automations-view-table").click();
   await page.getByTestId("automations-list").waitFor({ state: "visible" });
   assert.deepEqual(await page.evaluate(async () => (await import("/app/state.js")).state.controlCenter.filter), [project.id], "the Automations tab is filtered to the call's project");
   assert.equal(await page.getByTestId("control-triggers-panel").isHidden(), true, "Webhook closes the log");

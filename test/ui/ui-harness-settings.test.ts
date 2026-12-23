@@ -70,7 +70,7 @@ test("slow harness metadata does not hide projects", { timeout: 120_000 }, async
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([harnessRequest, new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("The page never asked for /api/harnesses")), 20_000); })])
       .finally(() => clearTimeout(timer));
-    await page.getByText("Internal Assistant", { exact: true }).waitFor();
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
   } finally {
     releaseHarnesses();
     await waitForHarnesses(page);

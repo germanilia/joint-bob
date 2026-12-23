@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { openControlCenter } from "./open-control-center.js";
 import test from 'node:test';
 import { nativeUiFixture } from './native-ui-fixture.js';
 import { api, signIn } from '../dev-nodes.js';
@@ -22,7 +23,7 @@ test('a team conversation shows while its side lists have not answered, and an u
   await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
   await page.goto(node.url);
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
-  await page.getByTestId('projects-open-control-center-button').click();
+  await openControlCenter(page);
   await page.getByTestId('team-sidebar-item-remote-team').click();
   await page.getByText('Summarise the release notes').first().waitFor({ state: 'visible', timeout: 30_000 });
   assert.ok(held.length >= 3, 'the side lists were asked for and are still unanswered');

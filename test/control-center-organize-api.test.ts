@@ -49,7 +49,7 @@ async function press(node: SeededNode, auth: SignedIn, message: BobMessage, acti
 interface Workspace { id: string; label: string }
 interface Project { id: string; name: string; path: string; type: string }
 
-test("Bob creates, renames, moves and removes workspaces and projects, each only after the person presses the button", { timeout: 180_000 }, async () => {
+test("Bob creates, renames and moves workspaces and projects at once, with Undo, and removes them only after the button", { timeout: 180_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "control-organize-"));
   let child: ChildProcess | undefined;
   try {
@@ -63,34 +63,46 @@ test("Bob creates, renames, moves and removes workspaces and projects, each only
     const projects = async () => (await api<{ projects: Project[] }>(node, auth, "GET", "/projects?syncStatus=false")).body.projects;
     const before = await workspaces();
 
-    // A workspace: the message asks, the button makes it.
-    const askWorkspace = await say(node, auth, directory, "create a workspace called Clients", { intent: "create-workspace", name: "Clients" });
-    assert.equal(askWorkspace.importance, "needs-you");
-    assert.match(askWorkspace.text, /Create the workspace "Clients"\?/);
-    assert.deepEqual(askWorkspace.actions.map((action) => [action.id, action.style ?? null]), [["organize.run", "primary"], ["organize.cancel", null]]);
-    assert.equal((await workspaces()).length, before.length, "nothing is made before the button");
-    assert.match((await press(node, auth, askWorkspace)).text, /Created the workspace "Clients"/);
+    // A workspace is made at once, and Undo takes it back.
+    const undone = async (message: BobMessage, actionId = "organize.undo") => press(node, auth, message, actionId);
+    const mistake = await say(node, auth, directory, "create a workspace called Clinets", { intent: "create-workspace", name: "Clinets" });
+    assert.equal(mistake.text, 'Created the workspace "Clinets".');
+    assert.deepEqual([mistake.importance, mistake.actions.map((action) => [action.id, action.label])], ["done", [["organize.undo", "Undo"]]]);
+    assert.ok((await workspaces()).some((workspace) => workspace.label === "Clinets"));
+    assert.match((await undone(mistake)).text, /Deleted the workspace "Clinets"/);
+    assert.equal((await workspaces()).length, before.length, "it is gone again");
+    await say(node, auth, directory, "create a workspace called Clients", { intent: "create-workspace", name: "Clients" });
     const clients = (await workspaces()).find((workspace) => workspace.label === "Clients")!;
     assert.ok(clients, "the workspace is there");
     assert.match((await say(node, auth, directory, "create a workspace called clients", { intent: "create-workspace", name: "clients" })).text, /already have a workspace/);
 
-    // A project in it, with its folder in the projects home.
-    const askProject = await say(node, auth, directory, "create a project called Billing in Clients", { intent: "create-project", name: "Billing", workspaceId: clients.id });
-    assert.match(askProject.text, /Create the project "Billing" in the workspace "Clients"/);
-    await press(node, auth, askProject);
+    // A project in it, with its folder in the projects home; one made by mistake goes with Undo.
+    const wrong = await say(node, auth, directory, "create a project called Biling in Clients", { intent: "create-project", name: "Biling", workspaceId: clients.id });
+    assert.match((await undone(wrong)).text, /Removed the project "Biling" again/);
+    assert.equal((await projects()).some((project) => project.name === "Biling"), false);
+    const made = await say(node, auth, directory, "create a project called Billing in Clients", { intent: "create-project", name: "Billing", workspaceId: clients.id });
+    assert.match(made.text, /Created the project "Billing" in "Clients"/);
     const billing = (await projects()).find((project) => project.name === "Billing")!;
     assert.equal(billing.type, clients.id);
     assert.ok((await stat(billing.path)).isDirectory(), "the project's folder exists");
 
-    // Rename and move it; an empty-workspace check stops a workspace that still holds it from being deleted.
-    await press(node, auth, await say(node, auth, directory, "rename the Billing project to Invoices", { intent: "rename-project", projectId: billing.id, name: "Invoices" }));
-    assert.equal((await projects()).find((project) => project.id === billing.id)?.name, "Invoices");
+    // Rename and move it, each taken back once; an empty-workspace check stops a workspace that still holds it from being deleted.
+    const projectNow = async () => (await projects()).find((project) => project.id === billing.id)!;
+    const renamed = () => say(node, auth, directory, "rename the Billing project to Invoices", { intent: "rename-project", projectId: billing.id, name: "Invoices" });
+    const rename = await renamed();
+    assert.equal((await projectNow()).name, "Invoices");
+    await undone(rename);
+    assert.equal((await projectNow()).name, "Billing");
+    await renamed();
     const refused = await say(node, auth, directory, "delete the Clients workspace", { intent: "delete-workspace", workspaceId: clients.id });
     assert.match(refused.text, /still holds "Invoices"/);
     assert.deepEqual(refused.actions, []);
     const home = before[0];
-    await press(node, auth, await say(node, auth, directory, `move the Invoices project to ${home.label}`, { intent: "move-project", projectId: billing.id, workspaceId: home.id }));
-    const moved = (await projects()).find((project) => project.id === billing.id)!;
+    const move = () => say(node, auth, directory, `move the Invoices project to ${home.label}`, { intent: "move-project", projectId: billing.id, workspaceId: home.id });
+    await undone(await move());
+    assert.equal((await projectNow()).type, clients.id);
+    await move();
+    const moved = await projectNow();
     assert.equal(moved.type, home.id);
 
     // Cancelling changes nothing; removing waits for a warning button and leaves the folder on disk.
@@ -126,7 +138,7 @@ async function eventually<T>(read: () => Promise<T | undefined>, label: string):
   throw new Error(`Never happened: ${label}`);
 }
 
-test("Bob starts a conversation, asks it something and brings back its answer, operates it and its project, then deletes it, each after the button", { timeout: 240_000 }, async () => {
+test("Bob starts a conversation, asks it something and brings back its answer, operates it and its project at once, and deletes it after the button", { timeout: 240_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "control-organize-conversations-"));
   let child: ChildProcess | undefined;
   try {
@@ -147,7 +159,7 @@ test("Bob starts a conversation, asks it something and brings back its answer, o
     const sessionsOf = async () => (await api<{ sessions: Array<{ id: string; title: string; harnessId: string }> }>(node, auth, "GET", `/projects/${project.id}/sessions`)).body.sessions;
     const messages = async () => (await api<{ messages: BobMessage[] }>(node, auth, "GET", "/control-center/bob/messages")).body.messages;
 
-    await press(node, auth, await say(node, auth, directory, `start a conversation in ${project.name} to check the menu`, { intent: "start-conversation", projectId: project.id, message: "check the menu" }));
+    await say(node, auth, directory, `start a conversation in ${project.name} to check the menu`, { intent: "start-conversation", projectId: project.id, message: "check the menu" });
     const started = await eventually(async () => (await sessionsOf()).find((session) => session.title === "check the menu"), "the conversation was started");
 
     // Asking a conversation, even an idle one off the board, waits for the button; its answer comes back to Bob's chat.
@@ -172,22 +184,23 @@ test("Bob starts a conversation, asks it something and brings back its answer, o
     assert.match(summary.text, /^"check the menu": summary\n\n\*\*Goal\*\* — /);
     assert.deepEqual([summary.importance, summary.via, summary.actions.map((action) => action.id)], ["report", "Organize · summary written", ["open"]]);
 
-    // Bob operates the conversation and its project too, each change after the button. Nothing runs in it now: nothing to stop.
+    // Bob operates the conversation and its project too: at once, with Undo, except for giving it a secret. Nothing runs in it now: nothing to stop.
     const menu = "conversation-titled:check the menu";
     const operate = (message: BobMessage) => press(node, auth, message, "operate.run");
     const idle = await say(node, auth, directory, "stop the check the menu conversation", { intent: "stop-conversation", conversation: menu });
     assert.deepEqual([idle.text, idle.actions], ['"check the menu" is not running anything right now.', []]);
     // Auto respond, on and then off.
     const autoOn = await say(node, auth, directory, "turn on auto respond for the check the menu conversation", { intent: "auto-respond", conversation: menu, on: true });
-    assert.match(autoOn.text, /^Turn auto respond on for "check the menu" in .+\? I'll answer its routine questions/);
-    assert.deepEqual(autoOn.actions.map((action) => [action.id, action.label]), [["operate.run", "Turn it on"], ["organize.cancel", "Cancel"]]);
-    assert.match((await operate(autoOn)).text, /^Auto respond is on for "check the menu"\./);
+    assert.match(autoOn.text, /^Auto respond is on for "check the menu"\./);
+    assert.deepEqual(autoOn.actions.map((action) => [action.id, action.label]), [["operate.undo", "Undo"]]);
     assert.match((await say(node, auth, directory, "turn on auto respond for the check the menu conversation", { intent: "auto-respond", conversation: menu, on: true })).text, /already on/);
-    assert.match((await operate(await say(node, auth, directory, "turn auto respond off for the check the menu conversation", { intent: "auto-respond", conversation: menu, on: false }))).text, /^Auto respond is off for "check the menu"/);
+    const autoOff = await say(node, auth, directory, "turn auto respond off for the check the menu conversation", { intent: "auto-respond", conversation: menu, on: false });
+    assert.match(autoOff.text, /^Auto respond is off for "check the menu"/);
+    assert.match((await press(node, auth, autoOff, "operate.undo")).text, /^Auto respond is on for "check the menu"/);
+    await press(node, auth, autoOn, "operate.undo");
     // Its effort, kept for its next turns.
     const effort = await say(node, auth, directory, "use high effort in the check the menu conversation", { intent: "change-model", conversation: menu, agent: null, model: null, effort: "high" });
-    assert.match(effort.text, /^Change "check the menu" in .+ to high effort\?$/);
-    assert.equal((await operate(effort)).text, 'Changed "check the menu". Its next turn uses it.');
+    assert.equal(effort.text, 'Changed "check the menu". Its next turn uses it.');
     // A secret account, beside what it has.
     const account = await api<{ account: { id: string } }>(node, auth, "POST", "/secrets/accounts", { label: "Deploy key", provider: "custom", variables: [{ name: "DEPLOY_TOKEN", kind: "value", value: "test-token" }] });
     assert.equal(account.status, 201, JSON.stringify(account.body));
@@ -205,9 +218,25 @@ test("Bob starts a conversation, asks it something and brings back its answer, o
     assert.match(git.text, /\nI could not read its pull requests: /);
     assert.deepEqual([git.actions, git.via], [[], "Organize · git"]);
     // A quick note to start later.
-    assert.match((await operate(await say(node, auth, directory, `add a quick note in ${project.name} to check the invoices`, { intent: "add-note", projectId: project.id, title: "Check the invoices", content: "the November ones" }))).text, /^Saved the quick note "Check the invoices"/);
+    const note = () => say(node, auth, directory, `add a quick note in ${project.name} to check the invoices`, { intent: "add-note", projectId: project.id, title: "Check the invoices", content: "the November ones" });
+    assert.match((await press(node, auth, await note(), "operate.undo")).text, /^Removed the quick note "Check the invoices" again/);
+    assert.match((await note()).text, /^Saved the quick note "Check the invoices"/);
     const notes = (await api<{ notes: Array<{ title: string; content: string; status: string }> }>(node, auth, "GET", `/projects/${project.id}/quick-notes`)).body.notes;
     assert.deepEqual(notes.filter((entry) => entry.title === "Check the invoices").map((entry) => [entry.content, entry.status]), [["the November ones", "pending"]]);
+
+    // Renamed at once, and taken back.
+    const titled = async () => (await sessionsOf()).find((session) => session.id === started.id)?.title;
+    const retitled = await say(node, auth, directory, "rename the check the menu conversation to Menu check", { intent: "rename-conversation", conversation: menu, title: "Menu check" });
+    assert.equal(await titled(), "Menu check");
+    await press(node, auth, retitled, "organize.undo");
+    assert.equal(await titled(), "check the menu");
+    const closed = await say(node, auth, directory, "close the check the menu conversation", { intent: "close-conversation", conversation: menu });
+    // It works in a worktree, which goes when it is closed, so that waits for the button.
+    assert.match(closed.text, /^Mark the conversation "check the menu" in .+ as done\?/);
+    assert.equal((await press(node, auth, closed, "organize.cancel")).text, "Okay, nothing was changed.");
+    const idleOne = await say(node, auth, directory, "close the old helper conversation", { intent: "close-conversation", conversation: "conversation-titled:Old helper" });
+    assert.equal(idleOne.text, 'Marked "Old helper" as done.');
+    assert.equal((await press(node, auth, idleOne, "organize.undo")).text, '"Old helper" is open again.');
 
     // Deleting it is a warning button, and it is gone from the project afterwards.
     const remove = await say(node, auth, directory, "delete the check the menu conversation", { intent: "delete-conversation", conversation: "conversation-titled:check the menu" });

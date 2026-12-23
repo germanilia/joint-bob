@@ -1,16 +1,18 @@
 // Control center: the Automations tab. Every scheduled task, webhook and Bob report in one table that follows the
-// board's project filter and pages instead of scrolling. Toggling and deleting go through /api/control-center/automations.
+// board's project filter, as one scrolling list. Toggling and deleting go through /api/control-center/automations.
 // Scheduled tasks and webhooks are automations with their own full editor (automation-editor.js); Bob reports keep a compact form here.
 import { api } from "./api.js";
 import { openAidlcWizard } from "./aidlc.js";
 import { closeAutomationEditor, mountAutomationEditor, openAutomationEditor, prefetchAutomationOptions } from "./automation-editor.js";
 import { onPageWake, pageActive } from "./paced.js";
-import { automationAlerts, createAutomationFilters, createAutomationFlowView, renderCharacterAvatar } from "./automation-flow.js";
+import { automationAlerts, createAutomationFilters, createAutomationFlowView, openConversation, renderCharacterAvatar } from "./automation-flow.js";
 import { isControlCenterOpen, saveControlCenter, refreshControlCenter } from "./control-center.js";
+import { popMenu } from "./control-marks.js";
 import { createControlViewElement, registerControlView, showControlView } from "./control-views.js";
 import { setMobileView } from "./layout.js";
-import { createFittedList, makeButton, makeNode, makeTwoStepButton } from "./relay-ui.js";
-import { chooseOption, toast } from "./shell.js";
+import { createFittedList, makeButton, makeNode } from "./relay-ui.js";
+import { menuIcon } from "./icons.js";
+import { chooseOption, confirmAction, toast } from "./shell.js";
 import { state } from "./state.js";
 
 const BASE = "/api/control-center/automations";
@@ -18,7 +20,7 @@ const KIND_LABEL = { schedule: "schedule", webhook: "webhook", bob: "Bob" };
 const REPORT_TIMES = { morning: "08:00", evening: "19:00" };
 const REPORT_NAMES = { morning: "Morning report", evening: "Evening report" };
 const LAST_STATES = {
-  ok: ["ok", "ok"], failed: ["failed", "bad"], running: ["running now", "ok"], never: ["never", ""], paused: ["paused", ""], skipped: ["skipped", "warn"], refused: ["refused", "bad"],
+  ok: ["ok", "ok"], failed: ["Failed", "bad"], running: ["Running now", "ok"], never: ["Not run yet", ""], paused: ["Paused", ""], skipped: ["Skipped", "warn"], refused: ["Refused", "bad"],
 };
 
 let data = { rows: [], projects: [], errors: [], notices: [], conflicts: [], timezone: "UTC" };
@@ -26,7 +28,8 @@ let loading = null;
 let filterKey = "";
 let liveFilterStale = false;
 const VIEW_STORAGE_KEY = "jb.automations.view";
-let viewMode = localStorage.getItem(VIEW_STORAGE_KEY) === "flow" ? "flow" : "table";
+// Until the person chooses, a computer shows the flows and a phone the list.
+let viewMode = localStorage.getItem(VIEW_STORAGE_KEY) ?? (matchMedia("(max-width: 700px)").matches ? "table" : "flow");
 
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const testid = (node, id) => { node.dataset.testid = id; return node; };
@@ -61,48 +64,55 @@ const visibleRows = () => data.rows.filter((row) => matchesFilter(row, state.con
 
 // ── Layout ────────────────────────────────────────────────────────────────────────────────────────────
 
+function iconButton(icon, label, id, onClick) {
+  const button = makeNode("button", "ghost automation-more");
+  button.type = "button";
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  button.dataset.testid = id;
+  button.append(menuIcon(icon));
+  button.addEventListener("click", (event) => { event.stopPropagation(); onClick(); });
+  return button;
+}
+
 const root = createControlViewElement("automations");
 root.classList.add("automations");
 const head = makeNode("div", "automations-head");
 const heading = makeNode("div");
-heading.append(makeNode("h2", "", "Automations"), makeNode("p", "automations-hint", "Automations in every project, started on a schedule or by a webhook call, and the reports Bob writes. Bob can create and change these from the chat too."));
+const lead = testid(makeNode("p", "automations-hint"), "automations-lead");
+heading.append(makeNode("h2", "", "Automations"), lead);
 const headButtons = makeNode("div", "automations-head-buttons");
-const newAutomation = makeButton("+ Automation", "automations-new-automation", () => openAutomationEditor({ projectId: state.controlCenter.filter[0] ?? null }), "primary compact");
-const newBob = makeButton("+ Bob report", "automations-new-bob", () => openForm(null));
-const refresh = makeButton("Refresh", "automations-refresh", () => load().catch((error) => toast.error(error.message)));
+const newAutomation = makeButton("New automation", "automations-new-automation", () => openAutomationEditor({ projectId: state.controlCenter.filter[0] ?? null }), "primary compact");
 const alertsKey = () => "jb.automationAlerts." + state.accountId;
-const alertsButton = makeButton("Step alerts", "automations-step-alerts", () => {
-  localStorage.setItem(alertsKey(), alertsEnabled() ? "off" : String(Date.now()));
-  paintAlertsButton();
-}, "ghost compact");
-alertsButton.title = "In-app alerts for failed or interrupted runs and possible gaps in the selected projects on this browser";
 const alertsEnabled = () => localStorage.getItem(alertsKey()) !== "off";
-function paintAlertsButton() {
-  alertsButton.textContent = alertsEnabled() ? "Step alerts on" : "Step alerts off";
-  alertsButton.setAttribute("aria-pressed", String(alertsEnabled()));
-}
-headButtons.append(alertsButton, refresh, newBob, newAutomation);
+const pageMenu = iconButton("more", "More", "automations-menu", () => popMenu(pageMenu, [
+  { label: "New Bob report…", testid: "automations-new-bob", run: () => openForm(null) },
+  { label: "Refresh", testid: "automations-refresh", run: () => load().catch((error) => toast.error(error.message)) },
+  // In-app alerts for failed or interrupted runs and possible gaps in the selected projects, on this browser.
+  { label: "Alert me here about failed steps", checked: alertsEnabled(), testid: "automations-step-alerts", run: () => localStorage.setItem(alertsKey(), alertsEnabled() ? "off" : String(Date.now())) },
+]));
+headButtons.append(pageMenu, newAutomation);
 head.append(heading, headButtons);
 
 const bar = makeNode("div", "control-bar");
-const filters = testid(makeNode("div", "control-filters"), "control-automations-filters");
-filters.setAttribute("aria-label", "Filter by project");
 const viewSwitch = makeNode("div", "automations-view-switch");
 viewSwitch.setAttribute("role", "tablist");
 viewSwitch.setAttribute("aria-label", "Automations view");
-const tableViewBtn = makeNode("button", "control-chip", "Table");
+const tableViewBtn = makeNode("button", "", "List");
 tableViewBtn.type = "button";
 tableViewBtn.dataset.testid = "automations-view-table";
-const flowViewBtn = makeNode("button", "control-chip", "Flow");
+const flowViewBtn = makeNode("button", "", "Flow");
 flowViewBtn.type = "button";
 flowViewBtn.dataset.testid = "automations-view-flow";
 tableViewBtn.addEventListener("click", () => setViewMode("table"));
 flowViewBtn.addEventListener("click", () => setViewMode("flow"));
 viewSwitch.append(tableViewBtn, flowViewBtn);
-const scopes = testid(makeNode("div", "control-filters automations-scopes"), "automations-scopes");
-scopes.setAttribute("role", "group");
-scopes.setAttribute("aria-label", "Filter by what automations belong to");
-bar.append(scopes, filters, viewSwitch);
+const scopes = makeButton("", "automations-scopes", openScopes, "automations-choice");
+scopes.setAttribute("aria-label", "What the automations belong to");
+const projectChoice = makeButton("", "automations-projects", openProjects, "automations-choice");
+projectChoice.setAttribute("aria-label", "Projects");
+const statusFilters = createAutomationFilters(() => paint());
+bar.append(statusFilters.element, scopes, projectChoice, viewSwitch);
 
 // What could not be read: one line naming the machines or projects, the full messages under Details.
 const problems = testid(makeNode("details", "automations-problems"), "automations-problems");
@@ -144,34 +154,27 @@ function conflictItem(conflict) {
 
 const table = makeNode("div", "automations-table");
 table.setAttribute("role", "table");
-const columns = makeNode("div", "automation-columns");
-columns.setAttribute("role", "row");
-for (const label of ["On", "Name", "Type", "Project", "When / from", "Last run", ""]) {
-  const cell = makeNode("span", "", label);
-  cell.setAttribute("role", "columnheader");
-  columns.append(cell);
-}
 const list = testid(makeNode("div", "automations-list"), "automations-list");
 list.setAttribute("role", "rowgroup");
 const pager = testid(makeNode("div", "automations-pager"), "automations-pager");
-table.append(columns, list, pager);
+table.append(list, pager);
 
 const form = testid(makeNode("form", "automations-form"), "automation-form");
 form.hidden = true;
-const statusFilters = createAutomationFilters(() => paint());
 const flowView = createAutomationFlowView({
   onEdit: (row) => editRow(row),
   onRun: (row) => runNow(row),
   onRefresh: () => load(),
 });
-root.append(head, bar, problems, notices, statusFilters.element, table, flowView.element, form);
+root.append(head, bar, problems, notices, table, flowView.element, statusFilters.legend, form);
 
 function syncViewMode() {
   tableViewBtn.classList.toggle("active", viewMode === "table");
   flowViewBtn.classList.toggle("active", viewMode === "flow");
   tableViewBtn.setAttribute("aria-selected", String(viewMode === "table"));
   flowViewBtn.setAttribute("aria-selected", String(viewMode === "flow"));
-  statusFilters.element.hidden = !form.hidden;
+  bar.hidden = !form.hidden;
+  statusFilters.legend.hidden = !form.hidden;
   if (!form.hidden) return;
   table.hidden = viewMode !== "table";
   flowView.element.hidden = viewMode !== "flow";
@@ -195,8 +198,8 @@ async function runNow(row) {
 // ── The table ─────────────────────────────────────────────────────────────────────────────────────────
 
 const fitted = createFittedList({
-  list, pager, testPrefix: "automations", initialSize: 8,
-  emptyText: "No matching automations or Bob reports. Select Workers to clear the status filter.",
+  list, pager, testPrefix: "automations", scroll: true,
+  emptyText: "No automation matches. Choose All to see every one.",
   async fetchPage(page, size) {
     const rows = statusFilters.apply(visibleRows());
     return { total: rows.length, items: rows.slice((page - 1) * size, page * size) };
@@ -206,10 +209,24 @@ const fitted = createFittedList({
 
 function lastCell(row) {
   const [text, tone] = LAST_STATES[row.last.state] ?? [row.last.state, ""];
-  const cell = makeNode("span", `automation-last ${tone}`.trim(), row.last.at && !["running", "never", "paused"].includes(row.last.state) ? `${text} · ${ago(row.last.at)}` : text);
+  const cell = makeNode("span", `automation-last ${tone}`.trim());
+  // A run that went well is only its time; anything else says what happened.
+  const when = row.last.at && !["running", "never", "paused"].includes(row.last.state) ? ago(row.last.at) : "";
+  cell.textContent = [when && tone === "ok" ? "" : text, when].filter(Boolean).join(" · ");
   cell.dataset.testid = "automation-last";
   cell.title = [row.last.detail, row.last.at ? new Date(row.last.at).toLocaleString() : ""].filter(Boolean).join("\n");
   return cell;
+}
+
+const KIND_ICON = { schedule: "clock", webhook: "bolt", bob: "chat" };
+
+/** What starts it, as a small tile; a worker with a character keeps its face. */
+function kindTile(row) {
+  const tile = testid(makeNode("span", "automation-tile"), "automation-kind");
+  tile.title = KIND_LABEL[row.kind];
+  tile.setAttribute("aria-label", KIND_LABEL[row.kind]);
+  tile.append(row.character ? renderCharacterAvatar(row.character, { size: 28, running: (row.activeRuns ?? 0) > 0 || row.last?.state === "running" }) : menuIcon(KIND_ICON[row.kind]));
+  return tile;
 }
 
 function renderRow(row) {
@@ -231,7 +248,6 @@ function renderRow(row) {
 
   const name = makeNode("span", "automation-name");
   const nameLine = makeNode("span", "automation-name-line");
-  if (row.character) nameLine.append(renderCharacterAvatar(row.character, { size: 22, running: (row.activeRuns ?? 0) > 0 || row.last?.state === "running" }));
   nameLine.append(testid(makeNode("strong", "", row.name), "automation-name"));
   if (row.aidlc || row.scope === "general") {
     const owner = testid(makeNode("span", "aflow-plan-chip", row.aidlc ? "AI-DLC" : "General"), "automation-scope");
@@ -247,26 +263,23 @@ function renderRow(row) {
     nameLine.append(badge);
   }
   name.append(nameLine);
-  if (row.detail) {
-    const description = makeNode("small", "", row.detail);
-    description.title = row.detail;
-    name.append(description);
-  }
-
   const project = makeNode("span", "automation-project");
   project.append(makeNode("span", "", row.projectName));
-  if (row.nodeId && row.nodeName && row.nodeId !== state.localNodeId) project.append(makeNode("small", "", `on ${row.nodeName}`));
+  if (row.nodeId && row.nodeName && row.nodeId !== state.localNodeId) project.append(makeNode("span", "automation-machine", `on ${row.nodeName}`));
 
-  const actions = makeNode("span", "automation-actions");
-  if (row.kind === "bob") actions.append(makeButton("Send now", "automation-send", (event) => sendNow(event.currentTarget, row)));
-  const edit = makeButton("Edit", "automation-edit", () => editRow(row));
-  edit.disabled = !row.editable;
-  if (!row.editable) edit.title = "Only the person who made it can change it";
-  actions.append(edit, makeTwoStepButton({ label: "Delete", armedLabel: "Delete?", testid: "automation-delete", onConfirm: () => remove(row) }));
+  const locked = row.editable ? "" : " (only the person who made it can)";
+  const more = iconButton("more", `${row.name}: menu`, "automation-row-menu", () => popMenu(more, [
+    ...(row.latestExecution?.sessionId ? [{ label: "Open the last conversation", testid: "automation-open-conversation", run: () => openConversation(row.projectId, row.latestExecution.sessionId) }] : []),
+    ...(row.kind === "bob" ? [{ label: "Send now", testid: "automation-send", run: () => sendNow(more, row) }] : [{ label: "Run now", testid: "automation-run", disabled: !row.editable, run: () => runNow(row) }]),
+    { label: `Edit…${locked}`, testid: "automation-edit", disabled: !row.editable, run: () => editRow(row) },
+    { label: "Delete…", testid: "automation-delete", danger: true, run: () => remove(row) },
+  ]));
 
   const meta = makeNode("span", "automation-meta");
-  meta.append(testid(makeNode("span", `automation-kind ${row.kind}`, KIND_LABEL[row.kind]), "automation-kind"), project, makeNode("span", "automation-when", row.when), lastCell(row));
-  item.append(toggle, name, meta, actions);
+  meta.append(project, makeNode("span", "automation-when", row.when));
+  name.append(meta);
+  if (row.detail) name.append(Object.assign(makeNode("small", "", row.detail), { title: row.detail }));
+  item.append(kindTile(row), name, lastCell(row), toggle, more);
   if (row.kind !== "bob" && row.editable) {
     item.classList.add("clickable");
     item.addEventListener("click", (event) => { if (!event.target.closest("button")) editRow(row); });
@@ -280,6 +293,8 @@ async function change(button, work) {
 }
 
 async function remove(row) {
+  const sure = await confirmAction({ title: `Delete “${row.name}”?`, message: "It stops for good. Conversations it started stay.", eyebrow: "Automations", confirmLabel: "Delete", destructive: true });
+  if (!sure) return;
   try { await api(`${BASE}/${row.kind}/${row.id}`, { method: "DELETE" }); await load(); } catch (error) { toast.error(error.message); }
 }
 
@@ -292,35 +307,33 @@ async function sendNow(button, row) {
   } catch (error) { toast.error(error.message); } finally { button.disabled = false; }
 }
 
-function renderScopes() {
+function openScopes() {
   const rows = data.rows.filter((row) => matchesFilter(row, state.controlCenter.filter));
-  scopes.replaceChildren(...SCOPES.map(([id, label, matches, hint]) => {
-    const chip = makeButton(`${label} ${rows.filter(matches).length}`, `automations-scope-${id}`, () => { scopeFilter = id; paint(); }, "control-chip");
-    chip.title = hint;
-    chip.classList.toggle("active", id === scopeFilter);
-    chip.setAttribute("aria-pressed", String(id === scopeFilter));
-    return chip;
-  }));
+  popMenu(scopes, SCOPES.map(([id, label, matches]) => ({
+    label: `${label} (${rows.filter(matches).length})`, checked: id === scopeFilter, testid: `automations-scope-${id}`,
+    run: () => { scopeFilter = id; paint(); },
+  })));
 }
 
-function renderFilters() {
+function openProjects() {
   const withRows = new Set(data.rows.flatMap((row) => row.projectIds));
   const chosen = state.controlCenter.filter;
-  filters.replaceChildren();
-  const all = makeNode("button", "control-chip", "All");
-  all.type = "button";
-  all.dataset.testid = "automations-filter-all";
-  all.classList.toggle("active", !chosen.length);
-  all.addEventListener("click", () => setFilter([]));
-  filters.append(all);
-  for (const project of data.projects.filter((item) => withRows.has(item.id) || chosen.includes(item.id))) {
-    const chip = makeNode("button", "control-chip", project.name);
-    chip.type = "button";
-    chip.dataset.testid = `automations-filter-${project.id}`;
-    chip.classList.toggle("active", chosen.includes(project.id));
-    chip.addEventListener("click", () => setFilter(chosen.includes(project.id) ? chosen.filter((id) => id !== project.id) : [...chosen, project.id]));
-    filters.append(chip);
-  }
+  popMenu(projectChoice, [
+    { label: "All projects", checked: !chosen.length, testid: "automations-filter-all", run: () => setFilter([]) },
+    ...data.projects.filter((item) => withRows.has(item.id) || chosen.includes(item.id)).map((project) => ({
+      label: project.name, checked: chosen.includes(project.id), testid: `automations-filter-${project.id}`,
+      run: () => setFilter(chosen.includes(project.id) ? chosen.filter((id) => id !== project.id) : [...chosen, project.id]),
+    })),
+  ]);
+}
+
+function renderChoices() {
+  scopes.textContent = SCOPES.find(([id]) => id === scopeFilter)[1];
+  scopes.classList.toggle("on", scopeFilter !== "all");
+  const chosen = state.controlCenter.filter;
+  const [first] = chosen;
+  projectChoice.textContent = !chosen.length ? "All projects" : chosen.length > 1 ? `${chosen.length} projects` : data.projects.find((project) => project.id === first)?.name ?? "1 project";
+  projectChoice.classList.toggle("on", chosen.length > 0);
 }
 
 function setFilter(next) {
@@ -332,13 +345,12 @@ function setFilter(next) {
 
 /** Draws the table for the current filter. The filter belongs to the whole control center, so the live board catches up when it is shown. */
 function paint(page = "first") {
-  paintAlertsButton();
   filterKey = JSON.stringify(state.controlCenter.filter);
-  renderScopes();
-  renderFilters();
+  renderChoices();
   renderProblems(data.errors);
   renderNotices(data.notices, data.conflicts);
   const rows = visibleRows();
+  lead.textContent = rows.length ? `Work that starts by itself. ${rows.filter((row) => row.enabled).length} of ${rows.length} are on.` : "Work that starts by itself, on a schedule or when something calls it.";
   handle.setBadge(rows.length);
   syncViewMode();
   statusFilters.render(rows);

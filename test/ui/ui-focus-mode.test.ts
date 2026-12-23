@@ -87,6 +87,7 @@ test("mobile focus controls, fixed composer and cross-project creation use the l
     const messages = document.querySelector("#messages")!;
     return messages.scrollHeight > messages.clientHeight;
   });
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((motion) => motion.effect!.getComputedTiming().iterations !== Infinity).map((motion) => motion.finished))); // the page slides in
   const before = await page.locator("#messageInput").boundingBox();
   assert.ok(before && before.y >= 0 && before.y + before.height <= 460, "composer fits visible viewport");
   await page.locator("#messages").evaluate(el => el.scrollTo(0, 0));

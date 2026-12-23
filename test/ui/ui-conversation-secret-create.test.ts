@@ -20,7 +20,7 @@ test("creating a secret in the conversation menu attaches it without a second sa
     await page.getByTestId("login-username-input").fill(environment.username);
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).waitFor();
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
     await page.getByText("Internal Assistant", { exact: true }).first().evaluate(element => (element as HTMLElement).click());
     await page.locator('#sessionList [data-testid="session-menu-button"]').first().click();
     const scopeResponse = page.waitForResponse(response => response.url().includes("/api/secrets/scopes/conversation/") && response.request().method() === "GET");

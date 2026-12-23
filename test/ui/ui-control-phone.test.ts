@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -308,7 +309,7 @@ test("on a phone the control center is Bob's chat, with chips, an agents sheet a
   };
   await openDashboards();
   await page.getByTestId("control-dashboards-list").waitFor({ state: "visible" });
-  assert.equal(await page.getByTestId("control-phone-view-title").textContent(), "Dashboards");
+  assert.equal(await page.getByTestId("control-phone-view-title").textContent(), "Project dashboards");
   assert.equal(await page.getByTestId("control-chat-input").evaluate((input) => {
     const box = input.getBoundingClientRect();
     return Boolean(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest("#controlViews"));
@@ -379,7 +380,7 @@ test("a screen between a phone and a desktop reaches the control center from the
   await signIn(page, node, environment);
 
   // On a desktop Bob's page is his chat, beside the left column.
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.locator("body.bob-chat-page").waitFor();
   assert.equal(await page.getByTestId("control-phone-strip").isVisible(), false, "the phone strip is not shown on a desktop");
   assert.equal(await page.getByTestId("control-phone-back").isVisible(), false);
@@ -402,13 +403,13 @@ test("a screen between a phone and a desktop reaches the control center from the
   // Bob, in the left column, comes back to it.
   await page.getByTestId("control-phone-back").click();
   assert.equal(await page.locator("body.view-control").count(), 0);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.locator("body.view-control").waitFor();
 
   // Back to a desktop: Bob's page, with his pages as a sub-menu in the column; "Bob" is his chat.
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.locator(".ws-places").getByTestId("control-tab-my-dashboard").waitFor({ state: "visible" });
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.locator("body.bob-chat-page").waitFor();
   assert.equal(await page.getByTestId("control-phone-strip").isVisible(), false);
 });

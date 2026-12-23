@@ -1,4 +1,5 @@
 import { isOthers } from "./mine-filter.js";
+import { animate } from "./motion.js";
 import { reloadTravellingPreferences } from "./roaming.js";
 import { isTranscriptConflict, reconcileTranscriptConflict } from "./transcript-conflict.js";
 import { loadWorktrees, refreshWorktreesSoon } from "./worktrees.js";
@@ -280,6 +281,7 @@ export function openSession(sessionPath, title = "New conversation", preserveCha
     const node = state.sessionNodes.find((candidate) => candidate.id === state.activeNodeId);
     showChatEmptyState("Connecting…", `Opening this conversation on ${node?.name || "the selected node"}.`).classList.add("opening");
     markOpenStep("shown");
+    animate(elements.messages, [{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }], 320);
     markOpenStep("connecting");
   }
   const nextPath = pending ? `draft:${harnessIdFromPath(state.harnesses, sessionPath)}:${state.activeSessionId}` : sessionPath || "new";

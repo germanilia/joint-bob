@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -107,6 +108,12 @@ async function mockBoard(page: Page, boardBody: unknown): Promise<void> {
   })()`);
 }
 
+/** Dashboards is one place with two lists; this is the projects' and workspaces' one. */
+async function openProjectDashboards(page: Page) {
+  await page.getByTestId("control-tab-my-dashboard").click();
+  await page.getByTestId("dashboard-switch-dashboards").click();
+}
+
 test("Home creates an overview dashboard that runs in the selected project", { timeout: 90_000 }, async (t) => {
   const { page, node } = await signedIn(t, false);
   await page.getByTestId("workspace-nav-home-button").click();
@@ -145,13 +152,16 @@ test("the Dashboards tab lists dashboards, shows one over the page, and every In
   await makeDashboard(page, { kind: "workspace", id: "personal" }, assistant.id, "What needs me\nTitle: My day", true);
   await mockBoard(page, boardBody);
 
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await openBobChat(page);
 
   // Every Inbox row's menu has its project's dashboard, or a way to ask Bob for one.
   // The rows are in the running group's full list (Show all), where every one of them fits.
   const menu = async (title: string) => {
-    if (await page.getByTestId("workspace-group-page").isHidden()) await page.getByTestId("workspace-show-all-running").click();
+    if (await page.getByTestId("workspace-group-page").isHidden()) {
+      await page.getByTestId("workspace-inbox-button").click();
+      await page.getByTestId("workspace-show-all-running").click();
+    }
     await page.getByTestId("workspace-group-page-row").filter({ hasText: title }).click({ button: "right" });
     return page.locator("#rowMenu");
   };
@@ -196,9 +206,9 @@ test("the Dashboards tab lists dashboards, shows one over the page, and every In
   assert.match(await page.getByTestId("control-chat-messages").innerText(), /Changing "Bugs per day"\./);
   assert.equal(await page.getByRole("button", { name: "Open dashboards" }).count(), 1);
 
-  // The tab lists the dashboards in two groups, with the count on its tab.
-  assert.match(await page.getByTestId("control-tab-dashboards").textContent() ?? "", /Dashboards\s*3/);
-  await page.getByTestId("control-tab-dashboards").click();
+  // Dashboards lists them in two groups, with the count on its second list.
+  await openProjectDashboards(page);
+  assert.match(await page.getByTestId("dashboard-switch-dashboards").textContent() ?? "", /workspaces\s*3$/);
   await page.waitForSelector('[data-testid="control-dashboard-card"]');
   assert.equal(await page.getByTestId("control-dashboard-card").count(), 3);
   assert.match(await page.getByTestId("control-dashboards-group-project").textContent() ?? "", /Projects 2/);
@@ -252,11 +262,11 @@ test("the Dashboards tab pages instead of scrolling, labels what Bob made, and B
     card(73, "project", { title: "Failing one", lastRefresh: { at: new Date().toISOString(), ok: false, error: "boom" } }),
   ];
   await page.evaluate((cards) => { (window as any).__dashboards = cards; }, many);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await openBobChat(page);
-  await page.getByTestId("control-tab-dashboards").click();
+  await openProjectDashboards(page);
   await page.waitForSelector('[data-testid="control-dashboard-card"]');
-  assert.match(await page.getByTestId("control-tab-dashboards").textContent() ?? "", /Dashboards\s*31/);
+  assert.match(await page.getByTestId("dashboard-switch-dashboards").textContent() ?? "", /workspaces\s*31$/);
 
   // The list fits the height and pages: nothing scrolls, and each page holds only what fits.
   const fits = async () => page.getByTestId("control-dashboards-list").evaluate((list) => ({ scrolls: list.scrollHeight > list.clientHeight + 1, cards: list.querySelectorAll('[data-testid="control-dashboard-card"]').length }));
@@ -287,7 +297,7 @@ test("the Dashboards tab pages instead of scrolling, labels what Bob made, and B
   // What Bob made says so, and what is unfinished or needs approval says that.
   await page.evaluate(() => { (window as any).__dashboards = (window as any).__dashboards.filter((card: { id: string }) => /0(01|02|70|71|72|73)$/.test(card.id)); });
   await page.setViewportSize({ width: 1440, height: 1700 });
-  await page.getByTestId("control-tab-dashboards").click();
+  await openProjectDashboards(page);
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="control-dashboard-card"]').length === 6);
   const byTitle = (title: string) => page.getByTestId("control-dashboard-card").filter({ hasText: title });
   assert.match(await byTitle("Dashboard 1").textContent() ?? "", /made by Bob/);
@@ -298,7 +308,7 @@ test("the Dashboards tab pages instead of scrolling, labels what Bob made, and B
   assert.match(await byTitle("Failing one").textContent() ?? "", /The last refresh failed/);
 
   // Bob's message that a dashboard is ready has a button that moves to this tab.
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.evaluate(() => {
     (window as any).__bobMessages = [{ id: "m1", role: "bob", text: 'Done. "Dashboard 1" is ready for "Internal Assistant".', via: "Dashboards · script refresh, no AI", projectId: null, projectName: null, importance: "done", actions: [{ id: "dashboards.open", label: "Open dashboards", style: "primary", data: { dashboardId: "x" } }], createdAt: new Date().toISOString() }];
     window.dispatchEvent(new CustomEvent("control-center-changed"));

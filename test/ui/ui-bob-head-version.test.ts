@@ -2,6 +2,7 @@
 //
 // Run with `npm run test:file -- test/ui/ui-bob-head-version.test.ts`.
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import { signIn } from "../dev-nodes.js";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -13,7 +14,7 @@ test("Bob's page shows the release number under the logo", { timeout: 300_000 },
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(node.url);
   await page.waitForFunction(() => !document.body.classList.contains("booting"));
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.locator("body.bob-desk.view-control").waitFor();
   const version = page.getByTestId("bob-head-version");
   await version.waitFor({ state: "visible" });
