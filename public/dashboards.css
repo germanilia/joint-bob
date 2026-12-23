@@ -169,6 +169,7 @@
 .dashboard-thread h3 { font-size: 14px; margin: 4px 0 0; }
 .dashboard-thread .dialog-body { flex: 1; gap: 10px; border-block: 1px solid var(--line); padding-block: 12px; }
 .dashboard-thread :is(.thread-meta, .thread-entry > strong) { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.dashboard-thread .thread-close-pr { margin-left: auto; color: var(--danger); font-weight: 600; padding-block: 5px; }
 .dashboard-thread .thread-entry, .dashboard-thread .thread-question {
   padding: 12px 14px; border-radius: var(--radius-ctl); background: var(--surface); border: 1px solid var(--line);
 }

@@ -102,7 +102,17 @@ function showDiscussion(content, item, detail, skip) {
   const type = detail.pull ? "Pull request" : "Issue";
   const info = [type, item.merged ? "Merged" : item.state, item.user?.login, ...item.labels.map(l => l.name)];
   if (detail.pull) info.push(item.head.ref, "+" + item.additions + " −" + item.deletions);
-  content.append(el("div", "thread-meta", info.filter(Boolean).join(" · ")));
+  const meta = el("div", "thread-meta thread-actions");
+  meta.append(el("span", "", info.filter(Boolean).join(" · ")));
+  if (detail.pull && item.state === "open" && !item.merged) {
+    const closePR = el("a", "thread-close-pr", "Close PR on GitHub ↗");
+    closePR.href = item.html_url + "#issue-comment-box";
+    closePR.target = "_blank";
+    closePR.rel = "noopener noreferrer";
+    closePR.title = "Opens a new tab. Choose Close pull request on GitHub to finish.";
+    meta.append(closePR);
+  }
+  content.prepend(meta);
   if (skip !== -1) content.append(el("h3", "", "Description"), markdown(item.body || "No description."));
   if (detail.pull) {
     const reviews = detail.reviews.filter(r => r.state !== "PENDING").reverse();

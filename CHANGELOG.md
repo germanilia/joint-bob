@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.401.1 — 2026-12-23
+
+- In a project dashboard, **Close PR on GitHub** opens the pull request’s closing controls in a new tab. You decide whether to close it on GitHub.
+
 ## 2.401.0 — 2026-12-23
 
 - **Review and reply from project dashboards.** Open a GitHub issue or pull request, read the question, discussion, reviews and changed files, then choose a GitHub account to answer. Joint Bob checks for changes before sending. The shared dashboard never receives credentials or replies.

@@ -359,6 +359,8 @@ test("dashboard review reads live GitHub content and posts only a person's expli
   await frame.getByText("Issue").click();
   await panel.getByText("Which plan?").first().waitFor({ timeout: 6000 });
   await panel.getByText("Plan description").waitFor();
+  const closePR = panel.getByRole("link", { name: /Close PR on GitHub/ });
+  assert.equal(await closePR.count(), 0, "an issue must not offer to close a pull request");
   const send = panel.getByRole("button", { name: "Send answer" });
   assert.ok(await send.isDisabled());
   await panel.getByRole("button", { name: "B", exact: true }).click();
@@ -381,6 +383,10 @@ test("dashboard review reads live GitHub content and posts only a person's expli
   await full.getByText("PR", { exact: true }).press("Enter");
   await panel.getByText("Keep the tests").waitFor();
   await panel.getByText("See the migration").waitFor();
+  assert.equal(await closePR.count(), 1, "open pull requests link to GitHub's close controls");
+  assert.equal(await closePR.getAttribute("href"), "https://github.com/acme/widget/pull/8#issue-comment-box");
+  assert.equal(await closePR.getAttribute("target"), "_blank");
+  assert.match(await closePR.getAttribute("rel") ?? "", /noopener/);
   await panel.getByText(/Files changed/).click();
   await panel.getByText(/search\.ts/).click();
   await panel.getByText("+newSearch").waitFor();
@@ -402,5 +408,11 @@ test("dashboard review reads live GitHub content and posts only a person's expli
   await page.setViewportSize({ width: 390, height: 844 });
   await full.getByText("PR", { exact: true }).press("Enter");
   await panel.getByText("Keep the tests").first().waitFor();
+  assert.ok(await closePR.isVisible());
   assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= innerHeight));
+  pull.state = "closed";
+  await panel.getByRole("combobox").selectOption(account);
+  await panel.getByText(/discussion is closed/i).waitFor();
+  assert.equal(await closePR.count(), 0, "a closed PR must lose its close link after reloading");
+  assert.equal(writes.length, 2);
 });
