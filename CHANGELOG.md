@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.402.0 — 2026-12-23
+
+- Bob Master works faster inside apps and web pages. It reads a large window, such as Outlook's, in about a quarter of the time, and fills in a form, types a sum or enters a search in one go, where it used to decide on every step by itself.
+- Bob Master stops when your goal is reached. In some windows it used to go on: it pressed **Edit** on the contact it had just opened, or started the search again until it gave up.
+- Bob Master works in windows it used to give up on with “Could not verify the app’s accessibility state”, such as those of Finder, Word, Activity Monitor and Dictionary, goes on in Finder after it has opened a folder for you, and sees the right window when two cover the same place. It also fills in forms whose fields have no name of their own: it reads the text beside or above them, as you do.
+- Bob Master now sees and chooses the entries in the lists of Mac apps by their titles: a note, a message in Outlook, a file or a place in Finder's sidebar. It scrolls on by itself to what is further down in a list or a web page, always in the right direction, and **Scroll down** goes one page in a settings window, where it went to the very end.
+- When an action does not work, or a window cannot be read in a picture, Bob Master looks for another way and goes on. It takes up to forty actions in one app (eight before) and no longer hands you a step it can do itself, such as opening a menu. Figures that change all the time, as in Activity Monitor, no longer stop it. It types what you search for, so apps such as Font Book now find it. The **Clear** key of a calculator no longer asks for your permission. **Clear History** still does.
+- After a request that failed, Bob Master no longer answers that one again when you ask for something else in the same app. A sum or a question ends with its answer instead of a test report, a repeated test no longer says FAIL when it saw what it expected, and a test of many steps no longer ends without a result. Bob Master checks the number keys against the numbers you said before it presses them.
+- A planning model that stalls, drops the line or returns a plan Bob Master cannot use is asked once more. On a slow network Bob Master waits longer for a connection, where every model used to look unreachable.
+- When you click or sign in while Bob Master works in a window, it looks again before it goes on. What you typed or changed there stays.
+- Bob Master learns from more of what you do: the work that links go into, such as a new email, requests of more than eight actions, and what you say about yourself in a request that fails on the way.
+- Lists of links: when fewer results fit than you asked for, Bob Master saves those and says how many it found. One video without a view count no longer takes the counts out of the whole table, and the links no longer end in two drafts.
+- Joint Bob opens Bob Master again from the new release after an update, once you have not used it for two minutes. Until now the old release went on until you opened it from Settings.
+- Joint Bob starts right away again on a Mac. Since 2.397.0 it first waited up to 15 seconds for the list of certificates your Mac trusts.
+
 ## 2.401.1 — 2026-12-23
 
 - In a project dashboard, **Close PR on GitHub** opens the pull request’s closing controls in a new tab. You decide whether to close it on GitHub.
