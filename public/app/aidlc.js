@@ -1,4 +1,5 @@
-import { connectionResults, pickupText, preselectExisting, renderAutomationsStep } from "./aidlc-flow.js";
+import { connectionResults, pickupText, renderAutomationsStep } from "./aidlc-flow.js";
+import { keepImportedOn, preselectExisting, renderImportStep } from "./aidlc-import.js";
 import { api } from "./api.js";
 import { refreshProjectsQuietly } from "./project-selection.js";
 import { loadSecretAccounts, secretAccounts } from "./secrets.js";
@@ -12,7 +13,8 @@ const STEPS = [
   { key: "modules", title: "Delivery modules", hint: "Choose the kinds of work to automate. In the Automations step you decide who does each job and what starts it." },
   { key: "merge", title: "Merge classification", hint: "Decide what auto-merges after independent QA review and passing tests vs what stops for final human signoff." },
   { key: "identities", title: "Accounts & notifications", hint: "Which saved accounts the automations sign in with, and where they send you messages. This stays on this machine and never enters the repository." },
-  { key: "automations", title: "Automations", hint: "How work moves through this project, who does each job and what starts it. Automations you already have are listed too, and AI-DLC never changes them." },
+  { key: "import", title: "Your automations", hint: "Bring automations this project already has into the process, so AI-DLC does not create a second one for the same job." },
+  { key: "automations", title: "Automations", hint: "How work moves through this project, who does each job and what starts it. Imported automations are shown in the job they do." },
   { key: "preview", title: "Preview & commit", hint: "Review the exact repo files and managed automations before committing into the project repository." },
 ];
 
@@ -57,6 +59,11 @@ function stepIndex() {
   return wizardSteps().findIndex((step) => step.key === wizardState.step);
 }
 
+function openStep(key) {
+  wizardState.step = key;
+  renderWizardStep().catch((error) => toast.error(error.message));
+}
+
 function moveStep(offset) {
   const next = wizardState && wizardSteps()[stepIndex() + offset];
   if (!next) return;
@@ -75,10 +82,7 @@ function renderStepMarkers() {
     button.textContent = `${index + 1} · ${step.title}`;
     button.classList.toggle("active", step.key === wizardState.step);
     button.classList.toggle("done", index < stepIndex());
-    button.addEventListener("click", () => {
-      wizardState.step = step.key;
-      renderWizardStep().catch((error) => toast.error(error.message));
-    });
+    button.addEventListener("click", () => openStep(step.key));
     li.append(button);
     return li;
   }));
@@ -531,7 +535,7 @@ function showConnections(connections, leftovers, failed = []) {
 
 const flowContext = {
   get wizard() { return wizardState; },
-  codeHost, taskTracker, canConnect, loadPreview, showConnections, unfinishedNote,
+  codeHost, taskTracker, canConnect, loadPreview, showConnections, unfinishedNote, openStep,
   rerender() {
     const top = wizardBody.scrollTop;
     renderWizardStep().then(() => { wizardBody.scrollTop = top; }).catch((error) => toast.error(error.message));
@@ -545,10 +549,7 @@ function unfinishedNote(message) {
   note.dataset.testid = "aidlc-unfinished";
   const open = Object.assign(document.createElement("button"), { type: "button", className: "ghost compact", textContent: "Fill it in" });
   open.dataset.testid = "aidlc-unfinished-open";
-  open.addEventListener("click", () => {
-    wizardState.step = "identities";
-    renderWizardStep().catch((error) => toast.error(error.message));
-  });
+  open.addEventListener("click", () => openStep("identities"));
   note.append(`Before you can save: ${message} `, open);
   return note;
 }
@@ -561,7 +562,7 @@ async function renderPreviewStep(container) {
   const preview = await loadPreview();
   wrap.replaceChildren();
   const summary = document.createElement("p");
-  const kept = Object.values(wizardState.bindings.existing).map((link) => link.name);
+  const kept = [...new Set(Object.values(wizardState.bindings.existing).flat().map((link) => link.name))];
   if (preview.missing) wrap.append(unfinishedNote(preview.missing));
   summary.textContent = `Saving writes ${preview.filesToWrite.length} files to the repository and leaves AI-DLC running ${preview.automationsCount} automations of its own.`;
   wrap.append(summary);
@@ -622,6 +623,7 @@ async function renderWizardStep() {
   else if (wizardState.step === "modules") renderModulesStep(wizardBody);
   else if (wizardState.step === "merge") renderMergePolicyStep(wizardBody);
   else if (wizardState.step === "identities") renderIdentitiesStep(wizardBody);
+  else if (wizardState.step === "import") await renderImportStep(wizardBody, flowContext);
   else if (wizardState.step === "automations" || wizardState.step === "preview") {
     try { await (wizardState.step === "automations" ? renderAutomationsStep(wizardBody, flowContext) : renderPreviewStep(wizardBody)); }
     catch (error) {
@@ -633,8 +635,9 @@ async function renderWizardStep() {
 
 async function loadExisting(wizard) {
   try {
-    const { existing, errors } = await api(`/api/projects/${encodeURIComponent(wizard.project.id)}/aidlc/existing`);
+    const { existing, byName, errors } = await api(`/api/projects/${encodeURIComponent(wizard.project.id)}/aidlc/existing`);
     wizard.existing = existing;
+    wizard.comparedByName = byName;
     wizard.existingErrors = errors;
     preselectExisting(wizard);
   } catch (error) {
@@ -662,6 +665,7 @@ export async function openAidlcWizard(project, { slotKey = null } = {}) {
     // Automations the project already has, read from every machine while the first steps are filled in.
     existing: [],
     existingErrors: [],
+    comparedByName: false,
     preselected: new Set(),
     connect: true,
     ntfyServices: ntfy.services,
@@ -683,6 +687,7 @@ export async function openAidlcWizard(project, { slotKey = null } = {}) {
 wizardSelectRecommendedBtn.addEventListener("click", () => {
   if (!wizardState) return;
   wizardState.config = { ...deepClone(wizardState.catalog.recommended), connections: wizardState.config.connections, labels: wizardState.config.labels };
+  keepImportedOn(wizardState);
   toast("Applied all recommended AI-DLC defaults");
   renderWizardStep().catch((error) => toast.error(error.message));
 });
@@ -695,6 +700,7 @@ wizardSyncRepoBtn.addEventListener("click", async () => {
     const { config } = await api(`/api/projects/${encodeURIComponent(wizardState.project.id)}/aidlc`);
     await wizardState.existingReady;
     wizardState.config = deepClone(config);
+    keepImportedOn(wizardState);
     preselectExisting(wizardState);
     toast("Read .aidlc/config.json. Check the Automations step, then choose Save changes.");
     renderWizardStep().catch((error) => toast.error(error.message));

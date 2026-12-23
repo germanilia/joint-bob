@@ -321,3 +321,12 @@
   max-height: 40vh;
   overflow-y: auto;
 }
+
+.aidlc-import-text {
+  max-height: 240px;
+  margin: 6px 0 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}

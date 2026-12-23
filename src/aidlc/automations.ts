@@ -33,7 +33,7 @@ export const aidlcProjectBindingsSchema = z.object({
   tasksAccountId: z.string().uuid().nullable().default(null),
   notificationsAccountId: z.string().uuid().nullable().default(null),
   notifications: notificationsSchema.prefault({}),
-  existing: z.partialRecord(z.enum(AIDLC_AUTOMATION_SLOTS), existingLinkSchema).default({}),
+  existing: z.partialRecord(z.enum(AIDLC_AUTOMATION_SLOTS), z.array(existingLinkSchema).min(1).max(20)).default({}),
   engine: z.string().trim().min(1).max(80).nullable().default(null),
 }).strict();
 
@@ -116,6 +116,11 @@ function addColumns(db: DatabaseSync, table: string, definitions: string[]): voi
   for (const definition of definitions) if (!present.has(definition.split(" ")[0])) db.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`);
 }
 
+/** 2.394 saved one automation per job, not a list. */
+function savedLinks(value: string): AidlcProjectBindings["existing"] {
+  return Object.fromEntries(Object.entries(JSON.parse(value) as Record<string, object>).map(([slotKey, links]) => [slotKey, Array.isArray(links) ? links : [links]]));
+}
+
 export function getProjectAidlcBindings(db: DatabaseSync, projectId: string): AidlcProjectBindings {
   ensureAidlcSchema(db);
   const row = db.prepare("SELECT * FROM aidlc_project_bindings WHERE project_id=?").get(projectId) as Record<string, unknown> | undefined;
@@ -130,7 +135,7 @@ export function getProjectAidlcBindings(db: DatabaseSync, projectId: string): Ai
     notifications: typeof row.notifications === "string" ? JSON.parse(row.notifications) as AidlcProjectBindings["notifications"]
       : row.notifications_account_id ? { channel: "other", serviceId: null, destination: "The channel of the attached notifications account." }
       : { channel: "none", serviceId: null, destination: "" },
-    existing: typeof row.existing === "string" ? JSON.parse(row.existing) as AidlcProjectBindings["existing"] : {},
+    existing: typeof row.existing === "string" ? savedLinks(row.existing) : {},
     engine: typeof row.engine === "string" ? row.engine : null,
   };
 }

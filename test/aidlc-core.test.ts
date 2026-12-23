@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createAutomation, deleteWebhook, getWebhook, listWebhooks, updateAutomation, webhookInputSchema } from "../src/webhooks.js";
 import { aidlcProjectBindingsSchema, describeAidlcAutomations, desiredAidlcAutomations, getProjectAidlcBindings, listManagedAidlcAutomations, setManagedHooks, reconcileProjectAidlcAutomations, setProjectAidlcBindings, type AidlcAutomationCommands } from "../src/aidlc/automations.js";
 import { classifyAidlcWork } from "../src/aidlc/classify.js";
-import { suggestJobs } from "../src/aidlc/existing.js";
+import { matchJobs } from "../src/aidlc/existing.js";
 import { buildAidlcConversationPrompt, buildHandoffIssuePayload, evaluateMergeClassification, suggestAidlcSetup } from "../src/aidlc/launch.js";
 
 const execFileAsync = promisify(execFile);
@@ -506,7 +506,7 @@ test("a job done by one of the project's own automations is left to it", async (
   const first = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
   const created = first.automations.find((item) => item.slotKey === "core.pr_reviewer")!.webhookId;
 
-  setProjectAidlcBindings(db, project.id, bindings({ "core.pr_reviewer": { id: mine.id, nodeId: "node-1", name: mine.name } }));
+  setProjectAidlcBindings(db, project.id, bindings({ "core.pr_reviewer": [{ id: mine.id, nodeId: "node-1", name: mine.name }] }));
   const second = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
   assert.deepEqual(second.deleted, [created], "only the one AI-DLC made goes");
   assert.equal(second.automations.some((item) => item.slotKey === "core.pr_reviewer"), false);
@@ -525,13 +525,38 @@ test("a job done by one of the project's own automations is left to it", async (
   assert.equal(paths(false).some((file) => file.startsWith(".github/")), false);
 });
 
-test("existing automations are matched to jobs by name, each job once and one that is on first", () => {
-  const names = ["PR reviewer (old)", "PR reviewer", "Stale PR cleanup", "Fix failed pipelines", "Implement GitHub issues", "Prod release notes", "Daily customer conversations", "Billing alerts"];
-  const suggested = suggestJobs(names.map((name) => ({ id: name, name, enabled: !name.includes("old") })));
-  assert.deepEqual(Object.fromEntries(suggested), {
-    "PR reviewer": "core.pr_reviewer", "Stale PR cleanup": "self_healing.stale_pr_cleanup", "Fix failed pipelines": "self_healing.pipeline_fixer",
-    "Implement GitHub issues": "core.issue_implementer", "Prod release notes": "releases.notes",
-  });
+test("existing automations are matched to jobs by what they do, and by name only without a decision model", async (t) => {
+  const automation = (name: string, context: string) => ({ id: name, name, description: "", trigger: "webhook" as const, context });
+  const asked: string[] = [];
+  const model = async (state: string, criteria: Record<string, string>) => {
+    asked.push(state);
+    assert.ok(criteria["core.pr_reviewer"] && criteria.none);
+    return /Approve the diff/.test(state) ? { choice: "core.pr_reviewer", confidence: 0.9 } : { choice: "none", confidence: 0.8 };
+  };
+  const mine = [automation("Gatekeeper", "Approve the diff or ask for changes"), automation("PR review of the sales pipeline", "Summarise deals")];
+  const first = await matchJobs(mine, model);
+  assert.deepEqual([...first.matches.values()], [{ slotKey: "core.pr_reviewer", confidence: 0.9 }, { slotKey: null, confidence: 0.8 }]);
+  await matchJobs(mine, model);
+  assert.equal(asked.length, 2, "an unchanged automation is asked about once");
+
+  t.mock.method(console, "warn", () => {});
+  let calls = 0;
+  const away = async () => { calls += 1; throw new Error("no model"); };
+  const names = ["PR reviewer", "Stale PR cleanup", "Fix failed pipelines", "Implement GitHub issues", "Prod release notes", "Daily customer conversations", "Billing alerts"];
+  const byName = await matchJobs(names.map((name) => automation(name, "x")), away);
+  assert.equal(byName.byName, true);
+  assert.ok(calls < names.length, "a model that is away is not waited for again and again");
+  assert.deepEqual(names.map((name) => byName.matches.get(name)!.slotKey), ["core.pr_reviewer", "self_healing.stale_pr_cleanup", "self_healing.pipeline_fixer", "core.issue_implementer", "releases.notes", null, null]);
+});
+
+test("several automations can do one job, and a link saved before that still works", () => {
+  const db = new DatabaseSync(":memory:");
+  const link = (id: string) => ({ id, nodeId: "n", name: id });
+  setProjectAidlcBindings(db, "p", aidlcProjectBindingsSchema.parse({ existing: { "releases.notes": [link("dev"), link("prod")] } }));
+  assert.deepEqual(getProjectAidlcBindings(db, "p").existing, { "releases.notes": [link("dev"), link("prod")] });
+  db.prepare("UPDATE aidlc_project_bindings SET existing=?").run(JSON.stringify({ "core.pr_reviewer": link("old") }));
+  assert.deepEqual(getProjectAidlcBindings(db, "p").existing, { "core.pr_reviewer": [link("old")] });
+  db.close();
 });
 
 test("what starts an automation can be changed both ways, and its instructions follow", async () => {
@@ -657,7 +682,7 @@ test("an automation somebody changed outside the wizard leaves no dead webhook b
   db.prepare("UPDATE webhooks SET transferred=1 WHERE id=?").run(reviewer);
   assert.equal(listManagedAidlcAutomations(db, project.id).some((item) => item.webhookId === reviewer), false, "the moved one counts as one of the project's others");
 
-  setProjectAidlcBindings(db, project.id, aidlcProjectBindingsSchema.parse({ existing: { "core.pr_reviewer": { id: reviewer, nodeId: "node-2", name: "AI-DLC PR Reviewer" } } }));
+  setProjectAidlcBindings(db, project.id, aidlcProjectBindingsSchema.parse({ existing: { "core.pr_reviewer": [{ id: reviewer, nodeId: "node-2", name: "AI-DLC PR Reviewer" }] } }));
   const second = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
   assert.ok(second.secrets.has(fixer));
   assert.deepEqual(disconnected.sort(), [1, 2], "only the two whose address died");

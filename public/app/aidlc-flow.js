@@ -1,6 +1,7 @@
 // The AI-DLC wizard's Automations step: how work moves through the project, who does each job (AI-DLC, an
 // automation the project already has, or nobody) and what starts it. `ctx` is what the wizard shares:
 // { wizard, codeHost(), taskTracker(), loadPreview(), rerender(), showConnections(connections, leftovers) }.
+import { changeJob, clock, importAs, linksOf, pickupWarning, scheduleText, startText, tagged } from "./aidlc-import.js";
 import { api } from "./api.js";
 import { makeButton, makeNode, makeTwoStepButton } from "./relay-ui.js";
 import { secretAccounts } from "./secrets.js";
@@ -9,9 +10,6 @@ import { toast } from "./shell.js";
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const FREQUENCIES = [["minutely", "Every few minutes"], ["hourly", "Every few hours"], ["daily", "Every day"], ["weekly", "Every week"]];
 const TIME = "([01][0-9]|2[0-3]):[0-5][0-9]";
-const clock = (schedule) => `${String(schedule.hour).padStart(2, "0")}:${String(schedule.minute).padStart(2, "0")}`;
-const plural = (count, unit) => count === 1 ? unit : `${count} ${unit}s`;
-const tagged = (node, testid) => { node.dataset.testid = testid; return node; };
 
 /** What makes the AI start a task, as the end of "when a task …". */
 export function pickupText(config) {
@@ -21,48 +19,18 @@ export function pickupText(config) {
   return `has the label “${config.labels.aiTask}”`;
 }
 
-export function scheduleText(schedule) {
-  if (schedule.frequency === "minutely") return `Every ${plural(schedule.intervalMinutes, "minute")}`;
-  if (schedule.frequency === "hourly") return `Every ${plural(schedule.intervalHours, "hour")}`;
-  if (schedule.frequency === "daily") return `Every day at ${[clock(schedule), ...(schedule.additionalTimes ?? [])].join(", ")} (${schedule.timezone})`;
-  if (schedule.frequency === "weekly") return `Every ${WEEKDAYS[schedule.weekday]} at ${clock(schedule)} (${schedule.timezone})`;
-  return "On its own schedule";
-}
-
-const startText = (automation) => automation.trigger === "schedule" ? scheduleText(automation.schedule) : "When its webhook is called";
 const settingsOf = (ctx, slotKey) => ctx.wizard.config.automations[slotKey];
 const managedOf = (ctx, slotKey) => ctx.wizard.managed.find((item) => item.slotKey === slotKey);
-const linkOf = (ctx, slotKey) => ctx.wizard.bindings.existing[slotKey];
 const moduleOn = (ctx, automation) => ctx.wizard.config.modules[automation.moduleId].enabled;
 
 /** "aidlc", "existing" or "nobody". */
 function doneBy(ctx, automation) {
   if (!moduleOn(ctx, automation)) return "nobody";
-  if (linkOf(ctx, automation.slotKey)) return "existing";
+  if (linksOf(ctx.wizard, automation.slotKey).length) return "existing";
   return settingsOf(ctx, automation.slotKey)?.enabled === false ? "nobody" : "aidlc";
 }
 
-/** Creates the project's settings for one automation the first time something about it changes. */
-function change(ctx, slotKey, changes) {
-  const { automations } = ctx.wizard.config;
-  automations[slotKey] = { enabled: true, ...automations[slotKey], ...changes };
-}
-
-const linkTo = (item) => ({ id: item.id, nodeId: item.nodeId, name: item.name });
-
-/**
- * Jobs one of the project's automations seems to do already are left to it, unless the person decided otherwise
- * before. Nothing AI-DLC adds then runs next to it.
- */
-export function preselectExisting(wizard) {
-  for (const item of wizard.existing) {
-    const slot = item.suggestedSlot;
-    if (!slot || !item.enabled || wizard.bindings.existing[slot] || wizard.config.automations[slot]?.enabled === false) continue;
-    if (wizard.managed.some((managed) => managed.slotKey === slot)) continue;
-    wizard.bindings.existing[slot] = linkTo(item);
-    wizard.preselected.add(slot);
-  }
-}
+const change = (ctx, slotKey, changes) => changeJob(ctx.wizard, slotKey, changes);
 
 // ── What starts it ──────────────────────────────────────────────────────────────────────────────────
 
@@ -187,15 +155,21 @@ function statusText(ctx, automation, by) {
 
 function doneBySelect(ctx, automation, by) {
   const { slotKey } = automation;
-  const link = linkOf(ctx, slotKey);
-  const options = ctx.wizard.existing.map((item) => [item.id, `My automation: ${item.name}${item.enabled ? "" : " (off)"} · ${item.nodeName}`]);
-  if (link && !ctx.wizard.existing.some((item) => item.id === link.id)) options.push([link.id, `My automation: ${link.name} (not found)`]);
-  const select = selectInput([["aidlc", "AI-DLC creates and runs it"], ...options, ["nobody", "Nobody, leave it off"]], by === "existing" ? link.id : by, `Who does ${automation.name}`, `aidlc-automation-by-${slotKey}`, (value) => {
-    ctx.wizard.preselected.delete(slotKey);
-    delete ctx.wizard.bindings.existing[slotKey];
-    const item = ctx.wizard.existing.find((candidate) => candidate.id === value);
-    if (item) ctx.wizard.bindings.existing[slotKey] = linkTo(item);
-    change(ctx, slotKey, { enabled: value !== "nobody" });
+  const { wizard } = ctx;
+  const links = linksOf(wizard, slotKey);
+  const free = wizard.existing.filter((item) => !links.some((link) => link.id === item.id));
+  const select = selectInput([
+    ["aidlc", "AI-DLC creates and runs it"],
+    ...(links.length ? [["existing", `Mine: ${links.map((link) => link.name).join(", ")}`]] : []),
+    ...free.map((item) => [item.id, `${links.length ? "Mine, also" : "Mine"}: ${item.name}${item.enabled ? "" : " (off)"} · ${item.nodeName}`]),
+    ["nobody", "Nobody, leave it off"],
+  ], by, `Who does ${automation.name}`, `aidlc-automation-by-${slotKey}`, (value) => {
+    const item = wizard.existing.find((candidate) => candidate.id === value);
+    if (item) importAs(wizard, item, slotKey);
+    else {
+      delete wizard.bindings.existing[slotKey];
+      change(ctx, slotKey, { enabled: value !== "nobody" });
+    }
     ctx.rerender();
   });
   const label = makeNode("label", "aidlc-control", "Done by");
@@ -204,18 +178,28 @@ function doneBySelect(ctx, automation, by) {
 }
 
 function existingDetails(ctx, automation) {
-  const link = linkOf(ctx, automation.slotKey);
-  const item = ctx.wizard.existing.find((candidate) => candidate.id === link.id);
-  if (!item) return makeNode("p", "aidlc-warning", `“${link.name}” was not found. It may be deleted, or its machine is away. Until you choose again, nobody does this job.`);
-  const found = ctx.wizard.preselected.has(automation.slotKey) ? "Found in this project and chosen for you, because its name fits. " : "";
-  return makeNode("p", "compact-copy", `${found}Starts: ${startText(item)}. AI-DLC only points at it and never changes or deletes it.${item.enabled ? "" : " It is off now."}`);
+  const { wizard } = ctx;
+  return linksOf(wizard, automation.slotKey).flatMap((link) => {
+    const item = wizard.existing.find((candidate) => candidate.id === link.id);
+    if (!item) return [makeNode("p", "aidlc-warning", `“${link.name}” was not found. It may be deleted, or its machine is away. Until you choose again, AI-DLC does not do this job.`)];
+    const found = wizard.preselected.has(item.id) ? "Imported for you, because it does this job already. " : "";
+    const warning = pickupWarning(ctx, automation.slotKey, item);
+    return [makeNode("p", "compact-copy", `${item.name}: ${found}Starts: ${startText(item)}. It keeps its own settings; AI-DLC never changes or deletes it.${item.enabled ? "" : " It is off now."}`), ...(warning ? [warning] : [])];
+  });
 }
 
 function ownDetails(ctx, automation) {
   const { slotKey } = automation;
   const nodes = [];
-  const twin = ctx.wizard.existing.find((item) => item.suggestedSlot === slotKey && item.enabled);
-  if (twin) nodes.push(tagged(makeNode("p", "aidlc-warning", `You already have “${twin.name}”, which looks like the same job. Both would run. Choose it under “Done by” unless you want both.`), `aidlc-automation-twin-${slotKey}`));
+  const twins = ctx.wizard.existing.filter((item) => item.suggestedSlot === slotKey && item.enabled);
+  if (twins.length) {
+    const warning = tagged(makeNode("div", "aidlc-warning", `You already have ${twins.map((item) => `“${item.name}”`).join(" and ")} for this job. If AI-DLC creates one too, the work is done twice. `), `aidlc-automation-twin-${slotKey}`);
+    warning.append(makeButton("Import mine instead", `aidlc-automation-twin-import-${slotKey}`, () => {
+      for (const item of twins) importAs(ctx.wizard, item, slotKey);
+      ctx.rerender();
+    }));
+    nodes.push(warning);
+  }
   const starts = makeNode("label", "aidlc-control", "Starts");
   starts.append(selectInput([["webhook", "At once, when it happens (webhook)"], ["schedule", "On a schedule: it looks for work"]], automation.trigger, `What starts ${automation.name}`, `aidlc-automation-trigger-${slotKey}`, (trigger) => {
     change(ctx, slotKey, { trigger: trigger === automation.builtInTrigger ? undefined : trigger });
@@ -231,12 +215,12 @@ function jobRow(ctx, automation) {
   const head = makeNode("div", "aidlc-option-head");
   head.append(makeNode("strong", "", automation.name.replace("AI-DLC ", "")), tagged(makeNode("span", "aidlc-badge", statusText(ctx, automation, by)), `aidlc-automation-status-${automation.slotKey}`));
   card.append(head, makeNode("div", "", automation.description), doneBySelect(ctx, automation, by));
-  if (by === "existing") card.append(existingDetails(ctx, automation));
+  if (by === "existing") card.append(...existingDetails(ctx, automation));
   if (by === "aidlc") card.append(...ownDetails(ctx, automation));
 
   const schedule = settingsOf(ctx, automation.slotKey)?.schedule ?? automation.schedule;
-  const linked = by === "existing" && ctx.wizard.existing.find((item) => item.id === linkOf(ctx, automation.slotKey).id);
-  const when = by === "existing" ? (linked ? startText(linked) : "Unknown")
+  const linked = linksOf(ctx.wizard, automation.slotKey).map((link) => ctx.wizard.existing.find((item) => item.id === link.id)).filter(Boolean);
+  const when = by === "existing" ? [...new Set(linked.map(startText))].join("; ") || "Unknown"
     : automation.trigger === "webhook" ? automation.when
       : automation.builtInTrigger === "schedule" ? scheduleText(schedule) : `${scheduleText(schedule)} it checks for this: ${automation.when[0].toLowerCase()}${automation.when.slice(1)}`;
   const box = (title, text) => { const node = makeNode("div", "aidlc-flow-end"); node.append(makeNode("strong", "", title), text); return node; };
@@ -268,7 +252,7 @@ function overview(ctx, automations) {
   const who = (slotKey) => {
     const automation = automations.find((item) => item.slotKey === slotKey);
     const by = doneBy(ctx, automation);
-    return by === "existing" ? `Your automation “${linkOf(ctx, slotKey).name}”` : by === "aidlc" ? "AI-DLC" : "You (no automation)";
+    return by === "existing" ? `Your ${linksOf(ctx.wizard, slotKey).map((link) => `“${link.name}”`).join(" and ")}` : by === "aidlc" ? "AI-DLC" : "You (no automation)";
   };
   const autoMerge = host.hasMergeGate && config.mergePolicy.autoMergeCategories.length && doneBy(ctx, automations.find((item) => item.slotKey === "core.pr_reviewer")) === "aidlc";
   const steps = [
@@ -288,11 +272,11 @@ function overview(ctx, automations) {
 }
 
 function otherAutomations(ctx, automations) {
-  const linked = new Set(Object.values(ctx.wizard.bindings.existing).map((link) => link.id));
+  const linked = new Set(Object.values(ctx.wizard.bindings.existing).flat().map((link) => link.id));
   const others = ctx.wizard.existing.filter((item) => !linked.has(item.id));
   const section = tagged(makeNode("section", "aidlc-flow-lane"), "aidlc-other-automations");
   section.append(makeNode("strong", "", `Other automations in this project (${others.length})`),
-    makeNode("p", "muted compact-copy", others.length ? "They keep running as they are. AI-DLC never changes them. If one does a job above, choose it there under “Done by”." : "None besides the ones above."));
+    makeNode("p", "muted compact-copy", others.length ? "They keep running as they are. AI-DLC never changes them. To make one part of the process, import it in Your automations." : "None besides the ones above."));
   const list = makeNode("ul", "aidlc-preview-list");
   list.append(...others.map((item) => makeNode("li", "", `${item.name}: ${startText(item)} · on ${item.nodeName}${item.enabled ? "" : " · off"}`)));
   section.append(list);
@@ -300,7 +284,7 @@ function otherAutomations(ctx, automations) {
 }
 
 export async function renderAutomationsStep(container, ctx) {
-  let map = container.querySelector(":scope > .aidlc-flow");
+  let map = container.querySelector('[data-testid="aidlc-automations-list"]');
   if (!map) {
     map = tagged(makeNode("div", "aidlc-flow", "Loading automations…"), "aidlc-automations-list");
     container.replaceChildren(map);

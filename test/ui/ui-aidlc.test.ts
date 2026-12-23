@@ -132,6 +132,8 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   await page.getByTestId("aidlc-identities").waitFor({ state: "visible" });
 
   await page.getByTestId("aidlc-wizard-next").click();
+  await page.getByTestId("aidlc-import-summary").filter({ hasText: "nothing to import" }).waitFor({ state: "visible" });
+  await page.getByTestId("aidlc-wizard-next").click();
   // Only automations of enabled modules are offered; change one of each kind.
   await page.getByTestId("aidlc-automation-core.pr_reviewer").waitFor({ state: "visible" });
   assert.equal(await page.getByTestId("aidlc-automation-releases.notes").count(), 0, "a module that is off shows no automations");
@@ -256,7 +258,7 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   const own = await page.evaluate(async (projectId) => {
     const { api } = await import("/app/api.js" as string);
     const made = [];
-    for (const name of ["PR review bot", "Customer mail"]) {
+    for (const name of ["PR review bot", "Customer mail", "Prod release notes", "Implement issues"]) {
       made.push((await api("/api/automations", { method: "POST", body: JSON.stringify({ trigger: "webhook", name, target: { kind: "project", projectId }, context: `Rules of ${name}`, enabled: true }) })).automation);
     }
     return made;
@@ -288,11 +290,25 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   await page.getByTestId("aidlc-code-provider").waitFor({ state: "visible" });
   assert.equal(await page.getByTestId("aidlc-legacy-banner").isVisible(), false, "the deletion choice stays on its own step");
 
-  // Its reviewer is found and chosen; the other automation is listed and left alone.
+  // What it already has is imported into the process; the rest is listed and left alone.
+  await page.getByTestId("aidlc-step-import").click();
+  const importAs = (index: number) => page.getByTestId(`aidlc-import-as-${own[index].id}`);
+  await importAs(0).waitFor({ state: "visible" });
+  assert.deepEqual([await importAs(0).inputValue(), await importAs(1).inputValue(), await importAs(2).inputValue(), await importAs(3).inputValue()], ["core.pr_reviewer", "", "releases.notes", "core.issue_implementer"]);
+  assert.match(await page.getByTestId("aidlc-import-summary").innerText(), /3 of your 4 automations are imported/);
+  assert.equal(await page.getByTestId("aidlc-import-by-name").count(), 1, "without a decision model the person is told");
+  assert.match(await page.getByTestId(`aidlc-pickup-warning-${own[3].id}`).innerText(), /do not mention “ai-task”/);
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/import.png` });
+  await importAs(3).selectOption("");
+  await page.getByTestId("aidlc-import-summary").filter({ hasText: "2 of your 4" }).waitFor();
+  await page.getByTestId("aidlc-missing-jobs").selectOption("off");
+  await page.getByTestId("aidlc-missing-jobs").selectOption("aidlc");
   await page.getByTestId("aidlc-step-automations").click();
   const reviewer = page.getByTestId("aidlc-automation-core.pr_reviewer");
   await reviewer.waitFor({ state: "visible" });
-  assert.equal(await page.getByTestId("aidlc-automation-by-core.pr_reviewer").inputValue(), own[0].id);
+  assert.equal(await page.getByTestId("aidlc-automation-by-core.pr_reviewer").inputValue(), "existing");
+  // Release notes switched on the kind of work they belong to.
+  assert.equal(await page.getByTestId("aidlc-automation-by-releases.notes").inputValue(), "existing");
   assert.equal(await page.getByTestId("aidlc-automation-status-core.pr_reviewer").innerText(), "Yours");
   assert.match(await page.getByTestId("aidlc-overview").innerText(), /PR review bot/);
   assert.match(await page.getByTestId("aidlc-other-automations").innerText(), /Customer mail/);
@@ -304,7 +320,8 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   // Choosing AI-DLC beside it warns about two automations doing one job.
   await page.getByTestId("aidlc-automation-by-core.pr_reviewer").selectOption("aidlc");
   await showsText("aidlc-automation-twin-core.pr_reviewer", "PR review bot");
-  await page.getByTestId("aidlc-automation-by-core.pr_reviewer").selectOption(own[0].id);
+  await page.getByTestId("aidlc-automation-twin-import-core.pr_reviewer").click();
+  await showsText("aidlc-automation-status-core.pr_reviewer", "Yours");
 
   await page.getByTestId("aidlc-step-preview").click();
   await page.waitForFunction(() => {

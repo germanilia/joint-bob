@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.395.0 — 2026-12-23
+
+- The AI-DLC wizard has a **Your automations** step that brings the automations a project already has into the process, so AI-DLC does not create new ones for the same jobs. Several automations can share a job, and importing never changes them.
+- Duplicates are found by what an automation is told to do, read by the decision model in **Settings → System AI**, not by its name. Each match shows how sure it is.
+- For the jobs none of your automations does, choose once: AI-DLC creates them, or they stay off.
+- The wizard warns when an imported automation that builds tasks does not mention the label AI-DLC hands tasks over with.
+
 ## 2.394.1 — 2026-12-23
 
 - The AI-DLC Automations step no longer goes blank while a notification channel is half filled in. It shows the automations and says what is missing.

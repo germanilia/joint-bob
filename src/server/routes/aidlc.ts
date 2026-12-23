@@ -19,7 +19,7 @@ import {
   type AidlcAutomationCommands,
 } from "../../aidlc/automations.js";
 import { classifyAidlcWork } from "../../aidlc/classify.js";
-import { suggestJobs, type ExistingAutomation } from "../../aidlc/existing.js";
+import { matchJobs, type ExistingAutomation } from "../../aidlc/existing.js";
 import {
   buildAidlcConversationPrompt,
   buildHandoffIssuePayload,
@@ -198,12 +198,12 @@ app.get("/api/projects/:projectId/aidlc/existing", async (request, response, nex
     const nodeNames = new Map([[local.id, local.name], ...peers.map((peer) => [peer.id, peer.name] as const)]);
     const own = new Set(listManagedAidlcAutomations(db, project.id).map((item) => item.webhookId));
     const others = [...new Map(automations.filter((item) => !own.has(item.id)).map((item) => [item.id, item])).values()];
-    const suggested = suggestJobs(others);
+    const { matches, byName } = await matchJobs(others);
     const existing: ExistingAutomation[] = others.map((item) => ({
-      id: item.id, nodeId: item.nodeId, nodeName: nodeNames.get(item.nodeId) ?? "another machine", name: item.name, description: item.description ?? "",
-      trigger: item.trigger, schedule: item.schedule, enabled: item.enabled, suggestedSlot: suggested.get(item.id) ?? null,
+      id: item.id, nodeId: item.nodeId, nodeName: nodeNames.get(item.nodeId) ?? "another machine", name: item.name, description: item.description ?? "", instructions: item.context,
+      trigger: item.trigger, schedule: item.schedule, enabled: item.enabled, suggestedSlot: matches.get(item.id)!.slotKey, confidence: matches.get(item.id)!.confidence,
     }));
-    response.json({ existing, errors: errors.map(({ nodeId, error }) => `${nodeNames.get(nodeId) ?? "A machine"}: ${error}`) });
+    response.json({ existing, byName, errors: errors.map(({ nodeId, error }) => `${nodeNames.get(nodeId) ?? "A machine"}: ${error}`) });
   } catch (error) {
     next(error);
   }

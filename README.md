@@ -440,7 +440,7 @@ AI-DLC runs a project's feature work as a planned process built on [awslabs/aidl
 
 **Automations.** The Automations step shows how work moves from plan to merge, then each job as *When → who does it → Then*. Reopen **AI-DLC** to change it. Agent and model choices made in the Automations screen are kept.
 
-**Automations you already have.** The wizard reads the project's automations from every machine. For each job, **Done by** is AI-DLC, one of your own automations, or nobody. When the name of one of yours fits a job, it is chosen for you, so AI-DLC does not add a second one. AI-DLC never changes, pauses or deletes an automation it did not create. When your own automation reviews changes, the merge-gate files are not added.
+**Automations you already have.** The **Your automations** step reads the project's automations from every machine. The decision model from **Settings → System AI** reads what each one is told to do and matches it to a job; without one, only names are compared and the step says so. Clear matches are imported for you, the rest you decide. An imported automation does its job in the process, so AI-DLC creates none for it; several can share a job. For jobs none of yours does, let AI-DLC create them or leave them off. Importing changes nothing in an automation: AI-DLC never edits, pauses or deletes one it did not create. When your own automation reviews changes, the merge-gate files are not added.
 
 **What starts an automation.** Each job starts at once through a webhook, or on a schedule that looks for work. You can switch both ways; its built-in instructions follow. A webhook gets a new address when you switch back to it, or when it has to listen in another tool or repository.
 
