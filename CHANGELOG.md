@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.393.4 — 2026-12-23
+
+- **Model routing:** Simple questions that Bob Auto sends to Claude Haiku now run at medium reasoning instead of low, so it stops less often before checking (14 of 71 judged turns fell short).
+
 ## 2.393.3 — 2026-12-22
 
 - Stopping a cancelled AgentCore run no longer leaves the worker waiting indefinitely if its connection closes before the process reports an exit. Temporary disconnections still reconnect.
