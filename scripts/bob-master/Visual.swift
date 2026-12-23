@@ -114,7 +114,19 @@ extension Desktop {
         return CGRect(origin: point, size: extent)
     }
 
-    // A key goes to the app alone. A click goes through the screen, and only while its place belongs to this window.
+    // Whether a part of the screen is this element or lies inside it.
+    private func lies(_ part: AXUIElement, in element: AXUIElement) throws -> Bool {
+        var one = part
+        for _ in 0..<5 {
+            if CFEqual(one, element) { return true }
+            guard let above = try attribute(one, kAXParentAttribute), CFGetTypeID(above) == AXUIElementGetTypeID() else { return false }
+            one = unsafeBitCast(above, to: AXUIElement.self)
+        }
+        return false
+    }
+
+    // A key goes to the app alone. A click goes through the screen, and only while its place belongs to this window or
+    // to the element itself: a list of suggestions lies in a window of its own.
     // Stop if the window, focus or the hit-tested app has changed.
     func sendInput(_ kind: String, window: AXUIElement, element: AXUIElement, visual: VisualLabel?) throws {
         let pid = try processID(window)
@@ -126,14 +138,14 @@ extension Desktop {
         let down, up: CGEvent?
         if kind == "click", let visual {
             let point = CGPoint(x: visual.frame.midX, y: visual.frame.midY)
-            guard let hit = onScreen(at: point), try processID(hit) == pid, let owner = try attribute(hit, kAXWindowAttribute),
-                  CFEqual(owner, window) else {
+            guard let hit = onScreen(at: point), try processID(hit) == pid,
+                  try attribute(hit, kAXWindowAttribute).map({ CFEqual($0, window) }) == true || lies(hit, in: element) else {
                 throw MasterError("That place is covered or has moved. No click was sent.")
             }
             down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)
             up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
         } else {
-            let codes: [String: CGKeyCode] = ["returnKey": 36, "tabKey": 48, "downKey": 125, "upKey": 126]
+            let codes: [String: CGKeyCode] = ["returnKey": 36, "tabKey": 48, "downKey": 125, "upKey": 126, "escapeKey": 53]
             guard let code = codes[kind], let focused = try attribute(app, kAXFocusedUIElementAttribute),
                   CFEqual(focused, element) else { throw MasterError("Keyboard focus changed. No key was sent.") }
             down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)

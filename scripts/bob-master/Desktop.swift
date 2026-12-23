@@ -45,6 +45,8 @@ struct Step: Codable, Equatable {
     var stay: Bool? = nil
     // A built-in flow presses Return after the text it typed into a search field.
     var submit: Bool? = nil
+    // What the text names: a “folder”, for a box that closes once the app has found it.
+    var names: String? = nil
     var searchField: String? = nil
 
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
@@ -553,6 +555,8 @@ struct Part {
     var handoff: (@MainActor (Bool) async throws -> Bool)?
     // How often the person has taken over so far, by the mouse or for a sign-in.
     var takeovers: @MainActor () -> Int = { 0 }
+    // The path of the folder the Mac knows by a name.
+    var folderNamed: @Sendable (String) -> String? = { Desktop.folder(named: $0) }
     // The tab Bob opens pages in, kept from one request to the next.
     var ownTab = OwnTab()
     var pageAccess = PageAccess()

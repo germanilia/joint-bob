@@ -5,7 +5,7 @@ export type PlannerSchema = "interact" | "guide" | "plan" | "memory" | "learn" |
 const interactKinds = [
   "press", "set", "add", "done", "blocked", "wait", "look", "collect", "find", "report",
   "select", "confirm", "showMenu", "inspectMenu", "increment", "decrement", "scrollDown",
-  "scrollUp", "click", "returnKey", "tabKey", "downKey", "upKey", "raise", "continue",
+  "scrollUp", "click", "returnKey", "tabKey", "downKey", "upKey", "escapeKey", "raise", "continue",
 ];
 
 const interactOutcomes = ["observed", "pass", "fail", "inconclusive"];

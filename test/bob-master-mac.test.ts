@@ -154,7 +154,13 @@ function choose({ goal, site, controls, completed, before }: Snapshot) {
     if (!field) return { kind: "blocked", reply: "Missing tag field" };
     return completed.length ? { kind: "done", reply: "Verified" } : { kind: "set", index: field.index, value: "Amber" };
   }
-  if (goal.includes("Cedar rooms")) return completed.length ? { kind: "done", reply: "Verified" } : { ...named("set", "Search"), value: "Cedar" };
+  for (const wood of ["Cedar", "Walnut"]) {
+    if (goal.includes(wood + " rooms")) return completed.length ? { kind: "done", reply: "Verified" } : { ...named("set", "Search"), value: wood };
+  }
+  if (goal.includes("the suggestion Maple Street")) {
+    if (completed.length) return completed[0].changed ? { kind: "done", reply: "Verified" } : { kind: "blocked", reply: "The entry took no click" };
+    return named("press", "Maple Street");
+  }
   if (goal.includes("open the palette")) {
     if (controls.some(c => c.label === "Palette open")) return { kind: "done", reply: "Verified" };
     const button = controls.find(c => c.label === "Palette" && c.actions.includes("press"));

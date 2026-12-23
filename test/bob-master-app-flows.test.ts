@@ -14,6 +14,7 @@ const tunes = topic("tunes", { app: "Tunes", ids: ["org.test.Tunes"], names: ["t
   { id: "play", say: "Find music and play it", front: true, anywhere: true, phrases: ["(play|put on) [some] {input}"],
     steps: [{ link: "spotify:search:{{input}}" }, { work: true }] },
   { id: "find", say: "Search for music", phrases: ["(search|look) [for] {input}"], steps: [{ type: "{{input}}", via: ["Edit → Search"], submit: true }] },
+  { id: "album", say: "Go to an album", phrases: ["go to album {input}"], steps: [{ type: "{{input}}", via: ["Go → Go to Album"], submit: true, names: "folder" }] },
   { id: "party", say: "Start a party", phrases: ["start party"], steps: [{ keys: "cmd+shift+p" }] },
   { id: "louder", say: "Turn its own volume up", front: false, phrases: ["volume up", "louder"], steps: [{ menu: ["Playback → Volume Up"], stay: true }] },
 ] });
@@ -60,6 +61,9 @@ test("a request that names the app runs its flow, wherever the app is", () => {
     [{ kind: "type", target: player.id, value: "old jazz", control: "Edit → Search", submit: true }]);
   assert.deepEqual(find("search tunes for old jazz", at([player, other]))?.steps,
     [{ kind: "type", target: player.id, value: "old jazz", control: "Edit → Search", submit: true }]);
+  // The app is told that the words name a folder.
+  assert.deepEqual(find("go to album blue hills in tunes", at([player, other]))?.steps,
+    [{ kind: "type", target: player.id, value: "blue hills", control: "Go → Go to Album", submit: true, names: "folder" }]);
   assert.deepEqual(find("start a tunes party", at([player, other]))?.steps, [{ kind: "keys", target: player.id, value: "cmd+shift+p" }]);
   assert.equal(find("open my tunes settings", at([player, other]))?.name, "Tunes · Open the settings");
   // After "for" or "about" the name is what the request is about, not where it belongs.

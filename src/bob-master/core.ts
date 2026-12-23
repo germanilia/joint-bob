@@ -29,7 +29,7 @@ export const browserStepSchema = z.strictObject({
 export const desktopAppsSchema = z.array(z.strictObject({ id: bundleId, name: label, active: z.boolean(), browser: z.boolean().optional() })).max(40);
 // "set" replaces the text of a field. "add" puts text at the caret or the end and keeps what is there.
 export const desktopVerb = z.enum(["inspectMenu", "press", "set", "add", "confirm", "showMenu", "increment", "decrement",
-  "select", "scrollDown", "scrollUp", "click", "returnKey", "tabKey", "downKey", "upKey", "raise"]);
+  "select", "scrollDown", "scrollUp", "click", "returnKey", "tabKey", "downKey", "upKey", "escapeKey", "raise"]);
 // The most actions in one piece of work in a window, and so in the way through it that Bob keeps.
 export const mostActions = 40;
 const routeAction = z.strictObject({
@@ -82,7 +82,8 @@ const stepSchema = z.discriminatedUnion("kind", [
   // keys that play, pause and skip whatever is playing.
   z.strictObject({ kind: z.literal("keys"), target: bundleId, value: chord }),
   z.strictObject({ kind: z.literal("type"), target: bundleId, value: fieldValue.min(1), control: menuPath,
-    options: z.array(menuPath).max(7).optional(), searchField: label.optional(), submit: z.boolean().optional() }),
+    options: z.array(menuPath).max(7).optional(), searchField: label.optional(), submit: z.boolean().optional(),
+    names: z.literal("folder").optional() }),
   z.strictObject({ kind: z.literal("link"), target: bundleId,
     value: z.string().max(1000).regex(new RegExp("^(?:" + linkSchemes.join("|") + "):[^\\s\\p{Cc}]*$", "u")) }),
   z.strictObject({ kind: z.literal("media"), target: z.literal("playback"), value: z.enum(["play", "pause", "toggle", "next", "previous"]) }),

@@ -110,6 +110,21 @@ final class TypedSearch: NSTextView {
     }
 }
 
+// The search field of a window that is not wide enough: a button until it is pressed. The field it opens takes the keyboard.
+final class FoldedSearch: NSView {
+    let field = TypedSearch(frame: NSRect(x: 330, y: 100, width: 150, height: 30))
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilitySubrole() -> NSAccessibility.Subrole? { .searchField }
+    override func accessibilityLabel() -> String? { "Search" }
+    override func accessibilityPerformPress() -> Bool {
+        superview!.addSubview(field)
+        window!.makeFirstResponder(field)
+        removeFromSuperview()
+        return true
+    }
+}
+
 // A field that takes no text at all, neither through Accessibility nor from the keyboard.
 final class ClosedField: NSView {
     override func isAccessibilityElement() -> Bool { true }
@@ -197,6 +212,17 @@ final class DeafButton: NSView {
     override func accessibilityLabel() -> String? { opened ? "Palette open" : "Palette" }
     override func accessibilityPerformPress() -> Bool { true }
     override func mouseDown(with event: NSEvent) { opened = true }
+}
+
+// An entry in the list of suggestions below a search field. It refuses a press through Accessibility at once, and its
+// list stays open. A real click takes it.
+final class Suggestion: NSView {
+    var taken = false
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .menuItem }
+    override func accessibilityLabel() -> String? { "Maple Street" }
+    override func accessibilityPerformPress() -> Bool { false }
+    override func mouseDown(with event: NSEvent) { taken = true; removeFromSuperview() }
 }
 
 // A link or a button inside a page. A browser that serves assistive software lets it be pressed.
@@ -862,6 +888,11 @@ final class OddPart: NSView {
         window.contentView!.addSubview(rooms)
         await attempt("show only the Cedar rooms", rooms) { rooms.looked == "Cedar" ? nil : "the app looked for “\(rooms.looked)”" }
         rooms.removeFromSuperview()
+        // One that is folded into a button is opened and typed into in one go.
+        let folded = FoldedSearch(frame: NSRect(x: 330, y: 100, width: 30, height: 30))
+        window.contentView!.addSubview(folded)
+        await attempt("show only the Walnut rooms", folded.field) { folded.field.looked == "Walnut" ? nil : "the app looked for “\(folded.field.looked)”" }
+        folded.field.removeFromSuperview()
         // A button that takes no notice of a press keeps it without a picture of the window: Bob cannot see that
         // nothing happened. With pictures it gets a real click.
         let palette = DeafButton(frame: NSRect(x: 330, y: 140, width: 150, height: 30))
@@ -873,6 +904,11 @@ final class OddPart: NSView {
         await attempt("open the palette", palette) { palette.opened ? nil : "the click did not reach the button" }
         desktop.pictures = false
         palette.removeFromSuperview()
+        // The entry of a list that is still open needs no picture: the press did nothing.
+        let suggestion = Suggestion(frame: NSRect(x: 330, y: 140, width: 150, height: 30)), asked = Date()
+        window.contentView!.addSubview(suggestion)
+        await attempt("take the suggestion Maple Street", suggestion) { suggestion.taken ? nil : "the click did not reach the entry" }
+        if Date().timeIntervalSince(asked) > 5 { failures.append("take the suggestion Maple Street: took too long") }
         guard failures.isEmpty else { throw MasterError(failures.joined(separator: "\n")) }
     }
 
@@ -886,6 +922,23 @@ final class OddPart: NSView {
     }
     @objc func find(_ item: NSMenuItem) { window.makeFirstResponder(search) }
     @objc func looked(_ field: NSSearchField) { chosen.append("Looked for " + field.stringValue) }
+    // A box as Finder's “Go to Folder” is one: Return closes it on a name it knows, the second Escape on any.
+    final class Box: NSTextField {
+        var escapes = 0
+        override func cancelOperation(_ sender: Any?) {
+            escapes += 1
+            if escapes == 2 { removeFromSuperview() }
+        }
+    }
+    let box = Box(frame: NSRect(x: 330, y: 60, width: 150, height: 24))
+    @objc func openBox(_ item: NSMenuItem) {
+        box.stringValue = ""
+        box.target = self
+        box.action = #selector(goTo(_:))
+        window.contentView!.addSubview(box)
+        window.makeFirstResponder(box)
+    }
+    @objc func goTo(_ field: NSTextField) { if ["Harbour", "/Stones/Far shelf"].contains(field.stringValue) { field.removeFromSuperview() } }
     @objc func sorted(_ button: NSButton) { button.title = "Stones sorted" }
     let found = NSTextField(labelWithString: "Nothing found yet")
     @objc func narrowed(_ field: NSSearchField) { found.stringValue = "Found " + field.stringValue }
@@ -906,6 +959,7 @@ final class OddPart: NSView {
         add("Show Grid", #selector(choose(_:)))
         add("Stamp", #selector(choose(_:)), key: "9")
         add("Find Shape", #selector(find(_:)), key: "8")
+        add("Go to Shape", #selector(openBox(_:)))
         let bar = NSMenu(), own = NSMenuItem(), holder = NSMenuItem(title: "Shapes", action: nil, keyEquivalent: "")
         own.submenu = NSMenu(title: appName)
         holder.submenu = shapes
@@ -934,6 +988,20 @@ final class OddPart: NSView {
         _ = try await desktop.execute(menu(["Shapes → Hide Grid", "Shapes → Show Grid"])) { _ in true }
         try await wait { self.chosen.count == 2 }
         precondition(chosen.last == "Show Grid" && chosen.count == 2, "A command that is off: \(chosen)")
+        // One that is off with no other path is not available, and Bob says so when a dialog has switched it off.
+        let sheet = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 90), styleMask: .titled, backing: .buffered, defer: false)
+        for boxed in [false, true] {
+            if boxed { window.beginSheet(sheet, completionHandler: { _ in }) }
+            try await Task.sleep(for: .milliseconds(300))
+            do {
+                _ = try await desktop.execute(menu(["Shapes → Hide Grid"])) { _ in true }
+                throw CancellationError()
+            } catch let off as MasterError {
+                precondition(off.message.hasSuffix(boxed ? "while a dialog is open there." : "right now."), "A command that is off: \(off.message)")
+            }
+        }
+        window.endSheet(sheet)
+        try await Task.sleep(for: .milliseconds(500))
         // With none of the paths in the menus, the flow's shortcut is pressed.
         reply = try await desktop.execute(menu(["Shapes → Draw Star"], keys: "cmd+shift+9")) { _ in true }
         try await wait { self.chosen.count == 3 }
@@ -990,6 +1058,25 @@ final class OddPart: NSView {
         } catch is FlowUnavailable {}
         precondition(search.stringValue == "red boat" && field.stringValue != "lost words")
         search.removeFromSuperview()
+        // A box that closes on Return has found the folder. For one it does not know Bob gives it the path the Mac knows.
+        // When the Mac knows none either, Bob closes the box, and the work goes on in the window.
+        desktop.folderNamed = { $0 == "far shelf" ? "/Stones/Far shelf" : nil }
+        func go(_ name: String) async throws -> String {
+            var step = Step(kind: "type", target: Self.target, control: "Shapes → Go to Shape", value: name, ifMissing: nil)
+            step.submit = true
+            step.names = "folder"
+            return try await desktop.execute(step) { _ in true }
+        }
+        reply = try await go("Harbour")
+        precondition(box.superview == nil && reply.hasPrefix("Went to “Harbour”"), "A box that took the words: \(reply)")
+        reply = try await go("far shelf")
+        precondition(box.superview == nil && reply.hasPrefix("Went to /Stones/Far shelf"), "A box that got the path: \(reply)")
+        do {
+            reply = try await go("Nowhere")
+            throw MasterError("A box that stayed open counted as done: \(reply)")
+        } catch is FlowUnavailable {}
+        try await wait { self.box.superview == nil }
+        precondition(box.stringValue == "Nowhere", "The words for the box: “\(box.stringValue)”")
     }
 
     @objc func pickProfile(_ button: NSButton) { button.title = "Active profile" }

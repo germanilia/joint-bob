@@ -209,6 +209,29 @@ extension Desktop {
         return places[name].flatMap { files.urls(for: $0, in: .userDomainMask).first }
     }
 
+    // The path of a folder in the person's home by the name they said, from the Mac's own search index: nothing is read
+    // from the disk, so no permission is needed. A name said in words may be written with dashes or as one word. Of
+    // several folders it is the one nearest to the home folder. A name that hundreds have says too little.
+    nonisolated static func folder(named name: String) -> String? {
+        func plain(_ text: String) -> String {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).filter { $0.isLetter || $0.isNumber }
+        }
+        let asSaid = name.replacingOccurrences(of: #"[\\"*]"#, with: #"\\$0"#, options: .regularExpression)
+        let asOneWord = name.split { !$0.isLetter && !$0.isNumber }.joined(separator: "*")
+        let names = [asSaid, asOneWord].map { "kMDItemFSName == \"\($0)\"cd" }.joined(separator: " || "), most = 200
+        guard !asOneWord.isEmpty,
+              let query = MDQueryCreate(nil, "kMDItemContentType == \"public.folder\" && (\(names))" as CFString, nil, nil) else { return nil }
+        MDQuerySetSearchScope(query, [kMDQueryScopeHome] as CFArray, 0)
+        MDQuerySetMaxCount(query, most)
+        guard MDQueryExecute(query, CFOptionFlags(kMDQuerySynchronous.rawValue)), MDQueryGetResultCount(query) < most else { return nil }
+        let items = (0..<MDQueryGetResultCount(query)).map { unsafeBitCast(MDQueryGetResultAtIndex(query, $0), to: MDItem.self) }
+        let places = MDItemsCopyAttributes(items as CFArray, [kMDItemPath] as CFArray) as? [[String: Any]] ?? []
+        // Asked for many at once, the index answers with the paths of the volume the home folder lies on.
+        return places.compactMap { ($0[kMDItemPath as String] as? String)?.replacingOccurrences(of: "/System/Volumes/Data/", with: "/", options: .anchored) }
+            .filter { plain(($0 as NSString).lastPathComponent) == plain(name) }
+            .min { ($0.split(separator: "/").count, $0) < ($1.split(separator: "/").count, $1) }
+    }
+
     func openFolder(_ name: String) throws -> String {
         guard let folder = Self.folder(name), NSWorkspace.shared.open(folder) else { throw MasterError("Could not open the folder \(name).") }
         return "Opened \(name) in Finder."

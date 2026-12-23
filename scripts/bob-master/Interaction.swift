@@ -551,9 +551,11 @@ extension Desktop {
                 if writable(part.item, kAXSelectedTextAttribute) { actions.append("add") }
             }
             if role == "AXDateTimeArea", writable(part.item, kAXValueAttribute) { actions.append("set") }
+            // A window that is not wide enough folds its search field into a button. Bob opens it when he types into it.
+            if !page, role == "AXSearchField", actions == ["press"] { actions.append("set") }
             if ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXList", "AXTable", "AXOutline"].contains(role),
                try attribute(part, kAXFocusedAttribute) as? Bool == true {
-                actions += ["returnKey", "tabKey", "downKey", "upKey"]
+                actions += ["returnKey", "tabKey", "downKey", "upKey", "escapeKey"]
             }
             // Every part of a page says that it is not selected, which tells nothing. A page's choices are pressed.
             if let selected = try attribute(part, kAXSelectedAttribute) as? Bool, selected || !page {
@@ -907,6 +909,14 @@ extension Desktop {
         }
     }
 
+    // A dialog, or a box that hangs in a window.
+    private func asksForAnswer(_ window: AXUIElement) throws -> Bool {
+        if try attribute(window, kAXModalAttribute) as? Bool == true { return true }
+        return try [kAXRoleAttribute, kAXSubroleAttribute].contains {
+            try ["AXDialog", "AXSystemDialog", "AXSheet"].contains(attribute(window, $0) as? String ?? "")
+        }
+    }
+
     // Where work in an app begins. A window that came up by itself, such as a list of reminders, can hold the keyboard
     // while the person's work is in the app's main window. Bob begins in the main window, unless the window with the
     // keyboard asks for an answer, as a dialog does, or the person is typing in it.
@@ -917,8 +927,7 @@ extension Desktop {
             return unsafeBitCast(found, to: AXUIElement.self)
         }
         guard let key = try element(kAXFocusedWindowAttribute), let main = try source ?? element(kAXMainWindowAttribute), !CFEqual(key, main),
-              try attribute(key, kAXModalAttribute) as? Bool != true,
-              try !["AXDialog", "AXSystemDialog", "AXSheet"].contains(attribute(key, kAXSubroleAttribute) as? String ?? "") else { return }
+              try !asksForAnswer(key) else { return }
         if let typing = try element(kAXFocusedUIElementAttribute), let role = try attribute(typing, kAXRoleAttribute) as? String,
            try AppControl.fields.contains(role) || (role == "AXStaticText" && attribute(typing, kAXSubroleAttribute) as? String == "AXSearchField") { return }
         guard AXUIElementPerformAction(main, kAXRaiseAction as CFString) == .success else { return }
@@ -1291,11 +1300,29 @@ extension Desktop {
         guard try await settles(page: true, { let now = try held(); return Self.holds(now, text) || fits(now) }) else { throw Self.notTyped(adding: false) }
     }
 
-    private func perform(_ decision: AppDecision, on element: AXUIElement, page: Bool) async throws -> Bool {
+    // The field a search takes its words in. A window can fold it into a button: a press opens it, and the keyboard goes
+    // to it.
+    private func openSearch(_ item: AXUIElement) async throws -> AXUIElement {
+        guard !writable(item, kAXValueAttribute), offered(by: item).contains(kAXPressAction) else { return item }
+        _ = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        let app = AXUIElementCreateApplication(try processID(item))
+        var field: AXUIElement?
+        _ = try await settles(page: true) {
+            guard let focused = try attribute(app, kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+            field = try part(unsafeBitCast(focused, to: AXUIElement.self), Part.kind).flatMap { try role(of: $0) == "AXSearchField" ? $0.item : nil }
+            return field != nil
+        }
+        guard let field else { throw MasterError("Could not open the search field.", recoverable: true) }
+        return field
+    }
+
+    // Carries out an action and gives the app's own answer to it.
+    private func perform(_ decision: AppDecision, on element: AXUIElement, page: Bool) async throws -> AXError {
         try Task.checkCancellation()
         switch decision.kind {
         case "set":
             guard let value = decision.value else { throw Self.notSet }
+            let element = try await page ? element : openSearch(element)
             // A date or time area takes a date, and keeps the parts of its own that the text leaves out.
             if try attribute(element, kAXRoleAttribute) as? String == "AXDateTimeArea" {
                 guard let held = try attribute(element, kAXValueAttribute) as? Date, let wanted = AppControl.date(from: value, keeping: held) else {
@@ -1363,7 +1390,7 @@ extension Desktop {
             guard try await settles(page: true, inserted) else { throw Self.notTyped(adding: true) }
         case "raise":
             // The window comes up in front of the app's other windows and takes the keyboard.
-            return AXUIElementPerformAction(element, kAXRaiseAction as CFString) == .success
+            return AXUIElementPerformAction(element, kAXRaiseAction as CFString)
         case "select":
             guard AXUIElementSetAttributeValue(element, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success,
                   try attribute(element, kAXSelectedAttribute) as? Bool == true else {
@@ -1373,8 +1400,8 @@ extension Desktop {
             // A page shows another part of itself once a control of that part is brought into view. A browser
             // says yes to scrolling by pages and does nothing.
             if decision.kind.hasPrefix("scroll") {
-                return try await page ? AXUIElementPerformAction(element, "AXScrollToVisible" as CFString) == .success
-                    : turnPage(in: element, down: decision.kind == "scrollDown")
+                return try await page ? AXUIElementPerformAction(element, "AXScrollToVisible" as CFString)
+                    : turnPage(in: element, down: decision.kind == "scrollDown") ? .success : .failure
             }
             guard var command = AppControl.commands[decision.kind] else { throw MasterError("Invalid app action.") }
             if decision.kind == "press", !page, !offered(by: element).contains(command) { command = AppControl.open }
@@ -1382,9 +1409,9 @@ extension Desktop {
             // and still carries it out. What its window shows afterwards decides. A control that is gone took nothing.
             let answer = AXUIElementPerformAction(element, command as CFString)
             guard answer != .invalidUIElement else { throw ObservationError.stale }
-            return answer == .success
+            return answer
         }
-        return true
+        return .success
     }
 
     // What Bob asks about before it carries out an action on a control of a window.
@@ -1454,13 +1481,13 @@ extension Desktop {
         // The person may have done this by hand since the planner saw the window.
         try await checkpoint()
         guard takeovers() == takenOver else { throw ObservationError.stale }
-        var confirmed = true
+        var answer = AXError.success
         if decision.kind == "click" || decision.kind.hasSuffix("Key") {
             try sendInput(decision.kind, window: current.window, element: element, visual: label)
         } else {
             // The row of an entry takes the selection, and what names it everything else.
             let part = decision.kind == "select" ? element : current.name(of: element) ?? element
-            do { confirmed = try await perform(decision, on: part, page: page) }
+            do { answer = try await perform(decision, on: part, page: page) }
             // Nothing that is final is tried another way, or again when its button is gone with the press.
             catch let failed as MasterError where action.asksFirst { throw MasterError(failed.message) }
             catch ObservationError.stale where action.asksFirst {
@@ -1491,6 +1518,10 @@ extension Desktop {
         // act: a sheet that asks to confirm comes up after that. Bob looks once more after the menu has closed.
         let fromOpenMenu = !page && snapshot.menu == nil && control.role == "AXMenuItem" && decision.kind == "press"
         var menuClosed = false
+        // An entry of a list of suggestions, such as the one below Finder's search field, can refuse the press at once.
+        // The list then stays open.
+        let confirmed = answer == .success, refused = fromOpenMenu && !confirmed && answer != .cannotComplete
+        var staysOpen = false
         // An app that is busy with the action may give no answer for a moment. Bob looks again, for six seconds at most.
         // An action the app did not confirm gets all of that time to show in the window.
         func shown(until last: Int) async throws -> (AppWindow, Bool) {
@@ -1500,9 +1531,9 @@ extension Desktop {
                 let next: AppWindow
                 do { next = try await observe(target, visual: visual) } catch is AppUnreadable where delay != waits.last { continue }
                 if fromOpenMenu, delay != waits.last {
-                    let open = next.elements.contains { CFEqual($0, element) }
-                    if open || !menuClosed {
-                        menuClosed = !open
+                    staysOpen = next.elements.contains { CFEqual($0, element) }
+                    if staysOpen ? delay < last : !menuClosed {
+                        menuClosed = !staysOpen
                         continue
                     }
                 }
@@ -1521,7 +1552,7 @@ extension Desktop {
         // A list with a scroll bar has moved by now, or stands at its end. Where the app looked while Bob typed, there is
         // hardly anything left to come of confirming the search.
         let found = snapshot.searched && control.role == "AXSearchField"
-        var (next, changed) = try await shown(until: stood != nil ? 170 : !confirmed ? 2500 : found || title != nil ? 350 : 900)
+        var (next, changed) = try await shown(until: stood != nil ? 170 : refused ? 350 : !confirmed ? 2500 : found || title != nil ? 350 : 900)
         if let title {
             if !changed, let place = frame(title),
                (try? sendInput("click", window: current.window, element: element, visual: VisualLabel(text: control.label, frame: place))) != nil {
@@ -1531,9 +1562,10 @@ extension Desktop {
             changed = true
         }
         // A control that takes no notice of a press gets a real click at its place, once, and only when a picture shows
-        // the window as it was: a press can go through and change nothing in the list of controls. Never a control
-        // that sends, deletes or pays. Where no click can be sent, the press stands as it was.
-        if !changed, looksSame, decision.kind == "press", !action.asksFirst, let place = frame(element),
+        // the window as it was, or the list the control is an entry of stays open: a press can go through and change
+        // nothing in the list of controls. Never a control that sends, deletes or pays. Where no click can be sent, the
+        // press stands as it was.
+        if !changed, looksSame || staysOpen, decision.kind == "press", !action.asksFirst, let place = frame(element),
            (try? sendInput("click", window: current.window, element: element, visual: VisualLabel(text: control.label, frame: place))) != nil {
             // A click that does something shows it at once.
             (next, changed) = try await shown(until: 600)
@@ -1542,7 +1574,8 @@ extension Desktop {
             throw MasterError("The app did not confirm the action. Check its window before retrying.", recoverable: !action.asksFirst)
         }
         let others = { (window: AppWindow) in window.controls.filter { $0.role != "AXSearchField" } }
-        next.searched = decision.kind == "set" && control.role == "AXSearchField" && others(next) != others(current)
+        // A search that was folded into a button changes the window by opening, before the app looks for anything.
+        next.searched = decision.kind == "set" && control.role == "AXSearchField" && !control.actions.contains("press") && others(next) != others(current)
         var attempt = Interaction.Attempt(kind: decision.kind, label: control.label, changed: changed)
         if scrolls, changed, let name = decision.value {
             (next, attempt.problem) = try await scrollOn(decision.kind, control, to: name, from: next, besides: snapshot, target: target)
@@ -2066,7 +2099,8 @@ extension Desktop {
             // Closing an editor can give the keyboard to a different background window. Verify the change
             // in the window that opened the editor. Never raise it over a new dialog or an explicit switch.
             if browser == nil, !CFEqual(snapshot.window, next.window) {
-                let closed = next.windows.contains { CFEqual($0, next.window) } && !next.windows.contains { CFEqual($0, snapshot.window) }
+                // The one in front now can be a box that hangs in another window, and no window of its own.
+                let closed = snapshot.windows.contains { CFEqual($0, snapshot.window) } && !next.windows.contains { CFEqual($0, snapshot.window) }
                 if closed, let index = snapshot.elements.firstIndex(where: { CFEqual($0, snapshot.window) }) {
                     attempt.closedWindow = snapshot.controls[index].label
                 }
@@ -2265,20 +2299,25 @@ extension Desktop {
             throw FlowUnavailable(why: "\(name) has no “\(step.commandName)” in its menus right now.")
         }
         let command = found.path.components(separatedBy: " → ").last!
-        let off = MasterError("“\(command)” is not available in \(name) right now.")
+        // A dialog switches the commands of its app off. It can hold what the person has typed, so it stays theirs.
+        func off() -> MasterError {
+            let key = (try? attribute(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute)) ?? nil
+            let dialog = key.map { CFGetTypeID($0) == AXUIElementGetTypeID() && (try? asksForAnswer($0 as! AXUIElement)) == true } == true
+            return MasterError("“\(command)” is not available in \(name) " + (dialog ? "while a dialog is open there." : "right now."))
+        }
         guard found.enabled else {
             if let missing = step.ifMissing { return missing }
-            throw off
+            throw off()
         }
         guard await approve(Step(kind: "menu", target: step.target, control: found.path, value: nil, ifMissing: nil)) else { throw CancellationError() }
         try Task.checkCancellation()
         // The menus may have changed while Bob waited for an answer.
-        guard let now = try entry(), now.enabled else { throw off }
+        guard let now = try entry(), now.enabled else { throw off() }
         var result = AXUIElementPerformAction(now.item, kAXPressAction as CFString)
         // An app that does not take the command from behind takes it in front.
         if waiting != nil, result != .success, result != .cannotComplete {
             _ = try await front(step.target)
-            guard let again = try entry(), again.enabled else { throw off }
+            guard let again = try entry(), again.enabled else { throw off() }
             result = AXUIElementPerformAction(again.item, kAXPressAction as CFString)
         }
         switch result {
@@ -2389,7 +2428,32 @@ extension Desktop {
         // A list of matches under the field fills in a moment after the last key.
         try await Task.sleep(for: .milliseconds(400))
         try sendInput("returnKey", window: try window(for: step.target), element: field, visual: nil)
-        return "Entered \(shown) in \(name)."
+        guard step.names == "folder" else { return "Entered \(shown) in \(name)." }
+        // A box for a folder, such as Finder's “Go to Folder”, closes once the app has found it.
+        func closes(within tenths: Int) async throws -> Bool {
+            for _ in 0..<tenths {
+                try Task.checkCancellation()
+                try await Task.sleep(for: .milliseconds(100))
+                // An app that does not answer says nothing about its box.
+                let open = try? attribute(root, kAXFocusedUIElementAttribute).map { CFEqual($0, field) } ?? false
+                if open == false { return true }
+            }
+            return false
+        }
+        // The app looks for a name only in the folder it shows. The Mac knows every folder, so Bob asks it meanwhile.
+        let known = Task.detached { [folderNamed] in folderNamed(text) }
+        if try await closes(within: 15) { return "Went to \(shown) in \(name)." }
+        if let path = await known.value {
+            try await typeOver(field, with: path)
+            try await Task.sleep(for: .milliseconds(400))
+            try sendInput("returnKey", window: try window(for: step.target), element: field, visual: nil)
+            if try await closes(within: 20) { return "Went to \((path as NSString).abbreviatingWithTildeInPath) in \(name)." }
+        }
+        // The first Escape can go to the text or to the suggestions under it.
+        for _ in 0..<2 where (try? sendInput("escapeKey", window: try window(for: step.target), element: field, visual: nil)) != nil {
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        throw FlowUnavailable(why: "\(name) found nothing by the name \(shown).")
     }
 
     // Opens a link in the app it belongs to: a search in Spotify, a meeting in Zoom, a place in Maps. Only the apps'
