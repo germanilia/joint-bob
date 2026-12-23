@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.400.1 — 2026-12-23
+
+- **Shared secrets arrive on a busy machine:** receiving secrets from another machine failed with "database is locked", and sent an error report, when something else on this machine saved at the same moment. It now waits its turn.
+
 ## 2.400.0 — 2026-12-23
 
 - Every source AI-DLC works with has its own tool, place and account: code, tasks, CI pipelines, errors and deployments. For example, code on your own GitLab, tasks in Jira, builds in Jenkins and errors in Sentry. They are together in one step, **Tools & accounts**.
