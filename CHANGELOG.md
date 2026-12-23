@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.395.1 — 2026-12-23
+
+- **Model routing:** Claude Opus 5.5, Sonnet 5.5 and GPT-6.2 Astra are no longer offered as separate model choices now that their successors are out. Kiro keeps its 5.5 and 6.2 Astra models.
+
 ## 2.395.0 — 2026-12-23
 
 - The AI-DLC wizard has a **Your automations** step that brings the automations a project already has into the process, so AI-DLC does not create new ones for the same jobs. Several automations can share a job, and importing never changes them.

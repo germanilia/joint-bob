@@ -40,7 +40,7 @@ test("automatic routing enforces per-harness model families and excludes sunsett
   assert.equal(automaticRoutingModelAllowed("claude", "sonnet", "claude"), true);
   assert.equal(automaticRoutingModelAllowed("claude", "opus", "claude"), true);
   assert.equal(automaticRoutingModelAllowed("claude", "fable", "claude"), true);
-  assert.equal(automaticRoutingModelAllowed("claude", "claude-sonnet-5-5", "claude"), true);
+  assert.equal(automaticRoutingModelAllowed("claude", "claude-sonnet-5-6", "claude"), true);
   assert.equal(automaticRoutingModelAllowed("claude", "gpt-6.2-sol", "claude"), false);
   assert.equal(automaticRoutingModelAllowed("claude", "gemini-4-neon", "claude"), false);
   assert.equal(automaticRoutingModelAllowed("claude", "glm-5.4", "claude"), false);
@@ -142,7 +142,7 @@ test("validateRoutingPolicy rejects retired, sunsetted, and cross-family fallbac
   assert.throws(() => validateRoutingPolicy(codexPolicy([{ provider: "openai-codex", modelId: "gpt-6-sol", thinkingLevel: "medium" }])), /not allowed for automatic routing/);
   assert.throws(() => validateRoutingPolicy(codexPolicy([{ provider: "openai-codex", modelId: "gpt-5.6-sol", thinkingLevel: "medium" }])), /not allowed for automatic routing/);
   assert.throws(() => validateRoutingPolicy(codexPolicy([{ provider: "openai-codex", modelId: "gpt-6.2-sol", thinkingLevel: "ultra" }])), /thinking level/);
-  assert.doesNotThrow(() => validateRoutingPolicy(codexPolicy([{ provider: "openai-codex", modelId: "gpt-6.2-astra", thinkingLevel: "medium" }])));
+  assert.doesNotThrow(() => validateRoutingPolicy(codexPolicy([{ provider: "openai-codex", modelId: "gpt-6.3-astra", thinkingLevel: "medium" }])));
   assert.throws(() => validateRoutingPolicy(piPolicy([{ provider: "zai", modelId: "glm-5.3", thinkingLevel: "high" }])), /not allowed for automatic routing/);
   assert.throws(() => validateRoutingPolicy(piPolicy([{ provider: "zai", modelId: "glm-5-turbo", thinkingLevel: "high" }])), /not allowed for automatic routing/);
   assert.throws(() => validateRoutingPolicy(piPolicy([{ provider: "openai-codex", modelId: "gpt-6.2-sol", thinkingLevel: "medium" }])), /not allowed for automatic routing/);
