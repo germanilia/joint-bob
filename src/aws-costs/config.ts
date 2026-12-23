@@ -1,0 +1,131 @@
+// A project's AWS cost settings, as its page saves them.
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { scheduleSchema, type Schedule } from "../schedule.js";
+import { credentialSourceSchema } from "./credentials.js";
+import { addDays, monthStart } from "./days.js";
+import { isNameOrAddress } from "./expected.js";
+import { regionSchema } from "./regions.js";
+
+/** The page's fields have the same limits (public/app/aws-costs-fields.js). */
+const money = z.number().min(0.01).max(1_000_000_000);
+const service = z.string().trim().max(200).default("");
+const label = z.string().trim().min(1).max(120);
+const uniqueIds = (items: Array<{ id: string }>): boolean => new Set(items.map((item) => item.id)).size === items.length;
+
+/** Where an alert or a report goes: the channels Joint Bob already has. */
+export const channelsSchema = z.object({
+  inApp: z.boolean(),
+  /** Devices that asked for this project's notifications. */
+  push: z.boolean(),
+  ntfy: z.object({ serviceId: z.string().uuid(), topic: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/, "A topic has letters, digits, _ and -") }).strict().nullable(),
+  telegram: z.object({ teamId: z.string().uuid(), chatId: z.string().regex(/^-?\d{1,20}$/) }).strict().nullable(),
+}).strict();
+export type Channels = z.infer<typeof channelsSchema>;
+
+/** What suspicious things are called (suspicions.ts), and how bad they can be. */
+export const SUSPICION_KINDS = ["new", "usage", "address", "secrets", "database", "identity", "signin", "refused", "protection", "public", "guardduty"] as const;
+export type SuspicionKind = typeof SUSPICION_KINDS[number];
+export const SEVERITIES = ["low", "medium", "high"] as const;
+export type Severity = typeof SEVERITIES[number];
+
+export const conditionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("spend"), period: z.enum(["day", "week", "month"]), usd: money, service }).strict(),
+  /** Over an amount, or over a share of the project's monthly budget. */
+  z.object({ kind: z.literal("forecast"), usd: money.nullable(), percentOfBudget: z.number().int().min(1).max(1000).nullable() }).strict()
+    .refine((value) => value.usd !== null || value.percentOfBudget !== null, "Enter an amount or a percentage of the budget"),
+  z.object({ kind: z.literal("rate"), usdPerHour: money, service }).strict(),
+  /** Yesterday against the average of the seven days before it. */
+  z.object({ kind: z.literal("increase"), percent: z.number().int().min(1).max(10_000), minUsd: z.number().min(0).max(1_000_000), service }).strict(),
+  z.object({ kind: z.literal("anomaly"), minUsd: z.number().min(0).max(1_000_000) }).strict(),
+  /** Something looks suspicious, from a severity on; every kind when none is named. */
+  z.object({ kind: z.literal("suspicion"), kinds: z.array(z.enum(SUSPICION_KINDS)).max(SUSPICION_KINDS.length).default([]), severity: z.enum(SEVERITIES) }).strict(),
+  /** Something new runs. */
+  z.object({ kind: z.literal("resource"), text: z.string().trim().max(200).default(""), minUsdPerHour: z.number().min(0).max(1_000_000) }).strict(),
+  /** Someone made a change CloudTrail recorded. */
+  z.object({ kind: z.literal("event"), names: z.array(z.string().trim().min(1).max(100)).min(1).max(40), actor: z.string().trim().max(200).default("") }).strict(),
+  /** The AI answers it from the collected numbers, each time it analyses them. */
+  z.object({ kind: z.literal("question"), text: z.string().trim().min(5).max(1000) }).strict(),
+]);
+export type Condition = z.infer<typeof conditionSchema>;
+
+export const ruleSchema = z.object({
+  id: z.string().uuid(), name: label, enabled: z.boolean(), condition: conditionSchema, channels: channelsSchema,
+  /** Says it again after this many hours while it still holds; once when null. */
+  repeatHours: z.number().int().min(1).max(720).nullable(),
+}).strict();
+export type AlertRule = z.infer<typeof ruleSchema>;
+
+export const PERIODS = ["yesterday", "last-7-days", "last-30-days", "last-90-days", "this-month", "last-month"] as const;
+export type Period = typeof PERIODS[number];
+/** The first and the last day of a period; one that is still going on ends today. */
+export function periodDays(period: Period, today: string): { from: string; to: string } {
+  switch (period) {
+    case "yesterday": return { from: addDays(today, -1), to: addDays(today, -1) };
+    case "last-7-days": return { from: addDays(today, -6), to: today };
+    case "last-30-days": return { from: addDays(today, -29), to: today };
+    case "last-90-days": return { from: addDays(today, -89), to: today };
+    case "this-month": return { from: monthStart(today), to: today };
+    case "last-month": return { from: monthStart(today, -1), to: addDays(monthStart(today), -1) };
+  }
+}
+
+export const REPORT_SECTIONS = ["summary", "forecast", "trend", "services", "regions", "accounts", "anomalies", "changes", "resources", "idle", "alerts"] as const;
+export const reportContentSchema = z.object({ name: label, period: z.enum(PERIODS), sections: z.array(z.enum(REPORT_SECTIONS)).min(1).max(REPORT_SECTIONS.length) }).strict();
+export const reportPlanSchema = reportContentSchema.extend({ id: z.string().uuid(), enabled: z.boolean(), schedule: scheduleSchema, channels: channelsSchema }).strict();
+export type ReportContent = z.infer<typeof reportContentSchema>;
+export type ReportPlan = z.infer<typeof reportPlanSchema>;
+
+export const WIDGETS = ["month", "daily", "live", "services", "regions", "accounts", "resources", "idle", "anomalies", "activity", "analysis", "alerts"] as const;
+const widgetSchema = z.object({ id: z.enum(WIDGETS), width: z.enum(["half", "full"]) }).strict();
+
+export const awsCostSettingsSchema = z.object({
+  enabled: z.boolean(),
+  credentials: credentialSourceSchema,
+  regions: z.object({ mode: z.enum(["active", "all", "chosen"]), chosen: z.array(regionSchema).max(50) }).strict()
+    .refine((value) => value.mode !== "chosen" || value.chosen.length > 0, "Choose at least one region"),
+  /** What belongs to this project in the account: everything, or what carries a tag. */
+  tag: z.object({ key: z.string().trim().min(1).max(128), values: z.array(z.string().max(256)).min(1).max(50) }).strict().nullable(),
+  accounts: z.array(z.string().regex(/^\d{12}$/, "An AWS account number has 12 digits")).max(100),
+  /** When running resources, usage and activity are read. */
+  schedule: scheduleSchema,
+  /** Reads them every minute while someone looks at the page. */
+  live: z.boolean(),
+  billingHours: z.number().int().min(1).max(24),
+  costBasis: z.enum(["unblended", "amortized"]),
+  includeCredits: z.boolean(),
+  monthlyBudgetUsd: money.nullable(),
+  /** Tags to break the cost down by. AWS bills by a tag only once it is activated as a cost allocation tag. */
+  breakdownTags: z.array(z.string().trim().min(1).max(128)).max(3),
+  anomalies: z.object({ minUsdPerDay: z.number().min(0).max(1_000_000), minPercent: z.number().int().min(1).max(10_000) }).strict(),
+  /** Whether what people and programs do in the account is watched, and who and what is expected there: names, addresses and ranges of addresses. */
+  security: z.object({ enabled: z.boolean(), expected: z.array(z.string().trim().min(1).max(200).refine(isNameOrAddress, "A range of addresses looks like 203.0.113.0/24")).max(100) }).strict(),
+  analysis: z.object({ enabled: z.boolean(), schedule: scheduleSchema, onAnomaly: z.boolean(), instructions: z.string().max(4000) }).strict(),
+  rules: z.array(ruleSchema).max(50).refine(uniqueIds, "Two alerts have the same id"),
+  reports: z.array(reportPlanSchema).max(20).refine(uniqueIds, "Two reports have the same id"),
+  widgets: z.array(widgetSchema).max(WIDGETS.length).refine((items) => uniqueIds(items), "A panel is on the page twice"),
+}).strict();
+export type AwsCostSettings = z.infer<typeof awsCostSettingsSchema>;
+
+const everyMinutes = (intervalMinutes: number, timezone: string): Schedule => ({ frequency: "minutely", intervalMinutes, hour: 0, minute: 0, weekday: 0, timezone });
+const dailyAt = (hour: number, timezone: string): Schedule => ({ frequency: "daily", hour, minute: 0, weekday: 0, timezone });
+
+/** What a project starts with; the person picks the credentials. */
+export function defaultSettings(timezone: string): Omit<AwsCostSettings, "credentials"> {
+  const channels: Channels = { inApp: true, push: true, ntfy: null, telegram: null };
+  return {
+    enabled: true, regions: { mode: "active", chosen: [] }, tag: null, accounts: [], schedule: everyMinutes(5, timezone), live: true, billingHours: 8,
+    costBasis: "unblended", includeCredits: false, monthlyBudgetUsd: null, breakdownTags: [], anomalies: { minUsdPerDay: 5, minPercent: 40 }, security: { enabled: true, expected: [] },
+    analysis: { enabled: true, schedule: dailyAt(8, timezone), onAnomaly: true, instructions: "" },
+    rules: [
+      { id: randomUUID(), name: "Unusual spending", enabled: true, condition: { kind: "anomaly", minUsd: 5 }, channels, repeatHours: null },
+      { id: randomUUID(), name: "Something suspicious", enabled: true, condition: { kind: "suspicion", kinds: [], severity: "medium" }, channels, repeatHours: null },
+      { id: randomUUID(), name: "Forecast over budget", enabled: true, condition: { kind: "forecast", usd: null, percentOfBudget: 100 }, channels, repeatHours: null },
+    ],
+    reports: [],
+    widgets: [
+      { id: "month", width: "full" }, { id: "live", width: "half" }, { id: "analysis", width: "half" }, { id: "daily", width: "full" }, { id: "services", width: "half" }, { id: "anomalies", width: "half" },
+      { id: "activity", width: "half" }, { id: "regions", width: "half" }, { id: "resources", width: "full" },
+    ],
+  };
+}

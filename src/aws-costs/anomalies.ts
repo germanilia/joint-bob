@@ -1,0 +1,155 @@
+// Costs that are not what they usually are. Three finders feed one list: billed days against the two weeks before them,
+// the live rate against the last week, and AWS's own Cost Anomaly Detection.
+import { EVERY_REGION, NO_REGION, type AwsAnomaly, type BilledRow } from "./billing.js";
+import type { AwsCostSettings } from "./config.js";
+import type { CostDay } from "./costs.js";
+import { addDays, DAY_MS, dayStart, HOUR_MS, monthStart } from "./days.js";
+import { addedHourly, type LiveRate, type ResourceChange } from "./live.js";
+import { median, spread, usd } from "./numbers.js";
+import type { Sample } from "./store.js";
+
+export interface Anomaly {
+  id: string;
+  source: "daily" | "live" | "aws";
+  service: string;
+  region: string;
+  from: number;
+  /** Null while it goes on. */
+  to: number | null;
+  /** Dollars a day, or an hour for the live rate. */
+  actual: number;
+  expected: number;
+  per: "day" | "hour";
+  /** What it has cost above the expected so far; for the live rate, what it adds in a day. */
+  impact: number;
+  /** The service (or region) had never cost anything in the days it was compared with. */
+  first: boolean;
+  causes: string[];
+  explanation?: string;
+  /** What the bill, or AWS, said later about something the live rate found first. */
+  confirmed?: { by: "daily" | "aws"; actual: number; expected: number; impact: number };
+}
+
+type Limits = AwsCostSettings["anomalies"];
+const BASELINE_DAYS = 14;
+/** Charged once a month as a whole, so it always looks like a jump. */
+const NOT_COMPARED = new Set(["Tax"]);
+
+/** What a value may reach before it is unusual: well outside its usual spread, and by enough money and enough percent to matter. */
+const limitFor = (expected: number, usual: number, minUsd: number, minPercent: number): number => expected + Math.max(minUsd, expected * minPercent / 100, 3 * usual);
+
+/** The usage types that grew most between the days before and an unusual day. */
+function grownUsage(rows: BilledRow[], basis: "unblended" | "amortized", service: string, day: string): string[] {
+  const before = new Map<string, number>(), after = new Map<string, number>();
+  for (const row of rows) {
+    if (row.name !== service) continue;
+    if (row.day === day) after.set(row.detail, (after.get(row.detail) ?? 0) + row[basis]);
+    else if (row.day < day && row.day >= addDays(day, -7)) before.set(row.detail, (before.get(row.detail) ?? 0) + row[basis] / 7);
+  }
+  return [...after].map(([usage, cost]) => ({ usage, grown: cost - (before.get(usage) ?? 0) })).filter((item) => item.grown > 0.01).sort((left, right) => right.grown - left.grown).slice(0, 3)
+    .map((item) => `${item.usage}: +${usd(item.grown)} a day`);
+}
+
+const changesOf = (changes: ResourceChange[], service: string, from: number, to: number): string[] =>
+  changes.filter((change) => change.resource.service === service && change.at >= from && change.at < to).map((change) => ({ ...change, more: addedHourly(change) }))
+    .filter((change) => change.more === null || change.more > 0).sort((left, right) => (right.more ?? 0) - (left.more ?? 0)).slice(0, 3)
+    .map(({ resource, what, more, actor }) => `${resource.name} (${resource.detail}) ${what}: ${more === null ? "its price is not known" : `+${usd(more)} an hour`}${actor ? `, by ${actor}` : ""}`);
+
+export interface DailyInput { days: CostDay[]; rows: BilledRow[]; basis: "unblended" | "amortized"; changes: ResourceChange[]; limits: Limits }
+
+/** Services whose billed days in the last month were unusual. Days in a row are one anomaly. */
+export function dailyAnomalies({ days, rows, basis, changes, limits }: DailyInput): Anomaly[] {
+  const billed = days.filter((day) => day.state === "billed");
+  const services = [...new Set(billed.flatMap((day) => Object.keys(day.services)))].filter((service) => !NOT_COMPARED.has(service));
+  const found: Anomaly[] = [];
+  for (const service of services) {
+    const costs = billed.map((day) => day.services[service] ?? 0);
+    let current: Anomaly | undefined;
+    billed.forEach(({ day }, index) => {
+      if (index < BASELINE_DAYS || index < billed.length - 30) return;
+      const before = costs.slice(index - BASELINE_DAYS, index), last = billed.findIndex((item) => item.day === monthStart(day, -1));
+      // Monthly charges come on the first, so a first is compared with the one before it.
+      const expected = Math.max(median(before), day.endsWith("-01") && last >= 0 ? costs[last] : 0), actual = costs[index];
+      if (actual <= limitFor(expected, spread(before), limits.minUsdPerDay, limits.minPercent)) { current = undefined; return; }
+      const end = dayStart(day) + DAY_MS;
+      if (current) { current.to = end; current.impact += actual - expected; current.actual = Math.max(current.actual, actual); return; }
+      current = { id: `daily|${service}|${day}`, source: "daily", service, region: "", from: dayStart(day), to: end, actual, expected, per: "day", impact: actual - expected, first: before.every((cost) => cost < 0.01),
+        causes: [...grownUsage(rows, basis, service, day), ...changesOf(changes, service, dayStart(day) - DAY_MS, end)] };
+      found.push(current);
+    });
+    // Unusual on the last billed day: as far as the bill tells, it goes on.
+    if (current) current.to = null;
+  }
+  return found;
+}
+
+/** Regions that began to cost money: an account that is misused often shows it there first. */
+export function newRegions(rows: BilledRow[], basis: "unblended" | "amortized", days: string[], limits: Limits): Anomaly[] {
+  const names = [...new Set(rows.map((row) => row.name))].filter((name) => name !== EVERY_REGION && name !== NO_REGION), byDay = new Map<string, number>();
+  for (const row of rows) byDay.set(`${row.name}|${row.day}`, (byDay.get(`${row.name}|${row.day}`) ?? 0) + row[basis]);
+  return names.flatMap((region) => {
+    const costs = days.map((day) => byDay.get(`${region}|${day}`) ?? 0);
+    const index = costs.findIndex((cost, at) => at >= BASELINE_DAYS && at >= days.length - 30 && cost > Math.max(limits.minUsdPerDay, 0.5) && costs.slice(at - BASELINE_DAYS, at).every((earlier) => earlier < 0.01));
+    if (index < 0) return [];
+    const services = rows.filter((row) => row.name === region && row.day === days[index]).sort((left, right) => right[basis] - left[basis]).slice(0, 3);
+    return [{ id: `region|${region}|${days[index]}`, source: "daily" as const, service: "", region, from: dayStart(days[index]), to: dayStart(days[index]) + DAY_MS, actual: costs[index], expected: 0, per: "day" as const, impact: costs[index], first: true,
+      causes: services.map((row) => `${row.detail}: ${usd(row[basis])} a day`) }];
+  });
+}
+
+/** The least history a live rate is compared with. */
+const LIVE_HISTORY_MS = 2 * DAY_MS;
+
+/**
+ * Services that cost much more an hour now than in the last week, or than their typical billed day while there is no
+ * week of readings yet. One reading is not enough: the one before it must have been as high.
+ */
+export function liveAnomalies(live: LiveRate, samples: Sample[], usualDay: Record<string, number>, open: Anomaly[], changes: ResourceChange[], limits: Limits): Anomaly[] {
+  const earlier = samples.filter((sample) => sample.at < live.at - 3 * HOUR_MS), previous = samples.filter((sample) => sample.at < live.at).at(-1);
+  const known = earlier.length > 0 && live.at - earlier[0].at >= LIVE_HISTORY_MS;
+  const services = new Set([...live.services.map((rate) => rate.service), ...open.map((item) => item.service)]);
+  const found: Anomaly[] = [];
+  for (const service of services) {
+    const hourly = live.services.find((rate) => rate.service === service)?.hourly ?? 0, history = earlier.map((sample) => sample.services[service] ?? 0);
+    const expected = known ? median(history) : (usualDay[service] ?? 0) / 24;
+    const limit = limitFor(expected, known ? spread(history) : 0, limits.minUsdPerDay / 24, limits.minPercent), going = open.find((item) => item.service === service);
+    if (hourly <= limit) { if (going) found.push({ ...going, to: live.at }); continue; }
+    if (going) { found.push({ ...going, actual: Math.max(going.actual, hourly), impact: (Math.max(going.actual, hourly) - going.expected) * 24 }); continue; }
+    if (!previous || (previous.services[service] ?? 0) <= limit) continue;
+    found.push({ id: `live|${service}|${live.at}`, source: "live", service, region: "", from: previous.at, to: null, actual: hourly, expected, per: "hour", impact: (hourly - expected) * 24, first: expected < 0.0005,
+      causes: changesOf(changes, service, live.at - DAY_MS, live.at + 1) });
+  }
+  return found;
+}
+
+const overlap = (left: Anomaly, right: Anomaly): boolean => left.from <= (right.to ?? Infinity) && right.from <= (left.to ?? Infinity);
+
+/**
+ * The incidents a bill shows, as the ones it showed before. Of a long one only the last month is looked at, so it seems to
+ * begin later; it keeps its entry. One that is not found again although it was going on is over: its limits were raised.
+ */
+export function continueDaily(known: Anomaly[], daily: Anomaly[], now: number): Anomaly[] {
+  const before = known.filter((item) => item.source === "daily"), found = new Set(daily.map((item) => item.id));
+  const going = daily.map((item) => {
+    const earlier = before.find((other) => !found.has(other.id) && other.service === item.service && other.region === item.region && other.from < item.from && overlap(other, item));
+    return earlier ? { ...earlier, to: item.to, actual: Math.max(earlier.actual, item.actual), impact: Math.max(earlier.impact, item.impact) } : item;
+  });
+  return [...going, ...before.filter((item) => item.to === null && !going.some(({ id }) => id === item.id)).map((item) => ({ ...item, to: now }))];
+}
+
+/** Joins what was found now with what was known. One incident stays one entry: the bill's or AWS's later word about it is added to what was found first. */
+export function mergeAnomalies(known: Anomaly[], found: Anomaly[]): Anomaly[] {
+  const merged = new Map(known.map((item) => [item.id, item]));
+  for (const item of found) {
+    const same = merged.get(item.id);
+    const other = same ? undefined : [...merged.values()].find((earlier) => earlier.source !== item.source && earlier.service !== "" && earlier.service === item.service && overlap(earlier, item));
+    if (other && item.source !== "live") merged.set(other.id, { ...other, confirmed: { by: item.source, actual: item.actual, expected: item.expected, impact: item.impact } });
+    else merged.set(item.id, { ...item, explanation: same?.explanation, confirmed: same?.confirmed });
+  }
+  return [...merged.values()];
+}
+
+export const fromAws = (item: AwsAnomaly, today: string): Anomaly => ({
+  id: `aws|${item.id}`, source: "aws", service: item.service, region: item.region, from: dayStart(item.from), to: item.to >= addDays(today, -1) ? null : dayStart(item.to) + DAY_MS,
+  actual: item.actual, expected: item.expected, per: "day", impact: item.impact, first: false, causes: item.causes,
+});

@@ -3,6 +3,7 @@ import { setShortcutKeymap } from "./shortcuts.js";
 import { applyAdminVisibility, showAdminTransferOffer, showTerminalNoticeOnce } from "./node-admin.js";
 import { api, savePreferences, savePreferencesInBackground } from "./api.js";
 import { clearAttachments } from "./attachments.js";
+import { openProjectCosts } from "./aws-costs-open.js";
 import { setComposerEnabled } from "./chat-controls.js";
 import { clearChat } from "./chat-transcript.js";
 import { elements } from "./elements.js";
@@ -294,6 +295,11 @@ export async function initializeApplication() {
     state.initialAction = null;
     const { openSettings } = await import("./settings.js");
     await openSettings("bob-master");
+  }
+  if (state.initialAwsCosts) {
+    const tab = state.initialAwsCosts;
+    state.initialAwsCosts = null;
+    await openProjectCosts(state.initialProjectId, tab);
   }
   // Direct team deep link (/?team=<id>&tab=live|assistants|memory|settings or /team/<id>).
   if (state.initialTeamId) {

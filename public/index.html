@@ -45,6 +45,8 @@
     <link rel="stylesheet" href="/phone-inbox.css" />
     <link rel="stylesheet" href="/nav-layout.css" />
     <link rel="stylesheet" href="/aidlc.css" />
+    <link rel="stylesheet" href="/aws-cost-charts.css" />
+    <link rel="stylesheet" href="/aws-costs.css" />
     <link rel="stylesheet" href="/paper.css" />
   </head>
   <body class="view-projects ws-column-inbox booting">
@@ -1052,6 +1054,7 @@
           <button class="settings-tab" type="button" data-settings-tab="commands" role="tab" id="settingsTab-commands" aria-controls="settingsPanel-commands" aria-selected="false" tabindex="-1" data-testid="settings-tab-commands"><span class="settings-tab-icon" style="--tile:#eab308" aria-hidden="true">⚡</span><span class="settings-tab-label">Commands</span></button>
           <button class="settings-tab" type="button" data-settings-tab="workspaces" role="tab" id="settingsTab-workspaces" aria-controls="settingsPanel-workspaces" aria-selected="false" tabindex="-1" data-testid="settings-tab-workspaces"><span class="settings-tab-icon" style="--tile:#06b6d4" aria-hidden="true">🗂️</span><span class="settings-tab-label">Workspaces</span></button>
           <button class="settings-tab" type="button" data-settings-tab="git" role="tab" id="settingsTab-git" aria-controls="settingsPanel-git" aria-selected="false" tabindex="-1" data-testid="settings-tab-git"><span class="settings-tab-icon" style="--tile:#f97316" aria-hidden="true">🌿</span><span class="settings-tab-label">Git</span></button>
+          <button class="settings-tab" type="button" data-settings-tab="aws-costs" role="tab" id="settingsTab-aws-costs" aria-controls="settingsPanel-aws-costs" aria-selected="false" tabindex="-1" data-requires-settings data-testid="settings-tab-aws-costs"><span class="settings-tab-icon" aria-hidden="true"></span><span class="settings-tab-label">AWS costs</span></button>
           </div>
           <div class="settings-group" data-settings-group="agents" role="none">
           <div class="settings-group-label" role="presentation" data-testid="settings-group-agents">AI and agents</div>
@@ -1971,6 +1974,13 @@
         </section>
 
         <section class="settings-panel" id="settingsPanel-connections" role="tabpanel" aria-labelledby="settingsTab-connections" tabindex="0" data-testid="settings-panel-connections" hidden></section>
+
+        <section class="settings-panel relay-panel" id="settingsPanel-aws-costs" role="tabpanel" aria-labelledby="settingsTab-aws-costs" tabindex="0" data-testid="settings-panel-aws-costs" hidden>
+          <div id="awsCostProjects" class="relay-list" data-testid="aws-cost-projects"></div>
+          <h3>Follow another project</h3>
+          <div id="awsCostProjectStart" class="aws-cost-start"></div>
+          <p class="settings-hint">Its page asks how to read AWS, how often, and what to tell you about. It is also in the project's menu, as “AWS costs”.</p>
+        </section>
 
         <section class="settings-panel" id="settingsPanel-git" role="tabpanel" aria-labelledby="settingsTab-git" tabindex="0" hidden>
           <p>Choose the default reviewer for Git review comments. Automatic picks the opposite harness to the one used last in the conversation. Reviewer changes save immediately.</p>

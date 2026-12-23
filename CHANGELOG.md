@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Follow what a project costs in AWS. **AWS costs** in a project's menu shows the bill, the forecast for the month, the cost right now, a breakdown by service, region, account or tag, and who changed what.
+- New instances and databases show their cost an hour within minutes, before AWS bills them. Unusual spending is found on its own.
+- It also looks for what is suspicious in the account and tells you: a service or a region nobody used before, an unknown IP address, secrets or a database used in an unusual way, several new users or keys, failed sign-ins, protection switched off, things opened to the internet, and what GuardDuty found. The **Anomalies** tab has who did it, from where, and what the AI makes of it.
+- Reading works with an access key from Secrets, the role of the EC2 instance Joint Bob runs on, or an AWS CLI profile, at the times you describe.
+- An AI explains the costs, suggests what would save money and answers your questions about them.
+- Set alerts on an amount, the forecast, the budget, a new resource, a change someone makes, or a question the AI answers. They reach you in Joint Bob, by push notification, ntfy or Telegram.
+- Make cost reports when you need one or by a schedule, and choose which panels the page shows.
+
 ## 2.394.0 — 2026-12-23
 
 - AI-DLC works with the automations a project already has. The wizard reads them from every machine and, for each job, lets you choose AI-DLC, your own automation or nobody. One whose name fits a job is chosen for you. AI-DLC never changes or deletes an automation it did not create.

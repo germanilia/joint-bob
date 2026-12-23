@@ -50,8 +50,12 @@ export function s3ObjectUrl(target: S3Target, key: string): URL {
 
 export interface SignedRequest { method: string; url: URL; headers?: Record<string, string>; payloadHash: string; credentials: S3Credentials; region: string; now?: Date }
 
-/** The headers to send: the given ones, the date, the payload hash, the session token and the signature over all of them and the host. */
 export function signS3Request(request: SignedRequest): Record<string, string> {
+  return signAwsRequest({ ...request, service: "s3" });
+}
+
+/** The headers to send: the given ones, the date, the payload hash, the session token and the signature over all of them and the host. */
+export function signAwsRequest(request: SignedRequest & { service: string }): Record<string, string> {
   const amzDate = (request.now ?? new Date()).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
   const day = amzDate.slice(0, 8);
   const sent: Record<string, string> = {
@@ -69,9 +73,9 @@ export function signS3Request(request: SignedRequest): Record<string, string> {
     .sort((left, right) => (left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : left[1] < right[1] ? -1 : left[1] > right[1] ? 1 : 0))
     .map(([name, value]) => `${name}=${value}`).join("&");
   const canonicalRequest = [request.method, canonicalPath, canonicalQuery, canonicalHeaders, names.join(";"), request.payloadHash].join("\n");
-  const scope = `${day}/${request.region}/s3/aws4_request`;
+  const scope = `${day}/${request.region}/${request.service}/aws4_request`;
   const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, sha256(canonicalRequest)].join("\n");
-  const key = hmac(hmac(hmac(hmac(`AWS4${request.credentials.secretAccessKey}`, day), request.region), "s3"), "aws4_request");
+  const key = hmac(hmac(hmac(hmac(`AWS4${request.credentials.secretAccessKey}`, day), request.region), request.service), "aws4_request");
   const signature = createHmac("sha256", key).update(stringToSign).digest("hex");
   return { ...sent, authorization: `AWS4-HMAC-SHA256 Credential=${request.credentials.accessKeyId}/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}` };
 }
