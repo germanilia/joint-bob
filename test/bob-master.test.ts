@@ -43,6 +43,18 @@ test("a decision model only chooses saved workflows and a planner cannot introdu
   }), /could not turn that request into a supported action/i);
 });
 
+test("a request cut off after its first words asks for the rest, and a joining word left at its end is dropped", async () => {
+  const settings = masterSettingsSchema.parse({ planner: { provider: "ollama", model: "fixture" } });
+  for (const said of ["I want", "Can you?", "Could you", "so I can", "And then", "I need."]) {
+    const plan = await resolveMasterRequest(said, settings, [], noModels);
+    assert.deepEqual(plan, { reply: "I only heard the beginning. What should I do?" }, said);
+  }
+  for (const said of ["Search Google for lake houses .And", "search google for lake houses and", "Search Google for lake houses, but."]) {
+    const [page] = (await resolveMasterRequest(said, settings, [], noModels)).steps!;
+    assert.equal(new URL(page.target).searchParams.get("q"), "lake houses", said);
+  }
+});
+
 test("duplicate aliases, conflicting hotkeys and executable targets are rejected", () => {
   const workflow = { name: "Work", aliases: ["usual task"], steps: [{ kind: "open", target: "Calendar" }] };
   assert.equal(masterSettingsSchema.safeParse({ workflows: [workflow, { ...workflow, name: "Other" }] }).success, false);
@@ -586,32 +598,4 @@ test("a column added during a spreadsheet export keeps the page, size and destin
     const step = result.steps![0];
     assert.ok(step.kind === "exportLinks" && step.target === excel.id && step.limit === 10 && step.includeViews && !step.rankByViews);
   }
-});
-
-test("a stalled OpenAI Realtime plan gets one fresh attempt without replaying actions or cancellation", async t => {
-  const settings = masterSettingsSchema.parse({ planner: { provider: "openai-realtime", model: "gpt-realtime", secretAccountId: "fixture" } });
-  const ask = (signal: AbortSignal, plan: typeof import("../src/bob-master/providers.js").askPlanner) =>
-    resolveMasterRequest("Prepare a draft with this file attached", settings, [], { ...noModels, plan }, signal);
-  const timeout = AbortSignal.timeout;
-  t.mock.method(AbortSignal, "timeout", () => timeout(10));
-  const outer = new AbortController();
-  let attempts = 0;
-  const result = await ask(outer.signal, async (_config, _prompt, signal, _stream, issue) => {
-    assert.equal(issue, undefined);
-    if (++attempts === 1) {
-      assert.notEqual(signal, outer.signal);
-      await new Promise(resolve => setTimeout(resolve, 25));
-      signal!.throwIfAborted();
-    }
-    assert.equal(signal, outer.signal);
-    return { reply: "Which app?" };
-  });
-  assert.equal(result.reply, "Which app?");
-  assert.equal(attempts, 2);
-  await assert.rejects(ask(outer.signal, async () => {
-    attempts++;
-    outer.abort();
-    outer.signal.throwIfAborted();
-  }), /aborted/i);
-  assert.equal(attempts, 3);
 });

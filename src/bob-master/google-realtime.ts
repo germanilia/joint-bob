@@ -1,6 +1,6 @@
 import { WebSocket } from "ws";
 import { googleRealtimeCredential } from "../secrets.js";
-import { ModelOutput } from "./output.js";
+import { ModelOutput, Unanswered, watchSilence } from "./output.js";
 import { extractGeminiToolArgs, geminiLiveTools, geminiToolNameFor, normalizeStructuredArgs, type PlannerSchema } from "./schemas.js";
 
 export const GOOGLE_REALTIME_MODELS = [
@@ -33,18 +33,18 @@ export function closeGoogleRealtime() {
   existing?.socket.terminate();
 }
 
-function closeReason(code: number, rawReason: Buffer): string {
+function closeReason(code: number, rawReason: Buffer): Error {
   const detail = rawReason.toString("utf8").replace(/\s+/g, " ").trim().slice(0, 160);
   if (code === 1008 || /api[_ ]?key|unauth|permission|forbidden/i.test(detail)) {
-    return "Google AI Studio rejected the key or model access. Check Settings → Secrets and the selected Gemini Live model.";
+    return new Error("Google AI Studio rejected the key or model access. Check Settings → Secrets and the selected Gemini Live model.");
   }
   if (/quota|resource[_ ]?exhausted|429|rate[_ ]?limit|billing/i.test(detail)) {
-    return "Google AI Studio quota or billing limit reached. Check your API usage limits, or choose another planning model in Settings → Bob Master.";
+    return new Error("Google AI Studio quota or billing limit reached. Check your API usage limits, or choose another planning model in Settings → Bob Master.");
   }
   if (code === 1007) {
-    return detail ? `Google Realtime rejected the request (${detail}).` : "Google Realtime rejected the request.";
+    return new Error(detail ? `Google Realtime rejected the request (${detail}).` : "Google Realtime rejected the request.");
   }
-  return "Google Realtime disconnected before the plan was complete.";
+  return new Unanswered("Google Realtime disconnected before the plan was complete.");
 }
 
 function setupPayload(model: string) {
@@ -76,8 +76,8 @@ function setupReady(socket: WebSocket, model: string) {
     socket.on("message", receive);
     if (socket.readyState === WebSocket.OPEN) sendSetup();
     else socket.once("open", sendSetup);
-    socket.once("error", () => reject(new Error("Could not connect to Google Realtime. Check the secret, model and network.")));
-    socket.once("close", (code, reason) => reject(new Error(closeReason(code, reason))));
+    socket.once("error", () => reject(new Unanswered("Could not connect to Google Realtime. Check the secret, model and network.")));
+    socket.once("close", (code, reason) => reject(closeReason(code, reason)));
   });
   setup.catch(() => undefined);
   return setup;
@@ -112,6 +112,7 @@ export function askGoogleRealtime(
   image?: string,
   schema?: PlannerSchema,
   autoWarm = false,
+  silence?: number,
 ) {
   signal?.throwIfAborted();
   const key = model + "\n" + accountId;
@@ -124,7 +125,7 @@ export function askGoogleRealtime(
   if (autoWarm && !signal?.aborted) prepareGoogleRealtime(model, accountId);
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  return googleRealtimeAnswer(line.socket, model, prompt, active, output, image, line.setup, schema);
+  return googleRealtimeAnswer(line.socket, model, prompt, active, output, image, line.setup, schema, silence);
 }
 
 interface GeminiMessage {
@@ -145,6 +146,7 @@ export async function googleRealtimeAnswer(
   image?: string,
   setup = setupReady(socket, model),
   schema?: PlannerSchema,
+  silence?: number,
 ) {
   const toolName = geminiToolNameFor(schema);
   const parts: object[] = [{ text: `Call ${toolName} once. ${prompt}` }];
@@ -162,6 +164,7 @@ export async function googleRealtimeAnswer(
   let receiveListener: ((data: Buffer) => void) | undefined;
   let closeListener: ((code: number, reason: Buffer) => void) | undefined;
   let errorListener: (() => void) | undefined;
+  let endWatch: (() => void) | undefined;
   return new Promise<unknown>((resolve, reject) => {
     abortListener = () => reject(signal.reason);
     receiveListener = (data: Buffer) => {
@@ -169,7 +172,7 @@ export async function googleRealtimeAnswer(
       let msg: GeminiMessage;
       try { msg = JSON.parse(data.toString()); } catch { return; }
       if (msg.error) {
-        reject(new Error(closeReason(1007, Buffer.from(msg.error.message ?? msg.error.status ?? ""))));
+        reject(closeReason(1007, Buffer.from(msg.error.message ?? msg.error.status ?? "")));
         return;
       }
       const call = msg.toolCall?.functionCalls?.[0];
@@ -203,8 +206,9 @@ export async function googleRealtimeAnswer(
         catch (error) { reject(error); }
       }
     };
-    closeListener = (code: number, reason: Buffer) => reject(new Error(closeReason(code, reason)));
-    errorListener = () => reject(new Error("Google Realtime encountered a connection error."));
+    closeListener = (code: number, reason: Buffer) => reject(closeReason(code, reason));
+    errorListener = () => reject(new Unanswered("Google Realtime encountered a connection error."));
+    endWatch = watchSilence(socket, silence, () => reject(new Unanswered("Google Realtime stopped answering. Try again.")));
     socket.on("message", receiveListener);
     socket.once("close", closeListener);
     socket.once("error", errorListener);
@@ -212,6 +216,7 @@ export async function googleRealtimeAnswer(
     if (signal.aborted) return abortListener();
     setup.then(() => { if (!signal.aborted) socket.send(JSON.stringify(request)); }, reject);
   }).finally(() => {
+    endWatch?.();
     if (abortListener) signal.removeEventListener("abort", abortListener);
     if (receiveListener) socket.off("message", receiveListener);
     if (closeListener) socket.off("close", closeListener);

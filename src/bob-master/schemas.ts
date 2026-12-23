@@ -10,6 +10,9 @@ const interactKinds = [
 
 const interactOutcomes = ["observed", "pass", "fail", "inconclusive"];
 
+// What may follow an action in one answer, see `following` in interaction.ts.
+const followKinds = ["press", "set", "add", "select", "confirm", "increment", "decrement", "returnKey", "tabKey", "downKey", "upKey", "click"];
+
 function strictObject(properties: Record<string, unknown>, required = Object.keys(properties)) {
   return { type: "object", properties, required, additionalProperties: false };
 }
@@ -17,13 +20,17 @@ function strictObject(properties: Record<string, unknown>, required = Object.key
 // OpenAI /v1/realtime rejects tools[].strict ("Unknown parameter: 'response.tools[0].strict'."), so keep typed parameters without strict.
 const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Record<string, unknown> }> = {
   interact: {
-    description: "Return one next desktop interaction action, report, done, blocked, wait, look, collect, find, or continue.",
+    description: "Return the next desktop interaction action, with those that follow from the same list in then, or a report, done, blocked, wait, look, collect, find, or continue.",
     parameters: strictObject({
       kind: { type: "string", enum: interactKinds },
+      label: { type: ["string", "null"] },
       index: { type: ["integer", "null"] },
       value: { type: ["string", "null"] },
       reply: { type: ["string", "null"] },
       irreversible: { type: ["boolean", "null"] },
+      then: { type: ["array", "null"], items: strictObject({
+        kind: { type: "string", enum: followKinds }, label: { type: "string" }, index: { type: "integer" }, value: { type: "string" }, irreversible: { type: "boolean" },
+      }, ["kind", "label", "index"]) },
       links: { type: ["integer", "null"] },
       outcome: { type: ["string", "null"], enum: [...interactOutcomes, null] },
       expected: { type: ["string", "null"] },
@@ -131,13 +138,16 @@ const interactFieldsByKind: Record<string, Set<string>> = {
   find: new Set(["kind", "value"]),
   done: new Set(["kind", "reply"]),
   blocked: new Set(["kind", "reply"]),
-  set: new Set(["kind", "index", "value", "irreversible"]),
-  add: new Set(["kind", "index", "value", "irreversible"]),
+  set: new Set(["kind", "label", "index", "value", "irreversible", "then"]),
+  add: new Set(["kind", "label", "index", "value", "irreversible", "then"]),
+  scrollDown: new Set(["kind", "label", "index", "value"]),
+  scrollUp: new Set(["kind", "label", "index", "value"]),
 };
-const defaultInteractFields = new Set(["kind", "index", "irreversible"]);
+const defaultInteractFields = new Set(["kind", "label", "index", "irreversible", "then"]);
 
 // Strip top-level null properties emitted by OpenAI strict schemas so Zod .optional() fields pass.
 // For interact, also drop fields belonging to other union branches (e.g. gemini-4-live adding "expected" to "set").
+// The actions in `then` are cleaned the same way.
 // Never strip null inside memory.changes[i].value, where null explicitly forgets a preference.
 export function normalizeStructuredArgs(value: unknown, schema?: PlannerSchema): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
@@ -149,7 +159,7 @@ export function normalizeStructuredArgs(value: unknown, schema?: PlannerSchema):
   for (const [key, entry] of Object.entries(record)) {
     if (entry === null) continue;
     if (allowed && !allowed.has(key)) continue;
-    cleaned[key] = entry;
+    cleaned[key] = schema === "interact" && key === "then" && Array.isArray(entry) ? entry.map(item => normalizeStructuredArgs(item, schema)) : entry;
   }
   return cleaned;
 }
@@ -157,15 +167,19 @@ export function normalizeStructuredArgs(value: unknown, schema?: PlannerSchema):
 const geminiDeclarations = [
   {
     name: "submit_interact",
-    description: "Return one next desktop interaction action, report, done, blocked, wait, look, collect, find, or continue.",
+    description: "Return the next desktop interaction action, with those that follow from the same list in then, or a report, done, blocked, wait, look, collect, find, or continue.",
     parameters: {
       type: "OBJECT",
       properties: {
         kind: { type: "STRING", enum: interactKinds },
+        label: { type: "STRING" },
         index: { type: "INTEGER" },
         value: { type: "STRING" },
         reply: { type: "STRING" },
         irreversible: { type: "BOOLEAN" },
+        then: { type: "ARRAY", items: { type: "OBJECT", required: ["kind", "label", "index"], properties: {
+          kind: { type: "STRING", enum: followKinds }, label: { type: "STRING" }, index: { type: "INTEGER" }, value: { type: "STRING" }, irreversible: { type: "BOOLEAN" },
+        } } },
         links: { type: "INTEGER" },
         outcome: { type: "STRING", enum: interactOutcomes },
         expected: { type: "STRING" },

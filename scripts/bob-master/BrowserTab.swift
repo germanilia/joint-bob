@@ -22,6 +22,49 @@ import ApplicationServices
     }
 }
 
+// A browser lets the links and buttons of a page be pressed only once something asks it to serve assistive software, and
+// a large page then takes a while to be ready. Bob leaves that on for two minutes after work in a page, so that what the
+// person asks next starts at once. Where something else had asked, such as VoiceOver, Bob changes nothing.
+// While it is on, the browser moves its windows in steps, so Bob ends it before it places one.
+@MainActor final class PageAccess {
+    private var asked = Set<pid_t>(), endings: [pid_t: Task<Void, Never>] = [:]
+    private static let kept = Duration.seconds(120)
+
+    init() {
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.asked.forEach { self?.withdraw($0) } }
+        }
+    }
+
+    // Work in a page of this browser begins.
+    func begin(_ browser: pid_t) { endings.removeValue(forKey: browser)?.cancel() }
+
+    // Asks a browser that serves none yet, and says whether it did.
+    func ask(_ browser: pid_t) -> Bool {
+        let root = AXUIElementCreateApplication(browser)
+        var on: CFTypeRef?
+        if AXUIElementCopyAttributeValue(root, Self.name, &on) == .success, on as? Bool == true { return false }
+        _ = AXUIElementSetAttributeValue(root, Self.name, kCFBooleanTrue)
+        asked.insert(browser)
+        return true
+    }
+
+    func end(_ browser: pid_t) {
+        guard asked.contains(browser) else { return }
+        begin(browser)
+        endings[browser] = Task {
+            try? await Task.sleep(for: Self.kept)
+            if !Task.isCancelled { withdraw(browser) }
+        }
+    }
+
+    private static let name = "AXEnhancedUserInterface" as CFString
+    func withdraw(_ browser: pid_t) {
+        begin(browser)
+        if asked.remove(browser) != nil { _ = AXUIElementSetAttributeValue(AXUIElementCreateApplication(browser), Self.name, kCFBooleanFalse) }
+    }
+}
+
 // The tab in front of a browser window, read and steered through Accessibility alone. It needs no macOS Automation
 // access, so no system prompt can come up. Other tabs are never looked at here. Chrome, Edge and Brave name the page of
 // the tab in front on their window, Safari on the page's own part. Firefox is not read: there a page opens the way it

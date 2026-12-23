@@ -26,12 +26,12 @@ enum LinkWorkbook {
     }
 
     private static func parts(_ links: [PageExcerpt.Link]) -> [String: String] {
-        let counted = !links.isEmpty && links.allSatisfy { $0.views != nil }
-        let dated = !links.isEmpty && links.allSatisfy { $0.uploaded != nil }
+        // A column for what the page showed of any link. The others have an empty cell there.
+        let counted = links.contains { $0.views != nil }, dated = links.contains { $0.uploaded != nil }
         var rows = row(1, "Title", "URL", counted ? "Views" : nil, dated ? "Uploaded" : nil), cells = "", targets = ""
         for (i, link) in links.enumerated() {
             let address = link.url.absoluteString
-            rows += row(i + 2, link.title, address, counted ? link.views : nil, dated ? link.uploaded : nil)
+            rows += row(i + 2, link.title, address, counted ? link.views ?? "" : nil, dated ? link.uploaded ?? "" : nil)
             cells += #"<hyperlink ref="B\#(i + 2)" r:id="link\#(i)"/>"#
             targets += #"<Relationship Id="link\#(i)" Type="\#(relNS)/hyperlink" Target="\#(escape(address))" TargetMode="External"/>"#
         }

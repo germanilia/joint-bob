@@ -98,6 +98,8 @@ struct StoppedWork {
             pauseStart = Date()
         }
     }
+    // How often the person has taken over from Bob. What Bob had decided before is decided anew.
+    private var takeovers = 0
     @Published var pending: Step?
     @Published var voiceEnabled = false
     @Published var workflowName = ""
@@ -108,6 +110,7 @@ struct StoppedWork {
     private var lastApp: String?
     private var lastBrowser: Step?
     private let ownTab = OwnTab()
+    private let pageAccess = PageAccess()
     private var pageLinks: [PageExcerpt.Link] = []
     // The address their tab showed when Bob read them.
     private var pageLinksAt: URL?
@@ -196,7 +199,7 @@ struct StoppedWork {
     private let speaker = AVSpeechSynthesizer()
     private let bridge: MasterBridge
     private let approvals: SavedApprovals
-    private let bobURL: URL
+    let bobURL: URL
     private let ring = SpotRing()
     private let guide = ScreenGuide()
     var onConfig: ((MasterConfig) -> Void)?
@@ -214,7 +217,11 @@ struct StoppedWork {
         approvals = SavedApprovals(defaults: .standard, directory: bridge.dataDirectory)
         #endif
         self.bobURL = bobURL
+        bridge.inUse = { [weak self] in self?.inUse == true }
     }
+
+    // A call, a request, a question that waits for an answer, or words that are not sent yet.
+    private var inUse: Bool { conversation || recording || openingMic || busy || pending != nil || (typing && !draft.isEmpty) }
 
     func allowApp(_ url: URL) async {
         do {
@@ -326,7 +333,7 @@ struct StoppedWork {
     private func desktop(_ config: MasterConfig?) -> Desktop {
         Desktop(bobURL: bobURL, allowedApps: config?.allowedApps ?? [], allowAllApps: config?.allowAllApps == true,
                 readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook),
-                navigate: navigateJointBob, handoff: checkpoint, ownTab: ownTab,
+                navigate: navigateJointBob, handoff: checkpoint, takeovers: { self.takeovers }, ownTab: ownTab, pageAccess: pageAccess,
                 sight: config?.sight == true ? Sight(mark: ring.show) : nil, pictures: config?.pictures == true, guide: guide)
     }
 
@@ -387,6 +394,25 @@ struct StoppedWork {
         }
     }
 
+    // The plan with the work in a window that taking links leads to. A table takes them as a file, a web page in the
+    // steps that open it, and any other app in its window, where a plan that names that work already does it once.
+    static func withWindowWork(_ steps: [Step], goal: String) -> [Step] {
+        steps.enumerated().flatMap { index, step -> [Step] in
+            guard step.kind == "exportLinks", !Step.Browser.supports(step.target), !Desktop.opensTables(step.target),
+                  !steps.dropFirst(index + 1).contains(where: { $0.kind == "operate" && $0.target == step.target }) else { return [step] }
+            return [step, Step(kind: "operate", target: step.target, control: nil, value: nil, ifMissing: nil, goal: goal)]
+        }
+    }
+
+    // A run the way a saved workflow keeps it. The work in the app that takes the links comes with taking them each time,
+    // see above. In a spreadsheet, which takes them as a file, such work is a step of its own.
+    static func forWorkflow(_ steps: [Step], opensTables: @MainActor (String) -> Bool = Desktop.opensTables) -> [Step] {
+        steps.enumerated().filter { index, step in
+            step.kind != "operate" || index == 0 || steps[index - 1].kind != "exportLinks" || steps[index - 1].target != step.target
+                || opensTables(step.target)
+        }.map(\.element)
+    }
+
     private func saveTurn(_ entry: MasterTurn) {
         learning = ""
         let completed = entry.status == "completed" && !lastRun.isEmpty ? lastRun : nil
@@ -405,6 +431,7 @@ struct StoppedWork {
     // over, and neither does a click while Bob opens an app or a page.
     func mouseTakeover() {
         guard busy, inWindow, pending == nil, pauseReason == nil else { return }
+        takeovers += 1
         pauseReason = "Mouse control is yours. Resume when ready."
     }
 
@@ -436,6 +463,7 @@ struct StoppedWork {
         try Task.checkCancellation()
         if signIn {
             if conversation || recording { muted = true; stopVoice() }
+            takeovers += 1
             pauseReason = "Sign in directly in the app, then resume. Keep passwords out of Bob."
         }
         let paused = pauseReason != nil
@@ -568,6 +596,7 @@ struct StoppedWork {
                     }
                 }
             }
+            steps = Self.withWindowWork(steps, goal: asked)
             guidance = steps.last?.kind == "guide"
             var tested: Interaction.TestRun?
             // The browser a page of this request opened in. Work inside that page goes there, whichever browser the
@@ -666,26 +695,24 @@ struct StoppedWork {
                     let chosen = Array(pageLinks.prefix(step.limit ?? pageLinks.count))
                     let taken = Desktop.held(chosen.map(\.block), separator: "\n\n")
                     holding = taken.text
+                    // What the person asked for and the page did not show.
+                    var missing: [String] = []
+                    if let limit = step.limit, chosen.count < limit { missing.append("You asked for \(limit) links. The page showed \(chosen.count) that fit.") }
                     let uncounted = step.includeViews == true ? chosen.filter { $0.views == nil }.count : 0
+                    if uncounted > 0 { missing.append("The page showed no view count Bob could read for \(uncounted) of the \(chosen.count) links.") }
                     if Desktop.opensTables(step.target) {
                         status = "Preparing link table…"
                         restarts = false
                         lines.append(try await desktop.exportLinks(chosen, to: step.target, bridge: bridge, approve: approve))
-                        // A table lists view counts only when every link has one.
-                        if uncounted > 0 { lines.append("The table has no view counts: the page showed none Bob could read for \(uncounted) of its \(chosen.count) links.") }
+                        lines += missing
                     } else {
-                        // An email, a note or a document takes the links as text, typed into its window.
+                        // An email, a note, a document or a web page takes the links as text, in a step that follows.
                         guard !chosen.isEmpty else { throw MasterError("No matching links were exposed. Ask Bob to list the results on the selected page first.") }
                         guard taken.count > 0 else { throw MasterError("The first link is too long for Bob to carry over.") }
                         lines.append(taken.count < chosen.count
                             ? "Took the first \(taken.count) of \(chosen.count) links from the page. The rest are more than Bob can carry over at once."
                             : "Took \(chosen.count) links from the page.")
-                        if uncounted > 0 { lines.append("The page showed no view count Bob could read for \(uncounted) of the \(chosen.count) links.") }
-                        // Links for a web page are kept: the steps that follow open that page and enter them there.
-                        if !Step.Browser.supports(step.target) {
-                            let task = Step(kind: "operate", target: step.target, control: nil, value: nil, ifMissing: nil, goal: asked)
-                            lines.append(try await workInside(task, then: Array(steps[(index + 1)...])).0)
-                        }
+                        lines += missing
                     }
                 } else if step.kind == "overlay", let message = step.value {
                     guide.show(nil, title: "Bob Master", text: message)
@@ -740,7 +767,7 @@ struct StoppedWork {
                 lastRun = last.kind == "exportLinks" && steps.first?.kind != "browser" ? [] : steps
                 lastApp = ["operate", "guide", "menu", "keys", "type", "link", "scroll"].contains(last.kind) ? last.target : workedIn
             }
-            if let task = steps.last(where: { $0.kind == "operate" || ($0.kind == "exportLinks" && $0.target == workedIn) }) {
+            if let task = steps.last(where: { $0.kind == "operate" }) {
                 // What Bob did in the app and how it ended, so that the next words can lean on it.
                 recall(asked, (["Worked in \(task.target)."] + inside + (privateOutput ? [] : [result])).joined(separator: "\n"))
             } else if !steps.contains(where: { $0.kind == "inbox" || $0.kind == "readWindow" || ($0.kind == "bob" && $0.target == "navigate") || ($0.kind == "browser" && $0.goal != nil) }) {
@@ -843,7 +870,7 @@ struct StoppedWork {
         turn = Task {
             defer { if !Task.isCancelled { turn = nil; busy = false } }
             do {
-                let response = try await bridge.request(.init(op: "remember", text: name, steps: lastRun))
+                let response = try await bridge.request(.init(op: "remember", text: name, steps: Self.forWorkflow(lastRun)))
                 try Task.checkCancellation()
                 result = response.reply ?? "Workflow saved"
                 status = "Ready"
@@ -2143,8 +2170,10 @@ struct StoppedWork {
     private let statusFile: URL
     private let script: String
     private let release: String
+    private let quiet: Bool
 
-    init(model: MasterModel, bridge: MasterBridge, bridgeVersion: String) {
+    init(model: MasterModel, bridge: MasterBridge, bridgeVersion: String, quiet: Bool) {
+        self.quiet = quiet
         // The same Mac binary can serve several Joint Bob releases.
         self.release = bridgeVersion
         self.script = bridge.script
@@ -2166,10 +2195,11 @@ struct StoppedWork {
                     return
                 }
             }
+            let shown = !quiet || others.contains(where: showsWindow)
             for other in others { other.terminate() }
             for _ in 0..<30 {
                 if others.allSatisfy({ $0.isTerminated }) {
-                    setup()
+                    setup(shown: shown)
                     return
                 }
                 do { try await Task.sleep(for: .milliseconds(100)) }
@@ -2179,7 +2209,16 @@ struct StoppedWork {
         }
     }
 
-    private func setup() {
+    // Whether a copy that is about to go has its window on the screen.
+    private func showsWindow(_ app: NSRunningApplication) -> Bool {
+        let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains {
+            $0[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier
+                && $0[kCGWindowLayer as String] as? Int == NSWindow.Level.floating.rawValue
+        }
+    }
+
+    private func setup(shown: Bool) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = "Bob"
         let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
@@ -2212,7 +2251,7 @@ struct StoppedWork {
             self?.register([config.shortcuts.show, config.shortcuts.mute, config.shortcuts.kill])
         }
         register(["ctrl+option+b", "ctrl+option+m", "ctrl+option+escape"])
-        show()
+        if shown { show() } else { model.refresh() }
         model.showMissingPermissions()
     }
 
@@ -2220,7 +2259,7 @@ struct StoppedWork {
         let failed = hotKeys.configure(chords + ["ctrl+option+r"])
         model.hotKeyWarning = failed.isEmpty ? "" : "Shortcuts unavailable: \(failed.joined(separator: ", ")). Use the Bob menu."
         do {
-            let status = try JSONSerialization.data(withJSONObject: ["release": release, "script": script, "pid": ProcessInfo.processInfo.processIdentifier, "failed": failed, "show": chords[0]])
+            let status = try JSONSerialization.data(withJSONObject: ["release": release, "script": script, "url": model.bobURL.absoluteString, "pid": ProcessInfo.processInfo.processIdentifier, "failed": failed, "show": chords[0]])
             try status.write(to: statusFile, options: .atomic)
         } catch { NSLog("Could not save Bob Master shortcut status: %@", error.localizedDescription) }
     }
@@ -2802,8 +2841,9 @@ struct StoppedWork {
         precondition(!MasterModel.stillAsking("open Notes", in: "open Notesbook"))
         let twins = [(frame, "Inbox" as String?), (frame, "Results" as String?)]
         precondition(VisualLabel.windowIndex(twins, frame: frame, title: "Results") == 1)
-        precondition(VisualLabel.windowIndex(twins, frame: frame, title: nil) == nil)
-        precondition(VisualLabel.windowIndex(twins + [twins[1]], frame: frame, title: "Results") == nil)
+        precondition(VisualLabel.windowIndex(twins, frame: frame, title: nil) == 0 && VisualLabel.windowIndex(twins, frame: frame, title: "Results · Work") == 0,
+                     "Two windows in one place left Bob without a picture")
+        precondition(VisualLabel.windowIndex(twins + [twins[1]], frame: frame, title: "Results") == 1)
         precondition(VisualLabel.windowIndex(twins, frame: frame.offsetBy(dx: 80, dy: 0), title: "Results") == nil)
         precondition(VisualLabel.windowIndex([(frame, nil)], frame: frame, title: "Results") == 0)
         let filter = Interaction.Attempt(kind: "press", label: "Filter", changed: true)
@@ -2909,6 +2949,10 @@ struct StoppedWork {
             _ = try await desktop.execute(restricted) { _ in preconditionFailure("Invalid request reached approval") }
             preconditionFailure("Expected desktop request to fail")
         } catch { precondition(error.localizedDescription.contains("Settings → Bob Master")) }
+        // An app that fails to tell one thing about a part has answered. One that does not answer has not.
+        func answers(_ error: AXError) -> Bool { do { return try Desktop.answer(error, nil) == nil } catch { return false } }
+        precondition([.noValue, .attributeUnsupported, .failure].allSatisfy(answers) && ![AXError.cannotComplete, .invalidUIElement, .apiDisabled].contains(where: answers),
+                     "A part without a kind hides its window, or an app that gives no answer passes for one that has nothing to say")
         // An app that gives no answer at first is asked again, and one that never answers ends the read.
         var asked = 0
         let answered = try! await desktop.observeAfterSignIn { () -> Int in
@@ -2964,8 +3008,17 @@ struct StoppedWork {
         precondition(Step.asked(in: "send it", language: "de-DE").isEmpty)
         for text in ["I added the address but don't send anything until I review it", "No, I said don’t send it",
                      "Don't send anything, just write the email", "Draft without sending or deleting it",
-                     "Do not pay or submit the order", "Never publish this", "Save a draft, no sending"] {
+                     "Do not pay or submit the order", "Never publish this", "Save a draft, no sending",
+                     "Put the shoes in the cart without placing the order", "Clean it up without sending, posting and deleting it"] {
             precondition(Step.asked(in: text, language: "en").isEmpty, "Asked for an explicitly forbidden action: " + text)
+        }
+        for text in ["No, send it to Dana", "Don't use the web page. Send it from Mail", "Write it without a greeting and send it"] {
+            let intent = Step.intent(in: text, language: "en")
+            precondition(intent.ask == ["send"] && intent.deny.isEmpty, "Read as forbidden: " + text)
+        }
+        for text in ["Don't. Send it later", "No! Don't send it", "No sending", "Never, ever send it",
+                     "Write an email to Dana without pressing send", "Fill in the form without hitting submit, and save it"] {
+            precondition(Step.intent(in: text, language: "en").deny == ["send"], "Read as allowed: " + text)
         }
         let refused = Step.intent(in: "Draft without sending it\nThe person then said: Add a closing.", language: "en")
         precondition(approvals.contains(sending) && refused.deny.contains(sending.approvalFamily!))
@@ -2980,9 +3033,14 @@ struct StoppedWork {
             precondition(filter.asksFirst && filter.approvalFamily == "money")
         }
         for label in ["AXCheckBox · Stops → Nonstop", "AXButton · Select currency", "AXLink · Result item 0",
-                      "AXButton · Flight → Search", "AXButton · Filters → Clear all", "AXButton · Filter flights"] {
+                      "AXButton · Flight → Search", "AXButton · Filters → Clear all", "AXButton · Filter flights",
+                      "AXButton · All Clear", "AXButton · Clear"] {
             precondition(!inWindow("press", label).asksFirst, label)
         }
+        precondition(inWindow("press", "AXButton · Clear History").approvalFamily == "delete")
+        var clearing = inWindow("press", "AXButton · Clear")
+        clearing.irreversible = true
+        precondition(clearing.asksFirst, "A key the planner marked as final did not ask")
         for label in ["AXButton · Reserve this room", "AXButton · Fare details → Book now", "AXButton · Results → Confirm reservation",
                       "AXButton · Book now", "AXButton · Confirm reservation", "AXButton · Pay now", "AXButton · Place order"] {
             precondition(inWindow("press", label).approvalFamily == "money", label)
@@ -3065,6 +3123,13 @@ struct StoppedWork {
             precondition(AppControl.sensitive([label]), label + " would be listed")
         }
         precondition(!AppControl.sensitive(["Full name", "Street", "Passenger name"]))
+        // A part of a form without a name goes by the text before or above it, a box to tick by the text after it.
+        func away(_ x: CGFloat, _ y: CGFloat, box: Bool = false) -> CGFloat? {
+            AppControl.distance(from: CGRect(x: x, y: y, width: 80, height: 16), to: CGRect(x: 120, y: 100, width: 150, height: 24), box: box)
+        }
+        precondition(away(30, 104) == 10 && away(120, 80) == 44 && away(280, 104, box: true) == 10 && away(30, 104, box: true) == 50)
+        precondition(away(280, 104) == nil && away(120, 80, box: true) == nil && away(120, 128) == nil && away(200, 80) == nil && away(-140, 104) == nil,
+                     "A text named a part it does not belong to")
         // A tab that shows no page yet is Bob's to use, one whose address is not known is not, and a site is the same
         // with or without "www.".
         for address in ["chrome://newtab/", "chrome://new-tab-page/", "edge://newtab/", "about:blank"] {
@@ -3314,24 +3379,42 @@ struct StoppedWork {
         let reads = Step(kind: "exportLinks", target: "com.test", control: nil, value: nil, ifMissing: nil, goal: "Top ten")
         let works = Step(kind: "operate", target: "com.test", control: nil, value: nil, ifMissing: nil, goal: "Write it")
         precondition(reads.restarts && !reads.repeatable && !works.restarts, "Work in a window would start a second time")
+        // Links for an app are taken, and then Bob works in its window with them: once, also where the plan names that
+        // work already. A web page is opened first, and what follows for another app stays as it is.
+        let note = Step(kind: "exportLinks", target: "com.apple.Notes", control: nil, value: nil, ifMissing: nil, goal: "Top ten into a note")
+        let inNote = Step(kind: "operate", target: note.target, control: nil, value: nil, ifMissing: nil, goal: "Top ten into a note")
+        precondition(MasterModel.withWindowWork([note], goal: inNote.goal!) == [note, inNote], "Links for an app got no work in its window")
+        var knownWay = inNote
+        knownWay.route = [RouteAction(kind: "press", role: "AXButton", label: "New Note", state: nil, irreversible: false)]
+        precondition(MasterModel.withWindowWork([note, knownWay], goal: inNote.goal!) == [note, knownWay], "Bob would do the work in one window twice")
+        // A saved workflow leaves that work to the Mac, which adds it each time. In a spreadsheet it is a step of its own.
+        precondition(MasterModel.forWorkflow([note, knownWay, works]) { _ in false } == [note, works], "A saved workflow would do the work in a window twice")
+        precondition(MasterModel.forWorkflow([note, knownWay]) { _ in true } == [note, knownWay], "A saved workflow lost its work in a spreadsheet")
+        let page = Step(kind: "exportLinks", target: "com.apple.Safari", control: nil, value: nil, ifMissing: nil, goal: "Top ten")
+        precondition(MasterModel.withWindowWork([page, works], goal: "x") == [page, works])
         var watched = PageExcerpt.Link(title: "Canal walk", url: URL(string: "https://www.youtube.com/watch?v=abc")!)
         precondition(watched.block == "Canal walk\nhttps://www.youtube.com/watch?v=abc")
         watched.views = "1.2M"
         watched.uploaded = "3 weeks ago"
         precondition(watched.block == "Canal walk\nhttps://www.youtube.com/watch?v=abc\n1.2M views · 3 weeks ago")
-        // A list of links takes the view counts the page shows, and goes without them where the page shows too few.
-        // A ranking by views does not.
+        // A list of links takes the view counts the page shows, and goes on without them where the page shows too few.
+        // A ranking by views has the results with a count alone, and none without any.
         precondition(Desktop.searchQuery(URL(string: "https://www.youtube.com/results?search_query=wild+birds")!) == "wild birds")
         precondition(Desktop.searchQuery(URL(string: "https://www.google.com/search?q=C%2B%2B")!) == "C++")
         precondition(Desktop.searchQuery(URL(string: "https://other.example/path?q=private")!) == nil)
         var results = PageExcerpt()
         results.links = [watched, PageExcerpt.Link(title: "Lock keeper", url: URL(string: "https://www.youtube.com/watch?v=def")!)]
         precondition(try! results.selected([1], limit: 1).first?.title == "Lock keeper")
-        precondition((try? results.selected([1], limit: 2)) == nil, "A shortage was filled with an unrelated result")
+        precondition(try! results.selected([1], limit: 2).map(\.title) == ["Lock keeper"], "A shortage was filled with an unrelated result, or gave nothing")
         precondition(try! results.counted(ranked: false, atLeast: 1, lastLook: true).links.count == 1)
         precondition(try! results.counted(ranked: false, atLeast: 2, lastLook: false).links.count == 1, "Bob stopped looking for counts too early")
         precondition(try! results.counted(ranked: false, atLeast: 2, lastLook: true).links.count == 2, "A list without every count was refused")
-        precondition((try? results.counted(ranked: true, atLeast: 2, lastLook: true)) == nil, "A ranking went on without a count")
+        precondition(try! results.counted(ranked: true, atLeast: 2, lastLook: true).links.map(\.title) == ["Canal walk"], "A ranking took a result without a count, or gave nothing")
+        precondition((try? PageExcerpt().counted(ranked: true, atLeast: 2, lastLook: true)) == nil, "A ranking went on without any count")
+        // One link without a count does not take the counts of the others out of the table.
+        let table = try! PageExcerpt.writeTable(results.links, in: FileManager.default.temporaryDirectory)
+        precondition(try! String(contentsOf: table, encoding: .utf8).hasSuffix("abc\",\"1.2M\",\"3 weeks ago\"\r\n\"Lock keeper\",\"https://www.youtube.com/watch?v=def\",\"\",\"\"\r\n"))
+        try! FileManager.default.removeItem(at: table)
         precondition(StoppedWork.spoken("okay") == .resumes && StoppedWork.spoken("um") == .resumes && StoppedWork.spoken("Thanks!") == .resumes)
         precondition(StoppedWork.spoken("But you need to fill the address bar") == .adds)
         precondition(StoppedWork.spoken("no, send it to Dana instead") == .adds)
@@ -3457,6 +3540,47 @@ struct StoppedWork {
         precondition(route.resolve([a, a], value: nil) == nil)
         precondition(route.resolve([b], value: nil) == nil)
         precondition(route.resolve([.init(role: a.role, label: a.label, actions: [], state: "disabled")], value: nil) == nil)
+        // One button pressed several times may count on after each press. One that has come to do something else is left.
+        let button = { (label: String) in AppControl(role: "AXButton", label: label, actions: ["press"], state: nil) }
+        for (before, now) in [("Next month, May 2027", "Next month, June 2027"), ("Guests → 2 adults, add one", "Guests → 3 adults, add one"), ("7", "7")] {
+            precondition(button(now).sameButton(as: button(before)), "Left a button that only counts on: " + now)
+        }
+        for (before, now) in [("Next", "Finish"), ("Checkout → Next", "Checkout → Place order"), ("Follow", "Unfollow")] {
+            precondition(!button(now).sameButton(as: button(before)), "Went on with a button that does something else: " + now)
+        }
+        // A control asked about by itself has its bare name. The list puts its section and its place around that.
+        for label in ["Mute", "Call → Mute", "Mute · top right", "Call → Mute · top right"] { precondition(button(label).goes(by: "Mute")) }
+        for label in ["Unmute → Call", "Mute all", "Call → Mute all · top right"] { precondition(!button(label).goes(by: "Mute")) }
+        precondition(!button("Unmute").goes(by: "mute") && button("Playing 1:05").goes(by: AppControl(role: "AXStaticText", label: "Playing 1:06", actions: [], state: nil).steady))
+        do {
+            // Actions decided together, and the window after the first of them. An element is its number here.
+            func window(_ controls: [AppControl], _ elements: [pid_t]) -> AppWindow {
+                var window = AppWindow(window: AXUIElementCreateApplication(1))
+                (window.controls, window.elements) = (controls, elements.map(AXUIElementCreateApplication))
+                return window
+            }
+            func follow(_ index: Int, in window: AppWindow) -> FollowUp {
+                FollowUp(decision: AppDecision(kind: window.controls[index].actions[0], index: index, value: nil, reply: nil),
+                         control: window.controls[index], element: window.elements[index], listed: window.controls)
+            }
+            let rows = window(["Playing 1:05", "Milk", "Done · top right", "Bread", "Done · middle right", "Eggs", "Done · bottom right"].map(button), [11, 12, 13, 14, 15, 16, 17])
+            let bread = follow(4, in: rows)
+            let later = window(["Playing 1:06"].map(button) + rows.controls.dropFirst(), [11, 12, 13, 14, 15, 16, 17])
+            precondition(bread.now(in: later, after: rows.elements[2])?.index == 4, "Left a row that is where it was")
+            // The row of the milk is gone. The list gave its elements to the rows that are left, or drew them anew.
+            for elements: [pid_t] in [[11, 12, 13, 14, 15], [21, 22, 23, 24, 25]] {
+                let left = window(["Playing 1:05", "Bread", "Done · top right", "Eggs", "Done · middle right"].map(button), elements)
+                precondition(bread.now(in: left, after: rows.elements[2]) == nil, "Took the row below for the one it meant")
+            }
+            // A button pressed again may count on beside others of its name. Text read off a picture is only itself.
+            let guests = window(["Adults, add one · top right", "Children, add one"].map(button), [11, 12])
+            let counted = window(["Adults, add one · top right", "Children, add one", "3 adults"].map(button), [11, 12, 13])
+            precondition(follow(0, in: guests).now(in: counted, after: guests.elements[0])?.index == 0, "Left a button that is pressed again")
+            let text = { (label: String) in AppControl(role: "VisibleText", label: label, actions: ["click"], state: nil) }
+            let read = window(["Next month", "Next week"].map(text), [1, 1]), gone = window([text("Next month")], [1])
+            precondition(follow(1, in: read).now(in: read, after: read.elements[0])?.index == 1 && follow(1, in: read).now(in: gone, after: read.elements[0]) == nil,
+                         "Clicked other text that starts with the same word")
+        }
         do {
             // An action that typed a text of its own types it again. One without types the value of its task.
             let field = AppControl(role: "AXTextField", label: "To", actions: ["set"], state: nil)
@@ -3477,6 +3601,9 @@ struct StoppedWork {
             let again = Step(kind: "operate", target: "com.test", control: nil, value: "Dana", ifMissing: nil, goal: task.goal)
             precondition(desktop.learn(again, route: [bare, second], inputs: ["Dana", "Lunch on Friday"]).route == [first, second])
             precondition(desktop.learn(task, route: [], inputs: []).route == nil)
+            // A place read off a picture stays in the way that is learned: the helper keeps what comes before it.
+            let seen = RouteAction(kind: "click", role: "Sight", label: "the round button", state: nil)
+            precondition(desktop.learn(task, route: [first, seen], inputs: ["Dana", "the round button"]).route == [first, seen])
             // A task that came with the beginning of a way stays as it came once that beginning was gone in full,
             // whatever followed it. When the window led another way, the task takes the new one.
             var known = task
@@ -3643,7 +3770,10 @@ struct StoppedWork {
         } catch { preconditionFailure("Companion stream check failed: \(error.localizedDescription)") }
     }
 
-    @MainActor private static func start(_ args: [String]) {
+    @MainActor private static func start(_ arguments: [String]) {
+        // Joint Bob opens Bob Master again after an update. The window then shows only if the older copy showed it.
+        let quiet = arguments.last == "--quiet"
+        let args = quiet ? Array(arguments.dropLast()) : arguments
         let defaults = UserDefaults.standard
         let supplied = args.count == 5 || args.count == 6
         let launch = supplied ? Array(args.dropFirst()) : defaults.stringArray(forKey: "launchConfiguration")
@@ -3660,7 +3790,7 @@ struct StoppedWork {
         if supplied { defaults.set(launch, forKey: "launchConfiguration") }
         let bridge = MasterBridge(node: launch[0], script: launch[1], dataDirectory: launch[3])
         let version = launch.count == 5 ? launch[4] : Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as! String
-        let delegate = MasterApp(model: MasterModel(bridge: bridge, bobURL: bobURL), bridge: bridge, bridgeVersion: version)
+        let delegate = MasterApp(model: MasterModel(bridge: bridge, bobURL: bobURL), bridge: bridge, bridgeVersion: version, quiet: quiet)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.delegate = delegate

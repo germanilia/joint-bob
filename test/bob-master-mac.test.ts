@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { masterSettings, masterSettingsSchema, saveMasterSettings } from "../src/bob-master/core.js";
 import { resolveDataDirectory } from "../src/data-directory.js";
@@ -16,12 +17,128 @@ import { resolveDataDirectory } from "../src/data-directory.js";
 type Snapshot = {
   goal: string;
   site?: string;
-  controls: { index: number; label: string; actions: string[]; state?: string }[];
-  completed: { kind: string; newLabel?: string }[];
+  controls: { index: number; role?: string; label: string; actions: string[]; state?: string; more?: string }[];
+  completed: { kind: string; label?: string; changed?: boolean; newLabel?: string; problem?: string }[];
+  before?: string[];
 };
 
 // Only the model is scripted. It must find each target in the latest real AX snapshot.
-function choose({ goal, site, controls, completed }: Snapshot) {
+function choose({ goal, site, controls, completed, before }: Snapshot) {
+  const named = (kind: string, label: string) => ({ kind, label, index: controls.find(c => c.label === label && c.actions.includes(kind))?.index ?? -1 });
+  if (goal.includes("to the guest list")) {
+    // Everything the form needs is in one list, so it is decided at once.
+    if (controls.some(c => ["Dana Levi, vegetarian", "Dana Katz, vegetarian"].includes(c.label))) return { kind: "done", reply: "Verified" };
+    if (!completed.length) return { ...named("set", "First name"), value: "Dana", then: [{ ...named("set", "Last name"), value: "Levi" }, named("press", "Vegetarian"), named("press", "Add guest")] };
+    // The person took over after the first action. The rest was left for a new look, and Bob is told why.
+    if (goal.includes("interrupted")) {
+      assert.deepEqual(completed.map(c => c.kind), ["set"]);
+      assert.match(before!.at(-1)!, /^The person took over in this window/);
+      return { ...named("press", "Vegetarian"), then: [named("press", "Add guest")] };
+    }
+    // The box took another name while the names were typed. The rest was left for a new look.
+    assert.ok(goal.includes("changed"), "A row of actions stopped");
+    assert.deepEqual(completed.map(c => c.kind), ["set", "set"]);
+    return { ...named("press", "Eats no meat"), then: [named("press", "Add guest")] };
+  }
+  if (goal.includes("the parcel form")) {
+    if (completed.length) return { kind: "done", reply: "Verified" };
+    // Each part goes by the text beside or above it, and the button by its tooltip. The one that asks for a password stays out.
+    for (const [role, label] of [["AXTextField", "Street"], ["AXTextField", "Town"], ["AXPopUpButton", "Size"], ["AXCheckBox", "Gift wrap"]]) {
+      assert(controls.some(c => c.role === role && c.label === label), "No " + role + " by the name of " + label);
+    }
+    assert(!controls.some(c => c.role === "AXTextField" && c.label === "Password"));
+    assert(!controls.some(c => c.label === "Door code"), "A field that fails to say whether it holds a password was listed");
+    return { ...named("set", "Street"), value: "Canal 5", then: [{ ...named("set", "Town"), value: "Delft" }, named("press", "Gift wrap"), named("press", "Add parcel")] };
+  }
+  if (goal.includes("the note Harbour plans")) {
+    if (controls.some(c => c.label === "Three boats")) return { kind: "done", reply: "Verified" };
+    const notes = controls.filter(c => c.role === "AXRow");
+    assert.deepEqual(notes.map(c => [c.label, c.actions, c.state, c.more]),
+      [["Harbour plans", ["select"], "unselected", "1 · Monday"], ["Shopping", ["select"], "unselected", "2 · Friday"]]);
+    assert(!controls.some(c => c.label === "Monday"), "The rest of a row takes a line of its own");
+    return named("select", "Harbour plans");
+  }
+  if (goal.includes("the file Crew names")) {
+    if (controls.some(c => c.label === "Opened Crew names")) return { kind: "done", reply: "Verified" };
+    const files = controls.filter(c => c.role === "AXRow");
+    assert.deepEqual(files.map(c => [c.label, c.actions]), [["Anchor list", ["press", "select"]], ["Crew names", ["press", "select"]]]);
+    return named("press", "Crew names");
+  }
+  if (goal.includes("the file Anchor list")) {
+    if (controls.some(c => c.label === "Opened Anchor list")) return { kind: "done", reply: "Verified" };
+    const files = controls.filter(c => c.role === "AXRow");
+    assert.deepEqual(files.map(c => [c.label, c.actions]), [["Anchor list", ["press"]], ["Crew names", ["press"]]]);
+    return named("press", "Anchor list");
+  }
+  if (goal.includes("what the list says")) return completed.length ? { kind: "done", reply: "Verified" } : { kind: "collect" };
+  if (goal.includes("the folder Sent") || goal.includes("the message from Dana")) {
+    if (completed.length) return { kind: "done", reply: "Verified" };
+    assert.equal(controls.filter(c => c.role === "AXSearchField").length, 1, "The search field that holds itself");
+    assert(!controls.some(c => c.role === "AXCell"), "A cell takes a line beside its row");
+    const rows = controls.filter(c => c.role === "AXRow");
+    if (goal.includes("Sent")) {
+      assert.deepEqual(rows.map(c => [c.label, c.more]), [["Inbox", "Inbox, 1 unread"], ["Sent", "Sent, 2 unread"], ["Trash", "Trash, 3 unread"]]);
+      return named("select", "Sent");
+    }
+    assert.deepEqual(rows.map(c => [c.label.length, c.actions]), [[320, ["press", "select"]], [320, ["press", "select"]]]);
+    return named("press", rows.find(c => c.label.startsWith("Unread, Dana Levi, Rope and sails, "))!.label);
+  }
+  if (goal.includes("sort the stones")) {
+    if (completed.length) return { kind: "done", reply: "Verified" };
+    const stones = controls.filter(c => c.role === "AXRow");
+    assert(stones.length < 10 && stones[0].label === "Stone 1", stones.length + " rows of a long list, the first is " + stones[0]?.label);
+    assert.match(controls.at(-1)!.label, /^Not all entries/);
+    return named("press", "Sort stones");
+  }
+  if (goal.includes("mark Stone 250")) {
+    if (completed.length > 1) return { kind: "done", reply: "Verified" };
+    return completed.length ? named("select", "Stone 250") : { ...named("scrollDown", "Scroll area of stones"), value: "stone 250" };
+  }
+  if (goal.includes("take care of the stones")) return completed.length ? { kind: "done", reply: "Verified" } : named("press", controls.find(c => /^(Sort|Delete|Buy) stones$/.test(c.label))!.label);
+  if (goal.includes("read review 390")) {
+    if (controls.some(c => c.label === "Reading review 390")) return { kind: "done", reply: "Verified" };
+    if (completed.length) return named("press", "Review 390");
+    assert(controls.some(c => c.label === "Review 40") && !controls.some(c => c.label === "Review 390"));
+    return { ...named("scrollDown", "More of this page, further down"), value: "Review 390" };
+  }
+  if (goal.includes("Keel in the sidebar")) {
+    if (!completed.length) return { ...named("scrollUp", "Scroll area"), value: "Keel" };
+    assert.match(completed.at(-1)!.problem!, /^“Keel” did not show up/);
+    return { kind: "done", reply: "Verified" };
+  }
+  if (goal.includes("Oars in the sidebar")) {
+    if (controls.some(c => c.label === "Now in Oars")) return { kind: "done", reply: "Verified" };
+    assert.match(controls.at(-1)!.label, /^Not all entries/);
+    if (controls.some(c => c.label === "Oars")) return named("select", "Oars");
+    const area = controls.find(c => c.role === "AXScrollArea" && c.actions.includes("scrollDown"));
+    return { kind: "scrollDown", index: area!.index };
+  }
+  if (goal.includes("look into the menu Shapes")) {
+    if (completed.length > 1) return { kind: "done", reply: "Verified" };
+    if (!completed.length) return { kind: "inspectMenu", label: "Shapes" };
+    assert(controls.some(c => c.label === "Colours" && c.actions.includes("inspectMenu")), "The other menus are gone");
+    return named("press", "Shapes → Show Grid");
+  }
+  if (goal.includes("the shopping notes")) {
+    // The magnifier in the field is no control of its own: it does what "confirm" does.
+    assert.deepEqual(controls.filter(c => c.role === "AXButton" && /search/i.test(c.label)), []);
+    if (completed.length) return { kind: "done", reply: "Verified" };
+    const field = named("set", "Search");
+    return { ...field, value: "Shop", then: [{ kind: "confirm", label: "Search", index: field.index }] };
+  }
+  if (goal.includes("pick a colour")) {
+    if (!completed.length) return { ...named("set", "Colour"), value: "Teal" };
+    if (completed.length > 1) return { kind: "done", reply: "Verified" };
+    assert.equal(completed[0].changed, false);
+    assert.match(completed[0].problem!, /did not take the keyboard focus/);
+    return { ...named("set", "Colour code"), value: "Teal" };
+  }
+  if (goal.includes("scroll the unnamed list")) {
+    const area = controls.find(c => c.role === "AXScrollArea" && c.label.startsWith("Scroll area") && c.actions.includes("scrollDown"));
+    return completed.length ? { kind: "done", reply: "Verified" }
+      : area ? { kind: goal.includes("back") ? "scrollUp" : "scrollDown", index: area.index } : { kind: "blocked", reply: "No scroll area" };
+  }
+  if (goal.includes("stop the clock")) return completed.length ? { kind: "done", reply: "Verified" } : named("press", "Stop");
   if (goal.includes("extend the message")) {
     const field = controls.find(c => c.label === "Unlabeled text area");
     if (!field?.actions.includes("add")) return { kind: "blocked", reply: "Missing composer" };
@@ -37,6 +154,7 @@ function choose({ goal, site, controls, completed }: Snapshot) {
     if (!field) return { kind: "blocked", reply: "Missing tag field" };
     return completed.length ? { kind: "done", reply: "Verified" } : { kind: "set", index: field.index, value: "Amber" };
   }
+  if (goal.includes("Cedar rooms")) return completed.length ? { kind: "done", reply: "Verified" } : { ...named("set", "Search"), value: "Cedar" };
   if (goal.includes("open the palette")) {
     if (controls.some(c => c.label === "Palette open")) return { kind: "done", reply: "Verified" };
     const button = controls.find(c => c.label === "Palette" && c.actions.includes("press"));
@@ -181,6 +299,8 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         return;
       }
       calls.push(snapshot);
+      // A model takes its time, and a count in the window goes on.
+      if (snapshot.goal.includes("while ships come in")) await delay(60);
       res.end(JSON.stringify({ message: { content: JSON.stringify(choose(snapshot)) } }));
     });
     server.listen(0, "127.0.0.1");
@@ -232,6 +352,26 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
       assert.equal(masterHistory(session.sessionId)[0].result, "Ten rows");
       assert.match(stdout, /Verified save, replay, filter, denial and changed control/);
       assert.deepEqual(calls.filter(c => c.goal.endsWith("Green")).map(c => c.completed.length), [2]);
+      // Four actions take one decision and a look at the result. A control that changed takes one more.
+      const decided = (words: string) => calls.filter(c => c.goal.includes(words)).map(c => c.completed.length);
+      assert.deepEqual(decided("the guest list as written"), [0, 4]);
+      assert.deepEqual(decided("the guest list as changed"), [0, 2, 4]);
+      assert.deepEqual(decided("the guest list as interrupted"), [0, 1, 3]);
+      assert.deepEqual(decided("pick a colour"), [0, 1, 2]);
+      assert.deepEqual(decided("the note Harbour plans"), [0, 1]);
+      assert.deepEqual(decided("the file Crew names"), [0, 1]);
+      assert.deepEqual(decided("the file Anchor list"), [0, 1]);
+      assert.deepEqual(decided("the shopping notes"), [0, 2]);
+      assert.deepEqual(decided("the folder Sent"), [0, 1]);
+      assert.deepEqual(decided("the message from Dana"), [0, 1]);
+      assert.deepEqual(decided("what the list says"), [0, 1, 0, 1]);
+      assert.deepEqual(decided("sort the stones"), [0, 1]);
+      assert.deepEqual(decided("mark Stone 250"), [0, 1, 2]);
+      assert.deepEqual(decided("take care of the stones"), [0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1]);
+      assert.deepEqual(decided("Keel in the sidebar"), [0, 1]);
+      assert.deepEqual(decided("Oars in the sidebar"), [0, 1, 2, 3]);
+      assert.deepEqual(decided("look into the menu Shapes"), [0, 1, 2]);
+      assert.deepEqual(decided("stop the clock"), [0, 1]);
     } finally {
       saveMasterSettings(original);
       server.close();

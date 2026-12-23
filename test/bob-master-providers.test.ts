@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage } from "node:http";
 import { once } from "node:events";
 import { after, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { askPlanner, checkCandidate, rankCandidates, matchingLinks } from "../src/bob-master/providers.js";
 
 // AbortSignal.timeout does not keep the process alive, and some of these turns wait on nothing else.
@@ -55,13 +56,14 @@ test("a typed decision provider must identify a single workflow and can abstain"
     assert.equal(await rankCandidates(config, "start work", workflows), "calendar");
     assert.equal(await rankCandidates(config, "ambiguous", workflows), undefined);
     assert.equal(await checkCandidate(config, "Finished?", "Partial evidence"), undefined);
+    assert.equal(await checkCandidate(config, "Finished?", "Partial evidence", undefined, 0.85, 0.5), false);
   } finally { server.closeAllConnections(); server.close(); await once(server, "close"); }
 });
 
-test("matchingLinks falls back to >= 0.5 when no title reaches 0.85, excluding low scores", async () => {
+test("matchingLinks takes titles from 0.5 where too few reach 0.85, excluding low scores", async () => {
   const server = createServer(async (request, response) => {
     const body = await input(request);
-    const scores: Record<string, number> = { option0: 0.62, option1: 0.31, option2: 0.74 };
+    const scores: Record<string, number> = { option0: 0.62, option1: 0.31, option2: 0.74, option3: 0.93, option4: 0.12 };
     const answers = Object.fromEntries(Object.keys(body.questions as Record<string, unknown>).map(key => [key, { noul: scores[key] }]));
     response.end(JSON.stringify({ answers }));
   });
@@ -71,6 +73,11 @@ test("matchingLinks falls back to >= 0.5 when no title reaches 0.85, excluding l
   const config = { provider: "laya", endpoint: `http://127.0.0.1:${address.port}` } as const;
   try {
     assert.deepEqual(await matchingLinks(config, "skydive houses", ["Tiny house", "Menu", "Cliff house"], 5), [0, 2]);
+    // One sure result does not stand for the five asked for, and without a number it is the answer.
+    const titles = ["Tiny house", "Menu", "Cliff house", "Cliff house tour", "About"];
+    assert.deepEqual(await matchingLinks(config, "cliff houses", titles, 5), [0, 2, 3]);
+    assert.deepEqual(await matchingLinks(config, "cliff houses", titles, 2), [0, 3]);
+    assert.deepEqual(await matchingLinks(config, "cliff houses", titles), [3]);
   } finally { server.closeAllConnections(); server.close(); await once(server, "close"); }
 });
 
@@ -216,6 +223,55 @@ test("Realtime WebSocket uses text only, accepts split deltas and stops on cance
     await assert.rejects(realtimeAnswer(new WebSocket(url), "broke", AbortSignal.timeout(2000)), /no credits left/);
     await assert.rejects(realtimeAnswer(new WebSocket(url), "refused", AbortSignal.timeout(2000)), /rejected the request/);
     await assert.rejects(realtimeAnswer(new WebSocket(url), "detail", AbortSignal.timeout(2000)), /rejected the request \(Unknown parameter: 'response\.tools\[0\]\.strict'\.\)/);
+  } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
+});
+
+test("a connection that goes silent, drops or fails before a whole answer gets one more try on a new one", async () => {
+  const { WebSocket, WebSocketServer } = await import("ws");
+  const { realtimeAnswer } = await import("../src/bob-master/realtime.js");
+  const { askTwice } = await import("../src/bob-master/output.js");
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  let connections = 0;
+  server.on("connection", client => {
+    const first = ++connections === 1;
+    client.send(JSON.stringify({ type: "session.created" }));
+    client.once("message", async data => {
+      const wish = JSON.parse(data.toString()).response.input[0].content[0].text;
+      const send = (event: object) => client.send(JSON.stringify(event));
+      if (wish === "always silent" || first && wish === "silent") return;
+      if (first && wish === "drop") return client.terminate();
+      if (first && wish === "failed") return send({ type: "response.done", response: { status: "failed", status_details: { error: { type: "server_error" } } } });
+      if (first && wish === "cut short") return send({ type: "response.function_call_arguments.done", arguments: '{"reply":"rea' });
+      if (wish === "refused") return send({ type: "error", error: { type: "invalid_request_error" } });
+      // A long answer that keeps coming is no silence, however long it takes in all.
+      for (const delta of ['{"re', 'ply":', '"rea', 'dy"}']) {
+        if (wish === "slow") await delay(200);
+        send({ type: "response.function_call_arguments.delta", delta });
+      }
+    });
+  });
+  const ask = (wish: string, signal = AbortSignal.timeout(2000)) => {
+    connections = 0;
+    return askTwice(silence => realtimeAnswer(new WebSocket("ws://127.0.0.1:" + address.port), wish, signal, undefined, undefined, undefined, undefined, undefined, silence), signal, 600);
+  };
+  try {
+    for (const wish of ["silent", "drop", "failed", "cut short"]) {
+      assert.deepEqual(await ask(wish), { reply: "ready" }, wish);
+      assert.equal(connections, 2, wish);
+    }
+    assert.deepEqual(await ask("slow"), { reply: "ready" });
+    assert.equal(connections, 1);
+    // What the service refuses it refuses again, and a request the person stopped is over.
+    await assert.rejects(ask("refused"), /rejected the request/);
+    assert.equal(connections, 1);
+    await assert.rejects(ask("silent", AbortSignal.timeout(300)), /timeout/i);
+    assert.equal(connections, 1);
+    // The second try has the time that is left.
+    await assert.rejects(ask("always silent", AbortSignal.timeout(1_000)), /timeout/i);
+    assert.equal(connections, 2);
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
 });
 

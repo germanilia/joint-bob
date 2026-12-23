@@ -104,8 +104,9 @@ struct Step: Codable, Equatable {
         }
         if kind == "set" { return replaces == true ? "replace" : nil }
         guard ["press", "click", "confirm"].contains(kind), !Self.tabRoles.contains(role) else { return nil }
-        // Clearing a search filter only changes the view. Clearing data still requires permission.
-        if name.lowercased().contains(#/(?:^| → )filters? → clear (?:all|filters?)$/#) { return nil }
+        // Clearing a search filter only changes the view, and a key that is called just "Clear" or "All Clear", as on a
+        // calculator, empties what was typed. Clearing data still requires permission.
+        if name.lowercased().contains(#/^(?:all )?clear$|(?:^| → )filters? → clear (?:all|filters?)$/#) { return nil }
         return Self.commitFamily(name)
     }
 
@@ -128,13 +129,28 @@ struct Step: Codable, Equatable {
         for turn in request.components(separatedBy: "\nThe person then said: ") {
             let said = turn.lowercased().replacingOccurrences(of: "’", with: "'")
                 .replacingOccurrences(of: "in order", with: " ").replacingOccurrences(of: "check out", with: "checkout")
-            var negative = false, forbid = Set<String>()
-            for part in said.split(whereSeparator: { !$0.isLetter && $0 != "'" }) {
-                let word = String(part)
-                if ["but", "instead", "then"].contains(word) { negative = false }
-                if ["don't", "dont", "not", "never", "without", "no", "avoid"].contains(word) { negative = true }
-                guard let family = families[negative ? gerunds[word] ?? word : word] else { continue }
-                if negative { forbid.insert(family) }
+            let parts = said.matches(of: #/[\p{L}']+|[.,;!?]/#).map { String($0.output) }
+            // The word that forbids, and whether its sentence has said what: dictation puts a full stop into a pause, as in
+            // "Don't. Send it", and what one sentence forbids is no part of the next.
+            var forbids: String?, named = false, forbid = Set<String>()
+            for (index, word) in parts.enumerated() {
+                // "Without" forbids what it is followed by, as in "without pressing send", up to a comma or an "and": "without a
+                // title and send it" asks for it. Another "-ing" word still belongs to it: "without sending and deleting it".
+                if forbids == "without", named, [",", "and"].contains(word) { forbids = "and" }
+                if [".", ",", ";", "!", "?"].contains(word) {
+                    if word != ",", named { forbids = nil }
+                    continue
+                }
+                if ["but", "instead", "then"].contains(word) { forbids = nil }
+                if ["don't", "dont", "not", "never", "without", "no", "avoid"].contains(word) {
+                    // "No, send it" answers Bob and forbids nothing.
+                    if word != "no" || parts.count == index + 1 || parts[index + 1].first!.isLetter { (forbids, named) = (word, false) }
+                    continue
+                }
+                named = true
+                let forbidden = forbids != nil && (forbids != "and" || gerunds[word] != nil)
+                guard let family = families[forbidden ? gerunds[word] ?? word : word] else { continue }
+                if forbidden { forbid.insert(family) }
                 else { asked.insert(family); denied.remove(family) }
             }
             if said.contains("draft only") || said.contains("leave it unsent") || said.contains("keep it unsent") {
@@ -501,6 +517,31 @@ struct PasswordRequired: Error {
     }
 }
 
+// One part of a window, with what its app told about it in one answer. An attribute asked for by itself is a round trip
+// to the app, and Outlook took three seconds over a window of 160 controls that way (measured).
+struct Part {
+    let item: AXUIElement
+    fileprivate let told: [String: CFTypeRef]
+
+    // What a part says of itself. Left out is what it holds, which can be a password or a long document. That is asked for
+    // only where Bob needs it.
+    static let own = [kAXRoleAttribute, kAXSubroleAttribute, "AXHidden", kAXTitleAttribute, kAXDescriptionAttribute,
+                      kAXPlaceholderValueAttribute, kAXIdentifierAttribute, kAXEnabledAttribute, kAXSelectedAttribute, kAXFocusedAttribute]
+    static let ofWindow = own + [kAXVisibleChildrenAttribute, kAXChildrenAttribute]
+    // What stands in a scroll area can be a list of thousands of rows. Only those in view are asked for, see `parts`.
+    static let ofScrollArea = own + [kAXVisibleChildrenAttribute]
+    static let ofPage = own + [kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute]
+    static let place = [kAXPositionAttribute, kAXSizeAttribute]
+    static let kind = [kAXRoleAttribute, kAXSubroleAttribute]
+
+    // What the app answered in place of an attribute, when that was an error.
+    fileprivate func error(_ name: String) -> AXError {
+        var error = AXError.success
+        if let value = told[name], CFGetTypeID(value) == AXValueGetTypeID() { AXValueGetValue(value as! AXValue, .axError, &error) }
+        return error
+    }
+}
+
 @MainActor struct Desktop {
     let bobURL: URL
     let allowedApps: [String]
@@ -510,8 +551,11 @@ struct PasswordRequired: Error {
     var useVisibleOutlook = false
     var navigate: (@MainActor (Step) async throws -> String)?
     var handoff: (@MainActor (Bool) async throws -> Bool)?
+    // How often the person has taken over so far, by the mouse or for a sign-in.
+    var takeovers: @MainActor () -> Int = { 0 }
     // The tab Bob opens pages in, kept from one request to the next.
     var ownTab = OwnTab()
+    var pageAccess = PageAccess()
     // Set while the person lets Jev look at a picture of the window Bob works in.
     var sight: Sight?
     // The planner reads a picture of the window with each decision.
@@ -858,8 +902,11 @@ struct PasswordRequired: Error {
         } else {
             app.activate(options: [])
         }
-        for _ in 0..<15 {
+        for wait in 0..<75 {
             if app.isActive { return }
+            // An app that is busy, or that macOS did not let forward, is asked for in two other ways.
+            if wait == 15 { _ = AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
+            if wait == 35, let url = app.bundleURL { _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: .init()) }
             try await Task.sleep(for: .milliseconds(40))
         }
         throw MasterError("macOS did not bring the existing app forward. Select its window and try again.")
@@ -899,17 +946,49 @@ struct PasswordRequired: Error {
         return text.trimmingCharacters(in: .whitespacesAndNewlines).count > 40
     }
 
-    // `name` is set for one of the names a control goes by. An app answers a name it does not have with a failure: a
-    // plain NSTextView for its description and identifier, a field of Outlook's event window for its identifier. Such
-    // a control has one name less, and the window it is in stays readable.
-    func attribute(_ element: AXUIElement, _ name: String, optionalName: Bool = false) throws -> CFTypeRef? {
+    func attribute(_ element: AXUIElement, _ name: String) throws -> CFTypeRef? {
         var value: CFTypeRef?
-        switch AXUIElementCopyAttributeValue(element, name as CFString, &value) {
+        let error = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        return try Self.answer(error, value)
+    }
+
+    // An app says in one of three ways that a part has no such thing, and a failure is one of them: Finder and Dictionary
+    // answer it for the subrole of a plain group, Word for its description, a plain NSTextView for its own name. That part
+    // tells one thing less, and the window it is in stays readable.
+    nonisolated static func answer(_ error: AXError, _ value: CFTypeRef?) throws -> CFTypeRef? {
+        switch error {
         case .success: return value
-        case .noValue, .attributeUnsupported: return nil
-        case .failure where optionalName: return nil
+        case .noValue, .attributeUnsupported, .failure: return nil
         default: throw AppUnreadable()
         }
+    }
+
+    // What a part is, with a password field and a search field told apart from other fields. Nothing for a field that
+    // fails to say which it is: Bob neither reads nor fills what may be a password.
+    func role(of part: Part) throws -> String? {
+        guard let role = try attribute(part, kAXRoleAttribute) as? String,
+              !AppControl.fields.contains(role) || part.error(kAXSubroleAttribute) != .failure else { return nil }
+        return AppControl.effectiveRole(role, subrole: try attribute(part, kAXSubroleAttribute) as? String)
+    }
+
+    // Nothing for a part that is gone. A window changes while Bob reads it, and the rest of it stays readable.
+    func part(_ item: AXUIElement, _ names: [String]) throws -> Part? {
+        var values: CFArray?
+        switch AXUIElementCopyMultipleAttributeValues(item, names as CFArray, [], &values) {
+        case .success: break
+        case .invalidUIElement: return nil
+        default: throw AppUnreadable()
+        }
+        guard let values = values as? [AnyObject], values.count == names.count else { throw AppUnreadable() }
+        return Part(item: item, told: Dictionary(uniqueKeysWithValues: zip(names, values)))
+    }
+
+    // What the app told of a part, or what it says now of an attribute Bob did not ask for at first.
+    func attribute(_ part: Part, _ name: String) throws -> CFTypeRef? {
+        guard let value = part.told[name] else { return try attribute(part.item, name) }
+        if CFGetTypeID(value) == CFNullGetTypeID() { return nil }
+        let error = part.error(name)
+        return error == .success ? value : try Self.answer(error, nil)
     }
 
     static func isMessageList(_ name: String) -> Bool {

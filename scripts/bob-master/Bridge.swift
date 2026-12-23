@@ -208,7 +208,12 @@ struct MasterRequest: Encodable {
 
 struct MasterError: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    // Work in a window goes on after such a failure: the planner hears it and may find another way.
+    let recoverable: Bool
+    init(_ message: String, recoverable: Bool = false) {
+        self.message = message
+        self.recoverable = recoverable
+    }
     var errorDescription: String? { message }
 }
 
@@ -337,6 +342,9 @@ struct MasterError: LocalizedError {
     private var modelWorker: Worker?
     private let idleLimit: Duration
     private var idle: Task<Void, Never>?
+    // The helper stays while the person uses Bob, so words after a long silence need not wait for it to start. After an
+    // update, Joint Bob opens Bob Master again once the helper is gone.
+    var inUse: () -> Bool = { false }
 
     init(node: String, script: String, dataDirectory: String, idleLimit: Duration = .seconds(120)) {
         self.node = node
@@ -352,7 +360,7 @@ struct MasterError: LocalizedError {
             do { try await Task.sleep(for: idleLimit) } catch { return }
             guard let self else { return }
             if self.persistent {
-                if self.daemon?.hasPending == true {
+                if self.daemon?.hasPending == true || self.inUse() {
                     self.resetIdle()
                     return
                 }

@@ -30,6 +30,8 @@ export const desktopAppsSchema = z.array(z.strictObject({ id: bundleId, name: la
 // "set" replaces the text of a field. "add" puts text at the caret or the end and keeps what is there.
 export const desktopVerb = z.enum(["inspectMenu", "press", "set", "add", "confirm", "showMenu", "increment", "decrement",
   "select", "scrollDown", "scrollUp", "click", "returnKey", "tabKey", "downKey", "upKey", "raise"]);
+// The most actions in one piece of work in a window, and so in the way through it that Bob keeps.
+export const mostActions = 40;
 const routeAction = z.strictObject({
   kind: desktopVerb, role: z.string().min(1).max(80), label: z.string().min(1).max(320), state: z.string().max(80).optional(),
   // The planner's mark for the action, kept so that a replay asks the person again where the planner asked.
@@ -43,7 +45,7 @@ const routeAction = z.strictObject({
 });
 export const desktopTaskSchema = z.strictObject({
   kind: z.literal("operate"), target: bundleId, goal: z.string().trim().min(1).max(6000),
-  route: z.array(routeAction).min(1).max(8).optional(), value: fieldValue.optional(),
+  route: z.array(routeAction).min(1).max(mostActions).optional(), value: fieldValue.optional(),
   // The route is only the beginning of the work in the window. What follows it is decided there.
   partial: z.boolean().optional(),
   // The website whose page the route goes through. On a page of another site the work is decided in the page.
@@ -212,10 +214,14 @@ export function saveMasterSettings(config: MasterSettings): void {
   save(settingsDatabase(), settingsKey, JSON.stringify(config));
 }
 
+// A place read off a picture of the window, or one without a name, is found anew each time.
+export const unseen = (action: { role: string; label: string }) => ["VisibleText", "Sight"].includes(action.role) || action.label.endsWith("Unlabeled text area");
+
 export function rememberMasterWorkflow(settings: MasterSettings, name: string, steps: Step[]): MasterSettings {
   // A route whose actions hold the texts they typed would type the same texts again, and settings are no place for
-  // them. A workflow saved by hand keeps the task, and Bob works it out in the window each time.
-  steps = steps.map(step => step.kind === "operate" && step.route?.some(action => action.value !== undefined)
+  // them. One through a place without a name would act on whatever is there the next time. A workflow saved by hand
+  // then keeps the task, and Bob works it out in the window each time.
+  steps = steps.map(step => step.kind === "operate" && step.route?.some(action => action.value !== undefined || unseen(action))
     ? { kind: step.kind, target: step.target, goal: step.goal } : step);
   const values = new Set(steps.flatMap(step => "value" in step && step.value !== undefined && !fixedValue.includes(step.kind) ? [step.value] : []));
   if (values.size > 1) throw new Error("Set up a workflow with multiple field values in Bob Master settings.");
@@ -330,7 +336,9 @@ function instruction(clause: string): string {
 
 function spokenCommand(text: string): string {
   let command = "";
-  for (const sentence of text.trim().replace(/\s+/g, " ").split(/(?<=[.!?]) /)) {
+  // Dictation can end a request on the word that was to join the next one: "houses in Thailand .And".
+  const whole = text.trim().replace(/[\s.,;]+(?:and|or|but)[.!?]*$/i, "");
+  for (const sentence of whole.replace(/\s+/g, " ").split(/(?<=[.!?]) /)) {
     const words = sentence.replace(/[.!?]+$/, "").replace(/\s+,/g, ",");
     const next = instruction(words);
     if (!next) continue;
@@ -804,6 +812,8 @@ const resultWords = (text: string) => resultItems.test(text) || /\b(them|those|t
 const tableFormat = /\b(?:spreadsheet|sheet|workbook|table|list|csv)\b/i;
 // Words that ask for results without saying what they are about: "the links to the 10 top videos".
 const noSubject = /^(?:put|take|copy|export|save|add|write|paste|make|create|then|the|a|an|my|me|all|of|to|for|with|and|in|into|inside|using|on|from|as|new|this|that|page|here|there|them|those|these|ones?|their|its|top|first|last|best|newest|latest|most|recent|viewed|popular|watched|links?|results?|videos?|articles?|rows?|urls?|titles?|views?|counts?|counter|spreadsheet|sheet|workbook|table|list|csv|file|per|each)$/i;
+// A word that only says which results are meant: how many of them, or in which order.
+export const onlyResults = (word: string) => noSubject.test(word) || /^\d+$/.test(word) || smallNumbers.includes(word) || tens.includes(word);
 
 // Normalize only the start of a new instruction. Conjunctions in search terms stay intact.
 function exportClauses(request: string) {
@@ -1200,6 +1210,13 @@ function newEditor(text: string, target: string, places: FlowContext) {
   if (flow?.steps.length === 1 && step?.kind === "menu" && step.target === target) return step;
 }
 
+const unsupported = "The model could not turn that request into a supported action. Name the app or the page it is for.";
+
+// A plan Bob cannot carry out. The planning model is told what was wrong with it, and the person gets the message.
+class Refused extends Error {
+  constructor(readonly tell: string, message = unsupported) { super(message); }
+}
+
 type Plan = z.infer<typeof replySchema> & { request?: string; continuing?: boolean; editor?: Step; reuseLinks?: boolean; destination?: BrowserStep };
 
 // A change of website is navigation followed by the same job. A route learned in the old page never travels with it.
@@ -1326,6 +1343,10 @@ export async function resolveMasterRequest(
   if (exact) return via("A saved workflow, by its name", workflowPlan(exact));
   if (/^(?:i (?:want|need|would like) (?:you )?to|show(?: me)?|open|launch|take me to|go to|bring up|switch to)$/i.test(text)) {
     return via("A request without its destination", { reply: "I missed the destination. Which app or page should I open?" });
+  }
+  // A pause can end a request after its first words, which ask for nothing yet.
+  if (/^(?:and|then|and then|so|i (?:can|want|need|would like)|(?:can|could|would) you)$/i.test(text)) {
+    return via("Only the start of a request", { reply: "I only heard the beginning. What should I do?" });
   }
   // The apps of the built-in flows that this Mac has. One the request names, by any name people use for it, is
   // among the apps the request is about.
@@ -1802,7 +1823,7 @@ export async function resolveMasterRequest(
   // further down, once the planning model has seen what is left.
   const opened = (mac?.systemApps ?? []).flatMap(({ id, name }) => id && (config.allowAllApps || config.allowedApps.includes(id)) ? [{ id, name }] : []);
   const page = taken?.steps.at(-1)!.kind === "browser";
-  const workplace = taken && !page ? [...desktopApps, ...opened].find(app => app.name === taken.app) : undefined;
+  const workplace = taken && !page ? [...desktopApps, ...opened, ...openApps].find(app => app.name === taken.app) : undefined;
   // "Inside" places only the next step. Leave any work beyond that app to the planner.
   const goesFurther = workplace && (namesAnotherApp(workplace.id) || (elsewhere && workplace.id === (inApp ? target : front?.id)));
   if (taken && workplace && !goesFurther && (taken.inside || (taken.act && taken.steps.length === 1 && taken.steps[0].kind === "open"))) {
@@ -1853,7 +1874,6 @@ export async function resolveMasterRequest(
   const plan = services?.plan ?? (await import("./providers.js")).askPlanner;
   const browserActions = requestedWebsites(text);
   progress?.("Waiting for " + (config.planner.model || config.planner.provider) + "…");
-  const unsupported = "The model could not turn that request into a supported action. Try a shorter command.";
   // The signed-in page resolves a name. The model may only pass on words the person said.
   const said = new Set((text + " " + history.map(message => message.text).join(" ")).toLowerCase().split(/[^\p{L}\p{N}]+/u));
   const copied = (value: string) => value.toLowerCase().split(/[^\p{L}\p{N}]+/u).every(word =>
@@ -1878,7 +1898,7 @@ export async function resolveMasterRequest(
     const search = z.strictObject({ kind: z.literal("search"), site, query: words }).safeParse(raw);
     if (search.success) {
       const page = copied(search.data.query) ? searchAction("search " + search.data.site + " for " + search.data.query, working, lastBrowser ?? prior) : undefined;
-      if (!page) throw new Error(unsupported);
+      if (!page) throw new Refused("the query of a search may only hold words of the request.");
       searches.add(page.target);
       sourcePage = page;
       return [page];
@@ -1886,28 +1906,30 @@ export async function resolveMasterRequest(
     const home = z.strictObject({ kind: z.literal("site"), address: z.string().max(200) }).safeParse(raw);
     if (home.success) {
       const page = saidSite(home.data.address, heard, working || namedBrowser(text));
-      if (!page) throw new Error(unsupported);
+      if (!page) throw new Refused("a site has to be one the person named, with just its https origin as the address.");
       sites.add(page.target);
       sourcePage = page;
       return [page];
     }
     const settings = z.object({ kind: z.literal("settings"), target: z.string() }).safeParse(raw);
     if (settings.success) {
-      if (!Object.hasOwn(panes, settings.data.target)) throw new Error(unsupported);
+      if (!Object.hasOwn(panes, settings.data.target)) throw new Refused("that page of System Settings is not in the list above.");
       return [{ kind: "settings", target: panes[settings.data.target], value: settings.data.target }];
     }
     const flow = z.strictObject({ kind: z.literal("flow"), id: z.string().max(120), values: z.record(z.string(), z.string().trim().max(300)).default({}) }).safeParse(raw);
     if (flow.success) {
       const routine = offered.find(routine => routine.id === flow.data.id);
-      if (!routine) throw new Error(unsupported);
+      if (!routine) throw new Refused("flows has no flow with that id.");
       // A value has to be words the person said. A flow Bob learned serves as far as its values go, so one the
       // request does not name is left out there. Any other flow needs every value it lists.
       const given = Object.entries(flow.data.values).filter(([name]) => Object.hasOwn(routine.slots, name));
-      if (!routine.goesOn && (given.length < Object.keys(routine.slots).length || given.some(([, value]) => !value || !copied(value)))) throw new Error(unsupported);
+      if (!routine.goesOn && (given.length < Object.keys(routine.slots).length || given.some(([, value]) => !value || !copied(value)))) {
+        throw new Refused("that flow needs every value it lists, each in words of the request. Without them, plan the work another way.");
+      }
       const values = Object.fromEntries(given.filter(([, value]) => value && copied(value)));
       const filled = routine.plan(values, mac?.front ?? "");
       // A flow Bob learned that cannot begin without a value the request did not give is no plan for it.
-      if (!filled.steps) throw new Error(routine.goesOn ? unsupported : filled.reply ?? unsupported);
+      if (!filled.steps) throw new Refused("that flow cannot begin with those values. Plan the work another way.", routine.goesOn ? undefined : filled.reply);
       for (const step of filled.steps) {
         fromFlows.add(stepKey(step));
         if (step.kind === "browser") sourcePage = step;
@@ -1920,14 +1942,20 @@ export async function resolveMasterRequest(
     if (!collect.success) return [raw];
     const { site: where, query, app, from, ...rest } = collect.data;
     // The links go into an app, or into a web page: Bob then keeps them for the page the next steps open.
-    if (app !== mac?.browser && ![...destinations, ...openApps].some(sheet => sheet.id === app && !sheet.browser)) throw new Error(unsupported);
+    if (app !== mac?.browser && ![...destinations, ...openApps].some(sheet => sheet.id === app && !sheet.browser)) {
+      throw new Refused("the app of a collect has to be the bundle ID of one of desktopApps, or the one supplied as browser for a web page.");
+    }
     // Without a search of its own, the results are those of the page that is already open: the one Bob opened last,
     // or the one the person has in front when they mean that one.
     if (where === undefined && query === undefined) {
       const available = sourcePage && sourcePage.target !== "default";
-      if (!mac?.site && (from || !available)) throw new Error("Open or search a page with Bob first, so that Bob can take its links.");
+      if (!mac?.site && (from || !available)) {
+        throw new Refused(from && available ? 'no web page is in front, so leave "from" out: the links are those of the page Bob opened.'
+          : "no page is open to take links from, so the collect needs the site and the query of its search.",
+          "Open or search a page with Bob first, so that Bob can take its links.");
+      }
       const table = pagePlan(text, { ...rest, app }, from ? undefined : sourcePage);
-      if (!table.steps) throw new Error(table.reply ?? unsupported);
+      if (!table.steps) throw new Refused(table.reply ?? "that collect does not fit the page that is open.", table.reply);
       const steps = table.steps.map(step => from && step.kind === "exportLinks" ? { ...step, inFront: true } : step);
       for (const step of steps) {
         if (step.kind === "browser") searches.add(step.target);
@@ -1935,9 +1963,11 @@ export async function resolveMasterRequest(
       }
       return steps;
     }
-    if (where === undefined || query === undefined || from || !copied(query)) throw new Error(unsupported);
+    if (where === undefined || query === undefined || from || !copied(query)) {
+      throw new Refused("a collect that searches needs both site and query, the query in words of the request, and no from.");
+    }
     const table = collectPlan(text, { ...rest, site: where, input: query, app }, working, lastBrowser ?? prior);
-    if (!table.steps) throw new Error(table.reply ?? unsupported);
+    if (!table.steps) throw new Refused(table.reply ?? "that search cannot be collected.", table.reply);
     const [page, output] = table.steps;
     searches.add(page.target);
     tables.add(stepKey(output));
@@ -1946,12 +1976,15 @@ export async function resolveMasterRequest(
   }
   function validate(step: Step) {
     if (fromFlows.has(stepKey(step))) return;
-    if (step.kind === "bob" && step.target === "navigate" && !copied(step.value)) throw new Error(unsupported);
-    if (step.kind === "exportLinks" && !tables.has(stepKey(step))) throw new Error(unsupported);
-    if (["shortcut", "inbox", "readWindow", "guide", "overlay"].includes(step.kind)) throw new Error(unsupported);
+    if (step.kind === "bob" && step.target === "navigate" && !copied(step.value)) throw new Refused("the place in Joint Bob has to be in words of the request.");
+    if (step.kind === "exportLinks" && !tables.has(stepKey(step))) throw new Refused("links are taken with a collect.");
+    if (["shortcut", "inbox", "readWindow", "guide", "overlay", "press", "set", "expect", "menu", "scroll", "keys", "type", "link", "media"].includes(step.kind)) {
+      throw new Refused('"' + step.kind + '" is no step described above. Work inside a window is one operate step.');
+    }
     if (step.kind === "browser" && !searches.has(step.target) && !sites.has(step.target) && !browserActions.some(option =>
-      option.kind === "browser" && option.target === step.target && option.browser === step.browser && option.goal === step.goal)) throw new Error(unsupported);
-    if (["press", "set", "expect", "menu", "scroll", "keys", "type", "link", "media"].includes(step.kind)) throw new Error(unsupported);
+      option.kind === "browser" && option.target === step.target && option.browser === step.browser && option.goal === step.goal)) {
+      throw new Refused("an address is opened only with a search, a site, a flow or an exact copy of an object from browserActions.");
+    }
     if (step.kind === "operate" && step.target !== mac?.browser && !allowedApps.includes(step.target) && !openApps.some(app => app.id === step.target)) {
       if (config.allowAllApps) throw new Error("Access requires an installed, supported app. Say its name or bring its window forward.");
       throw new Error(`Access to ${step.target} must be enabled in Settings → Bob Master.`);
@@ -1964,7 +1997,7 @@ export async function resolveMasterRequest(
     signal?.throwIfAborted();
     const made = modelSteps(raw);
     const checked = stepSchema.safeParse(made[0]);
-    if (made.length !== 1 || !checked.success) throw new Error(unsupported);
+    if (made.length !== 1 || !checked.success) throw new Refused("that step is not one of the forms described above.");
     const step = checked.data;
     const named = (name: string) => (" " + command.replace(/[,!?]/g, " ") + " ").includes(" " + normalize(name) + " ");
     const explicit = (step.kind === "open" || step.kind === "quit" || step.kind === "hide") && named(step.target)
@@ -1974,7 +2007,7 @@ export async function resolveMasterRequest(
     const key = JSON.stringify(step).toLowerCase();
     // "Bigger, and bigger again" asks for the same window or volume step twice.
     const again = issued.has(key) && step.kind !== "window" && step.kind !== "volume";
-    if (!explicit || again) throw new Error(unsupported);
+    if (!explicit || again) throw new Refused('that step needs the whole plan: return {"steps":[...]}.');
     validate(step);
     issued.add(key);
     onStep!(step);
@@ -1992,24 +2025,28 @@ export async function resolveMasterRequest(
   const twoPages = mac?.site && shownPage && openPage !== mac.site
     ? `\nThe person is looking at a page of ${mac.site} now, and the page Bob opened last is on ${openPage}. When the links they mean are those of the page they are looking at, such as "the links on this page", add "from":"front" to a collect that has no site and no query: Bob then takes them from the page in front. When they mean what Bob opened or found before, add nothing.`
     : "";
-  async function fromModel(): Promise<z.infer<typeof replySchema> & { request?: string }> {
+  async function fromModel() {
+    const ask = (note = "") => plan(config.planner, `${format}\n${plannerRules}${preferences.length ? preferenceRules : ""}${twoPages}${note}\n${context}`, signal, true, streaming ? send : undefined, undefined, streaming ? undefined : "plan");
+    let answer: unknown;
+    try { return checkedPlan(answer = await ask()); }
+    catch (error) {
+      // A step that came ahead of the refused plan has run. Work in the app's window needs no plan.
+      if (!(error instanceof Refused) || issued.size || window) throw error;
+      signal?.throwIfAborted();
+      route?.("Asked for another plan: " + error.tell);
+      const last = answer === undefined ? "" : " " + JSON.stringify(answer).slice(0, 600);
+      return checkedPlan(await ask(`\nYour last plan${last} was refused: ${error.tell} Return another plan.`));
+    }
+  }
+  // The steps of the planning model's answer, each of them checked here.
+  function checkedPlan(answer: unknown): z.infer<typeof replySchema> & { request?: string } {
     picked = relearned = undefined;
-    const requestPlan = (deadline?: AbortSignal) => plan(config.planner, `${format}\n${plannerRules}${preferences.length ? preferenceRules : ""}${twoPages}\n${context}`, deadline, true, streaming ? send : undefined, undefined, streaming ? undefined : "plan");
-    // Realtime returns a whole plan before any step can run. Leave room in the CLI's 20 seconds
-    // for a fresh connection if the first socket stalls. Never retry an interrupted request.
-    const first = config.planner.provider === "openai-realtime" ? AbortSignal.timeout(8_000) : undefined;
-    const deadline = first && signal ? AbortSignal.any([first, signal]) : first ?? signal;
-    const answer = await requestPlan(deadline).catch(error => {
-      if (!first?.aborted || signal?.aborted || error !== first.reason) throw error;
-      progress?.("The planner is taking longer than usual. Retrying on a new connection…");
-      return requestPlan(signal);
-    });
     // The model at times writes its plan as text inside a reply: measured with gpt-realtime-2.1 on 1 of 15 made-up
     // requests, and the plan inside was right. Shown to the person, it would be a line of JSON and nothing done.
     const inside = z.object({ reply: z.string().regex(/^\s*\{\s*"steps"\s*:/) }).safeParse(answer);
     let result = answer;
     if (inside.success) {
-      try { result = JSON.parse(inside.data.reply); } catch { throw new Error(unsupported); }
+      try { result = JSON.parse(inside.data.reply); } catch { throw new Refused("it was cut short."); }
     }
     const planned = z.object({ steps: z.array(z.unknown()) }).safeParse(result);
     // Jev's steps can already be everything. What Jev saw left inside the page it opened is work in that page, where
@@ -2019,7 +2056,7 @@ export async function resolveMasterRequest(
       return { steps: taken.steps, ...(taken.inside ? { reply: yours(page ? "the web page" : taken.app) } : {}) };
     }
     const parsed = replySchema.safeParse(planned.success ? { ...planned.data, steps: planned.data.steps.flatMap(modelSteps) } : result);
-    if (!parsed.success) throw new Error(unsupported);
+    if (!parsed.success) throw new Refused("it is not one of the forms described above.");
     // The model can name one page twice, as a search and again as the source of a collection. It opens once. It can
     // also open a site's front page and then the page it wants there: both open in the same tab, so the front page
     // shows nothing the person asked for and is left out.
@@ -2042,11 +2079,14 @@ export async function resolveMasterRequest(
         && /\b(?:links?|videos?|urls?|results?)\b/i.test(text) && !/\b(?:search|again|refresh|compare|filter|sort|open|find)\b/i.test(text)
         && rest.every(step => step === output || step.kind === "browser" && step.target === lastBrowser.target
           || step.kind === "operate" && (step.target === mac?.browser || step.target === output.target))) {
-      rest.splice(0, rest.length, output);
+      // The way Bob knows into the app the links go into stays: it is that work.
+      rest.splice(0, rest.length, output, ...rest.filter(step => knowsWay(step) && step.target === output.target));
     }
     // Links Bob keeps for a web page need the work in that page after them, or they go nowhere.
     const kept = rest.findIndex(step => step.kind === "exportLinks" && step.target === mac?.browser);
-    if (kept >= 0 && !rest.slice(kept + 1).some(step => step.kind === "operate" && step.target === mac?.browser)) throw new Error(unsupported);
+    if (kept >= 0 && !rest.slice(kept + 1).some(step => step.kind === "operate" && step.target === mac?.browser)) {
+      throw new Refused("links that go into a web page need the step that opens that page and an operate step for BROWSER after the collect.");
+    }
     // What Bob finds in a window cannot be planned ahead, so work inside an app gets the whole request. It is told
     // what came before and what follows, and does the part that belongs in its app. Keep a flow's route and site.
     const all = [...(taken?.steps ?? []), ...rest.map(step => step.kind !== "operate" ? step

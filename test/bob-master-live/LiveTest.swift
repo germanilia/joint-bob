@@ -26,6 +26,8 @@ struct LiveStep: Decodable {
     var probe: String?
     // With `probe`: the window to bring to the front of the app's own windows, by its place in the app's list.
     var raise: Int?
+    // Apps, by their identifiers: how long Bob takes to read the window each has in front.
+    var measure: [String]?
     // Words only the test's own item carries. A delete is allowed when the item it touches carries them.
     var marker: String?
     enum Guide: String, Decodable { case message, highlight, focus }
@@ -47,7 +49,11 @@ struct LiveStep: Decodable {
     // The programs macOS shows its own questions with. One that already has a window when the test begins is left out.
     private static let askers = ["com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent", "com.apple.SecurityAgent",
                                  "com.apple.accessibility.universalAccessAuthWarn", "com.apple.systempreferences"]
-    private lazy var asking = Set(Self.askers.filter(Self.hasWindow))
+    // Accessibility lists the windows of the Space in view. System Settings left open on another one comes into view with an
+    // app beside it, and runs only while its window is open.
+    private lazy var asking = Set(Self.askers.filter { id in
+        Self.hasWindow(id) || id == "com.apple.systempreferences" && !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
+    })
 
     private static func hasWindow(_ id: String) -> Bool {
         NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { app in
@@ -102,6 +108,7 @@ struct LiveStep: Decodable {
             else if let text = step.say { await type(step, text) }
             else if let phrases = step.hear { await speak(step, phrases) }
             else if let app = step.probe { await probeWindows(app, raise: step.raise) }
+            else if let apps = step.measure { await measure(apps) }
             if step.expectMemory == true {
                 for _ in 0..<300 where model.learning.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
                 guard model.learning.contains("Memory updated.") else { log("missing-memory"); break }
@@ -277,6 +284,14 @@ struct LiveStep: Decodable {
             log("probe", name + ": accepted \(way())")
             try? await Task.sleep(for: .milliseconds(300))
             if state("after " + name) { return }
+        }
+    }
+
+    private func measure(_ apps: [String]) async {
+        let desktop = Desktop(bobURL: URL(string: "http://localhost")!, allowedApps: [], allowAllApps: true)
+        for app in apps where !NSRunningApplication.runningApplications(withBundleIdentifier: app).isEmpty {
+            do { for line in try await desktop.readingTimes(app) { log("measure", app + ": " + line) } }
+            catch { log("measure", app + ": " + error.localizedDescription) }
         }
     }
 

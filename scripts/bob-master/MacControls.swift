@@ -120,6 +120,7 @@ extension Desktop {
             throw MasterError("Enable Bob Master in System Settings → Privacy & Security → Accessibility to move windows.")
         }
         let app = try await windowOwner(after: previous)
+        pageAccess.withdraw(app.processIdentifier)
         let name = app.localizedName ?? "the app"
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.5)

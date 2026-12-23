@@ -251,6 +251,11 @@ test("in the place Jev led to, Bob goes on only when the person wants it to act 
   // An app that comes with macOS and that Jev opened: Bob may work inside it.
   assert.deepEqual((await ask("what is fifteen percent of eighty", open("Calculator"), { family: "inside", next: "act" })).steps,
     [{ kind: "open", target: "Calculator" }, { kind: "operate", target: "com.apple.calculator", goal: "what is fifteen percent of eighty" }]);
+  // A folder opens in Finder. It always runs and is none of the apps macOS comes with, and Bob goes on in its window.
+  const sort = "open my downloads folder and sort it by size";
+  const sorted = await resolveMasterRequest(sort, settings, [], { ...noModel, jev: jev({ family: "folder", folder: "Downloads" }, { family: "inside", next: "act" }) },
+    undefined, undefined, desktop, undefined, undefined, undefined, [], undefined, undefined, { front: "Notes", open: [{ id: "com.apple.finder", name: "Finder", active: false }] });
+  assert.deepEqual(sorted.steps, [{ kind: "folder", target: "Downloads" }, { kind: "operate", target: "com.apple.finder", goal: sort }]);
   // The person carries on there themselves.
   assert.deepEqual(await ask("I have some sums to do", open("Calculator"), { family: "inside", next: "self" }), { steps: [{ kind: "open", target: "Calculator" }] });
   // System Settings is not Bob's to work in: it says so.
@@ -550,6 +555,34 @@ test("the planning model names a search into a spreadsheet by its parts", async 
   }
 });
 
+test("a plan Bob cannot carry out is asked for once more, with what was wrong with it", async () => {
+  const said = "I would love some cooking shows from youtube", search = { kind: "search", site: "youtube", query: "cooking shows" };
+  const planner = (...answers: object[]) => {
+    const prompts: string[] = [];
+    return { prompts, services: { rank: async () => undefined, jev: jev({ family: "think" }), plan: async (_config: unknown, prompt: string) => {
+      prompts.push(prompt);
+      return answers[prompts.length - 1];
+    } } };
+  };
+  const made = planner({ steps: [{ ...search, query: "the best chefs" }] }, { steps: [search] });
+  const route: string[] = [];
+  const result = await resolve(said, made.services, { route });
+  assert.deepEqual(result.steps!.map(step => step.kind), ["browser"]);
+  assert.doesNotMatch(made.prompts[0], /was refused/);
+  assert.match(made.prompts[1], /Your last plan .*the best chefs.* was refused: the query of a search may only hold words of the request\./);
+  assert.equal(JSON.parse(made.prompts[1].split("\n").at(-1)!).request, said);
+  assert.ok(route.includes("Asked for another plan: the query of a search may only hold words of the request."));
+  // The second plan has the last word, and a question or an app Bob may not use is not asked about again.
+  const stubborn = planner({ steps: [{ kind: "press", target: "x", control: "y" }] }, { steps: [{ kind: "press", target: "x", control: "y" }] });
+  await assert.rejects(resolve(said, stubborn.services), /could not turn that request/);
+  assert.equal(stubborn.prompts.length, 2);
+  const question = planner({ reply: "Which shows?" });
+  assert.equal((await resolve(said, question.services)).reply, "Which shows?");
+  const elsewhere = planner({ steps: [{ kind: "operate", target: "com.example.unknown", goal: said }] });
+  await assert.rejects(resolve(said, elsewhere.services), /installed, supported app/);
+  assert.equal(elsewhere.prompts.length, 1);
+});
+
 test("the planning model takes the links of a page that is already open, with no search of its own", async () => {
   const outlook = { id: "com.microsoft.Outlook", name: "Microsoft Outlook", active: true };
   const said = "yes I asked you to take the top links from the youtube you just found and put them into a new email for dana";
@@ -583,7 +616,8 @@ test("the planning model takes the links of a page that is already open, with no
   assert.match(prompts.at(-1)!, /"from":"front"/);
   // The model hears of that choice only when there are two pages to choose from.
   await assert.rejects(ask(inFront, found), /Open or search a page with Bob first/);
-  assert.doesNotMatch(prompts.at(-1)!, /"from":"front"/);
+  assert.doesNotMatch(prompts.at(-2)!, /"from":"front"/);
+  assert.match(prompts.at(-1)!, /was refused: no web page is in front, so leave "from" out/);
   await ask(fromPage, found, [], "www.youtube.com");
   assert.doesNotMatch(prompts.at(-1)!, /"from":"front"/);
   await ask(fromPage, undefined, [], "example.org");
