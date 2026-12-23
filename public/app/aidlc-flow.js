@@ -328,7 +328,7 @@ export function connectionResults(connections, leftovers, failed) {
       address.value = connection.address;
       address.ariaLabel = `Address of ${connection.name}`;
       row.append(address, makeButton("Copy", `aidlc-address-copy-${connection.slotKey}`, () => navigator.clipboard.writeText(connection.address).then(() => toast("Address copied"), () => { address.select(); toast("Press copy on your keyboard"); })));
-      box.append(row, makeNode("span", "aidlc-example", "Copy it now: it is shown only once. Anyone who has it can start this automation."));
+      box.append(row, makeNode("span", "aidlc-example", "Anyone who has it can start this automation. You can read it again on the automation's Trigger tab."));
     }
     nodes.push(box);
   }

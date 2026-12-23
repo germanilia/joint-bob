@@ -3,7 +3,7 @@ import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
-  createWebhook, restoreWebhookSecret, deleteWebhook, listWebhooks, readWebhookPayload, recordWebhookDelivery, regenerateWebhookSecret, TELEGRAM_SENDER_FIELDS, updateWebhook,
+  createWebhook, restoreWebhookSecret, keepWebhookSecret, webhookSecret, updateAutomation, deleteWebhook, listWebhooks, readWebhookPayload, recordWebhookDelivery, regenerateWebhookSecret, TELEGRAM_SENDER_FIELDS, updateWebhook,
   webhookDeliveries, webhookForSecret, webhookInputSchema, webhookMessage, webhookSender,
 } from "../src/webhooks.js";
 
@@ -37,12 +37,12 @@ test("a webhook's own run limits default to the node's defaults, are saved with 
   } finally { db.close(); }
 });
 
-test("a webhook's secret is long, random, and stored only as a hash", () => {
+test("a webhook's secret is long, random, and stored only hashed and encrypted", () => {
   const db = new DatabaseSync(":memory:");
   const a = createWebhook(db, input()), b = createWebhook(db, input({ name: "Other" }));
   assert.match(a.secret, /^[A-Za-z0-9_-]{43}$/);
   assert.notEqual(a.secret, b.secret);
-  assert.equal(JSON.stringify(db.prepare("SELECT * FROM webhooks").all()).includes(a.secret), false, "the secret itself is never stored");
+  assert.equal(JSON.stringify(db.prepare("SELECT * FROM webhooks").all()).includes(a.secret), false, "the secret is never stored as it is");
   assert.equal(webhookForSecret(db, a.secret)?.id, a.webhook.id);
   assert.equal(webhookForSecret(db, `${a.secret}x`), undefined);
   assert.equal(webhookForSecret(db, "short"), undefined);
@@ -75,6 +75,24 @@ test("an address the person kept works again on another webhook, but not while o
     db.prepare("UPDATE webhooks SET transferred=1 WHERE id=?").run(moved.webhook.id);
     restoreWebhookSecret(db, next.webhook.id, moved.secret);
     assert.equal(webhookForSecret(db, moved.secret)?.id, next.webhook.id);
+  } finally { db.close(); }
+});
+
+test("an address can be read again, and one made before that is kept when it is called", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const { webhook, secret } = createWebhook(db, input());
+    assert.equal(webhookSecret(db, webhook.id), secret);
+    assert.equal(webhookSecret(db, webhook.id), secret);
+    const next = regenerateWebhookSecret(db, webhook.id).secret;
+    assert.equal(webhookSecret(db, webhook.id), next);
+    db.exec("UPDATE webhooks SET secret_sealed=NULL");
+    assert.equal(webhookSecret(db, webhook.id), null);
+    keepWebhookSecret(db, webhook.id, next);
+    assert.equal(webhookSecret(db, webhook.id), next);
+    const schedule = { frequency: "daily", hour: 9, minute: 0, weekday: 1, timezone: "UTC" };
+    updateAutomation(db, webhook.id, input({ trigger: "schedule", target: { kind: "project", projectId: "p1", engine: "pi" }, schedule }));
+    assert.equal(webhookSecret(db, webhook.id), null, "a schedule keeps no address");
   } finally { db.close(); }
 });
 

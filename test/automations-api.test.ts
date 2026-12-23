@@ -65,7 +65,7 @@ test("one automation is created, run, switched between a schedule and a webhook,
       assert.match(missingPool.body.error, /choose another pool/);
     }
 
-    // A webhook automation has an address, shown once.
+    // A webhook automation has a secret address.
     const hook = await api<{ automation: Item; secret: string }>(node, session, "POST", "/automations", { name: "GitHub issues", target, context: "Triage it", trigger: "webhook" });
     assert.equal(hook.status, 201, JSON.stringify(hook.body));
     assert.match(hook.body.secret, /^[A-Za-z0-9_-]{43}$/);
@@ -109,8 +109,11 @@ test("one automation is created, run, switched between a schedule and a webhook,
 
     // The address given out before the switch can be taken back, so its caller needs no change.
     const restore = (secret: string) => api(node, session, "POST", `/automations/${hook.body.automation.id}/restore-address`, { secret });
+    const shown = () => api<{ secret: string }>(node, session, "GET", `/automations/${hook.body.automation.id}/address`);
+    assert.equal((await shown()).body.secret, back.body.secret);
     assert.equal((await restore("too-short")).status, 400);
     assert.equal((await restore(hook.body.secret)).status, 200);
+    assert.equal((await shown()).body.secret, hook.body.secret);
     assert.notEqual((await fetch(`${node.url}/hooks/${hook.body.secret}`, { method: "POST", body: "{}" })).status, 404);
     assert.equal((await fetch(`${node.url}/hooks/${back.body.secret}`, { method: "POST", body: "{}" })).status, 404, "the replaced address is gone");
 

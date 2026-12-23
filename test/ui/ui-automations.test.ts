@@ -241,6 +241,9 @@ test("the automation editor creates, edits and switches schedules and webhooks w
   await page.getByTestId("automation-restore-address").click();
   assert.equal((await restored).status(), 200);
   await page.getByTestId("automation-status").filter({ hasText: "Restored." }).waitFor();
+  await page.getByTestId("automation-show-address").click();
+  await page.getByTestId("automation-address").first().waitFor();
+  assert.equal(await page.getByTestId("automation-address").textContent(), firstAddress, "the address can be read again");
 
   // (d) Run tab.
   await tab(page, "run");

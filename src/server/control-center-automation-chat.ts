@@ -232,7 +232,7 @@ async function askToChange(turn: BobTurn, collected: Collected, intent: ChangeIn
 
 async function askToCreate(turn: BobTurn, collected: Collected, create: Extract<Intent, { intent: "create" }>["create"]): Promise<BobMessage> {
   if (create.kind === "webhook") {
-    return say(turn, "A webhook's secret address is shown only once, so I do not create it here and leave it in the chat. Open Automations and press + Webhook: name it, choose the project, and copy the address when it appears.", { via: "Automations · webhook" });
+    return say(turn, "A webhook's address is a secret, so I do not create it here and leave it in the chat. Open Automations and press + Webhook: name it, choose the project, and copy the address when it appears.", { via: "Automations · webhook" });
   }
   if (create.kind === "report") {
     const projects = (create.projectIds ?? []).filter((id) => collected.projects.some((project) => project.id === id));
