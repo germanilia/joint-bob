@@ -21,21 +21,48 @@ export interface ConnectionResult {
 
 interface HookTarget { provider: "github" | "gitlab"; repository: string; accountId: string; events: string[]; places: string[] }
 
-/** `owner/repository` (or `group/sub/project`) of a Git address. */
-export function repositoryOf(remote: string): string {
-  return remote.replace(/^[a-z+]+:\/\/[^/]+\//i, "").replace(/^[^/:]+:/, "").replace(/\.git\/?$/, "").replace(/^\/+|\/+$/g, "");
+/** `owner/repository` (or `group/sub/project`) of a Git address, without the path a GitLab server itself sits under. */
+export function repositoryOf(remote: string, server: string | null = null): string {
+  const repository = remote.replace(/^[a-z+]+:\/\/[^/]+\//i, "").replace(/^[^/:]+:/, "").replace(/\.git\/?$/, "").replace(/^\/+|\/+$/g, "");
+  // Only a web address carries that path; an SSH one does not.
+  const under = server && /^https?:\/\//i.test(remote) ? new URL(server).pathname.replace(/^\/+|\/+$/g, "") : "";
+  return under && repository.startsWith(`${under}/`) ? repository.slice(under.length + 1) : repository;
+}
+
+/** The server a GitLab account signs in to. Null when the account does not name a usable one; the check says why. */
+export function gitlabServer(accountId: string | null): string | null {
+  if (!accountId) return null;
+  try { return gitlabApiAccount(accountId).url; }
+  catch { return null; }
+}
+
+/** A GitLab that is not gitlab.com may share a network with this machine, so a private address can reach it. */
+function isOwnServer(target: Pick<HookTarget, "provider" | "accountId">): boolean {
+  const server = target.provider === "gitlab" ? gitlabServer(target.accountId) : null;
+  return server !== null && new URL(server).hostname !== "gitlab.com";
 }
 
 const NO_PUBLIC_ADDRESS = "This machine has no public address. Join a relay in Settings, or let this automation start on a schedule";
 
-/** The address outside senders can reach: a relay's, or this machine's own when it is a public name. */
-async function publicBase(): Promise<string | null> {
+interface Bases {
+  /** Reachable from the internet: a relay's address, or this machine's own when it is a public name. */
+  anywhere: string | null;
+  /** This machine's own address, which may be reachable only on its network. */
+  network: string | null;
+}
+
+async function reachableBases(): Promise<Bases> {
   const bases = await urlBases();
   const relay = bases.find((base) => base.id !== "direct");
-  if (relay) return relay.base;
   const direct = bases.find((base) => base.id === "direct");
   const host = direct ? new URL(direct.base).hostname : "";
-  return direct && host.includes(".") && !isIP(host.replace(/^\[|\]$/g, "")) && !/\.(ts\.net|local|lan|internal|home)$/i.test(host) ? direct.base : null;
+  const isPublic = host.includes(".") && !isIP(host.replace(/^\[|\]$/g, "")) && !/\.(ts\.net|local|lan|internal|home)$/i.test(host);
+  return { anywhere: relay?.base ?? (isPublic ? direct!.base : null), network: direct?.base ?? null };
+}
+
+/** The address a provider is given to call. */
+function baseFor(bases: Bases, target: HookTarget): string | null {
+  return bases.anywhere ?? (isOwnServer(target) ? bases.network : null);
 }
 
 function providerAccess(target: Pick<HookTarget, "provider" | "accountId" | "repository">, project: ProjectRecord): ProviderAccess {
@@ -60,7 +87,10 @@ async function call(target: Pick<HookTarget, "provider" | "accountId" | "reposit
   if ([401, 403, 404].includes(response.status)) {
     throw new Error(`This account may not manage webhooks of ${target.repository}. It needs ${github ? "admin access to the repository, and a classic token with repo or a fine-grained token with Webhooks: write" : "the api scope and the Maintainer role"}.`);
   }
-  if (!response.ok) throw new Error(`${github ? "GitHub" : "GitLab"} answered ${response.status} for ${target.repository}`);
+  if (!response.ok) {
+    const local = response.status === 422 && isOwnServer(target) ? ". If it refuses the address, a GitLab administrator must allow webhooks to the local network (Admin → Settings → Network → Outbound requests)" : "";
+    throw new Error(`${github ? "GitHub" : "GitLab"} answered ${response.status} for ${target.repository}: ${(await response.text()).slice(0, 200)}${local}`);
+  }
   return method === "DELETE" ? 0 : (await response.json() as { id: number }).id;
 }
 
@@ -74,14 +104,18 @@ interface Location { place: string; events: string[]; forTasks: boolean; provide
 /** Where each place of a job is: its tool, repository and account, and whether Joint Bob can create a webhook there. */
 async function locations(project: ProjectRecord, config: AidlcConfig, bindings: AidlcProjectBindings, slotKey: AidlcAutomationSlot): Promise<Location[]> {
   const { connections } = config;
-  const codeRepository = bindings.repoSlug ?? await projectOrigin(project.path).then(repositoryOf, () => null);
+  const shares = tasksShareCodeAccount(connections);
+  const server = (provider: string, accountId: string | null) => provider === "gitlab" ? gitlabServer(accountId) : null;
+  const codeAddress = bindings.repoSlug ?? await projectOrigin(project.path).catch(() => null);
+  const codeRepository = codeAddress && repositoryOf(codeAddress, server(connections.code.provider, bindings.implementerAccountId));
+  const tasksRepository = connections.tasks.location && repositoryOf(connections.tasks.location, server(connections.tasks.provider, shares ? bindings.implementerAccountId : bindings.tasksAccountId));
   return connectPoints(project, config, bindings, slotKey).map((point) => {
     const forTasks = point === taskTracker(connections).connect;
-    const shared = forTasks && tasksShareCodeAccount(connections);
+    const shared = forTasks && shares;
     const provider = forTasks ? connections.tasks.provider : connections.code.provider;
     return {
       ...point, forTasks, provider,
-      repository: forTasks ? connections.tasks.location || (shared ? codeRepository : null) : codeRepository,
+      repository: forTasks ? tasksRepository || (shared ? codeRepository : null) : codeRepository,
       accountId: forTasks && !shared ? bindings.tasksAccountId : bindings.implementerAccountId,
       supported: point.events.length > 0 && (provider === "github" || provider === "gitlab"),
     };
@@ -115,10 +149,11 @@ async function hookTargets(project: ProjectRecord, config: AidlcConfig, bindings
 /** Creates the webhooks that call this automation's new address. A place that cannot be connected is left to the person, with the address. */
 export async function connectAutomation(project: ProjectRecord, config: AidlcConfig, bindings: AidlcProjectBindings, automation: { slotKey: AidlcAutomationSlot; webhookId: string }, secret: string, create: boolean): Promise<ConnectionResult> {
   const { targets, manual } = await hookTargets(project, config, bindings, automation.slotKey);
-  const [db, base] = await Promise.all([clusterV2Database(), publicBase()]);
+  const [db, bases] = await Promise.all([clusterV2Database(), reachableBases()]);
   const places = [...manual];
   const hooks: RegisteredHook[] = [];
   for (const target of targets) {
+    const base = baseFor(bases, target);
     let problem: string | null = null;
     if (create && !base) problem = NO_PUBLIC_ADDRESS;
     else if (create) {
@@ -131,7 +166,7 @@ export async function connectAutomation(project: ProjectRecord, config: AidlcCon
     places.push(...target.places.map((place) => ({ place, connected: create && !problem, problem })));
   }
   setManagedHooks(db, automation.webhookId, hooks, await connectionNeeds(project, config, bindings, automation.slotKey));
-  const fallback = base ?? (await urlBases())[0]?.base ?? null;
+  const fallback = bases.anywhere ?? (await urlBases())[0]?.base ?? null;
   return { slotKey: automation.slotKey, places, address: places.some((place) => !place.connected) && fallback ? `${fallback}/${secret}` : null };
 }
 
@@ -162,19 +197,32 @@ export async function connectSavedAutomations(
   return { connections, failed };
 }
 
+/** Whether the target's account may create its webhook. An account that cannot sign in at all may not. */
+async function checkTarget(target: HookTarget, project: ProjectRecord): Promise<Permission> {
+  try { return await webhookPermission(providerAccess(target, project)); }
+  catch (error) { return { allowed: false, reason: error instanceof Error ? error.message : String(error) }; }
+}
+
 /** Why a webhook for this automation cannot be created, known before anything changes. Null when nothing stands in the way. */
 export async function whyNotConnectable(project: ProjectRecord, config: AidlcConfig, bindings: AidlcProjectBindings, slotKey: AidlcAutomationSlot): Promise<string | null> {
   const { targets, manual } = await hookTargets(project, config, bindings, slotKey);
   if (!targets.length) return manual.find((place) => place.problem)?.problem ?? "Joint Bob cannot create a webhook for this tool";
-  if (!await publicBase()) return NO_PUBLIC_ADDRESS;
+  const bases = await reachableBases();
   for (const target of targets) {
-    const { allowed, reason } = await webhookPermission(providerAccess(target, project));
+    if (!baseFor(bases, target)) return NO_PUBLIC_ADDRESS;
+    const { allowed, reason } = await checkTarget(target, project);
     if (allowed === false) return `${target.repository}: ${reason}`;
   }
   return null;
 }
 
-export interface PlannedHook { slotKey: AidlcAutomationSlot; repository: string; places: string[]; events: string[]; accountId: string; permission: Permission }
+export interface PlannedHook {
+  slotKey: AidlcAutomationSlot; repository: string; places: string[]; events: string[]; accountId: string; permission: Permission;
+  /** The GitLab server it is created on, when it is one of the person's own. */
+  server: string | null;
+  /** The origin the provider will call, and whether only its own network can reach it. */
+  calls: string; privately: boolean;
+}
 export interface WebhookPlan {
   create: PlannedHook[];
   /** Places the person adds the address to, with why Joint Bob does not. */
@@ -187,11 +235,11 @@ export interface WebhookPlan {
 export async function planWebhooks(project: ProjectRecord, config: AidlcConfig, bindings: AidlcProjectBindings, changes: ReturnType<typeof automationChanges>, connect: boolean): Promise<WebhookPlan> {
   const plan: WebhookPlan = { create: [], manual: [], remove: [], keep: [] };
   for (const { slotKey, old } of changes.remove) plan.remove.push(...old.hooks.map((hook) => ({ slotKey, repository: hook.repository })));
-  const base = await publicBase();
+  const bases = await reachableBases();
   const checked = new Map<string, Promise<Permission>>();
   const permission = (target: HookTarget) => {
     const key = `${target.provider}:${target.repository}:${target.accountId}`;
-    if (!checked.has(key)) checked.set(key, webhookPermission(providerAccess(target, project)));
+    if (!checked.has(key)) checked.set(key, checkTarget(target, project));
     return checked.get(key)!;
   };
   for (const { spec, old, existing, input } of changes.save) {
@@ -206,12 +254,36 @@ export async function planWebhooks(project: ProjectRecord, config: AidlcConfig, 
     const { targets, manual } = await hookTargets(project, config, bindings, slotKey);
     plan.manual.push(...manual.map(({ place, problem }) => ({ slotKey, place, problem })));
     for (const target of targets) {
-      const problem = !connect ? "You chose to add webhooks yourself" : !base ? NO_PUBLIC_ADDRESS : null;
-      if (problem) plan.manual.push(...target.places.map((place) => ({ slotKey, place, problem })));
-      else plan.create.push({ slotKey, repository: target.repository, places: target.places, events: target.events, accountId: target.accountId, permission: await permission(target) });
+      const base = baseFor(bases, target);
+      if (!connect || !base) {
+        const problem = !connect ? "You chose to add webhooks yourself" : NO_PUBLIC_ADDRESS;
+        plan.manual.push(...target.places.map((place) => ({ slotKey, place, problem })));
+      } else plan.create.push({
+        slotKey, repository: target.repository, places: target.places, events: target.events, accountId: target.accountId, permission: await permission(target),
+        server: isOwnServer(target) ? gitlabServer(target.accountId) : null, calls: new URL(base).origin, privately: base !== bases.anywhere,
+      });
     }
   }
   return plan;
+}
+
+/** Where a chosen GitLab account and the project's own address disagree, or the account cannot be used at all. */
+export async function serverProblems(project: ProjectRecord, config: AidlcConfig, bindings: AidlcProjectBindings): Promise<string[]> {
+  const { code, tasks } = config.connections;
+  const chosen: Array<[string | null, string | null]> = [];
+  if (code.provider === "gitlab") chosen.push([bindings.implementerAccountId, bindings.repoSlug ?? await projectOrigin(project.path).catch(() => null)]);
+  if (tasks.provider === "gitlab" && !tasksShareCodeAccount(config.connections)) chosen.push([bindings.tasksAccountId, tasks.location]);
+  const problems: string[] = [];
+  for (const [accountId, address] of chosen) {
+    if (!accountId) continue;
+    let server: URL;
+    try { server = new URL(gitlabApiAccount(accountId).url); }
+    catch (error) { problems.push(error instanceof Error ? error.message : String(error)); continue; }
+    // A bare `group/project` names no server, so it cannot disagree.
+    const named = address && /^https?:\/\//i.test(address) ? URL.parse(address) : null;
+    if (named && named.hostname !== server.hostname) problems.push(`The project is at ${named.origin}, but the chosen GitLab account signs in to ${server.origin}. Choose an account for that server`);
+  }
+  return problems;
 }
 
 /** Removes webhooks Joint Bob created. Returns what the person has to remove by hand. */

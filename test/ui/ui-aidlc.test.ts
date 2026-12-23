@@ -54,6 +54,12 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   await page.getByTestId("login-submit-button").click();
   await page.locator(".project-card").first().waitFor({ state: "visible" });
 
+  // A GitLab of one's own is named by its account.
+  await page.evaluate(async (at) => {
+    const { api } = await import(at);
+    await api("/api/secrets/accounts", { method: "POST", body: JSON.stringify({ label: "Company GitLab", provider: "gitlab", replicate: false, variables: [{ name: "GITLAB_URL", kind: "value", value: "https://git.acme.test" }, { name: "GITLAB_TOKEN", kind: "value", value: "fake-token" }] }) });
+  }, "/app/api.js");
+
   // 1. New project opt-in -> AI-DLC customization wizard opens automatically.
   await page.getByTestId("project-create-button").click();
   await page.getByTestId("project-form-name-input").fill("Aidlc E2E App");
@@ -74,6 +80,8 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   // Code and tasks can be in different tools; the wizard follows the choice.
   await page.getByTestId("aidlc-code-provider").selectOption("gitlab");
   await page.getByTestId("aidlc-tasks-provider").selectOption("jira");
+  assert.match(await page.getByTestId("aidlc-gitlab-server").innerText(), /your own GitLab server[\s\S]*Company GitLab: https:\/\/git\.acme\.test/);
+  if (process.env.AIDLC_SHOTS) { await page.getByTestId("aidlc-code-provider").scrollIntoViewIfNeeded(); await page.getByTestId("aidlc-gitlab-server").screenshot({ path: `${process.env.AIDLC_SHOTS}/gitlab-help.png` }); await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/gitlab.png` }); }
   await page.getByTestId("aidlc-step-merge").click();
   assert.match(await page.getByTestId("aidlc-merge-by-person").innerText(), /you merge every merge request/);
   await page.getByTestId("aidlc-step-automations").click();
@@ -84,6 +92,7 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/connections.png` });
   await page.getByTestId("aidlc-step-identities").click();
   await page.getByTestId("aidlc-binding-tasks").waitFor({ state: "visible" });
+  assert.ok((await page.getByTestId("aidlc-binding-implementer").locator("option").allInnerTexts()).includes("Company GitLab (gitlab: git.acme.test)"));
   // ntfy chosen and not filled in: the automations still show, with what is missing and the way to it.
   await page.getByTestId("aidlc-notify-channel").selectOption("ntfy");
   await page.getByTestId("aidlc-step-automations").click();

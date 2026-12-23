@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.397.0 — 2026-12-23
+
+- AI-DLC works with your own GitLab server. The first step shows which server each saved GitLab account signs in to, and the plan warns when the project is on another one.
+- Webhooks on your own GitLab can use this machine's private address, so no public address or relay is needed when both are on one network.
+- A GitLab installed under a path, such as `/gitlab`, and a full project address in **Repository** are read correctly.
+- Joint Bob trusts the certificate authorities your operating system trusts, and says so plainly when a certificate or server cannot be reached.
+
 ## 2.396.1 — 2026-12-23
 
 - A browser tab that crashes no longer sends a "Browser login detection failed" error report at every status check. The agent using the tab is still told that it crashed.

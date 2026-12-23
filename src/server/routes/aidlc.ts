@@ -2,7 +2,7 @@ import type { Request, Response } from "express";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { clusterV2Database } from "../../cluster-v2-store.js";
-import { validateProjectSecretAccounts } from "../../secrets.js";
+import { listSecretAccounts, validateProjectSecretAccounts } from "../../secrets.js";
 import { getProject } from "../../store.js";
 import type { ProjectRecord } from "../../types.js";
 import type { AuthSession } from "../../auth.js";
@@ -44,7 +44,7 @@ import {
   recommendedAidlcConfig,
 } from "../../aidlc/schema.js";
 import { getClusterNode } from "../../cluster.js";
-import { connectAutomation, connectSavedAutomations, planWebhooks, removeHooks, whyNotConnectable } from "../aidlc-hooks.js";
+import { connectAutomation, connectSavedAutomations, planWebhooks, removeHooks, whyNotConnectable, gitlabServer, serverProblems } from "../aidlc-hooks.js";
 import { listProjectAutomations } from "../automation-peers.js";
 import { listRuntimePeers } from "../runtime-peers.js";
 import { sendError } from "../http-auth.js";
@@ -193,6 +193,9 @@ app.get("/api/projects/:projectId/aidlc", async (request, response, next) => {
       legacyPaths,
       bindings,
       managedAutomations: managedSummary(managedAutomations),
+      // The address is not a secret, and the person must see which server each account signs in to.
+      gitlabServers: Object.fromEntries((await listSecretAccounts()).filter((account) => account.provider === "gitlab")
+        .flatMap((account) => { const server = gitlabServer(account.id); return server ? [[account.id, server]] : []; })),
     });
   } catch (error) {
     next(error);
@@ -272,6 +275,7 @@ async function savePlan(project: ProjectRecord, config: z.infer<typeof aidlcConf
       remove: changes.remove.filter((item) => item.existing).map(({ slotKey, existing }) => ({ slotKey, name: existing!.name })),
     },
     webhooks: await planWebhooks(project, config, bindings, changes, connect),
+    problems: await serverProblems(project, config, bindings),
   };
 }
 

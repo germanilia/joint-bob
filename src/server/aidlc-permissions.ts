@@ -57,6 +57,11 @@ export async function webhookPermission(access: ProviderAccess): Promise<Permiss
     return await (access.provider === "github" ? githubPermission(access, read) : gitlabPermission(access, read));
   } catch (error) {
     console.warn("AI-DLC could not check a webhook permission", error instanceof Error ? error.message : error);
+    // A server of one's own fails in ways the public ones do not.
+    const code = (error as { cause?: { code?: string } }).cause?.code ?? "";
+    const { host } = new URL(access.url);
+    if (/CERT|UNABLE_TO_VERIFY/.test(code)) return no(`this machine does not accept the certificate of ${host} (${code}). Add your company's certificate authority to this machine's trusted certificates, then restart Joint Bob`);
+    if (/^(ENOTFOUND|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH)$/.test(code)) return no(`this machine cannot reach ${host} (${code})`);
     return unsure(`${access.provider === "github" ? "GitHub" : "GitLab"} did not answer, so the right could not be checked`);
   }
 }

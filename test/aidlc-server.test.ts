@@ -57,6 +57,12 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
   assert.equal(statusBefore.body.legacyDetected, true);
   assert.ok(statusBefore.body.legacyPaths.includes(".aidlc-version"));
 
+  // The wizard is told which server a GitLab account signs in to, and nothing else from it.
+  const made = await api<{ account: { id: string } }>(node, session, "POST", "/secrets/accounts", { label: "Company GitLab", provider: "gitlab", replicate: false, variables: [{ name: "GITLAB_URL", kind: "value", value: "https://git.acme.test/gitlab/" }, { name: "GITLAB_TOKEN", kind: "value", value: "fake-gitlab-value" }] });
+  const withServer = await api<{ gitlabServers: Record<string, string> }>(node, session, "GET", `/projects/${encodeURIComponent(project.id)}/aidlc`);
+  assert.deepEqual(withServer.body.gitlabServers, { [made.body.account.id]: "https://git.acme.test/gitlab" });
+  assert.ok(!JSON.stringify(withServer.body).includes("fake-gitlab-value"));
+
   // 4. Preview returns files to write & legacy paths to delete
   const previewRes = await api<{ filesToWrite: Array<{ path: string }>; pathsToDelete: string[]; automationsCount: number }>(
     node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/preview`,

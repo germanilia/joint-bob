@@ -74,7 +74,7 @@ export const CODE_HOSTS: CodeHost[] = [
     id: "gitlab",
     howTo: "Use the REST API at $GITLAB_URL/api/v4 with $GITLAB_TOKEN in the PRIVATE-TOKEN header. To open a merge request, send your changed files with POST /projects/:id/repository/commits (a new branch with start_branch set to the default branch), then POST /projects/:id/merge_requests; add later changes as commits to that branch. The Joint Bob worktree pr and merge commands work only with GitHub, so do not use them.",
     change: "merge request",
-    repositoryPlaceholder: "group/project",
+    repositoryPlaceholder: "group/project, or its full address",
     hasMergeGate: false,
     connect: {
       review: { place: "GitLab project → Settings → Webhooks: Comments", events: ["note_events"] },

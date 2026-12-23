@@ -40,7 +40,9 @@ function automationRows(wizard, { save, remove }) {
 function webhookRows(wizard, { create, manual, remove, keep }) {
   const name = (slotKey) => jobName(wizard, slotKey);
   const rows = create.map((hook) => {
-    const what = `In ${hook.repository}, with ${accountName(hook.accountId)}. Events: ${hook.events.join(", ")}.`;
+    const where = hook.server ? `${hook.server}/${hook.repository}` : hook.repository;
+    const local = hook.privately ? " That address works only on this machine's network, and a GitLab administrator may have to allow webhooks to it." : "";
+    const what = `In ${where}, with ${accountName(hook.accountId)}. Events: ${hook.events.join(", ")}. It will call ${hook.calls}.${local}`;
     const { allowed, reason } = hook.permission;
     if (allowed) return line("create", "Create", name(hook.slotKey), `${what} The account's right to create it is checked.`);
     if (allowed === null) return line("unsure", "Create, unchecked", name(hook.slotKey), `${what} Not certain: ${reason}.`);
@@ -56,6 +58,7 @@ function webhookRows(wizard, { create, manual, remove, keep }) {
 function warnings(ctx, plan) {
   const nodes = [];
   if (plan.missing) nodes.push(ctx.unfinishedNote(plan.missing));
+  nodes.push(...plan.problems.map((problem) => tagged(makeNode("p", "aidlc-warning", `${problem}.`), "aidlc-plan-problem")));
   const refused = plan.webhooks.create.filter((hook) => hook.permission.allowed === false);
   if (refused.length) {
     const reasons = [...new Set(refused.map((hook) => `${hook.repository}: ${hook.permission.reason}`))];

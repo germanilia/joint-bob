@@ -115,6 +115,14 @@ function helpText(text) {
   return Object.assign(document.createElement("p"), { className: "muted compact-copy", textContent: text });
 }
 
+/** Where a GitLab of one's own is named: in the account, so its token is never sent to an address from the repository. */
+function gitlabServerHelp() {
+  const saved = secretAccounts.filter((account) => wizardState.gitlabServers[account.id]).map((account) => `${account.label}: ${wizardState.gitlabServers[account.id]}`);
+  const help = helpText(`GitLab.com or your own GitLab server. The address is the one in the GitLab account you choose in Accounts & notifications (GITLAB_URL, https). ${saved.length ? `Saved accounts: ${saved.join("; ")}.` : "No GitLab account is saved yet: add one in Settings → Secrets with GITLAB_URL, for example https://gitlab.example.com, and GITLAB_TOKEN, then reopen this wizard."}`);
+  help.dataset.testid = "aidlc-gitlab-server";
+  return help;
+}
+
 function connectionNotes(connection, required, example, testid) {
   const notes = document.createElement("textarea");
   notes.rows = 3;
@@ -189,6 +197,7 @@ function renderConnectionsStep(container) {
   const codeRows = [
     field("Code host", connectionSelect(wizardState.catalog.codeHosts, code, () => { bindings.implementerAccountId = null; bindings.reviewerAccountId = null; }), "aidlc-code-provider"),
     field("Repository (empty: the project's own remote)", repository, "aidlc-repo-slug-input"),
+    ...(code.provider === "gitlab" ? [gitlabServerHelp()] : []),
     ...connectionNotes(code, code.provider === "other", "Run make test before you propose a change. Branch names start with ai/.", "aidlc-code-notes"),
   ];
   if (!codeHost().hasMergeGate) {
@@ -204,6 +213,7 @@ function renderConnectionsStep(container) {
     section("Tasks",
       field("Task tool", connectionSelect(wizardState.catalog.taskTrackers, tasks, () => { bindings.tasksAccountId = null; tasks.location = ""; tasks.pickup = { by: "label", value: "" }; }), "aidlc-tasks-provider"),
       field(taskTracker().locationLabel, location, "aidlc-tasks-location"),
+      ...(tasks.provider === "gitlab" && code.provider !== "gitlab" ? [gitlabServerHelp()] : []),
       ...pickupRows(),
       ...connectionNotes(tasks, tasks.provider === "other", "Use the issue type Story. Move a task to Done only after the release.", "aidlc-tasks-notes")),
   );
@@ -434,7 +444,8 @@ function accountSelect(labelText, testid, currentValue, onChange, providers = []
   select.append(new Option("Choose an account", ""));
   for (const account of secretAccounts) {
     if (providers.length && !providers.includes(account.provider) && account.id !== currentValue) continue;
-    select.append(new Option(`${account.label} (${account.provider})`, account.id));
+    const server = wizardState.gitlabServers[account.id]?.replace("https://", "");
+    select.append(new Option(`${account.label} (${server ? `${account.provider}: ${server}` : account.provider})`, account.id));
   }
   select.value = currentValue ?? "";
   select.addEventListener("change", () => onChange(select.value || null));
@@ -634,6 +645,7 @@ export async function openAidlcWizard(project, { slotKey = null } = {}) {
     config: deepClone(status.config),
     bindings: deepClone(status.bindings),
     managed: status.managedAutomations,
+    gitlabServers: status.gitlabServers,
     openSlots: new Set(slotKey ? [slotKey] : []),
     // Automations the project already has, read from every machine while the first steps are filled in.
     existing: [],
