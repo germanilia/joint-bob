@@ -6,9 +6,9 @@ import { preferredModelsSchema, type PreferredModel } from "./provider-profiles/
 // that machine runs it. A twin keeps a copy of the list and queues changes for it (server/twin-automations.ts).
 // The table is still called `webhooks`, so an older build keeps its webhooks.
 //
-// Only the SHA-256 of the secret is stored. The URL is shown once, when the webhook is
-// created or its URL is regenerated, like a relay token. A scheduled automation has no URL: its
-// hash is of a random value that was never shown to anyone.
+// A call is matched by the SHA-256 of the secret. The secret is also kept encrypted with this machine's
+// key, so the person can read the URL again; an address made before that is kept the next time it is
+// called. A scheduled automation has no URL: its hash is of a random value that was never shown to anyone.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
@@ -16,6 +16,7 @@ import { z } from "zod";
 import { webhookTitleTemplateSchema } from "./webhook-title.js";
 import { automationTagAssignmentSchema } from "./automation-tags.js";
 import { autoRespondConfigSchema } from "./conversation-auto-respond.js";
+import { decrypt, encrypt } from "./settings-store.js";
 import { nextCronRun, reasoningSchema, scheduleSchema, type Schedule } from "./schedule.js";
 import type { WebhookResourceSnapshot } from "./webhook-resources.js";
 import { automationCharacterSchema, automationPlanSchema, formatPlanGuidance, parsePlanText, type AutomationCharacter, type AutomationPlan } from "./automation-plan.js";
@@ -246,6 +247,7 @@ export function ensureWebhookSchema(db: DatabaseSync): void {
   const deliveryColumns = db.prepare("PRAGMA table_info(webhook_deliveries)").all() as Array<{ name: string }>;
   if (!deliveryColumns.some((column) => column.name === "sender")) db.exec("ALTER TABLE webhook_deliveries ADD COLUMN sender TEXT");
   if (!deliveryColumns.some((column) => column.name === "session_id")) db.exec("ALTER TABLE webhook_deliveries ADD COLUMN session_id TEXT");
+  if (!columns.some(column => column.name === "secret_sealed")) db.exec("ALTER TABLE webhooks ADD COLUMN secret_sealed TEXT");
   migrateScheduledTasks(db);
 }
 
@@ -296,6 +298,9 @@ function moveScheduledTasks(db: DatabaseSync): void {
 export const hashWebhookSecret = (secret: string): string => createHash("sha256").update(secret).digest("hex");
 /** 256 random bits: the URL is the credential, so it must not be guessable. */
 export const newWebhookSecret = (): string => randomBytes(32).toString("base64url");
+
+/** How an address is stored: the hash finds the webhook, the encrypted copy lets the person read it again. */
+const addressColumns = (secret: string) => ({ secret_hash: hashWebhookSecret(secret), secret_sealed: encrypt(secret) });
 
 function webhookRow(row: Record<string, unknown>): Webhook {
   const target = row.assistant_id
@@ -395,7 +400,7 @@ function assertScheduleEngine(input: WebhookInput, columns: { engine?: unknown }
 }
 
 /** A hash nobody holds the secret for, so no address can match a scheduled automation. */
-const unreachableSecretHash = (): string => hashWebhookSecret(newWebhookSecret());
+const noAddressColumns = () => ({ secret_hash: hashWebhookSecret(newWebhookSecret()), secret_sealed: null });
 
 /**
  * Creates an automation of either trigger. A webhook gets its secret, returned here once; a scheduled automation
@@ -406,7 +411,7 @@ export function createAutomation(db: DatabaseSync, input: WebhookInput, options:
   const secret = input.trigger === "webhook" ? newWebhookSecret() : null;
   const id = randomUUID();
   const at = new Date().toISOString();
-  const columns = { id, ...inputColumns(input), ...(options.engine ? { engine: options.engine } : {}), secret_hash: secret ? hashWebhookSecret(secret) : unreachableSecretHash(), created_at: at, updated_at: at,
+  const columns = { id, ...inputColumns(input), ...(options.engine ? { engine: options.engine } : {}), ...(secret ? addressColumns(secret) : noAddressColumns()), created_at: at, updated_at: at,
     next_run: input.schedule ? nextCronRun(input.schedule, options.now ?? Date.now()) : null, owner_node_id: options.ownerNodeId ?? null };
   assertScheduleEngine(input, columns);
   const names = Object.keys(columns);
@@ -434,10 +439,10 @@ export function updateAutomation(db: DatabaseSync, id: string, input: WebhookInp
   }
   let secret: string | null = null;
   if (input.trigger === "webhook") {
-    if (old.trigger === "schedule") { secret = newWebhookSecret(); columns.secret_hash = hashWebhookSecret(secret); }
+    if (old.trigger === "schedule") { secret = newWebhookSecret(); Object.assign(columns, addressColumns(secret)); }
     columns.next_run = null;
   } else {
-    if (old.trigger === "webhook") columns.secret_hash = unreachableSecretHash();
+    if (old.trigger === "webhook") Object.assign(columns, noAddressColumns());
     const unchanged = old.trigger === "schedule" && JSON.stringify(old.schedule) === JSON.stringify(input.schedule) && old.enabled === input.enabled;
     columns.next_run = unchanged ? old.nextRun : nextCronRun(input.schedule!, options.now ?? Date.now());
   }
@@ -452,28 +457,48 @@ export function updateWebhook(db: DatabaseSync, id: string, input: WebhookInput)
   return updateAutomation(db, id, input).webhook;
 }
 
+function storeAddress(db: DatabaseSync, id: string, secret: string): void {
+  const columns = addressColumns(secret);
+  const result = db.prepare("UPDATE webhooks SET secret_hash=?,secret_sealed=?,updated_at=? WHERE id=? AND trigger_kind='webhook'")
+    .run(columns.secret_hash, columns.secret_sealed, new Date().toISOString(), id);
+  if (!result.changes) throw new WebhookError(404, "Webhook not found");
+}
+
+/** Keeps the secret a call arrived with, for an address made before secrets were kept. */
+export function keepWebhookSecret(db: DatabaseSync, id: string, secret: string): void {
+  if (!db.prepare("SELECT 1 FROM webhooks WHERE id=? AND secret_sealed IS NULL").get(id)) return;
+  db.prepare("UPDATE webhooks SET secret_sealed=? WHERE id=?").run(encrypt(secret), id);
+}
+
+/** The secret of a webhook's address, or null when it was never kept. */
+export function webhookSecret(db: DatabaseSync, id: string): string | null {
+  ensureWebhookSchema(db);
+  const row = db.prepare("SELECT secret_sealed sealed FROM webhooks WHERE id=?").get(id) as { sealed: string | null } | undefined;
+  return row?.sealed ? decrypt(row.sealed) : null;
+}
+
 /** Replaces the secret. The old URL stops working at once. */
 export function regenerateWebhookSecret(db: DatabaseSync, id: string): { webhook: Webhook; secret: string } {
   ensureWebhookSchema(db);
   const secret = newWebhookSecret();
-  const result = db.prepare("UPDATE webhooks SET secret_hash=?,updated_at=? WHERE id=? AND trigger_kind='webhook'").run(hashWebhookSecret(secret), new Date().toISOString(), id);
-  if (!result.changes) throw new WebhookError(404, "Webhook not found");
+  storeAddress(db, id, secret);
   return { webhook: getWebhook(db, id)!, secret };
 }
 
 /**
- * Makes an address the person still has work again, for this webhook. Only the hash of an address is stored,
- * so the secret comes from them. The automation's current address stops working.
+ * Makes an address the person still has work again, for this webhook, for example the address of a deleted
+ * automation. The automation's current address stops working.
  */
 export function restoreWebhookSecret(db: DatabaseSync, id: string, secret: string): Webhook {
   ensureWebhookSchema(db);
-  const hash = hashWebhookSecret(secret);
-  const holder = db.prepare("SELECT id,name,transferred FROM webhooks WHERE secret_hash=? AND id<>?").get(hash, id) as { id: string; name: string; transferred: number } | undefined;
+  const holder = db.prepare("SELECT id,name,transferred FROM webhooks WHERE secret_hash=? AND id<>?").get(hashWebhookSecret(secret), id) as { id: string; name: string; transferred: number } | undefined;
   if (holder && !holder.transferred) throw new WebhookError(409, `That address already belongs to “${holder.name}”. Delete it or give it a new address first.`);
   // A moved automation leaves a hidden row behind that still holds the hash, which must be unique.
-  if (holder) db.prepare("UPDATE webhooks SET secret_hash=? WHERE id=?").run(unreachableSecretHash(), holder.id);
-  const result = db.prepare("UPDATE webhooks SET secret_hash=?,updated_at=? WHERE id=? AND trigger_kind='webhook'").run(hash, new Date().toISOString(), id);
-  if (!result.changes) throw new WebhookError(404, "Webhook not found");
+  if (holder) {
+    const empty = noAddressColumns();
+    db.prepare("UPDATE webhooks SET secret_hash=?,secret_sealed=? WHERE id=?").run(empty.secret_hash, empty.secret_sealed, holder.id);
+  }
+  storeAddress(db, id, secret);
   return getWebhook(db, id)!;
 }
 

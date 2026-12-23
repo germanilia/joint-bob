@@ -48,7 +48,7 @@ function webhookRows(wizard, { create, manual, remove, keep }) {
     if (allowed === null) return line("unsure", "Create, unchecked", name(hook.slotKey), `${what} Not certain: ${reason}.`);
     return line("refused", "Will fail", name(hook.slotKey), `${what} ${reason[0].toUpperCase()}${reason.slice(1)}. You would get the address to add yourself.`);
   });
-  rows.push(...manual.map((item) => line("manual", "You add it", name(item.slotKey), `${item.problem ? `${item.problem}. ` : ""}Where: ${item.place}. The address is shown once after you approve.`)));
+  rows.push(...manual.map((item) => line("manual", "You add it", name(item.slotKey), `${item.problem ? `${item.problem}. ` : ""}Where: ${item.place}. The address is shown after you approve.`)));
   rows.push(...remove.map((hook) => line("remove", "Remove", name(hook.slotKey), `The webhook Joint Bob created in ${hook.repository}.`)));
   rows.push(...keep.map((hook) => line("same", "No change", name(hook.slotKey), `Stays connected in ${hook.repository}.`)));
   return rows;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.399.0 — 2026-12-23
+
+- A webhook's address can be read again: **Show address** on the automation's **Trigger** tab. The machine keeps it encrypted with its own key. An address made before this version shows after the next call to it, or once you paste it under **Use an old address**.
+
 ## 2.398.0 — 2026-12-23
 
 - A webhook automation can take back an address you already have: paste it under **Use an old address** on its **Trigger** tab. A service that already calls that address, for example after you deleted and recreated the automation, needs no change.

@@ -296,10 +296,10 @@ test("Bob lists, pauses and resumes at once, and asks before he changes, deletes
     await api(node, auth, "POST", "/control-center/bob/action", { messageId: createReport.id, actionId: "automations.create" });
     assert.deepEqual((await list()).map((row) => row.name), ["Evening report", "Morning report", "Log check"]);
 
-    // A webhook's address is shown once, so Bob sends the person to the form instead of putting it in the chat.
+    // A webhook's address is a secret, so Bob sends the person to the form instead of putting it in the chat.
     const webhook = await say(node, auth, directory, "create a webhook for GitHub", { intent: "create", create: { kind: "webhook", name: "GitHub" } });
     assert.deepEqual(webhook.actions, []);
-    assert.match(webhook.text, /shown only once/);
+    assert.match(webhook.text, /address is a secret/);
     assert.equal((await list()).length, 3);
 
     // Whatever the agent says is checked: a reply that is not an intent changes nothing.
