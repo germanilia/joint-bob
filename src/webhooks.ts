@@ -461,6 +461,22 @@ export function regenerateWebhookSecret(db: DatabaseSync, id: string): { webhook
   return { webhook: getWebhook(db, id)!, secret };
 }
 
+/**
+ * Makes an address the person still has work again, for this webhook. Only the hash of an address is stored,
+ * so the secret comes from them. The automation's current address stops working.
+ */
+export function restoreWebhookSecret(db: DatabaseSync, id: string, secret: string): Webhook {
+  ensureWebhookSchema(db);
+  const hash = hashWebhookSecret(secret);
+  const holder = db.prepare("SELECT id,name,transferred FROM webhooks WHERE secret_hash=? AND id<>?").get(hash, id) as { id: string; name: string; transferred: number } | undefined;
+  if (holder && !holder.transferred) throw new WebhookError(409, `That address already belongs to “${holder.name}”. Delete it or give it a new address first.`);
+  // A moved automation leaves a hidden row behind that still holds the hash, which must be unique.
+  if (holder) db.prepare("UPDATE webhooks SET secret_hash=? WHERE id=?").run(unreachableSecretHash(), holder.id);
+  const result = db.prepare("UPDATE webhooks SET secret_hash=?,updated_at=? WHERE id=? AND trigger_kind='webhook'").run(hash, new Date().toISOString(), id);
+  if (!result.changes) throw new WebhookError(404, "Webhook not found");
+  return getWebhook(db, id)!;
+}
+
 /** Whether a save does nothing but turn the automation off. */
 export function onlyTurnsOff(saved: Webhook, input: WebhookInput): boolean {
   const { enabled, creatorAccountId: _creator, ...settings } = { providerProfileId: null, providerPoolId: null, ...input };

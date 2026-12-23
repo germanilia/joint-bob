@@ -107,6 +107,13 @@ test("one automation is created, run, switched between a schedule and a webhook,
     assert.match(back.body.secret, /^[A-Za-z0-9_-]{43}$/);
     assert.notEqual(back.body.secret, hook.body.secret);
 
+    // The address given out before the switch can be taken back, so its caller needs no change.
+    const restore = (secret: string) => api(node, session, "POST", `/automations/${hook.body.automation.id}/restore-address`, { secret });
+    assert.equal((await restore("too-short")).status, 400);
+    assert.equal((await restore(hook.body.secret)).status, 200);
+    assert.notEqual((await fetch(`${node.url}/hooks/${hook.body.secret}`, { method: "POST", body: "{}" })).status, 404);
+    assert.equal((await fetch(`${node.url}/hooks/${back.body.secret}`, { method: "POST", body: "{}" })).status, 404, "the replaced address is gone");
+
     // A schedule needs instructions and a schedule; a webhook has none.
     assert.equal((await api(node, session, "POST", "/automations", { name: "No schedule", target, context: "x", trigger: "schedule" })).status, 400);
     assert.equal((await api(node, session, "POST", "/automations", { name: "Webhook with a schedule", target, context: "x", trigger: "webhook", schedule })).status, 400);

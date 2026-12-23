@@ -3,7 +3,7 @@ import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
-  createWebhook, deleteWebhook, listWebhooks, readWebhookPayload, recordWebhookDelivery, regenerateWebhookSecret, TELEGRAM_SENDER_FIELDS, updateWebhook,
+  createWebhook, restoreWebhookSecret, deleteWebhook, listWebhooks, readWebhookPayload, recordWebhookDelivery, regenerateWebhookSecret, TELEGRAM_SENDER_FIELDS, updateWebhook,
   webhookDeliveries, webhookForSecret, webhookInputSchema, webhookMessage, webhookSender,
 } from "../src/webhooks.js";
 
@@ -58,6 +58,24 @@ test("regenerating replaces the secret, and deleting removes the webhook and its
   assert.equal(deleteWebhook(db, webhook.id), true);
   assert.deepEqual(listWebhooks(db), []);
   assert.deepEqual(webhookDeliveries(db, webhook.id), []);
+});
+
+test("an address the person kept works again on another webhook, but not while one still has it", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const old = createWebhook(db, input({ name: "Old" }));
+    const next = createWebhook(db, input({ name: "New" }));
+    assert.throws(() => restoreWebhookSecret(db, next.webhook.id, old.secret), /already belongs to “Old”/);
+    deleteWebhook(db, old.webhook.id);
+    assert.equal(restoreWebhookSecret(db, next.webhook.id, old.secret).id, next.webhook.id);
+    assert.equal(webhookForSecret(db, old.secret)?.id, next.webhook.id);
+    assert.equal(webhookForSecret(db, next.secret), undefined, "the address it had stops working");
+    // A moved automation's hidden row still holds the hash of its old address.
+    const moved = createWebhook(db, input({ name: "Moved" }));
+    db.prepare("UPDATE webhooks SET transferred=1 WHERE id=?").run(moved.webhook.id);
+    restoreWebhookSecret(db, next.webhook.id, moved.secret);
+    assert.equal(webhookForSecret(db, moved.secret)?.id, next.webhook.id);
+  } finally { db.close(); }
 });
 
 test("Guardian bypass defaults off and survives creating and editing a webhook", () => {
