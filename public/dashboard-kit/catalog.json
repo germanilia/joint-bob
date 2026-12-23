@@ -1,5 +1,5 @@
 {
-  "usage": "Every component is a function on window.JointBobKit that takes one options object and returns an element. Layout children may be elements or { \"component\": name, \"props\": {...}, \"span\": 2 | \"full\" }. Read the data with JointBobKit.payload() and draw with JointBobKit.mount(...). Formats: number (compact, the default), integer, percent (a fraction: 0.12 is 12%), usd, raw.",
+  "usage": "Every component is a function on window.JointBobKit that takes one options object and returns an element. Layout children may be elements or { \"component\": name, \"props\": {...}, \"span\": 2 | \"full\" }. Read the data with JointBobKit.payload() and draw with JointBobKit.mount(...). In a saved project dashboard, a button click can call JointBobKit.openGitHub(url) with a full github.com issue or pull request URL for this project. The app shows the live discussion and lets the person reply. The dashboard never receives the thread or the reply. Formats: number (compact, the default), integer, percent (a fraction: 0.12 is 12%), usd, raw.",
   "components": [
     {
       "name": "grid",

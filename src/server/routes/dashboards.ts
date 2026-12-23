@@ -1,5 +1,10 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
+import { onAutomationExecutionEnded } from "../../automation-executions.js";
+import { resolveDataDirectory } from "../../data-directory.js";
+import { getProject, projectVisible } from "../../store.js";
 import type { AuthSession } from "../../auth.js";
 import { getClusterNode } from "../../cluster.js";
 import { NotFoundError } from "../../not-found.js";
@@ -25,6 +30,33 @@ import { app } from "../state.js";
 async function dashboardsChanged(): Promise<void> {
   void announceDashboardChanges().catch((error: unknown) => console.warn("Dashboard change notice failed", error));
 }
+
+// A successful local command can trigger one approved project script. The binding
+// stays on this machine, outside the definition that other nodes can edit.
+const publisher = z.object({ id: z.string().uuid(), digest: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+async function publishAfterSchedule(sourceId: string, projectId: string): Promise<void> {
+  if (!z.string().uuid().safeParse(sourceId).success) return;
+  const file = path.join(resolveDataDirectory(), "dashboard-publishers", sourceId + ".json");
+  if (!existsSync(file)) return;
+  const { id, digest } = publisher.parse(JSON.parse(readFileSync(file, "utf8")));
+  const project = await getProject(projectId);
+  if (!project || !await projectVisible(projectId)) throw new Error("Dashboard project is unavailable");
+  const record = getDashboard(id);
+  if (!record || record.origin !== "own" || record.entity.kind !== "project" || record.entity.id !== projectId || record.hostProjectId !== projectId ||
+      record.definitionDigest !== digest || record.approvedDigest !== digest) {
+    throw new Error("Review the dashboard and its version before publishing automatically");
+  }
+  const live = readLiveDefinition(id);
+  if (!live || live.manifest.requiresCredentials || live.manifest.refresh.method !== "script") {
+    throw new Error("Only scripts with shareable results can publish after a schedule");
+  }
+  startRefresh(record, { entity: record.entity, project, label: project.name }, "live", dashboardsChanged);
+}
+
+onAutomationExecutionEnded((run) => {
+  if (run.sourceKind !== "scheduled" || run.status !== "succeeded" || run.engine !== null) return;
+  void publishAfterSchedule(run.sourceId, run.projectId).catch((error) => console.warn("Dashboard publication after schedule failed", run.sourceId, error));
+});
 
 export class DashboardError extends Error {
   readonly expose = true;
@@ -62,9 +94,9 @@ function framePage(record: DashboardRecord, draft: boolean): { html: string; pay
   }
   const live = readLiveDefinition(record.id);
   if (!live) throw new NotFoundError("Dashboard has not been saved yet");
-  const localPayload = readPayload(record.id, "live");
-  const sharedPayload = record.origin === "received" ? readSharedPayload(record.id) : undefined;
-  return { html: live.html, payload: live.digest === record.approvedDigest ? (sharedPayload ?? localPayload) : undefined };
+  if (live.digest !== record.approvedDigest) return { html: live.html, payload: undefined };
+  const shared = record.origin === "received" && !live.manifest.requiresCredentials;
+  return { html: live.html, payload: shared ? readSharedPayload(record.id) : readPayload(record.id, "live") };
 }
 
 app.get("/api/dashboards/:id/frame", dashboardRoute(async (request, response, auth) => {
@@ -96,6 +128,7 @@ function dashboardView(record: DashboardRecord) {
     ownerNodeId: record.ownerNodeId, canEdit: record.canEdit, refreshMethod: record.refreshMethod, active: record.active, saved,
     approved: saved && record.approvedDigest === record.definitionDigest, definitionDigest: record.definitionDigest,
     hasDraft, draftCheck: check ? (check.ok ? { ok: true } : { ok: false, error: check.error }) : null,
+    refreshFromOwner: record.origin === "received" && readLiveDefinition(record.id)?.manifest.requiresCredentials === false,
     lastRefresh: record.lastRefresh, publishedAt: record.origin === "received" ? readSharedPayload(record.id)?.generatedAt ?? null : null,
     draftRefresh: lastDraftRefresh(record.id), running: runningState(record.id),
   };

@@ -8,19 +8,20 @@ import { AIDLC_WORK_TYPES, type AidlcConfig, type AidlcWorkType } from "./schema
 type ConcreteWorkType = Exclude<AidlcWorkType, "auto">;
 export type WorkTypeAsker = (initialSpecs: string, criteria: Record<string, string>) => Promise<{ choice: string; confidence: number }>;
 
-/** Asks the decision model chosen in Settings → System AI. */
-const askDecisionModel: WorkTypeAsker = async (initialSpecs, criteria) => {
+/** Asks the decision model chosen in Settings → System AI one question about a text. */
+export async function askDecisionModel(text: string, instructions: string, criteria: Record<string, string>): Promise<{ choice: string; confidence: number }> {
   const model = systemAiSettings().decision.model;
   const selected = await decisionModelTarget(model, await systemDecisionKeyOrRelay(model));
   if (!selected) throw new Error("The System AI decision model is not available");
-  const questions = { workType: { instructions: "What type of software work does this request describe?", criteria } };
-  const answers = await askSystemOneChoices(selected.target, initialSpecs.slice(0, selected.target.stateCharacters), questions, selected.apiKey);
+  const answers = await askSystemOneChoices(selected.target, text.slice(0, selected.target.stateCharacters), { answer: { instructions, criteria } }, selected.apiKey);
   if (!answers) throw new Error("The System AI decision model did not answer");
-  return answers.workType;
-};
+  return answers.answer;
+}
+
+const askWorkType: WorkTypeAsker = (initialSpecs, criteria) => askDecisionModel(initialSpecs, "What type of software work does this request describe?", criteria);
 
 /** Classifies the request with the decision model. Without one, keywords decide and the reason says so. */
-export async function classifyAidlcWork(initialSpecs: string, config: AidlcConfig, ask: WorkTypeAsker = askDecisionModel): Promise<AidlcSuggestion> {
+export async function classifyAidlcWork(initialSpecs: string, config: AidlcConfig, ask: WorkTypeAsker = askWorkType): Promise<AidlcSuggestion> {
   if (!initialSpecs.trim()) return suggestAidlcSetup(initialSpecs, config);
   const offered = AIDLC_WORK_TYPES.filter((item) => item.id !== "auto" && config.enabledScopes.includes(item.id));
   const criteria = Object.fromEntries(offered.map((item) => [item.id, `${item.summary} Example: ${item.example}`]));

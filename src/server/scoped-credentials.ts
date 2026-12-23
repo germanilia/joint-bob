@@ -155,13 +155,15 @@ function applyAccount(db:DatabaseSync,local:string,peer:string,account:Account):
 export async function receiveScopedCredentials(peer:string,input:unknown):Promise<void>{
  const payload=scopedCredentialSchema.parse(input),db=await clusterV2Database(),local=await getClusterNode();ensureSecretSharingSchema(db);
  if(!replicationPeers(db,local.id).some(row=>row.nodeId===peer))throw new ClusterV2HttpError(403,'Forbidden');
- db.exec('SAVEPOINT scoped_credentials');
+ // Reserve the writer before reading: a WAL snapshot cannot be upgraded after another
+ // connection commits, and busy_timeout cannot wait out SQLITE_BUSY_SNAPSHOT.
+ db.exec('BEGIN IMMEDIATE');
  try{
   for(const account of payload.accounts)applyAccount(db,local.id,peer,account);
   const previous=db.prepare('SELECT account_id FROM cluster_v2_scoped_secret_copies WHERE peer_id=?').all(peer) as unknown as Array<{account_id:string}>;
   for(const row of previous)if(!payload.accounts.some(account=>account.id===row.account_id))removeCopy(db,peer,row.account_id);
-  db.exec('RELEASE scoped_credentials');
- }catch(error){db.exec('ROLLBACK TO scoped_credentials; RELEASE scoped_credentials');throw error;}
+  db.exec('COMMIT');
+ }catch(error){db.exec('ROLLBACK');throw error;}
 }
 export async function flushScopedCredentials():Promise<void>{
  const db=await clusterV2Database(),local=await getClusterNode();ensureSecretSharingSchema(db);

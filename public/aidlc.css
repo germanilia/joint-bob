@@ -25,7 +25,9 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding-right: 4px;
+  /* Room for focus rings, which the scrolling box would cut off; the margin keeps the content where it was. */
+  padding: 4px;
+  margin: -4px;
 }
 
 .aidlc-legacy-banner {
@@ -318,4 +320,85 @@
 .aidlc-result-box {
   max-height: 40vh;
   overflow-y: auto;
+}
+
+.aidlc-import-text {
+  max-height: 240px;
+  margin: 6px 0 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.aidlc-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.aidlc-plan-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.aidlc-plan-row {
+  display: grid;
+  grid-template-columns: 9em minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.aidlc-plan-row > .aidlc-badge {
+  justify-self: start;
+}
+
+.aidlc-plan-row.refused > .aidlc-badge,
+.aidlc-plan-row.unsure > .aidlc-badge,
+.aidlc-plan-row.remove > .aidlc-badge {
+  color: var(--warning, #d97706);
+  background: color-mix(in srgb, var(--warning, #d97706) 16%, transparent);
+}
+
+@media (max-width: 560px) {
+  .aidlc-plan-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+.aidlc-versions {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.aidlc-versions dt {
+  color: var(--muted);
+}
+
+.aidlc-versions dd {
+  margin: 0;
+}
+
+[data-testid="aidlc-framework"] button,
+[data-testid="aidlc-framework"] a {
+  justify-self: start;
+}
+
+[data-testid="aidlc-framework"] a {
+  color: inherit;
+  font-size: 13px;
+}
+
+[data-testid="aidlc-framework"] button.ghost {
+  border: 1px solid var(--line);
 }

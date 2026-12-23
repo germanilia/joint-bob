@@ -160,7 +160,32 @@ export function createTriggerTab(ctx) {
     const body = await ctx.api(ctx.url("/regenerate"), { method: "POST", body: "{}" });
     ctx.showAddress(`New address for “${ctx.state.item.name}”. The old one no longer works.`, body.secret, body.bases);
   }) });
-  const addressCard = card("Address", "The secret part is shown only once, when it is made. Make a new address if it was lost or leaked; the old one stops working.", newAddress);
+  const shownAddress = makeNode("div", "atab-restore");
+  const show = makeButton("Show address", "automation-show-address", () => ctx.run(async () => {
+    const { secret, bases } = await ctx.api(ctx.url("/address"));
+    const missing = !secret
+      ? "This address was made before Joint Bob kept them. It can be shown after the next call to it, or once you paste it under Use an old address."
+      : !bases.length && "No address is available yet. Join a relay in Settings → Relay, or give this machine a public address.";
+    shownAddress.replaceChildren(...(missing ? [makeNode("p", "atab-hint", missing)] : ctx.addressLines(secret, bases)));
+  }));
+  const oldAddress = input("text", { placeholder: "https://…/hooks/…", autocomplete: "off", spellcheck: false });
+  // Pasting is an action of its own, not an edit of the automation that Save would keep.
+  for (const type of ["input", "change"]) oldAddress.addEventListener(type, (event) => event.stopPropagation());
+  const restoreAddress = makeTwoStepButton({ label: "Restore address", armedLabel: "Replace address?", testid: "automation-restore-address", onConfirm: () => ctx.run(async () => {
+    // The secret is the last part of the address; the secret alone is accepted too.
+    const secret = oldAddress.value.trim().replace(/\/+$/, "").split("/").pop();
+    if (!secret) throw new Error("Paste the old address first");
+    const body = await ctx.api(ctx.url("/restore-address"), { method: "POST", body: JSON.stringify({ secret }) });
+    ctx.state.item = body.automation;
+    oldAddress.value = "";
+    shownAddress.replaceChildren();
+    ctx.say(`Restored. The pasted address now starts “${body.automation.name}”.`, "ok");
+  }) });
+  const restore = makeNode("div", "atab-restore");
+  restore.append(
+    field("Use an old address", oldAddress, "automation-old-address", "Paste an address you already gave to another service, for example from a deleted automation, so you don't have to change it there. It replaces the current address."),
+    restoreAddress);
+  const addressCard = card("Address", "Anyone who has the address can start this automation. Make a new one if it leaked; the old one stops working.", show, newAddress, shownAddress, restore);
   addressCard.classList.add("atab-address");
   const attachments = switchRow("Accept attachments", "Files sent with a call are saved and passed to the agent.", "automation-attachments-switch");
   const senders = switchRow("Only listed senders", "Reject calls whose sender field does not match.", "automation-senders-switch");
@@ -277,6 +302,8 @@ export function createTriggerTab(ctx) {
         senders: senders.input.checked ? { fields: senderFields.value.split(/[\s,]+/).filter(Boolean), allowed: parseAllowed(allowedSenders.value) } : null,
       };
     },
+    // An address read earlier may have been replaced since, so it is read again when asked for.
+    onShow: () => shownAddress.replaceChildren(),
     onTrigger: showTrigger,
   };
 }

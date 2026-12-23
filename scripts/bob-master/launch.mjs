@@ -18,8 +18,8 @@ export function bundledMasterAvailable() {
   return process.platform === "darwin" && existsSync(archive);
 }
 
-function run(command, args, message) {
-  const result = spawnSync(command, args, { encoding: "utf8", timeout: 120_000 });
+function run(command, args, message, timeout = 120_000) {
+  const result = spawnSync(command, args, { encoding: "utf8", timeout });
   if (result.status !== 0) {
     const detail = result.stderr?.trim();
     throw new Error([message, detail || result.error?.message].filter(Boolean).join(" "));
@@ -53,8 +53,9 @@ export function buildMasterApp(bundle, identity, universal = false) {
     buildIcon(temporary, contents);
     const binaries = architectures.map(arch => {
       const output = universal ? path.join(temporary, arch) : binary;
+      // The limit is for a compiler that hangs. On a busy Mac a build of one minute takes several.
       run("/usr/bin/xcrun", ["swiftc", "-swift-version", "5", "-target", `${arch}-apple-macos13.0`, "-parse-as-library",
-        "-o", output, ...swift.map(name => path.join(sources, name))], "Could not build Bob Master.");
+        "-o", output, ...swift.map(name => path.join(sources, name))], "Could not build Bob Master.", 600_000);
       return output;
     });
     if (universal) run("/usr/bin/lipo", ["-create", ...binaries, "-output", binary], "Could not combine the Mac binaries.");
@@ -140,27 +141,34 @@ function userBundle() {
   return path.join(directory, "Bob Master.app");
 }
 
-function masterPid(dataDirectory, script) {
+// What the companion wrote down when it opened, while it runs.
+function runningMaster(dataDirectory) {
   try {
     const status = JSON.parse(readFileSync(path.join(dataDirectory, "bob-master-shortcuts.json"), "utf8"));
-    if (status.release !== version || status.script !== script || !Number.isInteger(status.pid) || status.pid <= 0) return false;
+    if (!Number.isInteger(status.pid) || status.pid <= 0) return;
     process.kill(status.pid, 0);
-    return status.pid;
+    return status;
   } catch (error) {
-    if (["ENOENT", "ESRCH", "EPERM"].includes(error.code)) return false;
+    if (["ENOENT", "ESRCH", "EPERM"].includes(error.code)) return;
     throw error;
   }
+}
+
+function masterPid(dataDirectory, script) {
+  const status = runningMaster(dataDirectory);
+  return status?.release === version && status.script === script && status.pid;
 }
 
 export function currentMasterRunning(dataDirectory, script) {
   return Boolean(masterPid(dataDirectory, script));
 }
 
-async function openMaster(bundle, { dataDirectory, script, args }, replaced) {
+async function openMaster(bundle, { dataDirectory, script, args }, replaced, quiet = false) {
   // Launch Services otherwise reactivates the old executable and ignores the new bridge arguments.
   const previous = masterPid(dataDirectory, script);
   const flags = previous && !replaced ? [] : ["-n"];
-  await execute("/usr/bin/open", [...flags, "-a", bundle, ...args], { timeout: 10_000 }).catch(() => {
+  // A quiet start leaves the app the person works in where it is.
+  await execute("/usr/bin/open", [...flags, ...(quiet ? ["-g"] : []), "-a", bundle, ...args, ...(quiet ? ["--quiet"] : [])], { timeout: 10_000 }).catch(() => {
     throw new Error("macOS could not open Bob Master. Check that you are signed in on the Mac.");
   });
   for (let attempt = 0; attempt < 60; attempt++) {
@@ -171,12 +179,48 @@ async function openMaster(bundle, { dataDirectory, script, args }, replaced) {
   throw new Error("Bob Master did not confirm startup. Quit Bob Master from the Bob menu and open it again.");
 }
 
-export async function openBundledMaster(packageRoot, url, dataDirectory) {
+export async function openBundledMaster(packageRoot, url, dataDirectory, quiet = false) {
   if (!bundledMasterAvailable()) throw new Error("Bob Master is unavailable in this installation.");
   const launch = launchArguments(packageRoot, url, dataDirectory);
   const bundle = userBundle();
   const replaced = installBundledMaster(bundle);
-  return openMaster(bundle, launch, replaced);
+  return openMaster(bundle, launch, replaced, quiet);
+}
+
+// What a Mac tool prints. It ends with 1 when it finds nothing.
+async function found(command, args) {
+  const { stdout } = await execute(command, args).catch(error => {
+    if (error.code === 1) return { stdout: "" };
+    throw error;
+  });
+  return stdout.trim();
+}
+
+// The companion that still runs from another release, as it does after an update.
+export async function outdatedMaster(packageRoot, dataDirectory) {
+  const status = runningMaster(dataDirectory);
+  if (!status || (status.release === version && status.script === path.join(packageRoot, "dist", "bob-master", "cli.js"))) return;
+  // Its process number may belong to another program by now.
+  const name = await found("/bin/ps", ["-o", "comm=", "-p", String(status.pid)]);
+  return name.endsWith("/BobMaster") ? status : undefined;
+}
+
+// The companion keeps its helper through a call and for two minutes after a request, so without one it has nothing to
+// do. A companion whose release is gone can do nothing any more.
+export async function masterFree({ pid, script }) {
+  return !existsSync(script) || !await found("/usr/bin/pgrep", ["-P", String(pid)]);
+}
+
+// Opens the companion again from this release, as soon as it is free, with the address it was opened with. The files of
+// its own release go with a later update, and every request fails from then on.
+export async function reopenOutdatedMaster(packageRoot, url, dataDirectory) {
+  if (!bundledMasterAvailable()) return;
+  while (true) {
+    const outdated = await outdatedMaster(packageRoot, dataDirectory);
+    if (!outdated) return;
+    if (await masterFree(outdated)) return openBundledMaster(packageRoot, outdated.url ?? url, dataDirectory, true);
+    await delay(15_000, undefined, { ref: false });
+  }
 }
 
 export async function launchMaster(packageRoot, args) {

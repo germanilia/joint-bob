@@ -1,3 +1,31 @@
+import type { EventEmitter } from "node:events";
+
+// The model gave no whole answer: its connection dropped or went silent, or what came was cut short. Nothing was done
+// with it, so Bob may ask once more.
+export class Unanswered extends Error {}
+
+// Asks a second time, on a new connection, when the first gave no whole answer. The first is given up once it has been
+// silent for this long: the slowest answers measured took under eight seconds in all. The second gets the time that is left.
+export async function askTwice<Answer>(ask: (silence?: number) => Promise<Answer>, signal?: AbortSignal, silence = 8_000) {
+  try { return await ask(silence); }
+  catch (error) {
+    if (!(error instanceof Unanswered) || signal?.aborted) throw error;
+    return ask();
+  }
+}
+
+// Calls `gone` when a connection brings nothing for that long: it can go dead without closing, and an answer on its way
+// brings something all the time. Returns what ends the watch.
+export function watchSilence(socket: EventEmitter, silence: number | undefined, gone: () => void) {
+  if (silence === undefined) return () => {};
+  const timer = setTimeout(gone, silence), heard = () => { timer.refresh(); };
+  socket.on("message", heard);
+  return () => {
+    clearTimeout(timer);
+    socket.off("message", heard);
+  };
+}
+
 // Providers send cumulative text. Only a complete, immutable record can trigger a step.
 export class ModelOutput {
   private prefix = "";
@@ -45,7 +73,7 @@ export class ModelOutput {
 
   finish(text: string): unknown {
     const result = this.read(text);
-    if (result === undefined) throw new Error("The model did not return a complete action.");
+    if (result === undefined) throw new Unanswered("The model did not return a complete action.");
     return result;
   }
 }

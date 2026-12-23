@@ -10,6 +10,97 @@
 - Set alerts on an amount, the forecast, the budget, a new resource, a change someone makes, or a question the AI answers. They reach you in Joint Bob, by push notification, ntfy or Telegram.
 - Make cost reports when you need one or by a schedule, and choose which panels the page shows.
 
+## 2.402.2 — 2026-12-23
+
+- Bob Master works at full speed with Google's Gemini Live as its planning model, for example when your OpenAI credits run out: answers that took up to 14 seconds now come in one to three. When one Gemini Live model reaches its limit per minute, another one goes on, where the work used to stop with an error. Choose it in **Settings → Bob Master → Planning**.
+- Bob Master recognises more requests at once, where it used to think about them first, such as **Open the folder Holiday photos** in Finder or **Open the article about lighthouses** on Wikipedia.
+- **Open the folder …** works in Finder wherever that folder lies in your home folder. Bob Master used to say it was done while Finder's **Go to Folder** box still stood open. It now asks your Mac where the folder is, goes there and tells you the place.
+- Bob Master stops when what you asked for is done. After it had selected a file it sometimes opened it as well, and after it had closed a window it could go on and close the next one. When a window you name is not open, it says so and no longer switches between the open ones.
+- Bob Master types into a search that a narrow window folds into a button, as Finder does, in one go. It used to look at the window three more times first. It also takes an entry of the suggestions below a search field, which some apps only give to a real click, and can press **Escape** to close a box or a list that is in the way. When an open dialog has switched a menu command off, it tells you so.
+- Bob Master understands an answer of the planning model that comes in a slightly different form. Some requests ended with “The model returned an unsupported action.”
+- Updates always bring the newest version. When two releases finished at nearly the same time, the older one could be offered.
+
+## 2.402.1 — 2026-12-23
+
+- Choose **Refresh from owner** on a shared dashboard to fetch the latest published results. The script stays on the owner's machine. If that machine is offline, the last successful snapshot stays visible. Dashboards that need your credentials still refresh locally.
+- The owner can publish a project dashboard when a scheduled command succeeds. Automatic refresh is limited to the approved script version selected on that machine.
+
+## 2.402.0 — 2026-12-23
+
+- Bob Master works faster inside apps and web pages. It reads a large window, such as Outlook's, in about a quarter of the time, and fills in a form, types a sum or enters a search in one go, where it used to decide on every step by itself.
+- Bob Master stops when your goal is reached. In some windows it used to go on: it pressed **Edit** on the contact it had just opened, or started the search again until it gave up.
+- Bob Master works in windows it used to give up on with “Could not verify the app’s accessibility state”, such as those of Finder, Word, Activity Monitor and Dictionary, goes on in Finder after it has opened a folder for you, and sees the right window when two cover the same place. It also fills in forms whose fields have no name of their own: it reads the text beside or above them, as you do.
+- Bob Master now sees and chooses the entries in the lists of Mac apps by their titles: a note, a message in Outlook, a file or a place in Finder's sidebar. It scrolls on by itself to what is further down in a list or a web page, always in the right direction, and **Scroll down** goes one page in a settings window, where it went to the very end.
+- When an action does not work, or a window cannot be read in a picture, Bob Master looks for another way and goes on. It takes up to forty actions in one app (eight before) and no longer hands you a step it can do itself, such as opening a menu. Figures that change all the time, as in Activity Monitor, no longer stop it. It types what you search for, so apps such as Font Book now find it. The **Clear** key of a calculator no longer asks for your permission. **Clear History** still does.
+- After a request that failed, Bob Master no longer answers that one again when you ask for something else in the same app. A sum or a question ends with its answer instead of a test report, a repeated test no longer says FAIL when it saw what it expected, and a test of many steps no longer ends without a result. Bob Master checks the number keys against the numbers you said before it presses them.
+- A planning model that stalls, drops the line or returns a plan Bob Master cannot use is asked once more. On a slow network Bob Master waits longer for a connection, where every model used to look unreachable.
+- When you click or sign in while Bob Master works in a window, it looks again before it goes on. What you typed or changed there stays.
+- Bob Master learns from more of what you do: the work that links go into, such as a new email, requests of more than eight actions, and what you say about yourself in a request that fails on the way.
+- Lists of links: when fewer results fit than you asked for, Bob Master saves those and says how many it found. One video without a view count no longer takes the counts out of the whole table, and the links no longer end in two drafts.
+- Joint Bob opens Bob Master again from the new release after an update, once you have not used it for two minutes. Until now the old release went on until you opened it from Settings.
+- Joint Bob starts right away again on a Mac. Since 2.397.0 it first waited up to 15 seconds for the list of certificates your Mac trusts.
+
+## 2.401.1 — 2026-12-23
+
+- In a project dashboard, **Close PR on GitHub** opens the pull request’s closing controls in a new tab. You decide whether to close it on GitHub.
+
+## 2.401.0 — 2026-12-23
+
+- **Review and reply from project dashboards.** Open a GitHub issue or pull request, read the question, discussion, reviews and changed files, then choose a GitHub account to answer. Joint Bob checks for changes before sending. The shared dashboard never receives credentials or replies.
+
+## 2.400.1 — 2026-12-23
+
+- **Shared secrets arrive on a busy machine:** receiving secrets from another machine failed with "database is locked", and sent an error report, when something else on this machine saved at the same moment. It now waits its turn.
+
+## 2.400.0 — 2026-12-23
+
+- Every source AI-DLC works with has its own tool, place and account: code, tasks, CI pipelines, errors and deployments. For example, code on your own GitLab, tasks in Jira, builds in Jenkins and errors in Sentry. They are together in one step, **Tools & accounts**.
+- Tasks follow the code host: choosing GitLab for the code also chooses GitLab Issues, until you pick another tool. A project whose remote is at GitLab starts with GitLab.
+- A new **AWS updates** step shows which version of AWS's AI-DLC you use and the newest one, updates it, or keeps a project on one version. Joint Bob looks for new versions daily and tells you in the control center, or installs them by itself if you ask for that.
+- AI-DLC files of a project that is set up are no longer offered for deletion as leftovers.
+
+## 2.399.0 — 2026-12-23
+
+- A webhook's address can be read again: **Show address** on the automation's **Trigger** tab. The machine keeps it encrypted with its own key. An address made before this version shows after the next call to it, or once you paste it under **Use an old address**.
+
+## 2.398.0 — 2026-12-23
+
+- A webhook automation can take back an address you already have: paste it under **Use an old address** on its **Trigger** tab. A service that already calls that address, for example after you deleted and recreated the automation, needs no change.
+
+## 2.397.0 — 2026-12-23
+
+- AI-DLC works with your own GitLab server. The first step shows which server each saved GitLab account signs in to, and the plan warns when the project is on another one.
+- Webhooks on your own GitLab can use this machine's private address, so no public address or relay is needed when both are on one network.
+- A GitLab installed under a path, such as `/gitlab`, and a full project address in **Repository** are read correctly.
+- Joint Bob trusts the certificate authorities your operating system trusts, and says so plainly when a certificate or server cannot be reached.
+
+## 2.396.1 — 2026-12-23
+
+- A browser tab that crashes no longer sends a "Browser login detection failed" error report at every status check. The agent using the tab is still told that it crashed.
+
+## 2.396.0 — 2026-12-23
+
+- AI-DLC shows a plan before it does anything: every automation it would create, change or delete, every webhook and every repository file. **Save** is now **Review plan…**, then **Approve and apply**.
+- Whether the chosen account may create each webhook is checked on the plan, before you approve, with the reason when it may not. A fine-grained GitHub token that does not reveal its right to write is shown as unchecked.
+- **Create the webhook for me** now refuses before changing anything when the webhook cannot be created.
+
+## 2.395.1 — 2026-12-23
+
+- **Model routing:** Claude Opus 5.5, Sonnet 5.5 and GPT-6.2 Astra are no longer offered as separate model choices now that their successors are out. Kiro keeps its 5.5 and 6.2 Astra models.
+
+## 2.395.0 — 2026-12-23
+
+- The AI-DLC wizard has a **Your automations** step that brings the automations a project already has into the process, so AI-DLC does not create new ones for the same jobs. Several automations can share a job, and importing never changes them.
+- Duplicates are found by what an automation is told to do, read by the decision model in **Settings → System AI**, not by its name. Each match shows how sure it is.
+- For the jobs none of your automations does, choose once: AI-DLC creates them, or they stay off.
+- The wizard warns when an imported automation that builds tasks does not mention the label AI-DLC hands tasks over with.
+
+## 2.394.1 — 2026-12-23
+
+- The AI-DLC Automations step no longer goes blank while a notification channel is half filled in. It shows the automations and says what is missing.
+- The planning depth is explained where you choose it, and conversations managed with AI-DLC are now told to use it.
+- Focus rings in the AI-DLC wizard are no longer cut off at the left edge.
+
 ## 2.394.0 — 2026-12-23
 
 - AI-DLC works with the automations a project already has. The wizard reads them from every machine and, for each job, lets you choose AI-DLC, your own automation or nobody. One whose name fits a job is chosen for you. AI-DLC never changes or deletes an automation it did not create.

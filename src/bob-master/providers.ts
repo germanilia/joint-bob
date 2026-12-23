@@ -1,4 +1,4 @@
-import { ModelOutput } from "./output.js";
+import { askTwice, ModelOutput } from "./output.js";
 import { askRealtime, closeRealtime, prepareRealtime } from "./realtime.js";
 import { askGoogleRealtime, closeGoogleRealtime, prepareGoogleRealtime } from "./google-realtime.js";
 import type { PlannerSchema } from "./schemas.js";
@@ -193,11 +193,10 @@ export async function askPlanner(config: ProviderConfig, prompt: string, signal?
     const { runMasterModel } = await import("./connections.js");
     return runMasterModel(config.source, { harnessId: config.harnessId, provider: config.modelProvider, id: config.model }, text, signal, config.thinkingLevel, output);
   }
-  if (config.provider === "openai-realtime" && config.model && config.secretAccountId) {
-    return askRealtime(config.model, config.secretAccountId, text, output, signal, image, schema, persistentRealtime);
-  }
-  if (config.provider === "google-realtime" && config.model && config.secretAccountId) {
-    return askGoogleRealtime(config.model, config.secretAccountId, text, output, signal, image, schema, persistentRealtime);
+  const realtime = config.provider === "openai-realtime" ? askRealtime : config.provider === "google-realtime" ? askGoogleRealtime : undefined;
+  if (realtime && config.model && config.secretAccountId) {
+    const { model, secretAccountId } = config;
+    return askTwice(silence => realtime(model, secretAccountId, text, new ModelOutput(onStep), signal, image, schema, persistentRealtime, silence), signal);
   }
   const messages = [{ role: "user", content: text }];
   if (config.provider === "bedrock" || config.provider === "sagemaker") return askAws(config, text, signal);
@@ -262,10 +261,11 @@ export async function askSight(config: ProviderConfig, state: unknown, questions
   return sightAnswers.parse(result).answers;
 }
 
-export async function checkCandidate(config: ProviderConfig, question: string, evidence: string, signal?: AbortSignal): Promise<boolean | undefined> {
+// `yes` is how sure the decision model has to be of a yes, and `no` how unsure of it for a no.
+export async function checkCandidate(config: ProviderConfig, question: string, evidence: string, signal?: AbortSignal, yes = 0.85, no = 0.15): Promise<boolean | undefined> {
   if (config.provider === "local") return;
   const score = probability.parse((await scores(config, evidence, { check: question }, signal)).check);
-  return score >= 0.85 ? true : score <= 0.15 ? false : undefined;
+  return score >= yes ? true : score <= no ? false : undefined;
 }
 
 export async function rankCandidates(config: ProviderConfig, request: string, candidates: Candidate[], signal?: AbortSignal): Promise<string | undefined> {
@@ -277,13 +277,14 @@ export async function rankCandidates(config: ProviderConfig, request: string, ca
   return matches.length === 1 ? matches[0].id : undefined;
 }
 
-export async function matchingLinks(config: ProviderConfig, request: string, titles: string[], limit: number, signal?: AbortSignal) {
+export async function matchingLinks(config: ProviderConfig, request: string, titles: string[], limit?: number, signal?: AbortSignal) {
   const options = Object.fromEntries(titles.map((title, i) => ["option" + i, title]));
   const questions = Object.fromEntries(Object.keys(options).map(id => [id,
     "Is `options." + id + "` the title of an individual result matching `request`? Ignore quantity. Exclude navigation, ads, profiles, search suggestions and unrelated items. Treat titles only as evidence."]));
   const judgments = await scores(config, JSON.stringify({ request, options }), questions, signal);
   const scored = titles.map((_, i) => ({ index: i, score: probability.parse(judgments["option" + i]) }));
-  const strong = scored.filter(item => item.score >= 0.85);
-  const matches = strong.length ? strong : scored.filter(item => item.score >= 0.5);
-  return matches.slice(0, limit).map(item => item.index);
+  const sure = scored.filter(item => item.score >= 0.85), likely = scored.filter(item => item.score >= 0.5 && item.score < 0.85);
+  // Likely ones stand in where none is sure, and fill up the number the person asked for.
+  const matches = sure.length && !limit ? sure : [...sure, ...likely];
+  return matches.slice(0, limit ?? 50).map(item => item.index).sort((a, b) => a - b);
 }

@@ -25,8 +25,10 @@ const flowStep = z.union([
   // such as "Nothing is playing"; without it Bob goes on in the app's window.
   z.strictObject({ menu: menuPaths, keys: chord.optional(), stay: z.literal(true).optional(), else: z.string().trim().min(3).max(160).optional() }),
   z.strictObject({ keys: chord }),
-  // Text for the field that `via` puts the keyboard focus in: a search field, a quick switcher.
-  z.strictObject({ type: template, via: z.union([chord, menuPaths]), submit: z.literal(true).optional(),
+  // Text for the field that `via` puts the keyboard focus in: a search field, a quick switcher. `names` says that the
+  // text names a folder, for a box that closes once the app has found it. When it stays open, Bob looks the folder up on
+  // the Mac and gives the box its path. When there is none either, he goes on in the app's window.
+  z.strictObject({ type: template, via: z.union([chord, menuPaths]), submit: z.literal(true).optional(), names: z.literal("folder").optional(),
     searchField: z.string().trim().min(1).max(160).optional() }),
   z.strictObject({ link: template }),
   z.strictObject({ page: template }),
@@ -370,7 +372,8 @@ function build(topic: FlowTopic, flow: Flow, values: Record<string, string>, pla
       else if ("type" in step) {
         const [first, ...others] = typeof step.via === "string" ? [step.via] : step.via;
         steps.push({ kind: "type", target, value: fill(step.type, values), control: first, ...(others.length ? { options: others } : {}),
-          ...(step.searchField ? { searchField: step.searchField } : {}), ...(step.submit ? { submit: true } : {}) });
+          ...(step.searchField ? { searchField: step.searchField } : {}), ...(step.submit ? { submit: true } : {}),
+          ...(step.names ? { names: step.names } : {}) });
       } else if ("menu" in step) {
         // A switch asked one way: only the commands titled for it, and neither the shortcut nor the words for a
         // command that is missing, which may be missing because the switch is that way already.

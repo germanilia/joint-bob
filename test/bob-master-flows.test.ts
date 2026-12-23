@@ -223,14 +223,30 @@ test("only what is right for another request is kept, and every word of it is ch
     operate(drafts, row("Mailboxes → Drafts"), press("Sort"), row("Untitled, yesterday"), press("Open"))), { learned: "Show the drafts and open the last one" });
   assert.deepEqual(kept().find(flow => flow.name.startsWith("Show the drafts"))!.steps,
     [{ kind: "operate", target: other.id, goal: drafts, partial: true, route: [row("Mailboxes → Drafts"), press("Sort")] }]);
-  // Bob keeps its work in windows, with the app, the menu command or the page that work starts from. A step of
-  // another kind carries words of its own, and no model is asked about such a run.
+  // Bob keeps its work in windows, with the app, the command, the text or the page that work starts from. An app's
+  // own link carries words of its request, and no model is asked about such a run.
   const play = { kind: "operate", target: other.id, goal: "play it", route: [press("Play")] };
   const after = (...first: object[]) => masterStepsSchema.parse([...first, play]);
   assert.match((await learnFlow("play the beatles", after({ kind: "link", target: other.id, value: "spotify:search:the%20beatles" }), settings, unasked)).notLearned!,
     /step of another kind/);
-  assert.match((await learnFlow("type milk and play", after({ kind: "type", target: other.id, value: "milk", control: "Edit → Find" }), settings, unasked)).notLearned!,
-    /step of another kind/);
+  const milk = after({ kind: "type", target: other.id, value: "milk", control: "Edit → Find" });
+  assert.match((await learn({ say: "Find something and play it" }, "find milk and play it", milk)).notLearned!, /text Bob typed holds words/);
+  const song = { said: "milk", ask: "What is looked for?" };
+  assert.deepEqual(await learn({ say: "Find something and play it", values: { song } }, "find milk and play it", milk), { learned: "Find something and play it" });
+  assert.deepEqual(kept().find(flow => flow.name === "Find something and play it")!.steps[0], { kind: "type", target: other.id, value: "{{song}}", control: "Edit → Find" });
+  // A step beside the windows, such as the volume, is no part of the way into that work. A shortcut is.
+  assert.deepEqual(await learn({ say: "Play it in a new window" }, "make it louder and play it in a new window",
+    after({ kind: "volume", target: "output", value: "up" }, { kind: "keys", target: other.id, value: "cmd+n" })), { learned: "Play it in a new window" });
+  assert.deepEqual(kept().find(flow => flow.name === "Play it in a new window")!.steps, masterStepsSchema.parse([{ kind: "keys", target: other.id, value: "cmd+n" }, play]));
+  // A place read off a picture is found anew each time: the way up to it is kept.
+  assert.deepEqual(await learn({ say: "Pin the board and colour it" }, "pin the board and colour it", operate("pin the board and colour it", press("Pin"),
+    { kind: "click", role: "Sight", label: "the round button" }, press("Colour"))), { learned: "Pin the board and colour it" });
+  assert.deepEqual(kept().find(flow => flow.name === "Pin the board and colour it")!.steps,
+    [{ kind: "operate", target: other.id, goal: "pin the board and colour it", partial: true, route: [press("Pin")] }]);
+  // A long job is kept in full, up to the most actions Bob takes in one window.
+  const buttons = Array.from({ length: 40 }, (_, index) => press("Step " + index));
+  assert.deepEqual(await learn({ say: "Set the board up" }, "set the board up", operate("set the board up", ...buttons)), { learned: "Set the board up" });
+  assert.deepEqual(kept().find(flow => flow.name === "Set the board up")!.steps, operate("set the board up", ...buttons));
   // A menu command named after a value belongs to this request, and so does a page whose address holds its words:
   // a search for words that are no place, or a path with words the person said that the name of the flow lacks.
   const recent = "open budget plan from the recent files and play it";
@@ -315,6 +331,60 @@ test("the way through a web page is kept for its website", async () => {
     const part = await resolveMasterRequest(asked, settings, [], plan, undefined, undefined, [app, safari], undefined, undefined, undefined, memory, undefined, undefined, { front: "Finder" });
     assert.deepEqual(part.steps, [way("mail.example")[0], ...steps], JSON.stringify(values));
   }
+});
+
+test("the work that links went into is learned, and a later request takes its links into it", async () => {
+  forget();
+  const excel = { id: "com.microsoft.Excel", name: "Excel", active: false }, safari = { id: "com.apple.Safari", name: "Safari", active: false, browser: true };
+  const asked = "search youtube for canal boats, take the top five links and write a card to Dana Levi with them in Canvas";
+  const search = { kind: "browser", target: "https://www.youtube.com/results?search_query=canal+boats" };
+  const work = { kind: "operate", target: app.id, goal: asked, route: [press("New Card"), type("To", "Dana Levi"), type("Message", "Canal walk\nhttps://www.youtube.com/watch?v=abc", "add")] };
+  const run = masterStepsSchema.parse([search, { kind: "exportLinks", target: app.id, goal: asked, limit: 5, pageOrder: true }, work]);
+  // The planning model is told of the work the links went into. It names what the search went by as well, which is no
+  // detail of that work and does not shorten the way through the window.
+  const query = { said: "canal boats", ask: "What is searched for?" }, count = { said: "the top five links", ask: "How many links?" };
+  const describing = model({ say: "Write a card to someone", values: { query, count, recipient } });
+  assert.deepEqual(await learnFlow(asked, run, settings, describing.plan), { learned: "Write a card to someone" });
+  assert.deepEqual(JSON.parse(describing.asked[0].split("\n").at(-1)!).steps.map((step: object) => Object.keys(step)), [["workedIn", "actions"]]);
+  const [flow] = kept();
+  assert.deepEqual(flow.steps, [{ ...work, goal: asked.replace("Dana Levi", "{{recipient}}"), partial: true, route: [press("New Card"), type("To", "{{recipient}}")] }]);
+  // The flow stands for the work in the app beside the collect whose links go there.
+  const memory = flowLibrary(settings);
+  const known = { kind: "flow", id: "learned-" + memory.findIndex(flow => flow.slots), values: { recipient: "Tom Baker" } };
+  const next = "Tom Baker wants to see red kites, so get him a canvas card with three good youtube videos";
+  const collect = { kind: "collect", site: "youtube", query: "red kites", app: app.id, order: "shown", count: 3 };
+  const way = { kind: "operate", target: app.id, goal: next, partial: true, route: [press("New Card"), type("To", "Tom Baker")] };
+  const planned = await resolveMasterRequest(next, withJev, [], { ...local, jev: jev({ family: "think" }), plan: (async () => ({ steps: [collect, known] })) as typeof local.plan },
+    undefined, undefined, [app, safari], undefined, undefined, undefined, memory, undefined, undefined, { front: "Finder", browser: safari.id });
+  assert.deepEqual(planned.steps!.map(step => [step.kind, step.target]), [["browser", "https://www.youtube.com/results?search_query=red+kites"], ["exportLinks", app.id], ["operate", app.id]]);
+  assert.deepEqual(planned.steps![2], way);
+  // Nothing is new in a run that took its links into the way Bob knows.
+  assert.deepEqual(await learnFlow(next, planned.steps!, settings, unasked), {});
+  // The model at times gives the links themselves as a value. They are a text of Bob's own, so the way up to them stays.
+  const note = "find the three newest videos about sourdough on youtube and put them in a new card";
+  const items = { said: "Canal walk https://www.youtube.com/watch?v=abc", ask: "Which words name the content, complete and with no extra words?" };
+  const about = { said: "sourdough", ask: "What is searched for?" }, order = { said: "three newest", ask: "Which videos?" }, day = { said: "tomorrow", ask: "Which day?" };
+  const bread = { ...search, target: "https://www.youtube.com/results?search_query=sourdough" };
+  const noted = (goal: string, ...first: object[]) => masterStepsSchema.parse([bread, { kind: "exportLinks", target: app.id, goal, limit: 3, rankByDate: true },
+    { ...work, goal, route: [...first, press("Blank Card"), work.route[2]] }]);
+  const start = "Start a card with some content";
+  assert.deepEqual(await learnFlow(note, noted(note), settings, model({ say: start, values: { items, about, order } }).plan), { learned: start });
+  assert.deepEqual(kept().find(flow => flow.name === start)!.steps, [{ ...work, goal: note, partial: true, route: [press("Blank Card")] }]);
+  // A detail that is not the search's still ends the way: "Next" was right for tomorrow only.
+  const later = note + " for tomorrow";
+  assert.match((await learnFlow(later, noted(later, press("Next")), settings, model({ say: start, values: { items, about, order, day } }).plan)).notLearned!, /None of the way/);
+  // A folder that is called like the search is right for this request only, and so is a press the planning model puts
+  // down to words such as "the last list", which could also say which links to take.
+  const folder = { said: "Sourdough", ask: "Which folder?" }, last = { said: "the last list", ask: "Which list?", by: ["Groceries"] };
+  const filed = noted(note + " in my Sourdough folder", press("New Card"), { ...press("Sourdough"), role: "AXMenuItem" });
+  await learnFlow(note + " in my Sourdough folder", filed, settings, model({ say: "Start a card in a folder", values: { items, about, order, folder } }).plan);
+  assert.doesNotMatch(JSON.stringify(kept().find(flow => flow.name === "Start a card in a folder")!.steps[0]), /"label":"Sourdough"/);
+  const listed = noted(note + " on the last list", press("All Lists"), press("Groceries"));
+  await learnFlow(note + " on the last list", listed, settings, model({ say: "Start a card on a list", values: { items, about, order, last } }).plan);
+  const cards = kept().find(flow => flow.name === "Start a card on a list");
+  assert.doesNotMatch(JSON.stringify(cards ?? ""), /Groceries/);
+  // Links in a table leave no work in a window to learn, and are kept as the search they are.
+  assert.deepEqual(await learnFlow("put these in excel", masterStepsSchema.parse([{ kind: "exportLinks", target: excel.id, goal: "put these in excel" }]), settings, unasked), {});
 });
 
 test("the newest way to do a job takes the place of the one Bob kept", async () => {

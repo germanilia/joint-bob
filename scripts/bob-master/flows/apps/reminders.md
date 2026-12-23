@@ -26,6 +26,6 @@ description: Reminders — new reminder or list, smart lists (today, scheduled, 
     {"id": "print", "say": "Open the print dialog for the list", "phrases": ["print [it|this|that|list]"], "steps": [{"menu": ["File → Print…"], "keys": "cmd+p"}]},
     {"id": "settings", "say": "Open the settings of Reminders", "phrases": ["[open|show|go to] (settings|preferences)"], "steps": [{"menu": ["Reminders → Settings…", "Reminders → Preferences…"], "keys": "cmd+comma"}]},
     {"id": "search-box", "say": "Go to the search field", "phrases": ["search", "(open|show|go to) search [box|field|bar]"], "steps": [{"menu": ["Edit → Find"], "keys": "cmd+f"}]},
-    {"id": "search", "say": "Search all reminders", "ask": {"input": "Which words from `request` are the thing to search for, complete and with no extra words?"}, "phrases": ["(search|look) [for] {input}", "find [reminder|task] [about|for|called] {input}"], "steps": [{"type": "{{input}}", "via": ["Edit → Find"], "submit": true}]}
+    {"id": "search", "say": "Search the reminders for words", "ask": {"input": "Which words from `request` are the thing to search for, complete and with no extra words?"}, "phrases": ["(search|look) [for] {input}", "find [reminder|task] [about|for|called] {input}"], "steps": [{"type": "{{input}}", "via": ["Edit → Find"], "submit": true}]}
   ]
 }

@@ -8,10 +8,14 @@ import { loadEnvFile } from "node:process";
 import path from "node:path";
 import { z } from "zod";
 import { resolveDataDirectory } from "../data-directory.js";
+import { configureNetworkDefaults } from "../network-defaults.js";
 import { decideInteraction, interactionSchema, plannerKey } from "./interaction.js";
 import { bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings, speechDestination } from "./core.js";
 import { goneOn, locate } from "./driver.js";
 import { randomUUID } from "node:crypto";
+
+// Without this every model seems to be down on a slow network, and no request gets a plan.
+configureNetworkDefaults();
 
 const appLabel = z.string().min(1).max(160);
 const share = z.number().min(0).max(1);
@@ -85,12 +89,14 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
       const testing = process.argv.includes("--live-test");
       if (!testing && !recordTurn(input.turn)) return {};
       const settings = masterSettings();
-      // Only the person's final words. A masked, interrupted or speculative request teaches nothing.
+      // Only the person's final words. A masked, interrupted or speculative request teaches nothing. One that failed
+      // after Bob had begun was understood: what the person said of themselves in it holds, and no flow comes of it.
       const said = z.object({ turn: z.object({ request: z.string() }) }).parse(sent).turn.request;
-      if (input.turn.status !== "completed" || said !== input.turn.request || memoryCommand(said)) return {};
+      const { status, actions } = input.turn, done = status === "completed";
+      if (!done && !(status === "failed" && actions.length) || said !== input.turn.request || memoryCommand(said)) return {};
       loadEnvironment();
       // Both run after the action. A slow or failed memory update must not hold up the next request or flow learning.
-      const learning = !testing && settings.learnFlows && input.steps
+      const learning = done && !testing && settings.learnFlows && input.steps
         ? learnFlow(said, input.steps, settings, undefined, signal)
           .catch(error => ({ notLearned: error instanceof Error ? error.message : String(error) })) : {};
       const memory = await reviewMemory(said, settings, undefined, signal)
@@ -122,7 +128,7 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
       const { askPlanner, matchingLinks } = await import("./providers.js");
       if (input.op === "selectLinks") {
         if (["jev", "laya"].includes(settings.decision.provider)) {
-          const linkIndices = await matchingLinks(settings.decision, input.text, input.linkTitles, input.limit ?? 50, signal);
+          const linkIndices = await matchingLinks(settings.decision, input.text, input.linkTitles, input.limit, signal);
           return { linkIndices };
         }
         const links = input.linkTitles.map((title, index) => ({ index, title }));
