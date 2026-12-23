@@ -6,7 +6,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { Page, Request, Route } from "playwright-core";
 import { projectNamed } from "../dev-nodes.js";
-import { openTab, PHONE, READING, startCostsApp, type CostsApp } from "./aws-costs-app.js";
+import { openTab, PHONE, READING, rested, startCostsApp, type CostsApp } from "./aws-costs-app.js";
 
 /** The costs of `first` and `second` are followed; `third` is not set up. */
 let app: CostsApp, page: Page, first: string, second: string, third: string;
@@ -154,6 +154,7 @@ test("alerts switched right after each other are all saved, and a change made el
   await becomes(() => switches.first().isChecked(), false);
   assert.deepEqual(await state(), [2000, false, false, true]);
   stopReading();
+  await rested(page);
   await switches.first().click();
   await becomes(state, [2000, true, false, true]);
 });
@@ -172,6 +173,7 @@ test("saved settings stay in the form when the costs cannot be read right after"
   await unread().waitFor({ state: "detached" });
   assert.equal(await budget.inputValue(), "1700");
   await at("aws-unusual-percent").fill("45");
+  await rested(page);
   await save.click();
   await becomes(async () => { const { monthlyBudgetUsd, anomalies } = await settingsOf(); return [monthlyBudgetUsd, anomalies.minPercent]; }, [1700, 45]);
 });

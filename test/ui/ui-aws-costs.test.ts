@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 import type { Page } from "playwright-core";
-import { openTab, PHONE, READING, startCostsApp, type CostsApp } from "./aws-costs-app.js";
+import { openTab, PHONE, READING, rested, startCostsApp, type CostsApp } from "./aws-costs-app.js";
 import { auditContrast, auditFit, setTheme, THEMES } from "./left-column-audit.js";
 
 let app: CostsApp, page: Page;
@@ -142,6 +142,7 @@ test("the look for suspicious activity is told whom to expect, and says when it 
   await page.locator(".toast", { hasText: "A range of addresses looks like" }).waitFor();
   assert.equal(app.refusals.splice(0).length, 1);
   await page.getByTestId("aws-security-expected").fill("terraform, 203.0.113.0/24");
+  await rested(page);
   await page.getByTestId("aws-settings-save").click();
   await saved.waitFor();
   assert.deepEqual(await security(), { enabled: true, expected: ["terraform", "203.0.113.0/24"] });
@@ -152,6 +153,7 @@ test("the look for suspicious activity is told whom to expect, and says when it 
   await tab("anomalies");
   await page.getByTestId("aws-security-settings").click();
   await page.getByTestId("aws-security-on").check();
+  await rested(page);
   await page.getByTestId("aws-settings-save").click();
   await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('[data-testid="aws-settings-save"]')?.disabled === false);
   await tab("anomalies");

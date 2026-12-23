@@ -89,6 +89,12 @@ export async function startCostsApp() {
   return { node, project, session, fake, errors, refusals, ask, save, costsOf, saveKey, enter, member, giveAway, close };
 }
 
+/** A control takes no second press until the answer to the first was there for a moment (public/app/action-feedback.js). A person is never that fast. */
+export async function rested(page: Page): Promise<void> {
+  await page.waitForTimeout(500);
+  await page.waitForFunction(() => !document.querySelector(".action-busy"));
+}
+
 /** Opens a view of the page and waits until it has what it shows. */
 export async function openTab(page: Page, id: string): Promise<void> {
   await page.getByTestId(`aws-tab-${id}`).click();
