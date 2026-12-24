@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.411.1 — 2026-12-24
+
+- Bob Auto now resolves a project's mandatory cluster subscription pool first (local or remote), fixing "This project requires its cluster subscription pool; the automation selected a different pool" errors.
+- Moving between projects (sidebar, conversations, AWS costs, or Bob's picker) now immediately switches Bob's floating chat and LLM context to that project's own history, and background Control Center refreshes no longer reset the floating filter.
+- Hid stray mobile back and Teams buttons from Bob's floating header.
+
 ## 2.411.0 — 2026-12-24
 
 - Bob defaults to **Bob Auto** with the active project's subscription pool (with automatic failover) for Assistant, UI operator, and Memory, and preserves the project on every reply so replies never vanish.
