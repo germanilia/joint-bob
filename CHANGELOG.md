@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.414.0 — 2026-12-25
+
+- **Talk on while Bob Master works.** Say **Open Chess and put it on the left half**, **Minimize Chess**, **Turn it down** or **Close Notes** while he writes a long text, and it is done at once beside that work, which goes on. Most of these take effect within half a second of your words. They used to end the work or to wait until it was over. A remark such as **that looks nice** no longer interrupts him either. This needs TypeSafe Jev as the decision provider.
+- Another request in the middle of work goes first, and the work goes on afterwards when you still want it.
+- Commands about windows need no model any more and work in many more wordings: **Make the Safari window just the left half of the display**, **Minimize Chess and bring Dictionary up to full size**, **Close Notes and Numbers**.
+- **Close Chess** closes Chess and nothing else. When Bob Master had misheard the name, he closed whichever window was in front. Now he knows the open app a word sounds like, and when no name fits he leaves the window alone and asks which one you mean.
+- When your Google AI Studio key reaches its limit per minute, Bob Master says that he waits, and goes on by himself after some seconds. He used to end the work with an error. He also sends less with each look at a window, so the limit comes later.
+- Letters, stories and other texts of more than 4,000 characters are written in full. They used to end with “I could not work out the next step here”.
+- Bob Master uses the commands an app offers for one item, such as **Archive** for a chat or **Accept** for a meeting, and he reads the menu of an item in a fraction of the time.
+- With Gemini 4 Live each look at a window takes about a quarter less time, and work in a window ends sooner once your request is done.
+- When one of several quick commands fails, the others are still carried out. An app that is open without a window shows one when you open it.
+- When Bob Master does not know how to go on, he asks you what to do and the conversation stays open. He used to stop with messages such as “The model returned an unsupported action”.
+
 ## 2.413.0 — 2026-12-25
 
 - Security: files of a project can no longer be opened without signing in. Since 19 December, someone who could reach the machine and knew a file's address could read it. Update every machine, first those that can be reached from the internet.
