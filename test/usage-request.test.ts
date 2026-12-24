@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { requestComparison } from '../public/app/usage-request.js';
+import { reloadPauseMs, requestComparison } from '../public/app/usage-request.js';
 
 test('comparison retries one timeout then returns the later snapshot', async () => {
   let calls = 0;
@@ -23,4 +23,10 @@ test('cancellation never retries and cannot commit an old scope', async () => {
   controller.abort();
   await assert.rejects(result, { name: 'AbortError' });
   assert.equal(calls, 1);
+});
+
+test('a slow read of the Costs page is followed by a longer pause', () => {
+  assert.equal(reloadPauseMs(0), 15_000);
+  assert.equal(reloadPauseMs(2_000), 15_000);
+  assert.equal(reloadPauseMs(20_000), 80_000);
 });

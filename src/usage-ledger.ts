@@ -297,6 +297,9 @@ function classification(db: DatabaseSync, alias = "e", inventoryAlias = "i"): st
     : `COALESCE(${inventoryAlias}.classification,'Unclassified')`;
 }
 function difficultyExpression(): string { return "COALESCE(CAST(json_extract(d.payload,'$.level') AS TEXT),'not-classified')"; }
+function readByTime(filters: UsageFilters): boolean {
+  return Boolean(filters.from || filters.to) && !filters.projectId && !filters.conversationId && !filters.sessionId;
+}
 /** Joins only what the filter or grouping reads: each join is evaluated per event row. */
 function source(db: DatabaseSync, filters: UsageFilters, dimension?: UsageDimension): string {
   const eventProject = canonicalProject(db, "e");
@@ -306,8 +309,7 @@ function source(db: DatabaseSync, filters: UsageFilters, dimension?: UsageDimens
   // node.db has no ANALYZE statistics, so SQLite read a date window across every project through the
   // project index: every saved request. The home page's spend for today blocked the server 28 s on the
   // homeserver's 609k requests (2026-11-26); read by time it takes 31 ms.
-  const byTime = Boolean(filters.from || filters.to) && !filters.projectId && !filters.conversationId && !filters.sessionId;
-  return `model_usage_events e${byTime ? " INDEXED BY usage_events_time" : ""}${inventory ? ` LEFT JOIN usage_inventory i ON ${canonicalProject(db, "i")}=${eventProject} AND i.engine=e.engine AND i.session_id=e.session_id` : ""}${difficulty ? `
+  return `model_usage_events e${readByTime(filters) ? " INDEXED BY usage_events_time" : ""}${inventory ? ` LEFT JOIN usage_inventory i ON ${canonicalProject(db, "i")}=${eventProject} AND i.engine=e.engine AND i.session_id=e.session_id` : ""}${difficulty ? `
     LEFT JOIN usage_difficulty d ON d.turn_id=(SELECT x.turn_id FROM usage_difficulty x WHERE ${difficultyProject}=${eventProject} AND x.conversation_id=e.conversation_id AND x.session_id=e.session_id AND x.engine=e.engine AND json_extract(x.payload,'$.endedAt') IS NOT NULL AND json_extract(x.payload,'$.status') IN ('classified','inherited') AND e.occurred_at>=json_extract(x.payload,'$.startedAt') AND e.occurred_at<=json_extract(x.payload,'$.endedAt') ORDER BY json_extract(x.payload,'$.startedAt') DESC LIMIT 1)` : ""}`;
 }
 function unavailableInventory(db: DatabaseSync, filters: UsageFilters): number {
@@ -373,6 +375,33 @@ export function usageBreakdown(filters: UsageFilters, dimension: UsageDimension)
   const rows = db.prepare(query.sql).all(...query.args) as unknown as Array<Record<string, number | null> & { key: string }>;
   return rows.map((row) => ({ key: row.key, totals: totalsRow(row) }));
 }
+function addTotals(sum: UsageTotals, value: UsageTotals): void {
+  for (const field of ["input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h", "cacheWriteUnknown", "reasoning", "totalTokens", "requests", "pricedRequests", "missingRequests", "unavailableSessions", "toolCalls", "toolErrors"] as const) sum[field] += value[field];
+  sum.apiCostUsd = sum.apiCostUsd === null ? value.apiCostUsd : sum.apiCostUsd + (value.apiCostUsd ?? 0);
+  sum.partial ||= value.partial;
+}
+const DAY_MS = 86_400_000;
+/**
+ * The same filters as consecutive windows of one day, so a caller can let other work run between them.
+ * A project's or conversation's requests are not read by time (see source), so those stay one window.
+ */
+export function usageDayWindows(filters: UsageFilters): UsageFilters[] {
+  const first = filters.from ?? usageObservedSince();
+  if (!first || !readByTime({ ...filters, from: first })) return [filters];
+  const end = filters.to ? Date.parse(filters.to) : Date.now();
+  const cuts: string[] = [];
+  for (let cut = Date.parse(first) + DAY_MS; cut < end; cut += DAY_MS) cuts.push(new Date(cut).toISOString());
+  return [filters.from, ...cuts].map((from, index) => ({ ...filters, from, to: cuts[index] ?? filters.to }));
+}
+/** One grouping from the groupings of separate windows, in the order one query would give. */
+export function mergeUsageBreakdowns(parts: Array<ReturnType<typeof usageBreakdown>>): ReturnType<typeof usageBreakdown> {
+  const merged = new Map<string, UsageTotals>();
+  for (const { key, totals } of parts.flat()) {
+    const sum = merged.get(key);
+    if (sum) addTotals(sum, totals); else merged.set(key, { ...totals });
+  }
+  return [...merged].map(([key, totals]) => ({ key, totals })).sort((a, b) => a.key < b.key ? -1 : 1);
+}
 /**
  * How SQLite reads a grouping, one line per step. The difficulty grouping looks a turn up for
  * every request: when that lookup scanned the whole table, the dashboard took a minute and timed out.
@@ -395,9 +424,7 @@ export function usageCalendarBreakdown(filters: UsageFilters, timeZone: string, 
     const value = totalsRow(row);
     const previous = buckets.get(key);
     if (!previous) { buckets.set(key, value); continue; }
-    for (const field of ["input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h", "cacheWriteUnknown", "reasoning", "totalTokens", "requests", "pricedRequests", "missingRequests", "unavailableSessions", "toolCalls", "toolErrors"] as const) previous[field] += value[field];
-    previous.apiCostUsd = previous.apiCostUsd === null ? value.apiCostUsd : previous.apiCostUsd + (value.apiCostUsd ?? 0);
-    previous.partial ||= value.partial;
+    addTotals(previous, value);
   }
   return [...buckets].map(([key, totals]) => ({ key, totals })).sort((a, b) => a.key.localeCompare(b.key));
 }

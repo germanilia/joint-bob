@@ -3,7 +3,7 @@
 // indexed lookup, and the revision a viewer polls instead of re-reading every grouping.
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
-import { clearUsageTotalsCache, saveDifficulty, saveUsageEvent, usageBreakdown, usageBreakdownPlan, usageDatabase, usageLedgerRevision, usageTotals } from "../src/usage-ledger.js";
+import { clearUsageTotalsCache, mergeUsageBreakdowns, saveDifficulty, saveUsageEvent, usageBreakdown, usageBreakdownPlan, usageDatabase, usageDayWindows, usageLedgerRevision, usageTotals } from "../src/usage-ledger.js";
 import type { UsageDifficulty, UsageEvent } from "../src/usage-types.js";
 
 const db = usageDatabase();
@@ -94,4 +94,26 @@ test("a date window across every project is read by time, and counts only that w
   assert.ok(plan.some((step) => /USING INDEX usage_events_time/.test(step)), plan.join(" | "));
   assert.equal(usageTotals(window).requests, 2);
   assert.equal(usageTotals({ ...window, projectIds: ["project"] }).requests, 1);
+});
+
+// Grouping a month by difficulty in one query froze a Mac's app for 7 s, every 20 s (2026-12-24).
+test("a grouping read a day at a time has the same rows as one query", () => {
+  const day = (index: number, time = "10:00:00.000Z") => `2026-03-0${index}T${time}`;
+  saveDifficulty(turn("easy", 2, 0, 9), "node");
+  saveDifficulty(turn("hard", 7, 10, 19, { occurredAt: day(3), startedAt: day(3), endedAt: day(3, "11:00:00.000Z") }), "node");
+  for (const [id, occurredAt, overrides] of [
+    ["first", day(1, "10:05:00.000Z"), {}], ["edge-before", day(1, "23:59:59.999Z"), { modelId: "other" }], ["edge", day(2, "00:00:00.000Z"), { apiCostUsd: null }],
+    ["hard-turn", day(3, "10:30:00.000Z"), { projectId: "second" }], ["last", day(4, "23:59:59.999Z"), { modelId: "other", apiCostUsd: 3 }], ["outside", day(5, "00:00:00.000Z"), {}],
+  ] as const) saveUsageEvent(event(id, 0, { occurredAt, ...overrides }), "node");
+  const projects = { projectIds: ["project", "second"] };
+  const month = { ...projects, from: day(1, "00:00:00.000Z"), to: day(5, "00:00:00.000Z") };
+
+  assert.deepEqual(usageDayWindows(month).map(({ from, to }) => [from, to]), [1, 2, 3, 4].map((index) => [day(index, "00:00:00.000Z"), day(index + 1, "00:00:00.000Z")]));
+  for (const filters of [month, projects, { ...projects, from: day(2) }, { ...projects, to: day(3) }]) for (const dimension of ["project", "classification", "difficulty", "model"] as const) {
+    assert.ok(usageDayWindows(filters).length > 1);
+    assert.deepEqual(mergeUsageBreakdowns(usageDayWindows(filters).map((window) => usageBreakdown(window, dimension))), usageBreakdown(filters, dimension), `${dimension} ${JSON.stringify(filters)}`);
+  }
+  // One project's requests are read through its own index, which every window would read in full again.
+  assert.equal(usageDayWindows({ ...month, projectId: "project" }).length, 1);
+  assert.equal(usageDayWindows({ projectIds: [] }).length > 0, true);
 });

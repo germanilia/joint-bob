@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.406.2 — 2026-12-24
+
+- Opening **Costs** no longer stops the rest of the app on a machine with a lot of saved usage. The page asked for all its parts at once and again every 15 seconds, and on a Mac each round froze the whole app for longer than the page waited, so it showed "The request timed out" and sent error reports for as long as it stayed open. The app now answers everything else between two parts, reads a month a day at a time, and skips what nobody waits for any more. The page leaves a longer pause after a slow round.
+
 ## 2.406.1 — 2026-12-24
 
 - The home page no longer shows an error, and no longer sends an error report, when a busy machine takes too long to say which of its twins are online. The twins show as unknown until the next check.

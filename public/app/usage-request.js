@@ -8,3 +8,11 @@ export async function requestComparison(path, fetchDays, signal, timeoutMs = 300
     }
   }
 }
+
+/**
+ * How long the Costs page leaves between two full reads while transcripts refresh. A read keeps the app
+ * busy, so a slow one is followed by a longer pause and the app has most of the time for other work.
+ */
+export function reloadPauseMs(lastReadMs) {
+  return Math.max(15_000, lastReadMs * 4);
+}

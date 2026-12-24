@@ -8,7 +8,7 @@ import { renderModelSplit, renderUsageTrend } from "./usage-charts.js";
 import { comparePeriods, isoDate, localeWeekStart, periodWindows, presetRange } from "./usage-periods.js";
 import { renderCompareKpis, renderComparison } from "./usage-compare.js";
 import { createProgress, skeleton } from "./usage-progress.js";
-import { requestComparison } from "./usage-request.js";
+import { reloadPauseMs, requestComparison } from "./usage-request.js";
 import { initUsageInsights } from "./usage-insights.js";
 import { initUsageChanges } from "./usage-changes.js";
 
@@ -71,7 +71,8 @@ let requestGeneration = 0;
 const sectionTickets = new Map();
 // The newest load owns the status line and the refresh button.
 let loadSerial = 0;
-let lastLoadAt = 0;
+let lastLoadEndedAt = 0;
+let lastLoadMs = 0;
 let page = 1;
 const clientPages = new Map();
 let pageSize = 10;
@@ -577,7 +578,6 @@ function settledStatus(coverage) {
  * While transcripts refresh in the background, ask only whether saved usage changed. Re-reading
  * every grouping every two seconds kept the node busy for as long as the dashboard was open.
  */
-const RELOAD_WHILE_REFRESHING_MS = 15000;
 function schedulePoll() {
   stopPolling();
   if (dialog.open && !document.hidden) pollTimer = setTimeout(() => void pollRefresh(), 2000);
@@ -596,9 +596,11 @@ async function pollRefresh() {
     if (latest?.coverage) { latest.coverage = { ...latest.coverage, ...current }; status.textContent = settledStatus(latest.coverage); }
     return;
   }
-  if (changed && Date.now() - lastLoadAt >= RELOAD_WHILE_REFRESHING_MS) { void loadUsage({ polling: true }); return; }
+  if (changed && Date.now() - lastLoadEndedAt >= reloadPauseMs(lastLoadMs)) { void loadUsage({ polling: true }); return; }
   schedulePoll();
 }
+/** The app reads the sections one after another, so a section's wait includes the ones before it. */
+const SECTION_LIMIT_MS = 60000;
 /**
  * Each section is its own request, so totals appear as soon as they are read and every grouping
  * fills in as it arrives; one slow grouping no longer holds the whole page back.
@@ -610,7 +612,7 @@ async function loadUsage({ polling = false, sections = null } = {}) {
   if (scope !== snapshotScope) { hasSnapshot = false; snapshotScope = scope; splits.clear(); selected = ""; clientPages.clear(); }
   const generation = requestGeneration;
   const serial = ++loadSerial;
-  lastLoadAt = Date.now();
+  const startedAt = Date.now();
   status.textContent = hasSnapshot ? "Updating usage…" : "Loading usage…";
   status.title = "";
   if (!hasSnapshot) {
@@ -638,7 +640,7 @@ async function loadUsage({ polling = false, sections = null } = {}) {
     // One request asks for the background transcript refresh; the others only read.
     if (polling || index) parameters.set("refresh", "false");
     try {
-      const data = await api(`/api/usage?${parameters}`, { signal: AbortSignal.timeout(20000) });
+      const data = await api(`/api/usage?${parameters}`, { signal: AbortSignal.timeout(SECTION_LIMIT_MS) });
       if (!current()) return;
       coverage = data.coverage;
       applySection(section, data);
@@ -650,6 +652,7 @@ async function loadUsage({ polling = false, sections = null } = {}) {
     }
   }));
   if (generation !== requestGeneration || serial !== loadSerial || scope !== snapshotScope) return;
+  if (!sections) { lastLoadEndedAt = Date.now(); lastLoadMs = lastLoadEndedAt - startedAt; }
   refreshButton.disabled = false;
   if (failure) {
     notice.className = "usage-error";

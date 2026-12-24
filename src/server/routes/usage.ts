@@ -1,3 +1,4 @@
+import type { Response } from "express";
 import { z } from "zod";
 import type { AuthSession } from "../../auth.js";
 import { getClusterNode } from "../../cluster.js";
@@ -7,7 +8,7 @@ import { accountInCluster } from "../../cluster-accounts.js";
 import { clusterV2Database } from "../../cluster-v2-store.js";
 import { getProject } from "../../store.js";
 import { deleteSubscriptionPlan, listSubscriptionPlans, saveSubscriptionPlan, subscriptionPlanInputSchema } from "../../subscription-usage.js";
-import { clearUsageTotalsCache, usageBreakdown, usageCalendarBreakdown, usageConversationPage, usageConversationSummaries, usageConversations, usageInventoryCoverage, usageLedgerRevision, usageObservedSince, usageSkillBreakdown, usageTurnTiming, usageTotals } from "../../usage-ledger.js";
+import { clearUsageTotalsCache, mergeUsageBreakdowns, usageBreakdown, usageCalendarBreakdown, usageConversationPage, usageConversationSummaries, usageConversations, usageDayWindows, usageInventoryCoverage, usageLedgerRevision, usageObservedSince, usageSkillBreakdown, usageTurnTiming, usageTotals } from "../../usage-ledger.js";
 import { resourceInventory } from "../../resource-inventory.js";
 import { suggestNewSkills, suggestRemovals } from "../../usage-skill-suggestions.js";
 import { readSkillContents } from "../../skill-contents.js";
@@ -23,6 +24,7 @@ import { sendError } from "../http-auth.js";
 import { projectsWithSharedNames } from "../projects.js";
 import { app } from "../state.js";
 import { requestUsageRefresh, usageRefreshStatus } from "../usage.js";
+import { UsageAskerGone, usageScan } from "../usage-scans.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const parsed = Date.parse(`${value}T00:00:00.000Z`);
@@ -51,8 +53,6 @@ type UsageQuery = z.infer<typeof querySchema>;
 const SECTIONS = ["summary", "projects", "conversations", "classifications", "difficulties", "models", "days"] as const;
 type UsageSection = (typeof SECTIONS)[number];
 const sectionsSchema = z.string().min(1).max(200).transform((value) => [...new Set(value.split(","))]).pipe(z.array(z.enum(SECTIONS)).min(1));
-/** Lets other requests run: every section holds the server's one thread while its query runs. */
-const breathe = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 /**
  * Usage belongs to the node it was recorded on. "local" is this node, including rows saved
@@ -80,8 +80,7 @@ async function validatedQuery(raw: unknown): Promise<UsageQuery> {
   return { ...query, projectId: project.id };
 }
 
-async function dashboard(query: UsageQuery, suppliedProjects?: Awaited<ReturnType<typeof projectsWithSharedNames>>, sections: readonly UsageSection[] = SECTIONS) {
-  const projects = suppliedProjects ?? await projectsWithSharedNames({ includeSyncStatus: false, includeUsage: false });
+async function dashboard(query: UsageQuery, projects: Awaited<ReturnType<typeof projectsWithSharedNames>>, sections: readonly UsageSection[], response: Response) {
   const ids = projects.map((project) => project.id);
   if (query.projectId && !ids.includes(query.projectId)) throw Object.assign(new Error("Project not found"), { statusCode: 404 });
   // Dates are the viewer's calendar days: utcOffset is minutes east of UTC, as the browser reports it.
@@ -98,23 +97,24 @@ async function dashboard(query: UsageQuery, suppliedProjects?: Awaited<ReturnTyp
   const breakdowns: Partial<Record<Exclude<UsageSection, "summary">, Array<{ key: string; totals: ReturnType<typeof usageTotals> }>>> = {};
   const result: Record<string, unknown> = { breakdowns, projects: projects.map(({ id, name }) => ({ id, name })) };
   if (wanted.has("conversations")) {
-    let conversationPage = usageConversationPage(filters, query.page, query.pageSize);
+    let conversationPage = await usageScan(response, () => usageConversationPage(filters, query.page, query.pageSize));
     const totalPages = Math.max(1, Math.ceil(conversationPage.total / query.pageSize));
     const page = Math.min(query.page, totalPages);
-    if (page !== query.page) conversationPage = usageConversationPage(filters, page, query.pageSize);
+    if (page !== query.page) conversationPage = await usageScan(response, () => usageConversationPage(filters, page, query.pageSize));
     const visibleConversationIds = [...new Set([...conversationPage.rows.map((row) => row.key), ...(query.conversationId ? [query.conversationId] : [])])];
     breakdowns.conversations = conversationPage.rows;
     result.conversations = usageConversations(filters.projectId ? [filters.projectId] : ids, visibleConversationIds);
     result.conversationPagination = { page, pageSize: query.pageSize, total: conversationPage.total, totalPages: conversationPage.total ? totalPages : 0 };
-    await breathe();
   }
-  if (wanted.has("summary")) { result.summary = usageTotals(filters); await breathe(); }
+  if (wanted.has("summary")) result.summary = await usageScan(response, () => usageTotals(filters));
   for (const [section, dimension] of [["projects", "project"], ["classifications", "classification"], ["difficulties", "difficulty"], ["models", "model"]] as const) {
     if (!wanted.has(section)) continue;
-    breakdowns[section] = usageBreakdown(filters, dimension);
-    await breathe();
+    // A day at a time: grouping a month by difficulty held the server for 7 s on a Mac and 14 s on the homeserver.
+    const days: Array<ReturnType<typeof usageBreakdown>> = [];
+    for (const day of usageDayWindows(filters)) days.push(await usageScan(response, () => usageBreakdown(day, dimension)));
+    breakdowns[section] = mergeUsageBreakdowns(days);
   }
-  if (wanted.has("days")) breakdowns.days = timeZone ? usageCalendarBreakdown(filters, timeZone) : usageBreakdown(filters, "day");
+  if (wanted.has("days")) breakdowns.days = await usageScan(response, () => timeZone ? usageCalendarBreakdown(filters, timeZone) : usageBreakdown(filters, "day"));
   return result as { breakdowns: typeof breakdowns; projects: Array<{ id: string; name: string }>; summary?: ReturnType<typeof usageTotals>; conversations?: unknown[]; conversationPagination?: { page: number; pageSize: number; total: number; totalPages: number } };
 }
 
@@ -126,13 +126,14 @@ app.get(["/api/usage", "/api/usage/summary"], async (request, response, next) =>
     const sections = rawSections === undefined ? SECTIONS : sectionsSchema.parse(rawSections);
     const query = await validatedQuery(rawQuery);
     const projects = await projectsWithSharedNames({ includeSyncStatus: false, includeUsage: false });
-    const result = await dashboard(query, projects, sections);
+    const result = await dashboard(query, projects, sections, response);
     const savedCoverage = usageInventoryCoverage(result.projects.map((project) => project.id));
     // Queue only after every saved-data read. request() marks pending synchronously,
     // while its setImmediate guarantees discovery cannot race this snapshot.
     if (query.refresh === "true") requestUsageRefresh();
     response.json({ ...result, coverage: { scope: "observed transcripts and replicated usage", ...savedCoverage, ...usageRefreshStatus(), revision: usageLedgerRevision() }, subscriptions: listSubscriptionPlans((response.locals.authSession as AuthSession).accountId) });
   } catch (error) {
+    if (error instanceof UsageAskerGone) return;
     if (error instanceof z.ZodError || error instanceof RangeError) { sendError(response, 400, error instanceof z.ZodError ? error.issues.map((issue) => issue.message).join(", ") : error.message); return; }
     if ((error as { statusCode?: number }).statusCode === 404) { sendError(response, 404, (error as Error).message); return; }
     next(error);
@@ -156,9 +157,10 @@ app.get("/api/usage/days", async (request, response, next) => {
       ...(!timeZone && utcOffset ? { dayOffsetMinutes: utcOffset } : {}),
     };
     if (query.bucket === "hour" && !timeZone) { sendError(response, 400, "Hourly buckets require timeZone"); return; }
-    const days = timeZone ? usageCalendarBreakdown(scope, timeZone, query.bucket) : usageBreakdown(scope, "day");
+    const days = await usageScan(response, () => timeZone ? usageCalendarBreakdown(scope, timeZone, query.bucket) : usageBreakdown(scope, "day"));
     response.json({ days, coverage: { ...usageInventoryCoverage(ids), ...usageRefreshStatus(), scope: "observed transcripts and replicated usage" } });
   } catch (error) {
+    if (error instanceof UsageAskerGone) return;
     if (error instanceof z.ZodError || error instanceof RangeError) { sendError(response, 400, error instanceof z.ZodError ? error.issues.map((issue) => issue.message).join(", ") : error.message); return; }
     if ((error as { statusCode?: number }).statusCode === 404) { sendError(response, 404, (error as Error).message); return; }
     next(error);
