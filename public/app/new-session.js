@@ -1,6 +1,7 @@
 import { FULL_AUTO, harnessIdFromPath, harnessOption } from "../harness-metadata.js";
 import { api, savePreferencesInBackground } from "./api.js";
 import { newSessionAidlcPrompt, syncNewSessionAidlc } from "./aidlc.js";
+import { resetNewSessionScope } from "./aidlc-workspace.js";
 import { classificationPicker } from "./classification.js";
 import { loadHarnesses, sendSocket } from "./chat-controls.js";
 import { elements } from "./elements.js";
@@ -206,6 +207,7 @@ async function openNewSessionNameDialog(sessionPath, defaultTitle, global = fals
     if (state.newSessionDraft === draft && elements.newSessionNameDialog.open) renderNewSessionSecrets();
   }).catch((error) => toast.error(error.message));
   elements.newSessionNameDialog.showModal();
+  resetNewSessionScope();
   syncNewSessionAidlc(state.newSessionDraft.projectId).catch((error) => toast.error(error.message));
   showWizardStep(1);
   try {
@@ -269,12 +271,18 @@ export async function startGlobalConversation(harnessId = null) {
   await openNewSessionNameDialog(harness.newSessionPath, selection === FULL_AUTO ? "New conversation" : `New ${harness.label} conversation`, true, null, selection === FULL_AUTO);
 }
 
-projectPicker.onChange((projectId) => {
+function chooseDraftProject(projectId) {
   if (!state.newSessionDraft || state.newSessionDraft.projectId === projectId) return;
   state.newSessionDraft.projectId = projectId;
   renderNewSessionWorktrees(worktreeChosen ? elements.newSessionWorktreeSelect.value : null);
   syncNewSessionAidlc(projectId).catch((error) => toast.error(error.message));
   loadNewSessionNodes().catch(error => toast.error(error.message));
+}
+projectPicker.onChange(chooseDraftProject);
+// A workspace's AI-DLC moves the dialog between its orchestrator and one of its projects.
+window.addEventListener("new-session-project", ({ detail }) => {
+  projectPicker.setValue(detail);
+  chooseDraftProject(detail);
 });
 harnessSelect.addEventListener("change", () => {
   if (!state.newSessionDraft) return;
@@ -430,8 +438,10 @@ elements.newSessionNameForm.addEventListener("submit", async (event) => {
     const routingScope = draft.fullAuto ? "all" : "harness";
     const sessionId = crypto.randomUUID();
     const projectId = draft.projectId;
-    const aidlcPrompt = await newSessionAidlcPrompt(projectId);
     const privateConversation = visibilitySelect.value === "private";
+    const aidlcPrompt = await newSessionAidlcPrompt(projectId, {
+      sessionId, engine: harnessIdFromPath(state.harnesses, draft.sessionPath || "new"), title: privateConversation ? "Private" : title || draft.defaultTitle, local: node.local,
+    });
     if (privateConversation) await api(`/api/projects/${encodeURIComponent(projectId)}/sessions/private-start`, {
       method: "POST",
       body: JSON.stringify({ sessionId, nodeId: node.id, engine: harnessIdFromPath(state.harnesses, draft.sessionPath || "new"), title: title || draft.defaultTitle, secretAccountIds: secretIds }),

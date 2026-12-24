@@ -51,6 +51,9 @@ import { listRuntimePeers } from "../runtime-peers.js";
 import { sendError } from "../http-auth.js";
 import { assertProjectEditable, projectView } from "../projects.js";
 import { broadcastToProject, projectAudience } from "../realtime.js";
+import { ProjectWorktreeError } from "../../project-worktrees.js";
+import { AidlcWorkspaceError, openWorkspaceConversation, workspaceMembers, workspaceOrchestrator } from "../aidlc-workspace.js";
+import { isHarnessId, type HarnessId } from "../../types.js";
 import { app } from "../state.js";
 import { defaultAutomationEngine } from "../webhooks.js";
 import { runAutomationCommand } from "./automations.js";
@@ -88,6 +91,8 @@ const launchPromptSchema = z.object({
   workType: z.enum(AIDLC_WORK_TYPE_IDS).default("auto"),
   roles: z.union([z.literal("auto"), z.array(z.enum(AIDLC_ROLE_IDS)).min(1)]).default("auto"),
   initialSpecs: z.string().max(40_000).default(""),
+  /** A conversation in an orchestrator project: the workspace projects it works on. */
+  workspace: z.object({ sessionId: z.string().uuid(), engine: z.string().refine(isHarnessId, "Unknown harness"), title: z.string().trim().max(200), projectIds: z.array(z.string().min(1).max(64)).min(1).max(20) }).strict().optional(),
   suggestion: z.object({
     workType: concreteWorkTypeSchema,
     roles: z.array(z.enum(AIDLC_ROLE_IDS)).min(1),
@@ -126,7 +131,7 @@ async function regenerate(id: string): Promise<string> {
 }
 
 /** Saving creates webhooks and writes into the repository, so it needs what both of those need. Sends the refusal itself. */
-async function mayConfigure(project: ProjectRecord, request: Request, response: Response): Promise<boolean> {
+export async function mayConfigure(project: ProjectRecord, request: Request, response: Response): Promise<boolean> {
   const session = response.locals.authSession as AuthSession | undefined;
   if (!response.locals.machineAuth && session?.isRemoteLogin === true) {
     sendError(response, 403, "AI-DLC is set up on the machine you sign in at home");
@@ -178,7 +183,13 @@ app.get("/api/aidlc/catalog", (_request, response) => {
 
 /** The recommended settings, with code and tasks where the project's own remote is. */
 async function firstConfig(project: ProjectRecord) {
-  const recommended = recommendedAidlcConfig();
+  let recommended = recommendedAidlcConfig();
+  // A project of a workspace's AI-DLC starts from how the workspace works; its tools and modules stay its own.
+  const orchestrator = await workspaceOrchestrator(project.type ?? "personal");
+  if (orchestrator && (await workspaceMembers(orchestrator)).some((member) => member.id === project.id)) {
+    const { rolesPool, enabledScopes, defaultDepth, allowSkipPerConversation, mergePolicy, labels } = (await readProjectAidlcConfig(orchestrator.path))!;
+    recommended = { ...recommended, rolesPool, enabledScopes, defaultDepth, allowSkipPerConversation, mergePolicy, labels };
+  }
   const provider = await suggestedCodeHost(project);
   return { ...recommended, connections: { ...recommended.connections, code: { ...recommended.connections.code, provider }, tasks: { ...recommended.connections.tasks, provider } } };
 }
@@ -407,9 +418,11 @@ app.post("/api/projects/:projectId/aidlc/launch-prompt", async (request, respons
     const launch = launchPromptSchema.parse(request.body);
     // The dialog sends the suggestion it showed, so the conversation starts with the same one.
     const suggestion = launch.suggestion ?? await classifyAidlcWork(launch.initialSpecs, config);
-    const prompt = buildAidlcConversationPrompt(launch, config, suggestion);
+    const projects = launch.workspace ? await openWorkspaceConversation(project, launch.workspace.projectIds, { ...launch.workspace, engine: launch.workspace.engine as HarnessId }) : [];
+    const prompt = buildAidlcConversationPrompt(launch, config, suggestion, projects);
     response.json({ prompt, suggestion });
   } catch (error) {
+    if (error instanceof AidlcWorkspaceError || error instanceof ProjectWorktreeError) { sendError(response, 409, error.message); return; }
     next(error);
   }
 });

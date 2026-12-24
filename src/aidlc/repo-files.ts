@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -42,6 +42,18 @@ export async function readProjectAidlcConfig(projectPath: string): Promise<Aidlc
 
 export function hasProjectAidlcConfig(projectPath: string): boolean {
   return existsSync(path.join(projectPath, AIDLC_CONFIG_RELATIVE_PATH));
+}
+
+/** The projects an orchestrator project works across; none for any other project. Read for every project listed. */
+export function aidlcWorkspaceProjectIds(projectPath: string): string[] {
+  if (!hasProjectAidlcConfig(projectPath)) return [];
+  try {
+    const { workspace } = JSON.parse(readFileSync(path.join(projectPath, AIDLC_CONFIG_RELATIVE_PATH), "utf8")) as { workspace?: { projects?: Array<{ id: string }> } };
+    return workspace?.projects?.map((project) => project.id) ?? [];
+  } catch {
+    // A file somebody broke by hand must not take the project list down; opening AI-DLC there says what is wrong.
+    return [];
+  }
 }
 
 async function listMatchingEntries(dir: string, relativeBase: string, prefix: string): Promise<string[]> {

@@ -1,5 +1,6 @@
 import { api, savePreferencesInBackground } from "./api.js";
 import { openAidlcWizard } from "./aidlc.js";
+import { openWorkspaceAidlc } from "./aidlc-workspace.js";
 import { openProjectCosts } from "./aws-costs-open.js";
 import { openAutomationsFor } from "./control-automations.js";
 import { teamNameForProject } from "./control-team.js";
@@ -171,6 +172,22 @@ function workspaceDashboardButton(group) {
   return button;
 }
 
+function workspaceAidlcButton(group) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "ghost icon-button project-group-dashboard project-group-aidlc";
+  button.dataset.testid = "workspace-aidlc-button";
+  button.title = `${group.label} AI-DLC`;
+  button.setAttribute("aria-label", `${group.label} AI-DLC`);
+  button.append(menuIcon("sliders"));
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openWorkspaceAidlc(group).catch((error) => toast.error(error.message));
+  });
+  return button;
+}
+
 /** A native <details> so collapsing, keyboard support, and accessibility come for free. */
 function projectGroupElement(group) {
   const details = document.createElement("details");
@@ -214,6 +231,7 @@ function projectGroupElement(group) {
     summary.append(reviewBadge);
   }
   summary.append(workspaceDashboardButton(group));
+  if (group.projects.length) summary.append(workspaceAidlcButton(group));
   details.append(summary);
   return details;
 }

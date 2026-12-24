@@ -402,3 +402,14 @@
 [data-testid="aidlc-framework"] button.ghost {
   border: 1px solid var(--line);
 }
+
+body:not(.focus-ui) #projectList .project-group-dashboard + .project-group-aidlc,
+.project-group-dashboard + .project-group-aidlc {
+  margin-left: 0;
+}
+
+#newSessionAidlcScope button {
+  justify-self: start;
+  align-self: start;
+  border: 1px solid var(--line);
+}

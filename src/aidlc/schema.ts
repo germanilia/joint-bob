@@ -161,6 +161,11 @@ const connectionsSchema = z.object({
 
 export const aidlcConfigSchema = z.object({
   version: z.literal(1),
+  /**
+   * Set only in a workspace's orchestrator project: the projects its conversations work across. Left out elsewhere,
+   * so configs of single projects stay readable by machines on an older release.
+   */
+  workspace: z.object({ projects: z.array(z.object({ id: z.string().min(1).max(64), name: z.string().max(80) }).strict()).min(1).max(20) }).strict().optional(),
   connections: connectionsSchema.prefault({}),
   upstream: z.object({
     repository: z.literal("awslabs/aidlc-workflows"),

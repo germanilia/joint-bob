@@ -1,5 +1,6 @@
 import { connectionResults, pickupText, renderAutomationsStep } from "./aidlc-flow.js";
 import { renderFrameworkStep } from "./aidlc-framework.js";
+import { newSessionScope, syncNewSessionScope } from "./aidlc-workspace.js";
 import { keepImportedOn, preselectExisting, renderImportStep } from "./aidlc-import.js";
 import { renderPlanStep } from "./aidlc-plan.js";
 import { accountSelect, card, field, helpText, renderSourcesStep } from "./aidlc-sources.js";
@@ -528,7 +529,10 @@ export async function openAidlcWizard(project, { slotKey = null, step = null } =
 
 wizardSelectRecommendedBtn.addEventListener("click", () => {
   if (!wizardState) return;
+  const { workspace, modules } = wizardState.config;
   wizardState.config = { ...deepClone(wizardState.catalog.recommended), connections: wizardState.config.connections, labels: wizardState.config.labels, upstream: wizardState.config.upstream };
+  // An orchestrator writes no code: its projects stay, and no delivery automation is switched on for it.
+  if (workspace) Object.assign(wizardState.config, { workspace, modules });
   keepImportedOn(wizardState);
   toast("Applied all recommended AI-DLC defaults");
   renderWizardStep().catch((error) => toast.error(error.message));
@@ -708,6 +712,7 @@ export async function syncNewSessionAidlc(projectId) {
   newSessionProjectId = null;
   classified = null;
   newSessionSection.hidden = true;
+  if (syncNewSessionScope(projectId)) return;
   if (!state.projects.find((project) => project.id === projectId)?.aidlcEnabled) return;
   const [catalog, status] = await Promise.all([
     getCatalog(),
@@ -731,7 +736,7 @@ export async function syncNewSessionAidlc(projectId) {
 }
 
 /** The first message of an AI-DLC conversation, or null when AI-DLC does not manage it. */
-export async function newSessionAidlcPrompt(projectId) {
+export async function newSessionAidlcPrompt(projectId, conversation) {
   if (newSessionProjectId !== projectId || !newSessionCheckbox.checked) return null;
   const initialSpecs = newSessionSpecsInput.value.trim();
   const people = [...newSessionRolesBox.querySelectorAll("input[data-role-id]:checked")].map((input) => input.dataset.roleId);
@@ -741,6 +746,7 @@ export async function newSessionAidlcPrompt(projectId) {
       workType: newSessionTypeSelect.value,
       roles: people.length ? people : "auto",
       initialSpecs,
+      ...newSessionScope(projectId, conversation),
       ...(classified?.specs === initialSpecs ? { suggestion: classified.suggestion } : {}),
     }),
   });

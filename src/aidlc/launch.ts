@@ -1,6 +1,6 @@
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
-import { describeTasks, pickupRule, taskTracker } from "./connectors.js";
+import { describeTasks, pickupRule, taskTracker, describeCode } from "./connectors.js";
 import { AIDLC_ROLES, type AidlcConfig, type AidlcMergePolicy, type AidlcRoleId, type AidlcWorkType } from "./schema.js";
 
 export interface AidlcSuggestion {
@@ -108,11 +108,46 @@ ${describe(AIDLC_ROLES.map((role) => role.id).filter((id) => !suggestion.roles.i
   return `Taking part in this conversation:\n${describe(launch.roles)}`;
 }
 
-export function buildAidlcConversationPrompt(launch: AidlcLaunchRequest, config: AidlcConfig, suggestion: AidlcSuggestion): string {
+/** One project a conversation across a workspace works on, in a worktree of its own. */
+export interface AidlcWorkspaceProject {
+  projectId: string;
+  name: string;
+  path: string;
+  worktreeId: string;
+  /** Null: the project has no AI-DLC settings of its own. */
+  config: AidlcConfig | null;
+}
+
+function workspaceProjectBlock({ projectId, name, path: folder, worktreeId, config }: AidlcWorkspaceProject): string {
+  const rules = config
+    ? [describeCode(config.connections, null), describeTasks(config.connections), `A task for automation here ${pickupRule(config).when}; to hand one over, ${pickupRule(config).apply}.`].join(" ")
+    : "No AI-DLC settings of its own: ask where its tasks are before creating one, and expect no automation to pick it up.";
+  return `### ${name}
+Folder: ${folder}
+Project ID: ${projectId} · Worktree ID: ${worktreeId}
+${rules}`;
+}
+
+function workspaceBlock(projects: AidlcWorkspaceProject[]): string {
+  return `
+This conversation covers ${projects.length} project${projects.length === 1 ? "" : "s"} of a workspace. The folder you started in is the orchestrator project: it holds the shared specs and plans, not application code.
+Each project below has its own copy (worktree) to work in, and the folder a file is in says which project and repository it belongs to. Change a project only inside its folder here, never in the project's own folder. Read each folder's own instructions before changing it.
+
+${projects.map(workspaceProjectBlock).join("\n\n")}
+
+Finishing: each changed project is committed to its own repository, one by one. Run its tests in its folder, then \`node "$JOINT_BOB_WORKTREE_CLI" merge --project <Project ID> --title ... --check ...\` (or \`pr --project <Project ID> --title ...\` for a GitHub pull request). Skip projects you did not change. Agree the order first when one project depends on another, and if one fails, say plainly which are committed and which are not.
+`;
+}
+
+export function buildAidlcConversationPrompt(launch: AidlcLaunchRequest, config: AidlcConfig, suggestion: AidlcSuggestion, projects: AidlcWorkspaceProject[] = []): string {
   const typeBlock = launch.workType === "auto"
     ? `Work type: ${suggestion.workType} (classified automatically). ${suggestion.reason}
 Check this against the specs. If another enabled type fits better (${config.enabledScopes.join(", ")}), say so and let the user decide.`
     : `Work type: ${launch.workType} (chosen by the user). Do not reclassify it.`;
+
+  const handOff = projects.length
+    ? "   - **Hand off to automation**: create one parent task for the whole feature where the orchestrator project keeps its tasks (ask where when that is not set), then one task per project that needs changes, in that project's own task tool, with its part of the spec, a link to the parent and the order the tasks must be done in. Start each project's task as its rules above say, and list the child tasks in the parent. The orchestrator's own settings for the parent task: " + describeTasks(config.connections)
+    : `   - **Hand off to automation**: package the workspace AI-DLC artifacts onto a ${taskTracker(config.connections).item} with the label \`${config.labels.handoff}\`, then ${pickupRule(config).apply} so the Part 2 delivery automation implements, tests, reviews, and applies merge classification. ${describeTasks(config.connections)} If this conversation has no account for it, ask the user to attach one.`;
 
   return `[Joint Bob AI-DLC Session — awslabs/aidlc-workflows]
 Read \`.aidlc/config.json\` and \`.aidlc/workflows/README.md\` first.
@@ -121,7 +156,7 @@ ${typeBlock}
 Planning depth: ${config.defaultDepth}, the project's default (\`--depth ${config.defaultDepth}\`). Use another only if the people taking part ask for it.
 
 ${participantsBlock(launch, suggestion)}
-
+${projects.length ? workspaceBlock(projects) : ""}
 Initial specs from user:
 ${launch.initialSpecs.trim() || "(No initial specs provided yet — ask the user to describe the goal.)"}
 
@@ -131,7 +166,7 @@ Process instructions:
 3. Save all generated AI-DLC specs and plans inside this workspace under \`.aidlc/intents/<slug>/\`.
 4. STOP before Construction begins and present the per-feature implementation choice:
    - **Implement locally**: continue Construction here on this machine with user guidance.
-   - **Hand off to automation**: package the workspace AI-DLC artifacts onto a ${taskTracker(config.connections).item} with the label \`${config.labels.handoff}\`, then ${pickupRule(config).apply} so the Part 2 delivery automation implements, tests, reviews, and applies merge classification. ${describeTasks(config.connections)} If this conversation has no account for it, ask the user to attach one.`;
+${handOff}`;
 }
 
 export function evaluateMergeClassification(

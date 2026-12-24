@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.407.0 — 2026-12-24
+
+- AI-DLC can work across a workspace. Choose its projects from the workspace's header, and Joint Bob creates an orchestrator project whose repository holds the shared settings, specs and conversations.
+- A new conversation in one of those projects covers them all: each gets a worktree of its own, and its changes are committed to its own repository. **Only this project, as usual** keeps a conversation to one.
+- At hand off, the conversation creates a parent task and one task per changed project, where that project's automations pick it up.
+
 ## 2.406.3 — 2026-12-24
 
 - Claude uses the same model everywhere. A default, pool choice, scheduled prompt or conversation saved on an old release, such as Opus 5.5 or Sonnet 5.5, now runs on that family's current release (Opus 5.6, Sonnet 5.6). Before, new conversations still opened on Opus 5.5 after Opus 5.6 came out.

@@ -152,6 +152,7 @@ import "./file-sync/admin-routes.js";
 import "./file-sync/routes.js";
 import "./server/routes/webhooks.js";
 import "./server/routes/aidlc.js";
+import "./server/routes/aidlc-workspace.js";
 import "./server/routes/updates.js";
 import "./server/routes/not-found.js";
 import { closeManagedMcpClients } from "./server/routes/managed-mcp.js";

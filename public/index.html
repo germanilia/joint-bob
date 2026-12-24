@@ -3070,6 +3070,7 @@
             <input id="newSessionNewWorktree" type="checkbox" data-testid="new-session-new-worktree-checkbox" />
             Create in a new worktree
           </label>
+          <div class="aidlc-new-session-section" id="newSessionAidlcScope" hidden data-testid="new-session-aidlc-scope"></div>
           <div class="aidlc-new-session-section" id="newSessionAidlcSection" hidden data-testid="new-session-aidlc-section">
             <label class="checkbox-row">
               <input id="newSessionAidlcCheckbox" type="checkbox" data-testid="new-session-aidlc-checkbox" />
@@ -3421,6 +3422,19 @@
           <button class="primary" value="default" type="submit" data-testid="project-form-save-button">Create project</button>
         </div>
       </form>
+    </dialog>
+
+    <dialog id="aidlcWorkspaceDialog" data-testid="aidlc-workspace-dialog">
+      <div class="dialog-card">
+        <h2 id="aidlcWorkspaceTitle">AI-DLC</h2>
+        <p class="muted compact-copy">Tick the projects AI-DLC works across. Joint Bob creates an orchestrator project in this workspace: its repository holds the shared settings and plans, and its conversations work in all ticked projects at once. Each project keeps its own tools, automations and commits.</p>
+        <div id="aidlcWorkspaceProjects" class="aidlc-accounts"></div>
+        <menu class="dialog-actions">
+          <button type="button" class="ghost" id="aidlcWorkspaceClose" data-testid="aidlc-workspace-close">Close</button>
+          <button type="button" class="ghost" id="aidlcWorkspaceSettings" hidden data-testid="aidlc-workspace-settings">Shared settings…</button>
+          <button type="button" class="primary" id="aidlcWorkspaceSave" data-testid="aidlc-workspace-save">Save projects</button>
+        </menu>
+      </div>
     </dialog>
 
     <dialog id="aidlcWizardDialog" data-testid="aidlc-wizard-dialog">

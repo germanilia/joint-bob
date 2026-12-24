@@ -8,23 +8,23 @@ const endpoint = process.env.JOINT_BOB_WORKTREE_URL;
 const timeoutSeconds = Number(process.env.JOINT_BOB_WORKTREE_TIMEOUT_SECONDS) || 360;
 const usage = `Usage:
   list
-  status --operation ID
-  reconcile-main [--worktree ID]
-  merge [--worktree ID] --title TITLE --check COMMAND [--operation ID]
+  status --operation ID [--project ID]
+  reconcile-main [--worktree ID] [--project ID]
+  merge [--worktree ID] [--project ID] --title TITLE --check COMMAND [--operation ID]
   create --name NAME [--color COLOR] [--finish local|pr]
   start --worktree ID (--prompt TEXT | --prompt-stdin) [--title TITLE]
-  pr [--worktree ID] --title TITLE [--body TEXT | --body-stdin] [--base BRANCH] [--merge]
+  pr [--worktree ID] [--project ID] --title TITLE [--body TEXT | --body-stdin] [--base BRANCH] [--merge]
   delete --worktree ID`;
 const text = { type: "string" };
 const flag = { type: "boolean" };
 const commands = {
   list: { options: {} },
-  "reconcile-main": { options: { worktree: text } },
-  status: { options: { operation: text }, required: ["operation"] },
-  merge: { options: { worktree: text, title: text, check: text, operation: text, "resolve-main": text }, required: ["title", "check"] },
+  "reconcile-main": { options: { worktree: text, project: text } },
+  status: { options: { operation: text, project: text }, required: ["operation"] },
+  merge: { options: { project: text, worktree: text, title: text, check: text, operation: text, "resolve-main": text }, required: ["title", "check"] },
   create: { options: { name: text, color: text, finish: text }, required: ["name"] },
   start: { options: { worktree: text, prompt: text, "prompt-stdin": flag, title: text }, required: ["worktree"], stdin: "prompt" },
-  pr: { options: { worktree: text, title: text, body: text, "body-stdin": flag, base: text, merge: flag }, required: ["title"], stdin: "body" },
+  pr: { options: { project: text, worktree: text, title: text, body: text, "body-stdin": flag, base: text, merge: flag }, required: ["title"], stdin: "body" },
   delete: { options: { worktree: text }, required: ["worktree"] },
 };
 
@@ -44,14 +44,14 @@ async function requestBody(operation, values) {
   }
   switch (operation) {
     case "list": return { operation };
-    case "reconcile-main": return { operation, ...optional("worktreeId", values.worktree) };
-    case "status": return { operation, operationId: values.operation };
-    case "merge": return { operation, operationId: values.operation ?? randomUUID(), title: values.title, check: values.check, ...optional("resolutionTarget", values["resolve-main"]), ...optional("worktreeId", values.worktree) };
+    case "reconcile-main": return { operation, ...optional("projectId", values.project), ...optional("worktreeId", values.worktree) };
+    case "status": return { operation, ...optional("projectId", values.project), operationId: values.operation };
+    case "merge": return { operation, ...optional("projectId", values.project), operationId: values.operation ?? randomUUID(), title: values.title, check: values.check, ...optional("resolutionTarget", values["resolve-main"]), ...optional("worktreeId", values.worktree) };
     case "create": return { operation, name: values.name, ...optional("color", values.color), ...optional("finish", values.finish) };
     case "start":
       if (!values.prompt) throw new Error("start needs --prompt TEXT or --prompt-stdin");
       return { operation, worktreeId: values.worktree, prompt: values.prompt, ...optional("title", values.title) };
-    case "pr": return { operation, title: values.title, ...optional("worktreeId", values.worktree), ...optional("body", values.body), ...optional("base", values.base), ...optional("merge", values.merge) };
+    case "pr": return { operation, ...optional("projectId", values.project), title: values.title, ...optional("worktreeId", values.worktree), ...optional("body", values.body), ...optional("base", values.base), ...optional("merge", values.merge) };
     case "delete": return { operation, worktreeId: values.worktree };
   }
 }
