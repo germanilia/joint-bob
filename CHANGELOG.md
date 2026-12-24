@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.412.3 — 2026-12-24
+
+- When the model that works on your screen for Bob does not answer in time, Bob now says so in the chat and you can ask again. The request used to fail with "Internal Server Error".
+- An unexpected error in Bob, automations, teams, assistants or AI-DLC now shows what went wrong, and its error report names the request that failed. These parts of the app used to answer with a bare "Internal Server Error".
+
 ## 2.412.2 — 2026-12-24
 
 - What a team needs from you, such as a sign-in or a key, now opens that team when you tap it under **Needs you**. It used to show "Conversation not found". It also no longer offers **Answer**, **Push it on**, **Snooze**, **Done**, **Reply** or the conversation menu, which could do nothing there.
