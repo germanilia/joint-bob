@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { indexText, listTopics } from "../src/control-center/memory-store.js";
 import { appAliases, appFlowRoot, appRoutines, builtInFlows, compilePhrase, flowTopicSchema, linkSchemes, loadAppFlows, matchFlow, namedApps, placedFlow,
-  titledFor, wayAsked, type FlowContext, type FlowMatch, type FlowTopic } from "../src/bob-master/app-flows.js";
+  siteHome, siteSearch, titledFor, wayAsked, type FlowContext, type FlowMatch, type FlowTopic } from "../src/bob-master/app-flows.js";
 import { masterSettingsSchema, masterStepsSchema, resolveMasterRequest } from "../src/bob-master/core.js";
 
 const topic = (name: string, body: object): FlowTopic => ({ ...flowTopicSchema.parse(body), name, description: name });
@@ -14,6 +14,7 @@ const tunes = topic("tunes", { app: "Tunes", ids: ["org.test.Tunes"], names: ["t
   { id: "play", say: "Find music and play it", front: true, anywhere: true, phrases: ["(play|put on) [some] {input}"],
     steps: [{ link: "spotify:search:{{input}}" }, { work: true }] },
   { id: "find", say: "Search for music", phrases: ["(search|look) [for] {input}"], steps: [{ type: "{{input}}", via: ["Edit → Search"], submit: true }] },
+  { id: "album", say: "Go to an album", phrases: ["go to album {input}"], steps: [{ type: "{{input}}", via: ["Go → Go to Album"], submit: true, names: "folder" }] },
   { id: "party", say: "Start a party", phrases: ["start party"], steps: [{ keys: "cmd+shift+p" }] },
   { id: "louder", say: "Turn its own volume up", front: false, phrases: ["volume up", "louder"], steps: [{ menu: ["Playback → Volume Up"], stay: true }] },
 ] });
@@ -60,6 +61,9 @@ test("a request that names the app runs its flow, wherever the app is", () => {
     [{ kind: "type", target: player.id, value: "old jazz", control: "Edit → Search", submit: true }]);
   assert.deepEqual(find("search tunes for old jazz", at([player, other]))?.steps,
     [{ kind: "type", target: player.id, value: "old jazz", control: "Edit → Search", submit: true }]);
+  // The app is told that the words name a folder.
+  assert.deepEqual(find("go to album blue hills in tunes", at([player, other]))?.steps,
+    [{ kind: "type", target: player.id, value: "blue hills", control: "Go → Go to Album", submit: true, names: "folder" }]);
   assert.deepEqual(find("start a tunes party", at([player, other]))?.steps, [{ kind: "keys", target: player.id, value: "cmd+shift+p" }]);
   assert.equal(find("open my tunes settings", at([player, other]))?.name, "Tunes · Open the settings");
   // After "for" or "about" the name is what the request is about, not where it belongs.
@@ -455,6 +459,16 @@ test("the index of the built-in flows lists every app", () => {
   assert.deepEqual(more, []);
   assert.ok(loadAppFlows().every(topic => apps.title.includes(topic.app)));
   assert.ok(builtInFlows("shuffle").some(found => found.title.startsWith("Spotify · ")));
+});
+
+test("a website opens on its own start page, and its search is a page for the words", () => {
+  // The host of these is shared: its front page is another website.
+  for (const [name, page] of [["google maps", "https://www.google.com/maps"], ["google sheets", "https://docs.google.com/spreadsheets/u/0/"],
+    ["google slides", "https://docs.google.com/presentation/u/0/"], ["etsy", "https://www.etsy.com/"]]) assert.equal(siteHome(name), page);
+  const place = at([], { works: "com.apple.Safari" });
+  const etsy = siteSearch("etsy", place, "open etsy and show me blue vases");
+  assert.deepEqual([etsy?.app, etsy?.page("blue vases")], ["Etsy", "https://www.etsy.com/search?q=blue+vases"]);
+  assert.equal(siteSearch("notes", place, "open notes and show me blue vases"), undefined);
 });
 
 test("no two apps of the library answer to the same name or the same words", () => {

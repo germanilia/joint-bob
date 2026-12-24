@@ -187,10 +187,6 @@ mobileSelect.addEventListener('change', () => { select.value = mobileSelect.valu
 const mobileContext = makeNode('label', 'team-phone-context', 'Team '); mobileContext.append(mobileSelect);
 document.querySelector('#controlViews').prepend(mobileContext);
 
-const settingsMirror = makeNode('section', 'team-control team-settings-area');
-settingsMirror.append(makeNode('h2', '', 'Shared team settings · personal Bob is separate'));
-settingsPanel.append(settingsMirror);
-
 const phone = matchMedia('(max-width: 700px)');
 /** The bar's place for each tab; every other tab is a section reached from Settings. */
 const PLACE_OF_TAB = { live: 'chat', threads: 'threads' };
@@ -364,7 +360,7 @@ function renderSidebarTeams() {
   sidebarList.replaceChildren();
   const activeId = select.value.startsWith('remote:') ? select.value.slice(7) : select.value;
   if (!hubTeams.size) {
-    sidebarList.append(makeNode('p', 'team-sidebar-empty', 'No teams yet'));
+    sidebarList.append(makeNode('p', 'team-sidebar-empty no-teams', 'No teams yet'));
     return;
   }
   const matches = [...hubTeams.values()].filter(item => {
@@ -1247,7 +1243,6 @@ async function renderSettingsWorkspace(url, readiness) {
 
   settingsWorkspacePanel.append(wrap);
   settingsWorkspacePanel.scrollTop = scroll;
-  settingsMirror.replaceChildren(makeNode('h2', '', 'Shared team settings · open the Settings tab inside your Team Workspace.'));
 }
 
 /**

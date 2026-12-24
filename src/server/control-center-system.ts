@@ -7,6 +7,7 @@ import { peerAway } from "../peer-presence.js";
 import { collectSubscriptionDetections } from "../subscription-detection.js";
 import { projectsWithSharedNames } from "./projects.js";
 import { bobDecisionModel } from "./bob.js";
+import { waitingFrameworkUpdate } from "./aidlc-framework.js";
 import { loadBoard } from "./control-center-board.js";
 import { listRuntimePeers } from "./runtime-peers.js";
 import { measureOperation } from "./performance-diagnostics.js";
@@ -39,7 +40,9 @@ export async function loadSystemMessages(session: AuthSession): Promise<SystemMe
     measureOperation("control_center.system.decision_model", () => bobDecisionModel(projects, settings)),
     guardianFacts(projects),
   ]);
+  const update = waitingFrameworkUpdate();
   return systemMessages({
+    aidlcUpdate: update && projects.some((project) => project.id === update.projectId) ? update : null,
     classifier: settings.classifier,
     decisionModelReady: Boolean(decisionModel),
     ...guardian,

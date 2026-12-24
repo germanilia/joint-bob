@@ -1,5 +1,5 @@
 /* Bob's row in the column and Memory in his chat are the desktop page's (below); everywhere else they are not shown. */
-.ws-bob-mark, .ws-bob-line, .bob-memory-button { display: none; }
+.bob-memory-button { display: none; }
 /* Paper · Editorial — Bob's page on the desktop (1024 px and wider, app/bob-page.js), version A of 12 Nov: a head card with
    what Bob does and his switches, then two cards, Bob's chat and the stage. The stage carries the control center's views as
    tabs on top. Bob's chat opens from the column. Text is larger than the control center's elsewhere.
@@ -38,7 +38,7 @@ body:not(.focus-ui) .bob-settings-head { display: none; }
     display: flex; align-items: center; gap: 12px; min-height: 0; height: auto; padding: 16px 22px 16px 24px;
   }
   body.bob-desk #controlCenterPanel > .panel-bar > .panel-title { display: contents; }
-  body.bob-desk #controlCenterPanel > .panel-bar h1 { flex: none; margin: 0; color: var(--heading); font: 400 30px/1.1 var(--serif); }
+  body.bob-desk #controlCenterPanel > .panel-bar h1 { flex: none; margin: 0; color: var(--heading); font: 650 30px/1.1 var(--serif); }
   body.bob-desk #controlCenterPanel > .panel-bar .control-count { display: none; }
   body.bob-desk .bob-head-avatar {
     display: grid; flex: none; place-items: center; order: -1; width: 42px; height: 42px; border-radius: 50%; background: var(--paper-raised);
@@ -93,34 +93,11 @@ body:not(.focus-ui) .bob-settings-head { display: none; }
   body.bob-desk .ws-places > #controlTabs .control-tab:is([data-view="live"], [data-view="automations"], [data-view="memory"]) { display: none; }
   /* In team context, hide Bob's head pills/pause switch and keep the team workspace stage full-width. */
   body.bob-desk.team-context-active :is(.bob-head-state, .bob-head-pause) { display: none; }
-  body.bob-desk.team-context-active .ws-side > .ws-place-bob.on { background: transparent; box-shadow: none; }
   /* First-class Teams section in the desktop sidebar, right under Bob. */
-  body.bob-desk .ws-side > .team-sidebar-section { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 6px; padding: 8px 6px 6px; border-top: 1px solid var(--line); }
-  body.bob-desk:is(.projects-collapsed, .ws-auto-rail) .ws-side > .team-sidebar-section { display: none; }
+  body.bob-desk :is(.ws-side, .ws-recent) > .team-sidebar-section { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 6px; padding: 8px 6px 6px; border-top: 1px solid var(--line); }
+  body.bob-desk:is(.projects-collapsed, .ws-auto-rail) :is(.ws-side, .ws-recent) > .team-sidebar-section { display: none; }
   body.bob-desk:not(.view-control) #controlTabs .control-tab.active .bob-tab-icon, body.bob-desk.costs-page #controlTabs .control-tab.active .bob-tab-icon { stroke: currentColor; }
-  /* Bob as a conversation: the app's mark where a row has its dot, his name, and what he does under it. */
-  body.bob-desk .ws-side > .ws-place-bob {
-    display: grid !important; grid-template-columns: 8px minmax(0, 1fr) auto; grid-template-areas: "mark name badge" "mark line line"; column-gap: 10px; row-gap: 0; align-items: start;
-    width: 100%; height: 56px; min-height: 56px; margin: 6px 0 2px; padding: 8px 10px; border: 0; border-radius: 12px; background: transparent; box-shadow: none; color: var(--text); text-align: left;
-  }
-  body.bob-desk .ws-side > .ws-place-bob:hover { background: color-mix(in srgb, var(--paper-raised) 55%, transparent); }
-  body.bob-desk .ws-side > .ws-place-bob.on { background: var(--panel); box-shadow: var(--shadow-soft); }
-  body.bob-desk .ws-side > .ws-place-bob > svg { display: none; }
-  /* The mark sits where a row has its dot, so his name lines up with every title under it. */
-  body.bob-desk .ws-side > .ws-place-bob .ws-bob-mark { display: block; grid-area: mark; width: 20px; max-width: none; height: 20px; margin: 0 0 0 -7px; }
-  body.bob-desk .ws-side > .ws-place-bob .ws-place-label { grid-area: name; overflow: hidden; font-size: 13.5px !important; font-weight: 600; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
-  body.bob-desk .ws-side > .ws-place-bob .ws-bob-line { display: block; grid-area: line; overflow: hidden; color: var(--muted); font-size: 12.5px; font-weight: 400; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
-  body.bob-desk .ws-side > .ws-place-bob .control-icon-badge { grid-area: badge; margin: 0; }
-  /* A short window: the places share two columns, so the list keeps its room. */
-  @media (max-height: 800px) {
-    body.bob-desk:not(.projects-collapsed, .ws-auto-rail, .ws-column-projects) .ws-places { grid-template-columns: 1fr 1fr; column-gap: 4px; }
-    body.bob-desk:not(.projects-collapsed, .ws-auto-rail, .ws-column-projects) .ws-places .ws-place-note { display: none; }
-  }
-  body.bob-desk:is(.projects-collapsed, .ws-auto-rail) .ws-side > .ws-place-bob { display: grid; grid-template-columns: 22px; grid-template-areas: "mark"; justify-content: center; padding: 6px 0; }
-  body.bob-desk:is(.projects-collapsed, .ws-auto-rail) .ws-side > .ws-place-bob :is(.ws-place-label, .ws-bob-line) { display: none; }
-  /* The folded column is icons only: Bob's mark centred, his and his pages' counts as corner badges, the pages' names hidden. */
-  body.bob-desk:is(.projects-collapsed, .ws-auto-rail) .ws-side > .ws-place-bob .ws-bob-mark { margin: 0; }
-  body.bob-desk:is(.projects-collapsed, .ws-auto-rail) .ws-side > .ws-place-bob .control-icon-badge { position: absolute; top: 1px; right: 2px; min-width: 16px; height: 15px; padding: 0 4px; font-size: 10px; }
+  /* The folded column is icons only: the counts are corner badges and the pages' names are hidden. */
   body.bob-desk:is(.projects-collapsed, .ws-auto-rail) .ws-places > #controlTabs .control-tab { justify-content: center; padding: 0; font-size: 0; }
   body.bob-desk:is(.projects-collapsed, .ws-auto-rail) .ws-places > #controlTabs .control-tab-badge { position: absolute; top: 1px; right: 2px; min-width: 16px; height: 15px; margin: 0; padding: 0 4px; font-size: 10px; line-height: 15px; text-align: center; }
   body.bob-desk .control-chat-head .bob-memory-button { display: inline-flex; align-items: center; align-self: center; }
@@ -137,7 +114,7 @@ body:not(.focus-ui) .bob-settings-head { display: none; }
   /* Its parts are zoomed, not the chat itself, so its width and the resize edge keep the pointer's pixels. */
   body.bob-desk .control-chat > :not(.control-chat-resize) { zoom: calc(var(--ui-zoom-chat, 1) * 1.15); }
   body.bob-desk .control-chat-head { padding: 12px 16px; }
-  body.bob-desk .control-chat-head > div > b { font: 400 19px/1.2 var(--serif); color: var(--heading); }
+  body.bob-desk .control-chat-head > div > b { font: 650 19px/1.2 var(--serif); color: var(--heading); }
   body.bob-desk .control-chat-head small { display: none; }
   /* The head of the page has Bob's switch; Bob's settings stay in this header. */
   body.bob-desk #controlChatMonitor { display: none; }
@@ -198,18 +175,6 @@ body:not(.focus-ui) .bob-settings-head { display: none; }
   body.bob-desk .control-popup-bar > :not(.control-popup-mode) { flex: none; }
 }
 
-/* Contextual Ask Bob actions open a floating chat window (app/bob-float.js). */
-@media (min-width: 1024px) {
-  body.bob-desk.view-control:not(.bob-chat-folded) .control-main > .control-chat {
-    /* Above the conversation popup (z-index 40, later in the DOM): the floating chat must never sit behind it. */
-    position: fixed; z-index: 41; flex: none; width: 440px; height: 640px; min-width: 340px; min-height: 380px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
-    resize: both; overflow: hidden; border: 0; border-radius: 22px; box-shadow: 0 0 0 1px var(--line-strong), 0 24px 60px rgb(0 0 0 / 45%);
-  }
-  body.bob-desk.view-control:not(.bob-chat-folded) :is(.control-chat-resize, #controlChatSide) { display: none; }
-  body.bob-desk.view-control:not(.bob-chat-folded) .control-chat-head { cursor: grab; touch-action: none; user-select: none; }
-  body.bob-desk .control-chat-head.dragging { cursor: grabbing; }
-}
-
 /* Bob's own view, the "live" one (app/bob-page.js): his chat alone fills the page beside the left column; no stage, button or
    fold. Any window that has the left column (the phone's control center is his chat already). */
 body:not(.focus-ui).bob-chat-page .control-main > .control-stage { display: none; }
@@ -247,7 +212,9 @@ body:not(.focus-ui).bob-chat-page .control-chat-updates:has(> #controlChatUpdate
 .control-pop { position: fixed; z-index: 60; display: flex; flex-direction: column; gap: 2px; min-width: 210px; padding: 6px; border-radius: 12px; background: var(--panel); box-shadow: 0 0 0 1px var(--line-strong), 0 18px 50px rgb(0 0 0 / 35%); }
 .control-pop button { display: flex; justify-content: space-between; gap: 12px; min-height: 0; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font-size: 13.5px; text-align: left; cursor: pointer; }
 .control-pop button:hover, .control-pop button.on { background: var(--field); }
-.control-pop button.on { color: var(--accent); font-weight: 700; }
+.control-pop button.on { font-weight: 600; }
+.control-pop button.danger { color: var(--danger); }
+.control-pop button:disabled { opacity: .5; }
 .control-pop input { height: 32px; margin-top: 2px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--field); color: var(--text); font-size: 13.5px; outline: none; }
 .control-pop input:focus { border-color: var(--focus-ring); }
 .toast-undo { flex: none; min-height: 0; padding: 2px 10px; border: 0; border-radius: 8px; background: var(--accent); color: var(--btn-fg, #fff); font-weight: 700; cursor: pointer; }

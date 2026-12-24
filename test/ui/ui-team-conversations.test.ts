@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { openControlCenter } from "./open-control-center.js";
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
@@ -19,7 +20,7 @@ test('a message the team cannot place continues the latest conversation without 
   await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
   await page.goto(node.url);
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
-  await page.getByTestId('projects-open-control-center-button').click();
+  await openControlCenter(page);
   await page.getByTestId('team-sidebar-new').click();
   for (const step of ['team-wizard-next', 'team-wizard-next', 'team-wizard-create']) await page.getByTestId(step).click();
   await page.getByTestId('team-work').waitFor();

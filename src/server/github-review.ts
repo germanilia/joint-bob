@@ -62,6 +62,32 @@ async function issueDetail(call: GithubCall, number: number) {
   return { issue, comments: comments.items, truncated: comments.truncated };
 }
 
+interface GitHubReply {
+  number: number;
+  body: string;
+  url: string;
+  updated: string;
+  comments: number;
+  head: string | null;
+  decision: boolean;
+}
+
+/** Recheck the actual project remote, discussion and PR revision immediately before posting. */
+async function reply(call: GithubCall, input: GitHubReply, username: string) {
+  const { number, head, decision } = input;
+  assertId(number, "item");
+  assertBody(input.body);
+  const body = decision ? `Decision from ${username}: ${input.body}` : input.body;
+  assertBody(body);
+  const item = await call(`/${head ? "pulls" : "issues"}/${number}`) as GitHubIssue & { head?: { sha: string } };
+  const needsDecision = item.labels.some(label => label.name === "needs-decision");
+  if (item.html_url !== input.url || item.state !== "open" || item.updated_at !== input.updated ||
+      item.comments !== input.comments || (item.head?.sha ?? null) !== head || needsDecision !== decision) {
+    throw new GitReviewError(409, "The GitHub item changed. Read the latest discussion before sending your reply.");
+  }
+  return call(`/issues/${number}/comments`, "POST", { body });
+}
+
 function tokenFor(credentials: Credentials, repository: { owner: string; host?: string }): string | undefined {
   return typeof credentials === "object" ? credentials.tokenFor(repository) : credentials;
 }
@@ -267,6 +293,7 @@ export async function createGitHubReview(cwd: string, credentials: Credentials, 
     repository: { owner, repo },
     issues: (state: "open" | "closed" | "all", page = 1) => issues(call, state, page),
     issue: (number: number) => issueDetail(call, number),
+    reply: (input: GitHubReply, username: string) => reply(call, input, username),
     editIssue: (number: number, title: string, body: string, state: "open" | "closed") => {
       assertId(number, "issue");
       if (!title.trim() || title.length > 256 || body.length > 65536 || !["open", "closed"].includes(state)) throw new GitReviewError(400, "Invalid issue title, description or state");

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { scheduleSchema } from "../schedule.js";
-import { CODE_HOST_IDS, CODE_HOSTS, TASK_TRACKER_IDS, TASK_TRACKERS, taskTracker, tasksShareCodeAccount } from "./connectors.js";
+import { CODE_HOST_IDS, CODE_HOSTS, DEPLOYMENT_TOOL_IDS, ERROR_TOOL_IDS, OTHER_SOURCES, PIPELINE_TOOL_IDS, TASK_TRACKER_IDS, TASK_TRACKERS, otherSourceTool, sharesCode, taskTracker } from "./connectors.js";
 
 export const AIDLC_ROLE_IDS = [
   "tech_lead",
@@ -117,7 +117,12 @@ export const aidlcMergePolicySchema = z.object({
 
 export type AidlcMergePolicy = z.infer<typeof aidlcMergePolicySchema>;
 
-/** Where the project's code and tasks are. Notes reach the automations' instructions and the repository, so never a secret. */
+const sourceFields = {
+  location: z.string().trim().max(300).default(""),
+  notes: z.string().trim().max(4000).default(""),
+};
+
+/** Where the project's code, tasks, pipelines, errors and deployments are. Notes reach the automations' instructions and the repository, so never a secret. */
 const connectionsSchema = z.object({
   code: z.object({
     provider: z.enum(CODE_HOST_IDS).default("github"),
@@ -133,13 +138,24 @@ const connectionsSchema = z.object({
     }).strict().prefault({}),
     notes: z.string().trim().max(4000).default(""),
   }).strict().prefault({}),
+  pipelines: z.object({ provider: z.enum(PIPELINE_TOOL_IDS).default("code"), ...sourceFields }).strict().prefault({}),
+  errors: z.object({ provider: z.enum(ERROR_TOOL_IDS).default("any"), ...sourceFields }).strict().prefault({}),
+  deployments: z.object({ provider: z.enum(DEPLOYMENT_TOOL_IDS).default("any"), ...sourceFields }).strict().prefault({}),
 }).strict().superRefine((connections, context) => {
   const { code, tasks } = connections;
-  if (tasks.pickup.by !== "label" && !tasks.pickup.value) context.addIssue({ code: "custom", path: ["tasks", "pickup"], message: "Code & tasks: fill in what makes the AI pick a task up" });
-  if (code.provider === "other" && !code.notes) context.addIssue({ code: "custom", path: ["code", "notes"], message: "Code & tasks: describe how to reach your code host" });
-  if (tasks.provider === "other" && !tasks.notes) context.addIssue({ code: "custom", path: ["tasks", "notes"], message: "Code & tasks: describe how to reach your task tool" });
-  if (tasks.provider !== "other" && !tasks.location && !tasksShareCodeAccount(connections)) {
-    context.addIssue({ code: "custom", path: ["tasks", "location"], message: `Code & tasks: fill in where the ${taskTracker(connections).label} tasks are` });
+  if (tasks.pickup.by !== "label" && !tasks.pickup.value) context.addIssue({ code: "custom", path: ["tasks", "pickup"], message: "Tools & accounts: fill in what makes the AI pick a task up" });
+  if (code.provider === "other" && !code.notes) context.addIssue({ code: "custom", path: ["code", "notes"], message: "Tools & accounts: describe how to reach your code host" });
+  if (tasks.provider === "other" && !tasks.notes) context.addIssue({ code: "custom", path: ["tasks", "notes"], message: "Tools & accounts: describe how to reach your task tool" });
+  if (tasks.provider !== "other" && !tasks.location && !sharesCode(connections, "tasks")) {
+    context.addIssue({ code: "custom", path: ["tasks", "location"], message: `Tools & accounts: fill in where the ${taskTracker(connections).label} tasks are` });
+  }
+  for (const { id, title } of OTHER_SOURCES) {
+    const { provider, location, notes } = connections[id];
+    if (provider === "other" && !notes) context.addIssue({ code: "custom", path: [id, "notes"], message: `Tools & accounts: describe how to reach your tool for ${title}` });
+    const place = otherSourceTool(connections, id).locationLabel?.replace(/ \(empty: .*\)$/, "");
+    if (provider !== "other" && place && !location && !sharesCode(connections, id)) {
+      context.addIssue({ code: "custom", path: [id, "location"], message: `Tools & accounts: fill in “${place}” for ${title}` });
+    }
   }
 });
 
@@ -149,6 +165,8 @@ export const aidlcConfigSchema = z.object({
   upstream: z.object({
     repository: z.literal("awslabs/aidlc-workflows"),
     channel: z.enum(["latest", "pinned"]).default("latest"),
+    /** Install each new AWS release on the machines that have this project, without asking. */
+    autoUpdate: z.boolean().default(false),
   }).strict(),
   harnesses: z.array(z.enum(AIDLC_HARNESS_IDS)).min(1),
   rolesPool: z.array(z.enum(AIDLC_ROLE_IDS)).min(1),
@@ -357,7 +375,7 @@ export const AIDLC_MODULES: AidlcCatalogModule[] = [
 export function recommendedAidlcConfig(): AidlcConfig {
   return aidlcConfigSchema.parse({
     version: 1,
-    upstream: { repository: "awslabs/aidlc-workflows", channel: "latest" },
+    upstream: { repository: "awslabs/aidlc-workflows", channel: "latest", autoUpdate: false },
     harnesses: ["claude", "kiro", "codex", "cursor", "pi"],
     rolesPool: ["tech_lead", "qa_reviewer"],
     enabledScopes: ["feature", "bugfix", "hotfix", "refactor", "infra", "security_patch"],
@@ -402,6 +420,7 @@ export function aidlcCatalog() {
     modules: AIDLC_MODULES,
     codeHosts: CODE_HOSTS,
     taskTrackers: TASK_TRACKERS,
+    otherSources: OTHER_SOURCES,
     recommended: recommendedAidlcConfig(),
   };
 }

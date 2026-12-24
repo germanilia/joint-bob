@@ -5,10 +5,13 @@ export type PlannerSchema = "interact" | "guide" | "plan" | "memory" | "learn" |
 const interactKinds = [
   "press", "set", "add", "done", "blocked", "wait", "look", "collect", "find", "report",
   "select", "confirm", "showMenu", "inspectMenu", "increment", "decrement", "scrollDown",
-  "scrollUp", "click", "returnKey", "tabKey", "downKey", "upKey", "raise", "continue",
+  "scrollUp", "click", "returnKey", "tabKey", "downKey", "upKey", "escapeKey", "raise", "continue",
 ];
 
 const interactOutcomes = ["observed", "pass", "fail", "inconclusive"];
+
+// What may follow an action in one answer, see `following` in interaction.ts.
+const followKinds = ["press", "set", "add", "select", "confirm", "increment", "decrement", "returnKey", "tabKey", "downKey", "upKey", "click"];
 
 function strictObject(properties: Record<string, unknown>, required = Object.keys(properties)) {
   return { type: "object", properties, required, additionalProperties: false };
@@ -17,13 +20,17 @@ function strictObject(properties: Record<string, unknown>, required = Object.key
 // OpenAI /v1/realtime rejects tools[].strict ("Unknown parameter: 'response.tools[0].strict'."), so keep typed parameters without strict.
 const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Record<string, unknown> }> = {
   interact: {
-    description: "Return one next desktop interaction action, report, done, blocked, wait, look, collect, find, or continue.",
+    description: "Return the next desktop interaction action, with those that follow from the same list in then, or a report, done, blocked, wait, look, collect, find, or continue.",
     parameters: strictObject({
       kind: { type: "string", enum: interactKinds },
+      label: { type: ["string", "null"] },
       index: { type: ["integer", "null"] },
       value: { type: ["string", "null"] },
       reply: { type: ["string", "null"] },
       irreversible: { type: ["boolean", "null"] },
+      then: { type: ["array", "null"], items: strictObject({
+        kind: { type: "string", enum: followKinds }, label: { type: "string" }, index: { type: "integer" }, value: { type: "string" }, irreversible: { type: "boolean" },
+      }, ["kind", "label", "index"]) },
       links: { type: ["integer", "null"] },
       outcome: { type: ["string", "null"], enum: [...interactOutcomes, null] },
       expected: { type: ["string", "null"] },
@@ -131,13 +138,16 @@ const interactFieldsByKind: Record<string, Set<string>> = {
   find: new Set(["kind", "value"]),
   done: new Set(["kind", "reply"]),
   blocked: new Set(["kind", "reply"]),
-  set: new Set(["kind", "index", "value", "irreversible"]),
-  add: new Set(["kind", "index", "value", "irreversible"]),
+  set: new Set(["kind", "label", "index", "value", "irreversible", "then"]),
+  add: new Set(["kind", "label", "index", "value", "irreversible", "then"]),
+  scrollDown: new Set(["kind", "label", "index", "value"]),
+  scrollUp: new Set(["kind", "label", "index", "value"]),
 };
-const defaultInteractFields = new Set(["kind", "index", "irreversible"]);
+const defaultInteractFields = new Set(["kind", "label", "index", "irreversible", "then"]);
 
 // Strip top-level null properties emitted by OpenAI strict schemas so Zod .optional() fields pass.
 // For interact, also drop fields belonging to other union branches (e.g. gemini-4-live adding "expected" to "set").
+// The actions in `then` are cleaned the same way.
 // Never strip null inside memory.changes[i].value, where null explicitly forgets a preference.
 export function normalizeStructuredArgs(value: unknown, schema?: PlannerSchema): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
@@ -149,23 +159,42 @@ export function normalizeStructuredArgs(value: unknown, schema?: PlannerSchema):
   for (const [key, entry] of Object.entries(record)) {
     if (entry === null) continue;
     if (allowed && !allowed.has(key)) continue;
-    cleaned[key] = entry;
+    cleaned[key] = schema === "interact" && key === "then" && Array.isArray(entry) ? entry.map(item => normalizeStructuredArgs(item, schema)) : entry;
   }
   return cleaned;
 }
 
+// Every field a step of a plan can have. The values of a flow come as pairs: Gemini takes no object with free names.
+const planStep = { type: "OBJECT", required: ["kind"], properties: {
+  kind: { type: "STRING" }, target: { type: "STRING" }, value: { type: "STRING" }, goal: { type: "STRING" }, browser: { type: "STRING" },
+  site: { type: "STRING" }, query: { type: "STRING" }, address: { type: "STRING" }, app: { type: "STRING" }, order: { type: "STRING" },
+  count: { type: "INTEGER" }, counts: { type: "BOOLEAN" }, from: { type: "STRING" }, id: { type: "STRING" },
+  values: { type: "ARRAY", items: { type: "OBJECT", required: ["name", "value"], properties: { name: { type: "STRING" }, value: { type: "STRING" } } } },
+} };
+
 const geminiDeclarations = [
+  // Each answer has a form of its own. Written as JSON inside a string, an answer that held an apostrophe was often lost
+  // on the way: the turn ended with nothing in it, and asking again took seconds.
+  {
+    name: "submit_plan",
+    description: "Return either the steps to carry out, in order, or a reply.",
+    parameters: { type: "OBJECT", properties: { steps: { type: "ARRAY", items: planStep }, reply: { type: "STRING" } } },
+  },
   {
     name: "submit_interact",
-    description: "Return one next desktop interaction action, report, done, blocked, wait, look, collect, find, or continue.",
+    description: "Return the next desktop interaction action, with those that follow from the same list in then, or a report, done, blocked, wait, look, collect, find, or continue.",
     parameters: {
       type: "OBJECT",
       properties: {
         kind: { type: "STRING", enum: interactKinds },
+        label: { type: "STRING" },
         index: { type: "INTEGER" },
         value: { type: "STRING" },
         reply: { type: "STRING" },
         irreversible: { type: "BOOLEAN" },
+        then: { type: "ARRAY", items: { type: "OBJECT", required: ["kind", "label", "index"], properties: {
+          kind: { type: "STRING", enum: followKinds }, label: { type: "STRING" }, index: { type: "INTEGER" }, value: { type: "STRING" }, irreversible: { type: "BOOLEAN" },
+        } } },
         links: { type: "INTEGER" },
         outcome: { type: "STRING", enum: interactOutcomes },
         expected: { type: "STRING" },
@@ -175,6 +204,20 @@ const geminiDeclarations = [
       },
       required: ["kind"],
     },
+  },
+  {
+    name: "submit_flow",
+    description: "Describe a reusable workflow learned from a completed run, or skip.",
+    parameters: { type: "OBJECT", properties: {
+      skip: { type: "BOOLEAN" }, say: { type: "STRING" }, same: { type: "STRING" },
+      values: { type: "ARRAY", items: { type: "OBJECT", required: ["name", "said", "ask"], properties: {
+        name: { type: "STRING" }, said: { type: "STRING" }, ask: { type: "STRING" }, by: { type: "ARRAY", items: { type: "STRING" } } } } },
+    } },
+  },
+  {
+    name: "submit_export",
+    description: "Return the verbatim search query and optional quantity phrase, or neither if ambiguous.",
+    parameters: { type: "OBJECT", properties: { query: { type: "STRING" }, quantity: { type: "STRING" } } },
   },
   {
     name: "submit_guide",
@@ -252,6 +295,9 @@ export function geminiLiveTools() {
 
 export function geminiToolNameFor(schema?: PlannerSchema): string {
   switch (schema) {
+    case "plan": return "submit_plan";
+    case "learn": return "submit_flow";
+    case "export": return "submit_export";
     case "interact": return "submit_interact";
     case "guide": return "submit_guide";
     case "memory": return "submit_memory";
@@ -270,6 +316,14 @@ export function extractGeminiToolArgs(
   if (call.name === "submit_json") {
     if (typeof args.json !== "string") throw new Error("Google Realtime returned an invalid JSON tool payload.");
     return normalizeStructuredArgs(output.finish(args.json), schema);
+  }
+  if (call.name === "submit_plan" && Array.isArray(args.steps)) {
+    return normalizeStructuredArgs({ ...args, steps: args.steps.map(step => Array.isArray(step?.values)
+      ? { ...step, values: Object.fromEntries(step.values.map(({ name, value }: { name: string; value: string }) => [name, value])) } : step) }, schema);
+  }
+  if (call.name === "submit_flow") {
+    const { skip, values, ...flow } = args;
+    return skip ? { skip } : { ...flow, ...(Array.isArray(values) ? { values: Object.fromEntries(values.map(({ name, ...value }) => [name, value])) } : {}) };
   }
   if (call.name === "submit_memory" && Array.isArray(args.changes)) {
     return {

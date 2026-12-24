@@ -10,7 +10,7 @@ test("settings manages workspace tags and automation forms keep manual tags sepa
   await page.locator("#loginUsernameInput").fill(environment.username);
   await page.locator("#loginPasswordInput").fill(environment.password);
   await page.locator("#loginSubmitButton").click();
-  await page.getByText("Internal Assistant", { exact: true }).waitFor();
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
   await page.getByTestId("settings-open-button").click();
   await page.getByTestId("settings-tab-automation-tags").click();
   await page.waitForFunction(() => document.querySelectorAll("#automationTagsWorkspace option").length > 0);

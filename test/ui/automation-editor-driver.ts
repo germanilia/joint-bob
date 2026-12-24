@@ -52,13 +52,16 @@ export async function dismissAddress(page: Page) {
 
 export async function backToList(page: Page) {
   await page.getByTestId("automation-back").click();
+  await page.getByTestId("automations-view-table").click();
   await page.getByTestId("automations-list").waitFor();
 }
 
 export async function openAutomationRow(page: Page, name: string) {
+  if (await page.getByTestId("automations-view-table").isVisible()) await page.getByTestId("automations-view-table").click();
   const row = page.locator('[data-testid="automation-row"]', { hasText: name });
   await row.first().waitFor({ timeout: 10_000 });
-  await row.first().getByTestId("automation-edit").click();
+  await row.first().getByTestId("automation-row-menu").click();
+  await page.getByTestId("automation-edit").click();
   await editorReady(page);
 }
 

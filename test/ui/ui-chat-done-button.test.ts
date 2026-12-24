@@ -6,6 +6,7 @@ import test from "node:test";
 import { type Browser } from "playwright-core";
 import { launchChrome } from "./launch-chrome.js";
 import { seedDevEnvironment, startDevNode, stopDevNode } from "../dev-nodes.js";
+import { showProjects } from "./workspace-menus.js";
 
 /** Closing a conversation out is the action people reach for most from inside it, so
     it sits on the conversation's header line itself, not in a menu. (The phone's own menu has it in its dock.) */
@@ -29,7 +30,8 @@ test("the chat More menu closes a conversation out without a nested menu", { tim
       await page.getByTestId("login-password-input").fill(environment.password);
       await page.getByTestId("login-submit-button").click();
     }
-    await page.getByText("Internal Assistant", { exact: true }).click();
+    await showProjects(page);
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
 
     const row = page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first();
     await row.locator("button").first().click();

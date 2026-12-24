@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { bindDashboardGitHub } from "./dashboard-github.js";
 import { registerProjectAction } from "./control-cards.js";
 import { refreshControlCenter } from "./control-center.js";
 import { createControlViewElement, registerControlView, showControlView } from "./control-views.js";
@@ -78,7 +79,7 @@ const intro = el("div");
 intro.append(el("h2", "", "Dashboards"), el("p", "control-hint", "For projects and for you. Click a card to see it."));
 heading.append(intro, button("Ask Bob for a dashboard", "control-dashboards-new", () => askBob("Create a dashboard for ")));
 root.append(heading, list, pager);
-const tab = registerControlView({ id: "dashboards", title: "Dashboards", order: 40, element: root, onShow: () => { void load().catch((error) => toast.error(error.message)); } });
+const tab = registerControlView({ id: "dashboards", title: "Project dashboards", order: 40, element: root, onShow: () => { void load().catch((error) => toast.error(error.message)); } });
 
 /** What the board's project filter leaves: a project's dashboards, and a personal one whose workspace holds a chosen project. */
 function filtered() {
@@ -130,7 +131,7 @@ function renderCard(card) {
   const line = el("div", "control-dash-state");
   if (status.busy) line.append(el("span", "dashboard-spinner"));
   line.append(el("span", "", status.text));
-  const method = card.refreshMethod === "ai" ? "AI refresh · costs AI" : card.refreshMethod === "script" ? "script · no AI" : "";
+  const method = card.publishedAt ? "Owner published" : card.refreshMethod === "ai" ? "AI refresh · costs AI" : card.refreshMethod === "script" ? "script · no AI" : "";
   node.append(top, el("h3", "control-title", card.title), line, el("div", "control-meta", method));
   const open = () => openCard(card).catch((error) => toast.error(error.message));
   node.addEventListener("click", open);
@@ -279,19 +280,23 @@ function renderStatus() {
   if (running) {
     pill.classList.add("busy");
     pill.append(el("span", "dashboard-spinner"), document.createTextNode("Refreshing"));
+  } else if (dashboard.publishedAt) {
+    pill.classList.add("good");
+    pill.append(el("span", "dashboard-dot"), document.createTextNode(`Owner published ${ago(dashboard.publishedAt)}`));
   } else {
     const last = dashboard.lastRefresh;
     pill.classList.add(!last ? "idle" : last.ok ? "good" : "bad");
-    pill.append(el("span", "dashboard-dot"), document.createTextNode(last ? `${last.ok ? "Refreshed" : "Refresh failed"} ${ago(last.at)}` : dashboard.publishedAt ? `Owner published ${ago(dashboard.publishedAt)}` : "Not refreshed yet"));
+    pill.append(el("span", "dashboard-dot"), document.createTextNode(last ? `${last.ok ? "Refreshed" : "Refresh failed"} ${ago(last.at)}` : "Not refreshed yet"));
   }
-  parts.status.replaceChildren(pill, el("span", "dashboard-method", dashboard.refreshMethod === "ai" ? "AI refresh" : "Script, no AI"));
+  parts.status.replaceChildren(pill);
+  if (!dashboard.refreshFromOwner) parts.status.append(el("span", "dashboard-method", dashboard.refreshMethod === "ai" ? "AI refresh" : "Script, no AI"));
 }
 
 function renderActions() {
   const { dashboard } = viewer.detail;
-  const ai = dashboard.refreshMethod === "ai";
-  const refresh = button(ai ? "Refresh with AI" : "Refresh", "control-dashboard-refresh", startRefresh, "primary compact");
-  refresh.title = ai ? "Runs the dashboard agent once. This uses AI and costs tokens." : "Runs the dashboard's script. No AI is used.";
+  const ai = !dashboard.refreshFromOwner && dashboard.refreshMethod === "ai";
+  const refresh = button(dashboard.refreshFromOwner ? "Refresh from owner" : ai ? "Refresh with AI" : "Refresh", "control-dashboard-refresh", startRefresh, "primary compact");
+  refresh.title = dashboard.refreshFromOwner ? "Fetch the latest results published by the owner." : ai ? "Runs the dashboard agent once. This uses AI and costs tokens." : "Runs the dashboard's script. No AI is used.";
   refresh.disabled = Boolean(dashboard.running) || !dashboard.approved;
   const ask = button("Ask Bob to change it", "control-dashboard-ask-bob", () => { parts.ask.hidden = false; askText.focus(); });
   ask.disabled = !viewer.card.canChange || Boolean(dashboard.running) || viewer.card.changing;
@@ -311,7 +316,7 @@ function renderNotices() {
       button("Review and approve", "control-dashboard-review", () => { const target = targetOf(viewer.card); dialog.close(); return openDashboardMode(target); }, "primary compact"));
     notes.push(banner);
   }
-  if (dashboard.refreshMethod === "ai") {
+  if (!dashboard.refreshFromOwner && dashboard.refreshMethod === "ai") {
     const note = el("p", "dashboard-note", "This dashboard refreshes with AI: each refresh runs the dashboard agent and uses AI.");
     note.dataset.testid = "control-dashboard-ai-note";
     notes.push(note);
@@ -323,11 +328,12 @@ function renderNotices() {
 /** The frame reloads only when the page or its data changed. */
 function renderFrame() {
   const { dashboard } = viewer.detail;
-  const key = `${dashboard.definitionDigest}:${dashboard.lastRefresh?.at ?? ""}:${dashboard.approved}`;
+  const key = `${dashboard.definitionDigest}:${dashboard.publishedAt ?? ""}:${dashboard.lastRefresh?.at ?? ""}:${dashboard.approved}`;
   if (key === viewer.frameKey && parts.stage.firstChild) return;
   viewer.frameKey = key;
   const frame = el("iframe", "dashboard-frame");
   frame.dataset.testid = "control-dashboard-frame";
+  bindDashboardGitHub(frame, dashboard);
   frame.setAttribute("sandbox", "allow-scripts");
   frame.setAttribute("referrerpolicy", "no-referrer");
   frame.title = "Dashboard";

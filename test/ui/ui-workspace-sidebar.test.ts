@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
 
@@ -147,7 +148,7 @@ test("the collapsed sidebar on Bob's page is an icon rail with nothing spilling 
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.waitForFunction(() => document.body.classList.contains("bob-desk") && Boolean(document.querySelector(".ws-places > #controlTabs .control-tab")));
 
   await page.getByTestId("workspace-sidebar-toggle").click();

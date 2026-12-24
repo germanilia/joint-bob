@@ -30,7 +30,7 @@ import { listRuntimePeers } from "../runtime-peers.js";
 import { listProjectAutomations, signedAutomationFetch } from "../automation-peers.js";
 import { cronInputOf, cronInputSchema, cronStore, type CronRun } from "../../cron.js";
 import {
-  createAutomation, deleteWebhook, disableAutomation, ensureWebhookSchema, getWebhook, listWebhooks, transferredWebhook, onlyTurnsOff, regenerateWebhookSecret, TELEGRAM_SENDER_FIELDS, updateAutomation, webhookDeliveries, webhookInputSchema, WebhookError,
+  createAutomation, deleteWebhook, disableAutomation, ensureWebhookSchema, getWebhook, listWebhooks, transferredWebhook, onlyTurnsOff, regenerateWebhookSecret, restoreWebhookSecret, TELEGRAM_SENDER_FIELDS, WEBHOOK_SECRET_PATTERN, webhookSecret, updateAutomation, webhookDeliveries, webhookInputSchema, WebhookError,
   type Webhook, type WebhookDelivery, type WebhookInput,
 } from "../../webhooks.js";
 import { Feature, requireFeature, sendError } from "../http-auth.js";
@@ -177,6 +177,8 @@ const commandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("transfer"), id: z.string().uuid(), nodeId: z.string().uuid(), creatorAccountId: z.string().nullable().optional() }).strict(),
   z.object({ action: z.literal("install-transfer"), bundle: webhookTransferSchema }).strict(),
   z.object({ action: z.literal("regenerate"), id: z.string().uuid() }).strict(),
+  z.object({ action: z.literal("address"), id: z.string().uuid() }).strict(),
+  z.object({ action: z.literal("restore-address"), id: z.string().uuid(), secret: z.string().regex(WEBHOOK_SECRET_PATTERN) }).strict(),
   z.object({ action: z.literal("history"), id: z.string().uuid() }).strict(),
   z.object({ action: z.literal("run"), id: z.string().uuid() }).strict(),
   z.object({ action: z.literal("plan-draft"), name: z.string().trim().max(120).default(""), instructions: z.string().trim().min(1).max(100_000), trigger: z.enum(["webhook", "schedule"]).default("webhook"), projectId: z.string().min(1).max(240), currentVersion: z.number().int().min(0).optional() }).strict(),
@@ -274,7 +276,7 @@ export const automationItem = (db: Awaited<ReturnType<typeof clusterV2Database>>
     ? Number((db.prepare("SELECT COUNT(*) count FROM automation_executions WHERE source_id=? AND status IN ('queued','running')").get(hook.id) as { count: number } | undefined)?.count ?? 0)
     : 0;
   const recent = hasExecutions
-    ? db.prepare(`SELECT request_id requestId, status, started_at startedAt, finished_at finishedAt
+    ? db.prepare(`SELECT request_id requestId, session_id sessionId, status, started_at startedAt, finished_at finishedAt
         FROM automation_executions WHERE source_kind=? AND source_id=? ORDER BY accepted_at DESC LIMIT 25`)
       .all(hook.trigger === "schedule" ? "scheduled" : "webhook", hook.id) as ExecutionSummary[]
     : [];
@@ -544,6 +546,14 @@ async function manage(command: Command, scope?: AutomationPeerScope, guard?: Gua
     if (getWebhook(db, command.id)!.trigger !== "webhook") throw new WebhookError(409, "Only an automation started by a webhook has an address");
     const { webhook, secret } = regenerateWebhookSecret(db, command.id);
     return { automation: automationItem(db, webhook), secret, bases: await urlBases() };
+  }
+  if (command.action === "address") {
+    if (getWebhook(db, command.id)!.trigger !== "webhook") throw new WebhookError(409, "Only an automation started by a webhook has an address");
+    return { secret: webhookSecret(db, command.id), bases: await urlBases() };
+  }
+  if (command.action === "restore-address") {
+    if (getWebhook(db, command.id)!.trigger !== "webhook") throw new WebhookError(409, "Only an automation started by a webhook has an address");
+    return { automation: automationItem(db, restoreWebhookSecret(db, command.id, command.secret)) };
   }
   if (command.action === "history") {
     const {turnAttempts} = await import("../../provider-profiles/pool-health.js");
@@ -829,6 +839,13 @@ app.post("/api/automations/:id/transfer", handle(async (request, response) => {
 }));
 app.post("/api/automations/:id/regenerate", handle(async (request, response) => {
   response.json(await route(request, response, { action: "regenerate", id: z.string().uuid().parse(request.params.id) }));
+}));
+app.get("/api/automations/:id/address", handle(async (request, response) => {
+  response.set("Cache-Control", "no-store").json(await route(request, response, { action: "address", id: webhookIdParam(request) }));
+}));
+app.post("/api/automations/:id/restore-address", handle(async (request, response) => {
+  const body = z.object({ secret: z.string().regex(WEBHOOK_SECRET_PATTERN, "That is not a webhook address from Joint Bob") }).strict().parse(request.body);
+  response.json(await route(request, response, { action: "restore-address", id: webhookIdParam(request), ...body }));
 }));
 app.get("/api/automations/:id/effective-settings", handle(async (request,response)=>{
   const id=z.string().uuid().parse(request.params.id);

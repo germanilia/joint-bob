@@ -23,7 +23,7 @@ import { loadBoard } from "./control-center-board.js";
 import { saveBobAttachments, startBobConversation, titleOf, type BobAttachments } from "./control-center-start.js";
 import { promptTextWithAttachments } from "./chat.js";
 import { handleBobAutomation } from "./control-center-automation-chat.js";
-import { handleBobOrganize } from "./control-center-organize.js";
+import { handleBobOrganize, type ScreenWork } from "./control-center-organize.js";
 import { bobTeamHints } from "./team-follows.js";
 import { askDisplayAgent, type AppearanceContext, type AppearanceSettings } from "./control-center-display.js";
 import { bobDashboardRequest } from "./control-center-dashboard-request.js";
@@ -208,8 +208,8 @@ const startChosenTask: Parameters<typeof registerBobAction>[1] = async ({ db, se
 });
 for (let index = 0; index < PROJECTS_OFFERED; index += 1) registerBobAction(`${START_TASK}.${index}`, startChosenTask);
 
-/** `appearance` is the page's new display settings, when Bob's display agent changed them; the page applies them. */
-export interface BobReply { action: "started" | "answer"; user: BobMessage; reply: BobMessage; projectId: string | null; sessionId?: string | null; appearance?: AppearanceSettings }
+/** `appearance` is the page's new display settings, when Bob's display agent changed them; `screen` is what the page opens or works next. */
+export interface BobReply { action: "started" | "answer"; user: BobMessage; reply: BobMessage; projectId: string | null; sessionId?: string | null; appearance?: AppearanceSettings; screen?: ScreenWork }
 
 /**
  * Bob's front door. The person's message and Bob's reply are both kept in Bob's timeline, labelled with the project and
@@ -229,7 +229,7 @@ export async function handleBobMessage(session: AuthSession, input: BobMessageIn
   }
 }
 
-type BobMessageInput = { message: string; projectId?: string; answerOnly?: boolean; images?: BobAttachments["images"]; files?: BobAttachments["files"]; appearance?: AppearanceContext };
+type BobMessageInput = { message: string; projectId?: string; answerOnly?: boolean; images?: BobAttachments["images"]; files?: BobAttachments["files"]; appearance?: AppearanceContext; screen?: string; spoken?: boolean };
 
 /** Messages Bob is answering right now, so a page opened or reloaded meanwhile can still say he is working on them. */
 interface BobWork { id: string; text: string; startedAt: number }
@@ -248,16 +248,18 @@ async function answerBobMessage(session: AuthSession, input: BobMessageInput): P
   const settings = readBobSettings(db, session.accountId);
   const recent = listBobMessages(db, session.accountId, { limit: 20 }).filter((entry) => entry.role !== "system").slice(-RECENT_CHAT_LINES).map((entry) => entry.text);
   const projects = await projectsWithSharedNames({ includeSyncStatus: false, includeUsage: false });
+  // The screen goes with the recent chat, not into the message: the checks of what kind of request it is read the message's own words.
+  const aware = input.screen ? [...recent, `On the user's screen now ("this" and "here" mean it): ${input.screen}`] : recent;
   const chosen = input.projectId ? projects.find((candidate) => candidate.id === input.projectId) : undefined;
   const model = await bobDecisionModel(projects, settings);
   // "Move my running jobs to the homeserver" is about machines, not a project or a task: it never reaches the decision below.
-  const moves = input.answerOnly ? null : await handleBobMoveRequest({ session, message: input.message, recentChat: recent, settings, projects, model });
+  const moves = input.answerOnly ? null : await handleBobMoveRequest({ session, message: input.message, recentChat: aware, settings, projects, model });
   if (moves) return moves;
   const options = await projectOptions(projects, session);
   let decision: BobDecision | null = null;
   if (model) {
     decision = await decideForBob({
-      message: input.message, recentChat: recent, projects: options, fixedProjectId: chosen?.id, teams: await bobTeamHints(session),
+      message: input.message, recentChat: aware, projects: options, fixedProjectId: chosen?.id, teams: await bobTeamHints(session),
       stateCharacters: model.target.stateCharacters, ask: (state, questions) => askSystemOneChoices(model.target, state, questions, model.apiKey),
     });
   }
@@ -278,16 +280,16 @@ async function answerBobMessage(session: AuthSession, input: BobMessageInput): P
   }
 
   // A request for a dashboard for a project or for the person goes to the dashboard-creator agent, not to a project conversation.
-  const dashboards = input.answerOnly ? null : await bobDashboardRequest({ session, db, settings, message: input.message, recentChat: recent, project, projects, decision: sure, model });
+  const dashboards = input.answerOnly ? null : await bobDashboardRequest({ session, db, settings, message: input.message, recentChat: aware, project, projects, decision: sure, model });
   if (dashboards) return { action: "answer", user, reply: dashboards, projectId: project?.id ?? null };
 
   const turn: BobTurn = { session, message: input.message, recentChat: recent, project: project ? { id: project.id, name: project.name } : null, options, settings };
   // Listing, pausing, resuming, deleting or creating a scheduled task, webhook or Bob report is carried out in control-center-automation-chat.ts.
-  const automation = input.answerOnly ? null : await handleBobAutomation(turn, decision);
+  const automation = input.answerOnly ? null : await handleBobAutomation({ ...turn, recentChat: aware }, decision);
   if (automation) return { action: "answer", user, reply: automation, projectId: null };
   // Creating, renaming, moving, closing or deleting a workspace, project or conversation is carried out in control-center-organize.ts.
-  const organized = input.answerOnly ? null : await handleBobOrganize(turn, decision, attachments);
-  if (organized) return { action: "answer", user, reply: organized, projectId: organized.projectId };
+  const organized = input.answerOnly ? null : await handleBobOrganize({ ...turn, recentChat: aware }, decision, attachments, Boolean(input.screen));
+  if (organized) return { action: "answer", user, reply: organized.reply, projectId: organized.reply.projectId, ...(organized.screen ? { screen: organized.screen } : {}) };
 
   if (!input.answerOnly && sure && sure.kind === "task" && project) {
     const done = await runTask({ session, settings, project, message: input.message, attachments, recentChat: recent, model, decision: sure, via: viaText(null, sure, project.name), turn });
@@ -307,7 +309,11 @@ async function answerBobMessage(session: AuthSession, input: BobMessageInput): P
 
   const reason = !model ? "no-decision-model" : !decision ? "no-answer" : sure ? sure.kind : "low-confidence";
   const answerProject = project ?? projects[0];
-  const answered = await answerWithAgent({ message: input.message, attachments, recentChat: recent, project: answerProject, projectChosen: Boolean(project), projects, options, settings, session, turn });
+  const notes = [
+    ...(input.screen ? [`On my screen now: ${input.screen}. "This" and "here" mean that.`] : []),
+    ...(input.spoken ? ["I am talking with you by voice: answer in one to three short sentences, as you would say them, with no lists, code or headings."] : []),
+  ];
+  const answered = await answerWithAgent({ message: notes.length ? `${input.message}\n\n(${notes.join(" ")})` : input.message, attachments, recentChat: recent, project: answerProject, projectChosen: Boolean(project), projects, options, settings, session, turn });
   const via = [viaText(reason, decision, project?.name ?? null), ...answered.via].join(" · ");
   const reply = appendBobMessage(db, session.accountId, { role: "bob", text: answered.text || "I have nothing to add.", actions: answered.actions, via, projectId: project?.id ?? null, projectName: project?.name ?? null });
   notifyBobExchange(turn, reply.text);

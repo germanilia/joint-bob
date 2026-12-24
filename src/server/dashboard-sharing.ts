@@ -4,7 +4,7 @@ import { signClusterRequest } from "../cluster-protocol.js";
 import { readLiveDefinition, readPayload, readSharedPayload, removeDashboardFiles, removeSharedPayload, writeReceivedDefinition, writeSharedPayload } from "../dashboards/files.js";
 import { dashboardFilesResponseSchema, dashboardManifestResponseSchema, offeredTo, type DashboardOffer } from "../dashboards/sharing.js";
 import {
-  dashboardSharing, deleteDashboard, getDashboard, listAllDashboards, mayEditDashboard, receivedDashboardsFrom, upsertReceivedDashboard, type DashboardRecord,
+  dashboardSharing, deleteDashboard, getDashboard, listAllDashboards, mayEditDashboard, receivedDashboardsFrom, recordRefresh, upsertReceivedDashboard, type DashboardRecord,
 } from "../dashboards/store.js";
 import { peerFetch } from "../relay/transport.js";
 import { settled, warnOnChange } from "./quiet-log.js";
@@ -123,12 +123,14 @@ async function installOffer(context: Peers, peer: Peer, offer: DashboardOffer): 
     const actual = createHash("sha256").update(JSON.stringify(body.payload)).digest("hex");
     if (actual !== offer.payloadDigest) throw new Error("Received dashboard payload does not match its digest");
     writeSharedPayload(offer.id, body.payload);
+    if (existing?.lastRefresh?.ok === false) recordRefresh(offer.id, { at: new Date().toISOString(), ok: true, error: null });
   } else removeSharedPayload(offer.id);
 }
 
-async function syncFrom(context: Peers, peer: Peer): Promise<void> {
+async function syncFrom(context: Peers, peer: Peer, dashboardId?: string): Promise<void> {
   const offers = await fetchManifest(context, peer);
   for (const offer of offers) {
+    if (dashboardId && offer.id !== dashboardId) continue;
     const existing = getDashboard(offer.id);
     if (existing && existing.origin !== "received") continue; // An id this node already owns is never overwritten.
     await installOffer(context, peer, offer);
@@ -143,19 +145,39 @@ async function syncFrom(context: Peers, peer: Peer): Promise<void> {
 
 const syncs = new Map<string, Promise<void>>();
 /** One sync per owner at a time; a change notice queues a fresh one after any in flight. */
-export function syncDashboardsFromOwner(ownerNodeId: string, changed = false): Promise<void> {
+function pullFromOwner(ownerNodeId: string, changed: boolean, dashboardId?: string): Promise<void> {
   const pending = syncs.get(ownerNodeId);
   if (pending && !changed) return pending;
   const work = (async () => {
     await pending?.catch(() => undefined);
     const context = await peers();
     const peer = context.nodes.find((node) => node.nodeId === ownerNodeId);
-    if (!peer) return;
-    try { await syncFrom(context, peer); settled(`dashboards:${ownerNodeId}`); }
-    catch (error) { warnOnChange(`dashboards:${ownerNodeId}`, `Dashboard sync from ${ownerNodeId} failed; keeping the last received dashboards: ${(error as Error).message}`); }
+    if (!peer) throw new Error("The dashboard owner is no longer available");
+    await syncFrom(context, peer, dashboardId);
+    settled(`dashboards:${ownerNodeId}`);
   })();
   syncs.set(ownerNodeId, work);
   return work.finally(() => { if (syncs.get(ownerNodeId) === work) syncs.delete(ownerNodeId); });
+}
+
+export async function syncDashboardsFromOwner(ownerNodeId: string, changed = false): Promise<void> {
+  try { await pullFromOwner(ownerNodeId, changed); }
+  catch (error) { warnOnChange(`dashboards:${ownerNodeId}`, `Dashboard sync from ${ownerNodeId} failed; keeping the last received dashboards: ${(error as Error).message}`); }
+}
+
+/** An explicit refresh must report a failed sync instead of claiming the cached result is fresh. */
+export async function refreshPublishedDashboard(record: DashboardRecord) {
+  try {
+    await pullFromOwner(record.ownerNodeId, true, record.id);
+  } catch (error) {
+    console.warn("Dashboard refresh from owner failed", record.id, error);
+    throw new Error("Could not fetch results from the dashboard owner. Check that the owner is online and try again");
+  }
+  const current = getDashboard(record.id);
+  if (!current || current.approvedDigest !== record.definitionDigest) throw new Error("The shared dashboard changed. Reopen it to review the current version.");
+  const payload = readSharedPayload(record.id);
+  if (!payload) throw new Error("The owner has not published results yet. Refresh the dashboard on the owner's machine.");
+  return { ok: true as const, payload };
 }
 
 export async function refreshSharedDashboards(): Promise<void> {

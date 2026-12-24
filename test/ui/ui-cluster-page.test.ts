@@ -82,7 +82,9 @@ test("cluster page lists clusters, finds nodes fuzzily, splits what you get from
     const internal = nodeA.projects.find((project) => project.name === "Internal Assistant")!;
     await page.route(new RegExp(`/api/projects/${internal.id}/sessions(\\?.*)?$`), async (route) => {
       if (route.request().method() !== "GET") { await route.continue(); return; }
-      const response = await route.fetch();
+      const headers = route.request().headers();
+      delete headers["if-none-match"];
+      const response = await route.fetch({ headers });
       const body = await response.json() as { sessions: SessionSummary[] };
       for (const session of body.sessions) session.executionNodeId = session.title === "Short one" ? nodeB.nodeId : nodeA.nodeId;
       await route.fulfill({ response, json: body });
@@ -95,13 +97,12 @@ test("cluster page lists clusters, finds nodes fuzzily, splits what you get from
     await page.locator(".project-card", { hasText: "Internal Assistant" }).first().waitFor();
     await openClusterSettings(page);
 
-    // The map: one card per cluster with its faces and what flows each way, around this node.
+    // The list: one row per cluster with its size and what flows each way.
     const items = page.getByTestId("cluster-item");
     assert.equal(await items.count(), 2);
     const researchItem = items.filter({ hasText: "Research" });
-    assert.match(await researchItem.getByTestId("cluster-item-counts").innerText(), /you share 3 · ↓ you get 1/);
-    assert.equal(await researchItem.locator(".cluster-avatar").count(), 2);
-    assert.match(await items.filter({ hasText: "Operations" }).getByTestId("cluster-item-counts").innerText(), /you share 1 · ↓ you get 0/);
+    assert.match(await researchItem.getByTestId("cluster-item-counts").innerText(), /you share 3 · you get 1/);
+    assert.match(await items.filter({ hasText: "Operations" }).getByTestId("cluster-item-counts").innerText(), /you share 1 · you get 0/);
 
     await page.getByTestId("cluster-new-button").click();
     await page.getByTestId("cluster-create-name-input").fill("Cancelled cluster");
@@ -114,7 +115,6 @@ test("cluster page lists clusters, finds nodes fuzzily, splits what you get from
     const details = page.getByTestId("cluster-details");
     await details.getByRole("heading", { name: "Research" }).waitFor();
     assert.equal(await researchItem.getAttribute("aria-pressed"), "true");
-    assert.equal(await page.getByTestId("cluster-strip").locator(".cluster-stop").count(), 2);
     const members = page.getByTestId("cluster-member");
     assert.equal(await members.count(), 2, "members are listed oldest first");
     assert.match(await members.nth(1).innerText(), /Remote fixture node/);
@@ -182,28 +182,24 @@ test("cluster page lists clusters, finds nodes fuzzily, splits what you get from
     });
     assert.equal(order, true);
     const canvas = page.getByTestId("cluster-canvas");
-    assert.equal(await canvas.evaluate((element) => getComputedStyle(element).display), "block", "a wide screen draws the map");
-    assert.equal(await canvas.locator(".cluster-map-wires line").count(), 2, "one wire to each cluster");
 
-    // This machine opens from the middle of the map.
+    // This machine opens from the top of the list.
     await page.getByTestId("cluster-map-local").click();
     await page.getByTestId("cluster-machine-section").getByText("Discoverable URL").waitFor();
     assert.equal(await page.getByTestId("cluster-detail-pane").isVisible(), false);
     await items.filter({ hasText: "Research" }).click();
     await details.getByRole("heading", { name: "Research" }).waitFor();
     const [wideMap, wideInspector] = await Promise.all([canvas.boundingBox(), page.getByTestId("cluster-inspector").boundingBox()]);
-    assert.ok(wideMap && wideInspector && wideInspector.x >= wideMap.x + wideMap.width, "the map and inspector render side by side");
-    assert.ok(Math.abs(wideMap.y - wideInspector.y) < 1, "the map and inspector start at the same height");
+    assert.ok(wideMap && wideInspector && wideInspector.x >= wideMap.x + wideMap.width, "the list and inspector render side by side");
+    assert.ok(Math.abs(wideMap.y - wideInspector.y) < 1, "the list and inspector start at the same height");
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false, "no horizontal overflow on a phone");
-    assert.equal(await canvas.evaluate((element) => getComputedStyle(element).display), "grid", "a phone lists the map's nodes as cards");
     const [mapBox, inspectorBox] = await Promise.all([canvas.boundingBox(), page.getByTestId("cluster-inspector").boundingBox()]);
-    assert.ok(mapBox && inspectorBox && inspectorBox.y >= mapBox.y + mapBox.height, "the inspector stacks below the map on a phone");
-    const [titleBox, actionsBox, stripBox] = await Promise.all([details.getByRole("heading", { name: "Research" }).boundingBox(), details.locator(".cluster-detail-actions").boundingBox(), page.getByTestId("cluster-strip").boundingBox()]);
-    assert.ok(titleBox && actionsBox && stripBox && actionsBox.y > titleBox.y + titleBox.height, "the cluster's actions wrap under its title on a phone");
-    assert.ok(stripBox.y - (actionsBox.y + actionsBox.height) >= 8, `the wrapped actions keep a gap above the node strip, got ${stripBox.y - (actionsBox.y + actionsBox.height)}px`);
+    assert.ok(mapBox && inspectorBox && inspectorBox.y >= mapBox.y + mapBox.height, "the inspector stacks below the list on a phone");
+    const [titleBox, actionsBox] = await Promise.all([details.getByRole("heading", { name: "Research" }).boundingBox(), details.locator(".cluster-detail-actions").boundingBox()]);
+    assert.ok(titleBox && actionsBox && actionsBox.y > titleBox.y + titleBox.height, "the cluster's actions wrap under its title on a phone");
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByTestId("settings-cancel-button").click();
     await page.getByTestId("settings-dialog").waitFor({ state: "hidden" });

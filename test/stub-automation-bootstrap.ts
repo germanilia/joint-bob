@@ -5,9 +5,10 @@
 // - organize.json is what Bob's agent "answers" when it is asked which workspace, project or conversation a message changes. Since
 //   the node gives conversations their keys, "conversation-titled:<title>" in it stands for the key of the conversation with that title.
 // - display.json is what Joint Bob's display agent "answers" for a message about how the app looks.
+// - app.json is a list of what Bob's agent "answers", one after the other, when it is asked for the next steps on the person's screen.
 // - JOINT_BOB_TEST_REVIEW_CHECK_MS shortens the wait before Bob checks a conversation that stopped.
 // - JOINT_BOB_TEST_RECHECK_MODEL_AFTER_MS shortens how old an open item must be before the decision model judges it.
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 if (process.env.NODE_ENV !== "test" || !process.env.JOINT_BOB_TEST_AUTOMATION_DIR) throw new Error("The automation stub requires NODE_ENV=test and JOINT_BOB_TEST_AUTOMATION_DIR");
@@ -21,6 +22,14 @@ server.once("listening", () => {
   void import("../src/server/control-center-organize.js").then(({ setOrganizeInterpreter }) => setOrganizeInterpreter(async ({ world }) => (await readFile(path.join(directory, "organize.json"), "utf8"))
     .replace(/"conversation-titled:([^"]+)"/g, (_match, title: string) => JSON.stringify(world.conversations.find((entry) => entry.title === title)?.key ?? "missing"))));
   void import("../src/server/control-center-display.js").then(({ setDisplayInterpreter }) => setDisplayInterpreter(() => readFile(path.join(directory, "display.json"), "utf8")));
+  void import("../src/server/control-center-app.js").then(({ setAppDecider }) => setAppDecider(async (input) => {
+    const answers = JSON.parse(await readFile(path.join(directory, "app.json"), "utf8")) as Array<{ steps: Array<{ control?: string }> }>;
+    const next = answers.shift()!;
+    await writeFile(path.join(directory, "app.json"), JSON.stringify(answers));
+    // A test names a control by its label.
+    for (const step of next.steps) if (step.control) step.control = input.controls.find((control) => control.label === step.control)?.id ?? "missing";
+    return JSON.stringify(next);
+  }));
   if (process.env.JOINT_BOB_TEST_REVIEW_CHECK_MS) void import("../src/server/control-center-review-check.js").then(({ setReviewCheckDelay }) => setReviewCheckDelay(Number(process.env.JOINT_BOB_TEST_REVIEW_CHECK_MS)));
   if (process.env.JOINT_BOB_TEST_RECHECK_MODEL_AFTER_MS) void import("../src/server/control-center-recheck.js").then(({ setRecheckModelDelay }) => setRecheckModelDelay(Number(process.env.JOINT_BOB_TEST_RECHECK_MODEL_AFTER_MS)));
 });

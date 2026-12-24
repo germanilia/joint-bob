@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -19,7 +20,10 @@ export default async (input) => {
   const ai = request.includes("refresh with AI");
   await writeFile(path.join(draft, "manifest.json"), JSON.stringify({ title, refresh: ai ? { method: "ai", prompt: "Count bugs" } : { method: "script", command: 'node "$JOINT_BOB_DASHBOARD_DIR/refresh.mjs"' } }));
   await writeFile(path.join(draft, "refresh.mjs"), "console.log(JSON.stringify({ generatedAt: new Date().toISOString(), bugs: 7 }))");
-  await writeFile(path.join(draft, "index.html"), "<script>const data = JointBobKit.payload(); JointBobKit.mount(JointBobKit.kpi({ label: 'Bugs', value: data.bugs ?? 0 }))</script>");
+  const page = title === "Decisions"
+    ? "<button onclick=\\\"JointBobKit.openGitHub('https://github.com/acme/widget/issues/7')\\\">Issue</button><button onclick=\\\"JointBobKit.openGitHub('https://github.com/acme/widget/pull/8')\\\">PR</button>"
+    : "<script>const data = JointBobKit.payload(); JointBobKit.mount(JointBobKit.kpi({ label: 'Bugs', value: data.bugs ?? 0 }))</script>";
+  await writeFile(path.join(draft, "index.html"), page);
   return "I built the dashboard.";
 };
 `;
@@ -104,6 +108,12 @@ async function mockBoard(page: Page, boardBody: unknown): Promise<void> {
   })()`);
 }
 
+/** Dashboards is one place with two lists; this is the projects' and workspaces' one. */
+async function openProjectDashboards(page: Page) {
+  await page.getByTestId("control-tab-my-dashboard").click();
+  await page.getByTestId("dashboard-switch-dashboards").click();
+}
+
 test("Home creates an overview dashboard that runs in the selected project", { timeout: 90_000 }, async (t) => {
   const { page, node } = await signedIn(t, false);
   await page.getByTestId("workspace-nav-home-button").click();
@@ -142,13 +152,16 @@ test("the Dashboards tab lists dashboards, shows one over the page, and every In
   await makeDashboard(page, { kind: "workspace", id: "personal" }, assistant.id, "What needs me\nTitle: My day", true);
   await mockBoard(page, boardBody);
 
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await openBobChat(page);
 
   // Every Inbox row's menu has its project's dashboard, or a way to ask Bob for one.
   // The rows are in the running group's full list (Show all), where every one of them fits.
   const menu = async (title: string) => {
-    if (await page.getByTestId("workspace-group-page").isHidden()) await page.getByTestId("workspace-show-all-running").click();
+    if (await page.getByTestId("workspace-group-page").isHidden()) {
+      await page.getByTestId("workspace-inbox-button").click();
+      await page.getByTestId("workspace-show-all-running").click();
+    }
     await page.getByTestId("workspace-group-page-row").filter({ hasText: title }).click({ button: "right" });
     return page.locator("#rowMenu");
   };
@@ -193,9 +206,9 @@ test("the Dashboards tab lists dashboards, shows one over the page, and every In
   assert.match(await page.getByTestId("control-chat-messages").innerText(), /Changing "Bugs per day"\./);
   assert.equal(await page.getByRole("button", { name: "Open dashboards" }).count(), 1);
 
-  // The tab lists the dashboards in two groups, with the count on its tab.
-  assert.match(await page.getByTestId("control-tab-dashboards").textContent() ?? "", /Dashboards\s*3/);
-  await page.getByTestId("control-tab-dashboards").click();
+  // Dashboards lists them in two groups, with the count on its second list.
+  await openProjectDashboards(page);
+  assert.match(await page.getByTestId("dashboard-switch-dashboards").textContent() ?? "", /workspaces\s*3$/);
   await page.waitForSelector('[data-testid="control-dashboard-card"]');
   assert.equal(await page.getByTestId("control-dashboard-card").count(), 3);
   assert.match(await page.getByTestId("control-dashboards-group-project").textContent() ?? "", /Projects 2/);
@@ -249,11 +262,11 @@ test("the Dashboards tab pages instead of scrolling, labels what Bob made, and B
     card(73, "project", { title: "Failing one", lastRefresh: { at: new Date().toISOString(), ok: false, error: "boom" } }),
   ];
   await page.evaluate((cards) => { (window as any).__dashboards = cards; }, many);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await openBobChat(page);
-  await page.getByTestId("control-tab-dashboards").click();
+  await openProjectDashboards(page);
   await page.waitForSelector('[data-testid="control-dashboard-card"]');
-  assert.match(await page.getByTestId("control-tab-dashboards").textContent() ?? "", /Dashboards\s*31/);
+  assert.match(await page.getByTestId("dashboard-switch-dashboards").textContent() ?? "", /workspaces\s*31$/);
 
   // The list fits the height and pages: nothing scrolls, and each page holds only what fits.
   const fits = async () => page.getByTestId("control-dashboards-list").evaluate((list) => ({ scrolls: list.scrollHeight > list.clientHeight + 1, cards: list.querySelectorAll('[data-testid="control-dashboard-card"]').length }));
@@ -284,7 +297,7 @@ test("the Dashboards tab pages instead of scrolling, labels what Bob made, and B
   // What Bob made says so, and what is unfinished or needs approval says that.
   await page.evaluate(() => { (window as any).__dashboards = (window as any).__dashboards.filter((card: { id: string }) => /0(01|02|70|71|72|73)$/.test(card.id)); });
   await page.setViewportSize({ width: 1440, height: 1700 });
-  await page.getByTestId("control-tab-dashboards").click();
+  await openProjectDashboards(page);
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="control-dashboard-card"]').length === 6);
   const byTitle = (title: string) => page.getByTestId("control-dashboard-card").filter({ hasText: title });
   assert.match(await byTitle("Dashboard 1").textContent() ?? "", /made by Bob/);
@@ -295,7 +308,7 @@ test("the Dashboards tab pages instead of scrolling, labels what Bob made, and B
   assert.match(await byTitle("Failing one").textContent() ?? "", /The last refresh failed/);
 
   // Bob's message that a dashboard is ready has a button that moves to this tab.
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.evaluate(() => {
     (window as any).__bobMessages = [{ id: "m1", role: "bob", text: 'Done. "Dashboard 1" is ready for "Internal Assistant".', via: "Dashboards · script refresh, no AI", projectId: null, projectName: null, importance: "done", actions: [{ id: "dashboards.open", label: "Open dashboards", style: "primary", data: { dashboardId: "x" } }], createdAt: new Date().toISOString() }];
     window.dispatchEvent(new CustomEvent("control-center-changed"));
@@ -304,4 +317,148 @@ test("the Dashboards tab pages instead of scrolling, labels what Bob made, and B
   await page.getByRole("button", { name: "Open dashboards" }).click();
   await page.waitForFunction(() => document.querySelector('[data-testid="control-tab-dashboards"]')?.classList.contains("active"));
   assert.equal(await page.getByTestId("control-dashboard-card").first().isVisible(), true);
+});
+
+test("dashboard review reads live GitHub content and posts only a person's explicit reply", { timeout: 100_000 }, async (t) => {
+  const fixture = await signedIn(t, false);
+  const { page, node } = fixture;
+  const boardBody = board(fixture);
+  const project = boardBody.projects[0];
+  const id = await makeDashboard(page, { kind: "project", id: project.id }, project.id, "Title: Decisions", true);
+  await mockBoard(page, boardBody);
+  const writes: Array<Record<string, unknown>> = [];
+  const account = "3554db26-0621-4314-8b4c-2296f66c2121";
+  const updated = "2026-12-21T07:00:00Z";
+  const user = { login: "alex", type: "User" };
+  const issue = { number: 7, html_url: "https://github.com/acme/widget/issues/7", state: "open", title: "Choose a plan", body: "Plan description", updated_at: updated, comments: 1, user, labels: [{ name: "needs-decision" }] };
+  const question = { user: { login: "reviewer", type: "Bot" }, body: "<!-- jb:question -->\n**Which plan?**\nA) Basic\nB) Full", created_at: updated };
+  const pull = { ...issue, number: 8, html_url: "https://github.com/acme/widget/pull/8", labels: [], title: "Improve search", head: { ref: "search", sha: "d".repeat(40) }, additions: 4, deletions: 2, changed_files: 1 };
+  let answered = false;
+  await page.route("**/git/github*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    assert.equal(url.pathname, `/api/projects/${project.id}/git/github`);
+    if (request.method() === "POST") {
+      writes.push({ account: url.searchParams.get("accountId"), ...request.postDataJSON() });
+      if (writes.length === 2) return route.fulfill({ status: 409, json: { error: "Discussion changed" } });
+      answered = true;
+      return route.fulfill({ json: { id: 12, user, body: "Decision from Sam: B" } });
+    }
+    switch (url.searchParams.get("op")) {
+      case "accounts": return route.fulfill({ json: { accounts: [{ id: account, label: "Sam" }, { id: "other", label: "Other account" }] } });
+      case "issue": return route.fulfill({ json: { issue, comments: answered ? [question, { user, body: "B" }] : [question] } });
+      case "pull": return route.fulfill({ json: { pull, comments: [{ user, body: "See the migration" }], reviews: [{ user, body: "Keep the tests", state: "CHANGES_REQUESTED" }], inline: [], files: [{ filename: "search.ts", additions: 4, deletions: 2, patch: "+newSearch" }], truncated: {} } });
+      default: throw Error("unexpected request");
+    }
+  });
+  await page.getByTestId("projects-open-control-center-button").click();
+  await page.getByTestId("control-tab-dashboards").click();
+  await page.locator(`[data-testid="control-dashboard-card"][data-id="${id}"]`).click();
+  const frame = page.frameLocator('[data-testid="control-dashboard-frame"]');
+  const panel = page.getByTestId("dashboard-github");
+  // Chrome discards clicks in a cross-origin frame while its parent dialog moves into place.
+  await frame.getByText("Issue").waitFor();
+  await page.waitForTimeout(650);
+  await page.evaluate(() => window.postMessage({ type: "dashboard-open-github", url: "https://github.com/acme/widget/issues/7" }));
+  await frame.getByText("Issue").evaluate(() => {
+    parent.postMessage({ type: "reply", url: "https://github.com/acme/widget/issues/7", body: "no" }, "*");
+    parent.postMessage({ type: "dashboard-open-github", url: "https://other.example/acme/widget/issues/7" }, "*");
+  });
+  assert.equal(await panel.count(), 0);
+  assert.equal(writes.length, 0);
+  await frame.getByText("Issue").click();
+  await panel.getByText("Which plan?").first().waitFor({ timeout: 6000 });
+  await panel.getByText("Plan description").waitFor();
+  const closePR = panel.getByRole("link", { name: /Close PR on GitHub/ });
+  assert.equal(await closePR.count(), 0, "an issue must not offer to close a pull request");
+  const send = panel.getByRole("button", { name: "Send answer" });
+  assert.ok(await send.isDisabled());
+  await panel.getByRole("button", { name: "B", exact: true }).click();
+  const draft = panel.getByRole("textbox");
+  assert.equal(await draft.inputValue(), "B");
+  assert.ok(await send.isDisabled(), "multiple linked accounts require choosing the sender");
+  await panel.getByRole("combobox").selectOption(account);
+  assert.equal(writes.length, 0);
+  await send.click();
+  await panel.getByText(/posted on GitHub/i).waitFor();
+  assert.deepEqual(writes, [{ action: "reply", number: 7, head: null, url: issue.html_url, updated, comments: 1, decision: true, body: "B", account }]);
+  await panel.getByRole("button", { name: "Close" }).click();
+  await panel.waitFor({ state: "detached" });
+  await frame.getByText("Issue").press("Enter");
+  await panel.getByText(/already answered/i).waitFor();
+  assert.equal(await send.count(), 0);
+  await panel.getByRole("button", { name: "Close" }).click();
+  await page.getByTestId("control-dashboard-full").click();
+  const full = page.frameLocator('[data-testid="dashboard-frame"]');
+  await full.getByText("PR", { exact: true }).press("Enter");
+  await panel.getByText("Keep the tests").waitFor();
+  await panel.getByText("See the migration").waitFor();
+  assert.equal(await closePR.count(), 1, "open pull requests link to GitHub's close controls");
+  assert.equal(await closePR.getAttribute("href"), "https://github.com/acme/widget/pull/8#issue-comment-box");
+  assert.equal(await closePR.getAttribute("target"), "_blank");
+  assert.match(await closePR.getAttribute("rel") ?? "", /noopener/);
+  await panel.getByText(/Files changed/).click();
+  await panel.getByText(/search\.ts/).click();
+  await panel.getByText("+newSearch").waitFor();
+  await panel.getByRole("combobox").selectOption(account);
+  await draft.fill("Ready for another look");
+  await panel.getByRole("button", { name: "Send comment" }).click();
+  await panel.getByText(/Discussion changed/).first().waitFor();
+  assert.equal(await draft.inputValue(), "Ready for another look");
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].decision, false);
+  assert.equal(writes[1].head, pull.head.sha);
+  await panel.getByRole("button", { name: "Reload discussion" }).click();
+  await panel.getByRole("button", { name: "Send comment" }).waitFor();
+  assert.equal(await draft.inputValue(), "Ready for another look");
+  assert.equal(writes.length, 2, "a refresh never resubmits the draft");
+  await panel.getByRole("button", { name: "Close" }).click();
+  await page.goto(node.url + "/?action=project-dashboard&projectId=" + project.id);
+  await full.getByText("Issue").waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await full.getByText("PR", { exact: true }).press("Enter");
+  await panel.getByText("Keep the tests").first().waitFor();
+  assert.ok(await closePR.isVisible());
+  assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= innerHeight));
+  pull.state = "closed";
+  await panel.getByRole("combobox").selectOption(account);
+  await panel.getByText(/discussion is closed/i).waitFor();
+  assert.equal(await closePR.count(), 0, "a closed PR must lose its close link after reloading");
+  assert.equal(writes.length, 2);
+});
+
+test("both dashboard viewers fetch shared results without offering a local AI run", { timeout: 90_000 }, async (t) => {
+  const fixture = await signedIn(t, false);
+  const { page } = fixture;
+  const data = board(fixture);
+  const project = data.projects[0];
+  const id = await makeDashboard(page, { kind: "project", id: project.id }, project.id, "Title: Shared", true);
+  await mockBoard(page, data);
+  let publication = 1;
+  await page.route(new RegExp(`/api/dashboards/${id}([/?]|$)`), async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/refresh")) {
+      publication++;
+      return route.fulfill({ status: 202, json: {} });
+    }
+    if (path.endsWith("/frame")) return route.fulfill({ contentType: "text/html", body: `<p>Published ${publication}</p>` });
+    const response = await route.fetch();
+    const body = await response.json();
+    Object.assign(body.dashboard, { origin: "received", refreshFromOwner: true, refreshMethod: "ai", publishedAt: `2026-12-23T10:0${publication}:00Z` });
+    return route.fulfill({ json: body });
+  });
+  await page.getByTestId("projects-open-control-center-button").click();
+  await page.getByTestId("control-tab-dashboards").click();
+  await page.locator(`[data-testid="control-dashboard-card"][data-id="${id}"]`).click();
+  for (const prefix of ["control-dashboard", "dashboard"]) {
+    const frame = page.frameLocator(`[data-testid="${prefix}-frame"]`);
+    await frame.getByText(`Published ${publication}`).waitFor();
+    const refresh = page.getByTestId(prefix + "-refresh");
+    assert.equal(await refresh.innerText(), "Refresh from owner");
+    assert.equal(await page.getByTestId("control-dashboard-ai-note").count(), 0);
+    const next = publication + 1;
+    await refresh.click();
+    await frame.getByText(`Published ${next}`).waitFor();
+    if (prefix === "control-dashboard") await page.getByTestId("control-dashboard-full").click();
+  }
 });

@@ -13,7 +13,7 @@ description: Slack — switch to a channel or person, search, unread, threads, D
     {"id": "dms", "say": "Show all direct messages", "phrases": ["[show|open|go to] (all dms|dms|direct messages|all direct messages)"], "steps": [{"menu": ["Go → All DMs"], "keys": "cmd+shift+k"}]},
     {"id": "activity", "say": "Show the Activity view", "phrases": ["[show|open|go to] (activity|mentions|notifications)", "(show|open|go to) mentions and reactions"], "steps": [{"menu": ["Go → Activity"], "keys": "cmd+shift+m"}]},
     {"id": "later", "say": "Show the saved Later items", "phrases": ["[show|open|go to] (later|saved items|saved for later|saved messages)"], "steps": [{"menu": ["Go → Later"]}]},
-    {"id": "drafts", "say": "Show drafts and sent messages", "phrases": ["[show|open|go to] drafts"], "steps": [{"menu": ["Go → Drafts"]}]},
+    {"id": "drafts", "say": "Show drafts and sent messages", "phrases": ["[show|open|go to] drafts"], "steps": [{"menu": ["Go → Drafts & sent", "Go → Drafts"]}]},
     {"id": "channel-browser", "say": "Browse all channels", "phrases": ["(browse|show|open|list) [all] channels", "channel (browser|directory|list)", "find channel"], "steps": [{"menu": ["Go → Channel browser"], "keys": "cmd+shift+l"}]},
     {"id": "files", "say": "Open the file browser", "phrases": ["(browse|show|open) files", "file browser", "[show|open] all files"], "steps": [{"menu": ["Go → File browser"]}]},
     {"id": "people", "say": "Open the list of people and user groups", "phrases": ["(show|open|browse|list) (people|members|user groups|people and user groups)", "people (directory|browser|list)"], "steps": [{"menu": ["Go → People & user groups", "Go → People and user groups"], "keys": "cmd+shift+e"}]},

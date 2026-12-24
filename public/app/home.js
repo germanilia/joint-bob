@@ -1,8 +1,8 @@
 // Desktop Home: the middle of the Inbox place when no conversation is open, or when the brand (Home) is pressed.
-// A serif greeting by time of day with "N need you · N running · N to review · $X spent today"; Needs you as cards
-// (project, time, agent, title, the question) with Answer, Push it on, Done and Open; Running (live line, time) and
-// Ready to review (Review) side by side. Needs you scrolls when there are many; Running and Ready to review show the rows
-// that fit and "Show all" opens the group as one long list (workspace.js). The cards' actions are the control center's own: taking
+// One centred column that scrolls: a greeting by time of day with one plain line, a box to ask Bob, Needs you as cards
+// (agent, title, project, the question) with Answer and Snooze, and quiet Push it on, Done and Open; Running, a summary
+// of the other places, and Ready to review. Each group shows its first six and "Show all" opens it as one long list
+// (workspace.js). The cards' actions are the control center's own: taking
 // control to answer (control-lease.js), Push it on (`POST /api/control-center/cards/push`), Done with the closing
 // question (control-center.js `markDone`) and opening the conversation. The phone's Home uses `waitingCard` too.
 // Spec: docs/superpowers/specs/2026-11-10-ui-redo-paper-design.md; mock: mocks/ui-redo "Desktop · Home". Styles: home.css.
@@ -12,16 +12,16 @@ import { briefStatus, cardActionList, questionOf } from "./control-cards.js";
 import { decideReview, markDone, openConversation, pushOn } from "./control-center.js";
 import { takeControl } from "./control-lease.js";
 import { chooseSnooze } from "./control-snooze.js";
-import { closeCustomizePopover, homeViewStateKey, initHomeSections, isActivityVisible, isCustomLayout, syncHomeSections, updateActivitySummary } from "./home-sections.js";
-import { drawChunked } from "./long-scroll.js";
+import { closeCustomizePopover, homeViewStateKey, initHomeSections, isActivityVisible, syncHomeSections, updateActivitySummary } from "./home-sections.js";
 import { renderMarkdown } from "../markdown.js";
 import { openNeedDetail } from "./needs-detail.js";
 import { elements } from "./elements.js";
-import { menuIcon } from "./icons.js";
+import { agentTile, menuIcon } from "./icons.js";
 import { currentMobileView, setMobileView } from "./layout.js";
 import { toast } from "./shell.js";
 import { state } from "./state.js";
 import { openGroupPage, useNeedCards } from "./workspace.js";
+import { openBobChat } from "./spotlight.js";
 import { onPageWake, pageActive } from "./paced.js";
 
 const byId = (id) => document.getElementById(id);
@@ -64,6 +64,12 @@ export function sinceLabel(value, now = Date.now()) {
   return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} d`;
 }
 
+/** "now", or how long ago in words a line can end with. */
+function agoLabel(value) {
+  const since = sinceLabel(value);
+  return !since || since === "now" ? since : `${since} ago`;
+}
+
 function liveLine(card) {
   return card.activity || briefStatus(card.summary) || (card.column === "running" ? "Working…" : "Finished. Open it to review.");
 }
@@ -89,12 +95,15 @@ export function waitingCard(card, { compact = false } = {}) {
   root.dataset.key = `${card.projectId}:${card.conversationId}`;
   const [review] = card.pendingReviews ?? [];
   const top = element("div", "ws-wait-top");
-  top.append(element("i", "ws-dot need"), element("span", "ws-wait-project", card.projectName));
-  if (review) top.append(element("span", "chat-badge chat-badge-attention", "Attention required"));
-  const when = element("time", "", [clock(card.updatedAt), card.agentLabel].filter(Boolean).join(" · "));
-  if (card.updatedAt) when.dateTime = card.updatedAt;
-  top.append(when);
+  const copy = element("div", "ws-wait-copy");
   const title = element("b", "ws-wait-title", card.title || "Conversation");
+  const where = element("span", "ws-wait-where");
+  const when = element("time", "", agoLabel(card.updatedAt));
+  if (card.updatedAt) { when.dateTime = card.updatedAt; when.title = clock(card.updatedAt); }
+  where.append(element("span", "ws-wait-project", card.projectName), when);
+  copy.append(title, where);
+  top.append(agentTile(card.harnessId, "need", card.agentLabel), copy);
+  if (review) top.append(element("span", "chat-badge chat-badge-attention", "Attention required"));
   const question = element("p", "ws-wait-question", questionOf(card));
   question.title = question.textContent;
   // While a mouse is on the card, this replaces the question with the board's latest summary (home.css); it scrolls when long.
@@ -116,6 +125,7 @@ export function waitingCard(card, { compact = false } = {}) {
     node.addEventListener("click", (event) => { event.stopPropagation(); run(node, work); });
     return node;
   };
+  const quiet = element("span", "ws-wait-quiet");
   if (review) {
     // A risky step held by Guardian is answered with its own two buttons.
     actions.append(
@@ -127,20 +137,21 @@ export function waitingCard(card, { compact = false } = {}) {
     answerButton.title = card.controlledBy === "someone-else" ? "Open it; someone else is in control" : "Open it with you in control, ready to answer";
     const push = button("Push it on", "compact soft", "home-card-push", () => openPushBox(root, card, push));
     push.title = "Tell it to go on, with a word of instructions if you like";
-    actions.append(answerButton, push);
+    actions.append(answerButton);
+    quiet.append(push);
   }
-  const snooze = button("Snooze", "compact ghost", "home-card-snooze", () => chooseSnooze(card, snooze));
+  const snooze = button("Snooze", "compact soft", "home-card-snooze", () => chooseSnooze(card, snooze));
   snooze.title = "Put it aside for now: it leaves Needs you until the time you choose or something new happens";
   actions.append(snooze);
   const done = button("Done", "compact ghost", "home-card-done", () => markDone(card));
   done.title = card.turnRunning ? "Stop it and close it: it leaves Home, and you can open it again from its project" : "Close it: it leaves Home, and you can open it again from its project";
-  actions.append(done, element("span", "ws-home-spacer"));
   const open = button("Open", "ghost compact ws-wait-open", "home-card-open", () => { requested = false; return openConversation(card); });
   const arrow = chevron();
   arrow.classList.add("ws-wait-open-chevron");
   open.append(arrow);
-  actions.append(open);
-  root.append(top, title, question, summary, actions);
+  quiet.append(done, open);
+  actions.append(element("span", "ws-home-spacer"), quiet);
+  root.append(top, question, summary, actions);
   // Looking at a card changes nothing; tapping it (not its buttons) shows what exactly it needs, over Home.
   root.tabIndex = 0;
   root.title = "Tap to see what it needs";
@@ -320,7 +331,7 @@ function listRow(card) {
   main.title = `${card.title} · ${card.projectName}`;
   const copy = element("span", "ws-home-row-copy");
   copy.append(element("b", "", card.title || "Conversation"), element("small", "", [card.projectName, liveLine(card)].filter(Boolean).join(" · ")));
-  main.append(element("i", `ws-dot ${card.column === "running" ? "run" : "rev"}`), copy);
+  main.append(agentTile(card.harnessId, card.column === "running" ? "run" : "rev", card.agentLabel), copy);
   main.addEventListener("click", () => { requested = false; openConversation(card).catch((error) => toast.error(error.message)); });
   row.append(main);
   if (card.column === "running") {
@@ -364,67 +375,60 @@ function renderHead() {
   const line = byId("homeCounts");
   if (!loaded) { line.textContent = ""; return; }
   const need = inColumn("needs-you").length;
-  const needs = element(need ? "b" : "span", "", `${need} need${need === 1 ? "s" : ""} you`);
-  const parts = [` · ${inColumn("running").length} running · ${inColumn("review").length} to review`];
-  if (spentToday !== null) parts.push(` · ${money(spentToday)} spent today`);
-  line.replaceChildren(needs, ...parts);
+  const running = inColumn("running").length;
+  const review = inColumn("review").length;
+  const parts = [
+    need ? `${need} conversation${need === 1 ? " needs" : "s need"} you.` : "Nothing needs you.",
+    running ? `${running} agent${running === 1 ? " is" : "s are"} working.` : "No agent is working.",
+  ];
+  if (review) parts.push(`${review} to review.`);
+  if (spentToday !== null) parts.push(`${money(spentToday)} spent today.`);
+  line.textContent = parts.join(" ");
 }
 
-/** The whole items of one kind that fit in `host`: one is drawn to measure, then as many as its height allows. */
-function fitCount(host, sample, gap, columns = 1) {
-  host.replaceChildren(sample);
-  const height = sample.getBoundingClientRect().height;
-  const room = host.clientHeight;
-  if (!height || !room) return columns;
-  return Math.max(1, Math.floor((room + gap) / (height + gap))) * columns;
+/** Home shows the first of each group; the rest are one press away on the group's own page. */
+const SHOWN = 6;
+
+function renderShowAll(section, total) {
+  const all = section.querySelector(".ws-home-all");
+  all.hidden = total <= SHOWN;
+  all.textContent = `Show all ${total}`;
 }
 
 function renderNeed() {
   const host = byId("homeNeedCards");
   const need = inColumn("needs-you");
   byId("homeNeedCount").textContent = loaded ? String(need.length) : "…";
-  home.classList.toggle("need-empty", loaded && !need.length);
+  renderShowAll(host.closest("section"), need.length);
   if (!need.length) {
     host.replaceChildren(element("p", "ws-empty", loaded ? "Nothing waits for you." : "Loading…"));
     return;
   }
-  host.style.setProperty("--home-columns", String(host.clientWidth >= 620 ? 2 : 1));
-  // Every card is there: the area scrolls, drawn in chunks (long-scroll.js); a refresh keeps the place.
-  const scroll = host.scrollTop;
-  host.replaceChildren();
-  drawChunked(host, need.map((card) => () => waitingCard(card)), { key: "home-needs" });
-  host.scrollTop = scroll;
+  host.replaceChildren(...need.slice(0, SHOWN).map((card) => waitingCard(card)));
 }
-
-const CUSTOM_LIST_CAP = 5;
 
 function renderList(column, hostId, countId, empty) {
   const host = byId(hostId);
   const items = inColumn(column);
+  const section = host.closest("section");
   byId(countId).textContent = loaded ? String(items.length) : "…";
-  const all = host.closest("section").querySelector(".ws-home-all");
-  if (!items.length) {
-    host.replaceChildren(element("p", "ws-empty", loaded ? empty : "Loading…"));
-    all.hidden = true;
-    return;
-  }
-  const size = isCustomLayout() ? Math.min(items.length, CUSTOM_LIST_CAP) : fitCount(host, listRow(items[0]), 0);
-  host.replaceChildren(...items.slice(0, size).map(listRow));
-  host.closest("section").querySelector(".ws-home-all").hidden = items.length <= size;
+  renderShowAll(section, items.length);
+  // Nothing to review is not news: the group is there only when it has something.
+  section.hidden = column === "review" && !items.length;
+  if (items.length) host.replaceChildren(...items.slice(0, SHOWN).map(listRow));
+  else host.replaceChildren(element("p", "ws-empty", loaded ? empty : "Loading…"));
 }
 
 function render() {
   if (home.hidden) return;
   // Words being written for Push it on are not drawn away; closing the box draws Home again.
   if (home.querySelector(".ws-wait.pushing")) { shownFor = ""; return; }
-  home.classList.toggle("ws-home-custom", isCustomLayout());
   renderHead();
   updateActivitySummary(cards, loaded);
   if (isActivityVisible()) {
     renderNeed();
     renderList("running", "homeRunList", "homeRunCount", "Nothing is running.");
     renderList("review", "homeReviewList", "homeReviewCount", "Nothing to review.");
-    home.querySelector('[data-group="needs-you"]').hidden = loaded && inColumn("needs-you").length === 0;
   }
 }
 
@@ -433,13 +437,16 @@ function render() {
 const activeKey = () => `${state.activeConversationProjectId || state.activeProjectId || ""}:${state.activeSessionId || state.activeSessionPath || ""}`;
 let lastActive = activeKey();
 
+/** The person pressed Inbox: its list stays beside an empty middle until a conversation is opened. */
+let listChosen = false;
+
 function wanted() {
   if (!desktop.matches || body.classList.contains("focus-ui") || !body.classList.contains("ws-column-inbox")) return false;
   if (body.classList.contains("ws-page-open")) return false;
   const view = currentMobileView();
   if (view === "control") return false;
   const opening = view === "chat" && elements.messages.querySelector(".empty-state.opening");
-  return requested || !(opening || state.activeSessionId || state.activeSessionPath);
+  return requested || (!listChosen && !(opening || state.activeSessionId || state.activeSessionPath));
 }
 
 let clockTickOnly = false;
@@ -457,10 +464,9 @@ function sync() {
   if (homeChanged) window.dispatchEvent(new CustomEvent("workspace-places-changed"));
   closeButton.hidden = !(show && requested && (state.activeSessionId || state.activeSessionPath));
   if (show) {
-    home.classList.toggle("ws-home-custom", isCustomLayout());
     const drawing = JSON.stringify([
       cards.map((card) => [card.projectId, card.conversationId, card.column, card.title, card.updatedAt, card.activity, card.controlledBy, questionOf(card)]),
-      loaded, spentToday, home.clientWidth, home.clientHeight, state.username, homeViewStateKey(),
+      loaded, spentToday, state.username, homeViewStateKey(),
     ]);
     if (drawing !== shownFor) {
       shownFor = drawing;
@@ -519,20 +525,38 @@ new ResizeObserver(schedule).observe(home);
 // The brand (the mark and "Joint Bob") and the Home button above Inbox both open Home, also over an open
 // conversation, from Projects, or from Bob's page (only the person leaves it, and pressing Home is the person
 // leaving). Inbox keeps bringing the open conversation back, as it always has (workspace.js).
+let openingHome = false;
 function openHome() {
   requested = true;
+  listChosen = false;
   if (currentMobileView() === "control") setMobileView(state.activeSessionId || state.activeSessionPath ? "chat" : "sessions");
-  if (!body.classList.contains("ws-column-inbox") || body.classList.contains("ws-page-open")) byId("workspaceInboxButton").click();
+  if (!body.classList.contains("ws-column-inbox") || body.classList.contains("ws-page-open")) {
+    openingHome = true;
+    byId("workspaceInboxButton").click();
+    openingHome = false;
+  }
   schedule();
 }
-byId("workspaceHomeButton").addEventListener("click", openHome);
+// The box under the greeting is Bob's: Enter opens his chat with the words in it, ready to send.
+byId("homeAsk").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const box = byId("homeAskInput");
+  openBobChat(box.value.trim());
+  box.value = "";
+});
+
+byId("workspaceHomeButton").addEventListener("click", () => {
+  // The Teams page is a page of its own with no places: its home button is the way back to the app.
+  if (body.classList.contains("teams-view")) location.assign("/");
+  else openHome();
+});
 byId("workspaceNavHomeButton")?.addEventListener("click", openHome);
 window.addEventListener("workspace-place", (event) => {
   if (event.detail?.place === "home") openHome();
 });
-byId("workspaceInboxButton").addEventListener("click", (event) => {
-  // Pressed by the person (not by Home itself): Inbox is the open conversation again.
-  if (event.isTrusted) requested = false;
+byId("workspaceInboxButton").addEventListener("click", () => {
+  // Not pressed by Home itself: Inbox is the open conversation again.
+  if (!openingHome) { requested = false; listChosen = true; }
   schedule();
 });
 // Home shown over a conversation closes back to it: the close button, or Esc outside fields and dialogs.

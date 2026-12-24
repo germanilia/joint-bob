@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import path from "node:path";
 import type { Page } from "playwright-core";
@@ -53,9 +54,12 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   }
 
   // Open Control Center -> Automations.
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.getByTestId("control-tab-automations").waitFor({ state: "attached" });
   await page.getByTestId("workspace-automations-button").click();
+  // A computer opens on the flows; the list is one switch away.
+  await page.getByTestId("automation-flow-card").first().waitFor();
+  await page.getByTestId("automations-view-table").click();
   await page.getByTestId("automation-row").first().waitFor();
 
   const badge = page.getByTestId("automation-row").filter({ hasText: "Release Gate Worker" }).locator(".aflow-plan-chip");
@@ -73,14 +77,14 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
     node.classList.add("running");
     const ring = getComputedStyle(node, "::after");
     const bounds = node.getBoundingClientRect();
-    const cell = node.closest(".automation-name")!.getBoundingClientRect();
+    const cell = row.getBoundingClientRect();
     // Include the pulse at its maximum scale of 1.12.
     const radius = (bounds.width / 2 - parseFloat(ring.left)) * 1.12;
     node.classList.remove("running");
     return Math.min(bounds.left - cell.left, bounds.top - cell.top, cell.bottom - bounds.bottom,
       cell.right - bounds.right) + bounds.width / 2 - radius;
   });
-  assert.ok(clearance >= 0, `Running avatar ring fits inside the name cell throughout its pulse (clearance ${clearance}px)`);
+  assert.ok(clearance >= 0, `Running avatar ring fits inside its row throughout its pulse (clearance ${clearance}px)`);
 
   // Switch to Flow view.
   await page.getByTestId("automations-view-flow").click();
@@ -109,17 +113,17 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   assert.deepEqual(redrawErrors, [], "Flow redraws when the shared project filter changes");
 
   const summary = page.locator("button.aflow-stat");
-  assert.equal(await summary.count(), 5);
-  await summary.filter({ hasText: "Failures" }).click();
+  assert.equal(await summary.count(), 6);
+  await summary.filter({ hasText: "Failed" }).click();
   assert.equal(await lanes.count(), 0);
   await page.getByTestId("automations-view-table").click();
   assert.equal(await page.getByTestId("automation-row").count(), 0);
-  await summary.filter({ hasText: "Workers" }).click();
+  await summary.filter({ hasText: "All" }).click();
   await page.getByTestId("automation-row").first().waitFor();
   await page.getByTestId("automations-view-flow").click();
   assert.equal(await lanes.count(), 19);
   assert.match(await card.innerText(), /Run tests and post summary/);
-  assert.equal(await summary.filter({ hasText: "Failures" }).locator("strong").innerText(), "0");
+  assert.equal(await summary.filter({ hasText: "Failed" }).locator("strong").innerText(), "0");
   const example = await page.evaluate(async () => {
     const { createAutomationFlowView, createAutomationFilters } = await import("/app/automation-flow.js");
     const view = createAutomationFlowView({});
@@ -133,12 +137,13 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
     const builtIn = { automatic: true, draftedAt: null, phases: ["accepted", "started", "completed"].map(id => ({ id, name: id })) };
     view.render([
       { ...rows[0], plan: builtIn },
-      { ...rows[1], plan: builtIn, latestExecution: { status: "failed", startedAt: "2026-12-15", finishedAt: "2026-12-15" } },
+      { ...rows[1], plan: builtIn, latestExecution: { sessionId: "run-chat", status: "failed", startedAt: "2026-12-15", finishedAt: "2026-12-15" } },
       { ...rows[0], kind: "webhook", plan: builtIn },
       { ...rows[0], plan: builtIn, activeRuns: 1, last: { state: "running" }, latestExecution: { status: "running", startedAt: "2026-12-15" } },
     ]);
     const stages = Array.from(view.element.querySelectorAll(".aflow-lane"), lane =>
       Array.from(lane.querySelectorAll(".aflow-phase .cluster-badge"), badge => badge.textContent));
+    const links = Array.from(view.element.querySelectorAll(".aflow-lane"), lane => lane.querySelectorAll("[data-testid=automation-flow-open]").length);
     view.render(rows);
     const filters = createAutomationFilters(() => {});
     filters.render(rows);
@@ -162,13 +167,14 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
     }
     view.element.remove();
     return {
-      stages, widths,
+      stages, widths, links,
       matches,
       stats: Array.from(filters.element.querySelectorAll(".aflow-stat"), (n: Element) => n.textContent),
       checks: Array.from(view.element.querySelectorAll(".aflow-verdict"), (n: Element) => n.textContent),
       outcomes: Array.from(view.element.querySelectorAll(".aflow-outcome .cluster-badge"), (n: Element) => n.textContent),
     };
   });
+  assert.deepEqual(example.links, [0, 1, 0, 0], "A worker whose last run has a conversation links to it");
   assert.deepEqual(example.stages, [
     ["Completed", "Completed", "Completed"],
     ["Completed", "Completed", "Failed"],
@@ -178,10 +184,10 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   for (const row of example.widths.flat()) {
     assert.ok(row.overflow <= 1 && row.nameHeight <= 60, JSON.stringify(row));
   }
-  assert.deepEqual(example.matches, [["0", "1", "2"], ["2"], ["1"], ["1"], ["0"]]);
-  assert.ok(example.stats.includes("1Failures"));
-  assert.ok(example.stats.includes("1Possible gaps"));
-  assert.ok(example.stats.includes("1Unverified"));
+  assert.deepEqual(example.matches, [["0", "1", "2"], ["2"], ["1"], ["1"], ["0"], []]);
+  assert.ok(example.stats.includes("Failed1"));
+  assert.ok(example.stats.includes("Possible gaps1"));
+  assert.ok(example.stats.includes("Unverified1"));
   assert.deepEqual(example.checks, ["Unverified", "Possibly missed", "Verified"]);
   assert.deepEqual(example.outcomes, ["Succeeded", "Failed", "Webhook refused"]);
   assert.equal(await lanes.filter({ hasText: "Webhook worker 1" }).first().getByTestId("automation-flow-phase").count(), 3);
@@ -267,8 +273,12 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   await page.getByTestId("automation-row").filter({ hasText: "Checks release readiness before tagging" }).waitFor();
   assert.equal(await updatedCard.getByTestId("automation-flow-phase").count(), 3, "All 3 phases render in Flow view");
 
-  const toggle = page.getByTestId("automations-step-alerts");
-  assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+  // The page's menu says whether this browser alerts, with a check mark.
+  const switchAlerts = async () => { await page.getByTestId("automations-menu").click(); await page.getByTestId("automations-step-alerts").click(); };
+  await page.getByTestId("automations-menu").click();
+  assert.match(await page.getByTestId("automations-step-alerts").innerText(), /✓/);
+  await page.keyboard.press("Escape");
+  await page.mouse.click(2, 2);
   let requestId = "issue-a";
   const result = await call<{ rows: Array<{ name: string; recentIssues?: unknown }> }>(page, "GET", "/api/control-center/automations");
   await page.route("**/api/control-center/automations", async route => {
@@ -285,8 +295,8 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   await notice.waitFor({ state: "detached" });
   await refreshAlerts();
   assert.equal(await notice.count(), 0);
-  await toggle.click();
-  assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+  await switchAlerts();
+  assert.equal(await page.evaluate(async () => localStorage.getItem("jb.automationAlerts." + (await import("/app/state.js")).state.accountId)), "off");
   requestId = "issue-b";
   await refreshAlerts();
   assert.equal(await notice.count(), 0);

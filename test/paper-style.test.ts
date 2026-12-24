@@ -7,10 +7,10 @@ import test from "node:test";
 const text = (path: string) => readFile(path, "utf8");
 const FONT_FILES = ["/fonts/dm-sans.woff2", "/fonts/young-serif.woff2"];
 
-test("the Paper stylesheet loads after every other stylesheet", async () => {
+test("the native look loads last, over the Paper palettes", async () => {
   const page = await text("public/index.html");
   const sheets = [...page.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((match) => match[1]);
-  assert.equal(sheets.at(-1), "/paper.css");
+  assert.deepEqual(sheets.slice(-2), ["/paper.css", "/native.css"]);
 });
 
 test("Paper fonts ship with their licences", async () => {
@@ -23,7 +23,7 @@ test("Paper fonts ship with their licences", async () => {
 test("the worker caches the Paper files", async () => {
   const worker = await text("public/sw.js");
   const shell = JSON.parse(/const APP_SHELL = (\[[^\n]+\]);/.exec(worker)![1]) as string[];
-  for (const file of ["/paper.css", ...FONT_FILES]) assert.ok(shell.includes(file), `${file} is missing from APP_SHELL`);
+  for (const file of ["/paper.css", "/native.css", ...FONT_FILES]) assert.ok(shell.includes(file), `${file} is missing from APP_SHELL`);
 });
 
 test("Paper sets the tokens for every theme", async () => {

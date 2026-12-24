@@ -22,6 +22,7 @@ type MockPage = EventEmitter & {
   evaluate(expression: string): Promise<unknown>; close(): Promise<void>;
   setUrl(url: string, emit?: boolean): void; visible: Map<string, boolean>; calls: Record<string, number>;
   detectionResult: "credentials" | "challenge" | null;
+  detectionError: Error | null;
   detectionGate: null | { entered: ReturnType<typeof deferred>; release: ReturnType<typeof deferred> };
   visibilityGate: null | { entered: ReturnType<typeof deferred>; release: ReturnType<typeof deferred> };
   evaluateGate: null | { entered: ReturnType<typeof deferred>; release: ReturnType<typeof deferred> };
@@ -36,7 +37,7 @@ function fixture(t: TestContext) {
     const visible = new Map<string, boolean>();
     const calls: Record<string, number> = { goto: 0, text: 0, key: 0, evaluate: 0, close: 0 };
     const page = Object.assign(new EventEmitter(), {
-      url: () => url, title: async () => "", mainFrame: () => frame, visible, calls, detectionResult: null as MockPage["detectionResult"],
+      url: () => url, title: async () => "", mainFrame: () => frame, visible, calls, detectionResult: null as MockPage["detectionResult"], detectionError: null as MockPage["detectionError"],
       detectionGate: null as MockPage["detectionGate"], visibilityGate: null as MockPage["visibilityGate"], evaluateGate: null as MockPage["evaluateGate"],
       setUrl(next: string, emit = true) { url = next; if (emit) page.emit("framenavigated", frame); },
       async goto(next: string) { calls.goto++; page.setUrl(next); },
@@ -46,7 +47,7 @@ function fixture(t: TestContext) {
         const item = { async isVisible() { if (page.visibilityGate) { page.visibilityGate.entered.resolve(); await page.visibilityGate.release.promise; } return visible.get(selector) ?? false; } };
         return { filter: () => ({ first: () => item }), first: () => item, ariaSnapshot: async () => "", waitFor: async () => {} };
       },
-      async evaluate(expression: string) { if (expression === browserLoginDetectionScript) { const result = page.detectionResult; if (page.detectionGate) { page.detectionGate.entered.resolve(); await page.detectionGate.release.promise; } return result; } calls.evaluate++; if (page.evaluateGate) { page.evaluateGate.entered.resolve(); await page.evaluateGate.release.promise; } return true; },
+      async evaluate(expression: string) { if (expression === browserLoginDetectionScript) { if (page.detectionError) throw page.detectionError; const result = page.detectionResult; if (page.detectionGate) { page.detectionGate.entered.resolve(); await page.detectionGate.release.promise; } return result; } calls.evaluate++; if (page.evaluateGate) { page.evaluateGate.entered.resolve(); await page.evaluateGate.release.promise; } return true; },
       async close() { calls.close++; page.emit("close"); },
       bringToFront: async () => {}, waitForFunction: async () => true, screenshot: async () => Buffer.from(""),
     });
@@ -141,6 +142,25 @@ test("automatic login labels are bounded while preserving the exact origin", asy
     const paused = await waitForAssertion(async () => { const view = await runtime.get(session.id); assert.ok(view.loginRequest); return view; });
     assert.equal(paused.loginRequest!.expectedOrigin, origin);
     assert.equal(paused.loginRequest!.label.length, 80);
+  } finally { await cleanup(runtime, session.id, "cleanup"); }
+});
+
+test("login detection on a crashed tab is not logged as an error, and other failures still are", async t => {
+  const f = fixture(t), runtime = f.runtime(); const session = await runtime.create({ ...start(), url: "https://login.example.test" }); const page = f.pages.at(-1)!;
+  const logged = t.mock.method(console, "error", () => {});
+  const failures = () => logged.mock.calls.filter(call => call.arguments[0] === "Browser login detection failed").length;
+  const detect = async (error: string) => {
+    page.detectionError = new Error(error);
+    await runtime.get(session.id);
+    await (runtime as unknown as { sessions: Map<string, { loginDetection?: Promise<void> }> }).sessions.get(session.id)!.loginDetection;
+  };
+  try {
+    page.setUrl("https://login.example.test/sign-in");
+    await detect("page.evaluate: Target crashed ");
+    await detect("page.evaluate: Target crashed ");
+    assert.equal(failures(), 0);
+    await detect("page.evaluate: TypeError: unexpected page state");
+    assert.equal(failures(), 1);
   } finally { await cleanup(runtime, session.id, "cleanup"); }
 });
 

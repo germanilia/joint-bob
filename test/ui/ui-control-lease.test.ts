@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import { nativeUiFixture, openBobChat } from "./native-ui-fixture.js";
 
-test("opening a conversation from the Inbox on Bob's page takes control, Esc or Close gives it back, and Keep Bob out keeps it after closing", async (t) => {
+test("opening a conversation from Bob's page takes control, Esc or Close gives it back, and Keep Bob out keeps it after closing", async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
   await page.goto(node.url);
   await page.locator("#loginDialog[open]").waitFor();
@@ -46,11 +47,10 @@ test("opening a conversation from the Inbox on Bob's page takes control, Esc or 
     };
   })()`);
 
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await openBobChat(page);
-  // The conversations are the left column's Inbox, beside Bob's page.
-  const card = page.getByTestId("workspace-group-row").filter({ hasText: real.title });
-  await card.waitFor();
+  // What the Open button of a message on Bob's page does.
+  const openCard = (column = "running") => page.evaluate(`import("/app/control-center.js").then(({ openConversation }) => openConversation(${JSON.stringify({ ...real, column, turnRunning: column === "running" })}))`);
   const composer = page.locator("#composer");
   const mode = page.getByTestId("control-popup-mode");
 
@@ -60,7 +60,7 @@ test("opening a conversation from the Inbox on Bob's page takes control, Esc or 
   // Opening a card puts the person in control at once: the message box and "Give back to Bob", without pressing Take control.
   // On Bob's page the popup bar is the one control line: it carries Give back, and the lease banner stays hidden.
   const giveBack = page.getByTestId("control-popup-bar").getByTestId("control-lease-give-back");
-  await card.click();
+  await openCard();
   await page.getByTestId("control-popup-bar").waitFor({ state: "visible" });
   assert.equal(await page.locator("body.view-control.control-popup").count(), 1, "Bob's page stays under the conversation");
   await giveBack.waitFor({ state: "visible" });
@@ -75,6 +75,7 @@ test("opening a conversation from the Inbox on Bob's page takes control, Esc or 
   assert.equal(await keepOut.isChecked(), false);
   assert.deepEqual(await lease(), ["take"]);
   // The whole message box fits in the window: the popup is never taller than the space under its top edge.
+  await page.evaluate(() => Promise.all(document.querySelector("#chatPanel")!.getAnimations().map((motion) => motion.finished))); // it slides in
   const fit = await page.evaluate(() => ({ composer: document.querySelector("#composer")!.getBoundingClientRect().bottom, panel: document.querySelector("#chatPanel")!.getBoundingClientRect().bottom, window: innerHeight }));
   assert.ok(fit.composer <= fit.panel && fit.panel <= fit.window, `composer ${fit.composer}, panel ${fit.panel}, window ${fit.window}`);
 
@@ -96,7 +97,7 @@ test("opening a conversation from the Inbox on Bob's page takes control, Esc or 
   assert.deepEqual(await lease(), ["take", "release", "take", "release"]);
 
   // Keep Bob out: closing no longer gives it back, and reopening shows it still kept out.
-  await card.click();
+  await openCard();
   await composer.waitFor({ state: "visible" });
   await keepOut.check();
   await page.waitForFunction(() => /even after you close/.test(document.querySelector("#controlPopupMode")!.textContent!));
@@ -105,7 +106,7 @@ test("opening a conversation from the Inbox on Bob's page takes control, Esc or 
   await page.waitForTimeout(300);
   assert.deepEqual(await lease(), ["take", "release", "take", "release", "take", "keep-out"]);
   await page.evaluate("window.dispatchEvent(new CustomEvent('control-center-changed'))");
-  await card.click();
+  await openCard();
   await composer.waitFor({ state: "visible" });
   await page.waitForFunction(() => (document.querySelector('[data-testid="control-popup-keep-out-toggle"]') as HTMLInputElement).checked);
   // Turning it off lets Bob back in once the conversation closes.
@@ -117,9 +118,7 @@ test("opening a conversation from the Inbox on Bob's page takes control, Esc or 
 
   // One that waits for the person opens with them in control, ready to answer, without pressing Take control.
   await page.evaluate("window.__column = 'needs-you'; window.dispatchEvent(new CustomEvent('control-center-changed'))");
-  const waiting = page.getByTestId("workspace-group-needs-you").getByTestId("workspace-group-row").filter({ hasText: real.title });
-  await waiting.waitFor();
-  await waiting.click();
+  await openCard("needs-you");
   await giveBack.waitFor({ state: "visible" });
   await composer.waitFor({ state: "visible" });
   assert.match(await mode.innerText(), /You're in it/);

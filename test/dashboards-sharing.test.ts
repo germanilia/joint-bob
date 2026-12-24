@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rmdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -110,15 +111,49 @@ test("a twin receives a dashboard inactive, runs it only after approval, and fol
 
     const publishedFrame = await (await fetch(`${b.url}/api/dashboards/${id}/frame?projectId=${projectId}`, { headers: { cookie: authB.cookie } })).text();
     assert.equal(publishedFrame.includes('"version":1'), true, "the approved twin dashboard displays the owner's last published result");
+    // Simulate a machine that missed the owner's change notice. Its own script would produce version 2.
+    const local = path.join(b.dataDir, "dashboards", id);
+    const shared = path.join(local, "shared-payload.json");
+    await writeFile(shared, JSON.stringify({ generatedAt: "2026-10-23T09:00:00Z", version: 0 }));
     assert.equal((await api(b, authB, "POST", `/dashboards/${id}/refresh`, { target: "live", projectId })).status, 202);
     const ran = await waitFor(() => api<View>(b, authB, "GET", `/dashboards/${id}?projectId=${projectId}`), (view) => view.body.dashboard.lastRefresh !== null && !view.body.dashboard.running, "the twin's refresh");
     assert.equal(ran.body.dashboard.lastRefresh.ok, true, JSON.stringify(ran.body.dashboard.lastRefresh));
+    assert.equal(existsSync(path.join(local, "payload.json")), false, "a shared result must never run the script on the recipient");
+    assert.equal(JSON.parse(await readFile(shared, "utf8")).version, 1, "refresh fetches the actual published data");
+    assert.equal(ran.body.dashboard.publishedAt, "2026-10-24T09:00:00Z");
+    assert.equal(ran.body.dashboard.refreshFromOwner, true);
+
+    const ready = path.join(root, "feed-ready");
+    const scheduled = await api<View>(a, authA, "POST", "/automations", {
+      name: "Build feed", trigger: "schedule", executionMode: "command", context: `test -f "${ready}"`, runInWorktree: false,
+      target: { kind: "project", projectId }, schedule: { frequency: "daily", hour: 9, minute: 15, weekday: 1, timezone: "UTC" },
+    });
+    assert.equal(scheduled.status, 201);
+    const sourceId = scheduled.body.automation.id;
+    const bindings = path.join(a.dataDir, "dashboard-publishers");
+    await mkdir(bindings);
+    await writeFile(path.join(bindings, sourceId + ".json"), JSON.stringify({ id, digest: editedDefinition.body.digest }));
+    assert.equal((await api(a, authA, "POST", `/automations/${sourceId}/run`, {})).status, 200);
+    const history = () => api<View>(a, authA, "GET", `/automations/${sourceId}/history`);
+    await waitFor(history, (view) => view.body.runs[0]?.status === "failed", "a failed command");
+    const ownerPayload = path.join(a.dataDir, "dashboards", id, "payload.json");
+    assert.equal(JSON.parse(await readFile(ownerPayload, "utf8")).version, 1, "a failed command cannot publish");
+    await writeFile(ready, "");
+    assert.equal((await api(a, authA, "POST", `/automations/${sourceId}/run`, {})).status, 200);
+    const receivedVersion = async () => JSON.parse(await readFile(shared, "utf8")).version;
+    await waitFor(receivedVersion, version => version === 2, "a successful scheduled command to publish the newer version to its twin");
 
     assert.equal((await api(b, authB, "POST", `/dashboards/${id}/messages`, { text: "Make version 4", projectId })).status, 202);
     await waitFor(() => api<View>(b, authB, "GET", `/dashboards/${id}?projectId=${projectId}`), (view) => !view.body.dashboard.running, "the stale editor draft");
     await build(a, authA, id, projectId, 3);
     const changed = await waitFor(() => listing(b, authB, projectId), (view) => view.body.dashboards.find((d: View) => d.id === id)?.title === "Bugs v3", "the owner's change");
     const updated = changed.body.dashboards.find((d: View) => d.id === id);
+    assert.equal((await api(a, authA, "POST", `/automations/${sourceId}/run`, {})).status, 200);
+    await waitFor(history, (view) => view.body.runs.length === 3 && view.body.runs[0].status === "succeeded", "the next scheduled command");
+    const owner = await api<View>(a, authA, "GET", `/dashboards/${id}?projectId=${projectId}`);
+    assert.equal(owner.body.dashboard.running, null);
+    assert.equal(JSON.parse(await readFile(ownerPayload, "utf8")).version, 2,
+      "a changed definition cannot inherit the previous version's automatic refresh permission");
     assert.equal(updated.approved, false, "new code needs a new approval");
     assert.equal(updated.active, false);
     assert.equal((await api(b, authB, "POST", `/dashboards/${id}/refresh`, { target: "live", projectId })).status, 403);
@@ -154,10 +189,39 @@ test("a twin receives a dashboard inactive, runs it only after approval, and fol
     assert.equal((await api(b, authB, "POST", `/dashboards/${privateId}/approve`, { digest: privateDefinition.body.digest, projectId })).status, 200);
     const privateFrame = await (await fetch(`${b.url}/api/dashboards/${privateId}/frame?projectId=${projectId}`, { headers: { cookie: authB.cookie } })).text();
     assert.equal(privateFrame.includes('"version":6'), false, "approving the definition does not reveal the owner's results");
+    assert.equal((await api(b, authB, "POST", `/dashboards/${privateId}/refresh`, { target: "live", projectId })).status, 202);
+    const localRun = await waitFor(() => api<View>(b, authB, "GET", `/dashboards/${privateId}?projectId=${projectId}`), (view) => view.body.dashboard.lastRefresh?.ok && !view.body.dashboard.running, "the receiver's private refresh");
+    assert.equal(localRun.body.dashboard.refreshFromOwner, false);
+    assert.equal(JSON.parse(await readFile(path.join(b.dataDir, "dashboards", privateId, "payload.json"), "utf8")).version, 6);
+
+    // The other dashboard has a broken storage path. A targeted refresh must leave it alone.
+    const other = path.join(b.dataDir, "dashboards", privateId, "shared-payload.json");
+    await mkdir(other);
+    assert.equal((await api(b, authB, "POST", `/dashboards/${id}/refresh`, { target: "live", projectId })).status, 202);
+    const single = await waitFor(() => api<View>(b, authB, "GET", `/dashboards/${id}?projectId=${projectId}`),
+      (view) => view.body.dashboard.lastRefresh?.at !== ran.body.dashboard.lastRefresh.at && !view.body.dashboard.running, "refresh of just one dashboard");
+    await rmdir(other);
+    assert.equal(single.body.dashboard.lastRefresh.ok, true, single.body.dashboard.lastRefresh.error);
 
     assert.equal((await api(a, authA, "DELETE", `/dashboards/${id}?projectId=${projectId}`)).status, 200);
     const gone = await waitFor(() => listing(b, authB, projectId), (view) => !view.body.dashboards.some((d: View) => d.id === id), "the owner's deletion");
     assert.ok(gone.body.dashboards.some((d: View) => d.id === copied.body.dashboard.id), "the local copy stays");
+
+    // Make the other node the owner and disconnect it after a successful publication.
+    const copyId = copied.body.dashboard.id;
+    assert.equal((await api(b, authB, "POST", `/dashboards/${copyId}/refresh`, { target: "live", projectId })).status, 202);
+    await waitFor(() => listing(a, authA, projectId), (view) => view.body.dashboards.some((d: View) => d.id === copyId && d.publishedAt), "the copy's publication");
+    const copyDefinition = await api<View>(a, authA, "GET", `/dashboards/${copyId}/definition?projectId=${projectId}`);
+    assert.equal((await api(a, authA, "POST", `/dashboards/${copyId}/approve`, { digest: copyDefinition.body.digest, projectId })).status, 200);
+    await stopDevNode(servers.pop()!);
+    assert.equal((await api(a, authA, "POST", `/dashboards/${copyId}/refresh`, { target: "live", projectId })).status, 202);
+    const offline = await waitFor(() => api<View>(a, authA, "GET", `/dashboards/${copyId}?projectId=${projectId}`),
+      (view) => view.body.dashboard.lastRefresh && !view.body.dashboard.running, "the unavailable owner's refresh");
+    assert.equal(offline.body.dashboard.lastRefresh.ok, false);
+    assert.match(offline.body.dashboard.lastRefresh.error, /Could not fetch results from the dashboard owner/);
+    const directory = path.join(a.dataDir, "dashboards", copyId);
+    assert.equal(existsSync(path.join(directory, "payload.json")), false);
+    assert.equal(JSON.parse(await readFile(path.join(directory, "shared-payload.json"), "utf8")).version, 3, "the last good result remains visible");
   } finally {
     for (const server of servers) await stopDevNode(server);
   }

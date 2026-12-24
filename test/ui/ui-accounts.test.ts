@@ -18,7 +18,7 @@ test("the admin signs in by email, sees the Node tab, and an account without an 
   await page.getByTestId("login-username-input").fill(`${environment.username}@example.test`);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 30_000 });
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached", timeout: 30_000 });
 
   await page.getByTestId("settings-open-button").click();
   const nodeTab = page.getByTestId("settings-tab-node");
@@ -40,7 +40,7 @@ test("the admin signs in by email, sees the Node tab, and an account without an 
   assert.equal(await page.getByTestId("login-password-input").isVisible(), false, "a signed-in user isn't asked for a password again");
   await page.getByTestId("login-email-input").fill("Dev.New@Example.test");
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 30_000 });
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached", timeout: 30_000 });
   const saved = new DatabaseSync(path.join(node.dataDir, "node.db"), { readOnly: true });
   assert.equal((saved.prepare("SELECT email FROM users").get() as { email: string }).email, "dev.new@example.test");
   saved.close();
@@ -54,7 +54,7 @@ test("a local user changes their email from Account settings without changing th
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 30_000 });
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached", timeout: 30_000 });
 
   const before = await page.evaluate(async () => (await fetch("/api/auth/status")).json());
   await page.getByTestId("settings-open-button").click();
@@ -75,7 +75,7 @@ test("a local user changes their email from Account settings without changing th
   await page.getByTestId("login-username-input").fill("DEV.UPDATED@EXAMPLE.TEST");
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).waitFor();
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
   const signedIn = await page.evaluate(async () => (await fetch("/api/auth/status")).json());
   assert.equal(signedIn.accountId, before.accountId, "the new email signs in to the same account");
 });
@@ -174,7 +174,7 @@ test("the admin adds a person in Users, who signs in with the one-time password"
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 30_000 });
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached", timeout: 30_000 });
   await page.getByTestId("settings-open-button").click();
   await page.getByTestId("settings-tab-users").click();
   await page.getByTestId("users-row").first().waitFor();
@@ -222,7 +222,7 @@ test("the admin runs the self-test, sees what failed, and turns multi-user mode 
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 30_000 });
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached", timeout: 30_000 });
   await page.getByTestId("settings-open-button").click();
   await page.getByTestId("settings-tab-users").click();
   await page.getByTestId("users-self-test-button").waitFor({ state: "visible" });
@@ -244,7 +244,7 @@ test("the admin runs the self-test, sees what failed, and turns multi-user mode 
   `);
   await page.keyboard.press("Escape");
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 30_000 });
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached", timeout: 30_000 });
   await page.getByTestId("settings-open-button").click();
   await page.getByTestId("settings-tab-users").click();
   await page.getByTestId("users-enable-button").waitFor({ state: "visible" });

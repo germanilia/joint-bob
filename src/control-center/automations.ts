@@ -17,7 +17,7 @@ export interface AutomationLast {
   detail: string | null;
 }
 
-export type ExecutionSummary = Pick<AutomationExecution, "requestId" | "status" | "startedAt" | "finishedAt">;
+export type ExecutionSummary = Pick<AutomationExecution, "requestId" | "sessionId" | "status" | "startedAt" | "finishedAt">;
 
 export type AutomationIssue = { requestId: string; at: string; status: "failed" | "interrupted" | "missed"; steps: string[] };
 

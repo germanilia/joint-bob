@@ -45,3 +45,10 @@ test("Guardian off here says which projects a relay covers and which nothing cov
   assert.equal(plain.short, "Severe damage or credential disclosure is not checked");
   assert.doesNotMatch(plain.why, /asks first in the projects/);
 });
+
+test("a newer AI-DLC from AWS leads to the project's AWS updates step", () => {
+  const update = { version: "2.12.0", projectId: "p1", projectName: "Shop", failure: null };
+  const [message] = systemMessages({ ...healthy, aidlcUpdate: update });
+  assert.deepEqual([message.severity, message.where, message.action], ["warn", "Shop", { label: "Open AI-DLC", open: "aidlc", projectId: "p1" }]);
+  assert.match(systemMessages({ ...healthy, aidlcUpdate: { ...update, failure: "no space left" } })[0].why, /no space left/);
+});

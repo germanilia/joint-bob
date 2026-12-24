@@ -316,6 +316,10 @@ fail on any approval request. `expectWindow` checks the focused window of the na
 against every string in `includes`. For an edit, set `requireWindow` in the same format to check the
 app's focused document before issuing the request. Use synthetic values that identify only the test item.
 
+A step such as `{"measure": ["com.microsoft.Outlook", "com.google.Chrome"]}` asks for nothing. It reads the front
+window of each of those apps that is open four times and logs the number of controls and the milliseconds, with no
+label. Run it before and after a change to how windows are read.
+
 To test a change of destination, open a TextEdit file with unique test links. Ask Bob to collect the links
 for the next request. List each URL in `expectHolding` on that step. In the next step, use `hear` to start
 an edit in TextEdit. Include `"whenChecking": "com.apple.TextEdit"` on the **second** transcript to
@@ -335,6 +339,19 @@ unset BOB_LIVE_PLAN
 folder=$(mktemp -d)
 say -v Samantha -r 148 -o "$folder/call.aiff" 'In Text Edit, point out the format menu where I can change the style and size of the text in this document.'
 echo '[{"recording":"call.aiff","expectEarlyApp":"TextEdit","expectTranscript":"in this document","expectGuide":"highlight","expectNoApproval":true}]' > "$folder/speech.json"
+sh test/bob-master-live/run.sh "$folder/speech.json" "$folder/results"
+```
+
+A scenario can hold several recordings, also between typed steps. Each one is a call of its own at the
+speed of real speech, so it shows what Bob does while the person still speaks. Set `"recognizer": "on-device"`
+on the first of them to use the Mac's own recognizer in place of the OpenAI line. In the results, `audio-start`
+in `events.jsonl` and the times of each request's trace give when a step ran against its words.
+
+```bash
+folder=$(mktemp -d)
+say -v Samantha -o "$folder/one.aiff" 'Open YouTube, and find guitar lessons for beginners.'
+say -v Samantha -o "$folder/two.aiff" 'Show me the stopwatch.'
+echo '[{"recording":"one.aiff","recognizer":"on-device"},{"recording":"two.aiff"}]' > "$folder/speech.json"
 sh test/bob-master-live/run.sh "$folder/speech.json" "$folder/results"
 ```
 

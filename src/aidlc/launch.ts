@@ -118,6 +118,7 @@ Check this against the specs. If another enabled type fits better (${config.enab
 Read \`.aidlc/config.json\` and \`.aidlc/workflows/README.md\` first.
 
 ${typeBlock}
+Planning depth: ${config.defaultDepth}, the project's default (\`--depth ${config.defaultDepth}\`). Use another only if the people taking part ask for it.
 
 ${participantsBlock(launch, suggestion)}
 

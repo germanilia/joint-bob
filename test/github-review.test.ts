@@ -373,3 +373,36 @@ test("GitHub errors do not leak token or retry an uncertain write", async () => 
     assert.equal(calls, 1);
   });
 });
+
+test("dashboard replies check the live GitHub target before posting a decision or comment", async () => {
+  await fixture("https://github.com/acme/widget.git", async (dir) => {
+    const writes: unknown[] = [];
+    const url = "https://github.com/acme/widget/pull/42";
+    const updated = "2026-12-21T07:00:00Z";
+    const item = { html_url: url, state: "open", updated_at: updated, comments: 1, head: { sha: "a".repeat(40) }, labels: [{ name: "needs-decision" }] };
+    const github = await createGitHubReview(dir, "fixture", async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (init?.method === "POST") {
+        writes.push([path, JSON.parse(String(init.body))]);
+        return Response.json({ id: 7 });
+      }
+      assert.equal(path, item.head ? "/repos/acme/widget/pulls/42" : "/repos/acme/widget/issues/42");
+      return Response.json(item);
+    });
+    const answer = { number: 42, url, updated, comments: 1, head: item.head.sha, decision: true, body: "Use B" };
+    for (const change of [{ url: "https://github.com/acme/other/pull/42" }, { comments: 0 }, { head: "b".repeat(40) }, { updated: "2026-12-20T07:00:00Z" }, { decision: false }]) {
+      await assert.rejects(github.reply({ ...answer, ...change }, "Sam"), { status: 409 });
+    }
+    item.state = "closed";
+    await assert.rejects(github.reply(answer, "Sam"), { status: 409 });
+    assert.deepEqual(writes, []);
+    item.state = "open";
+    await github.reply(answer, "Sam");
+    Object.assign(item, { html_url: "https://github.com/acme/widget/issues/42", head: undefined, labels: [] });
+    await github.reply({ ...answer, head: null, url: item.html_url, decision: false }, "Sam");
+    assert.deepEqual(writes, [
+      ["/repos/acme/widget/issues/42/comments", { body: "Decision from Sam: Use B" }],
+      ["/repos/acme/widget/issues/42/comments", { body: "Use B" }],
+    ]);
+  });
+});

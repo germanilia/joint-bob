@@ -17,7 +17,7 @@ export interface SystemMessage {
   why: string;
   steps: string[];
   /** The button that goes to the fix: which screen it opens. */
-  action: { label: string; open: "bob-settings" | "settings-guardian" | "settings-cluster" | "settings-harnesses" } | null;
+  action: { label: string; open: "bob-settings" | "settings-guardian" | "settings-cluster" | "settings-harnesses" | "aidlc"; projectId?: string } | null;
 }
 
 /** What the server found out about itself; `systemMessages` turns it into messages, and nothing else decides what is shown. */
@@ -33,6 +33,8 @@ export interface SystemFacts {
   claudeSignedOut: boolean;
   /** Machines of the person's own that do not answer, with how many of their conversations run there. */
   machinesAway: Array<{ id: string; name: string; conversations: number }>;
+  /** A newer AWS AI-DLC than this machine has, and a project that follows it. */
+  aidlcUpdate?: { version: string; projectId: string; projectName: string; failure: string | null } | null;
 }
 
 const GUARDIAN: Record<Exclude<ProductionGuardStatus, "on">, { title: string; why: string }> = {
@@ -88,6 +90,15 @@ export function systemMessages(facts: SystemFacts): SystemMessage[] {
       why: "This machine does not answer. Its work is safe; it carries on when the machine is back.",
       steps: ["Check that the machine is on and online (`tailscale status` shows it, if you use Tailscale).", "On the machine, restart Joint Bob.", "Press Check again, or move its conversations to this machine from the control center."],
       action: { label: "Open Settings → Cluster", open: "settings-cluster" },
+    });
+  }
+  if (facts.aidlcUpdate) {
+    const { version, projectId, projectName, failure } = facts.aidlcUpdate;
+    messages.push({
+      id: "aidlc-update", severity: "warn", title: `AI-DLC ${version} from AWS is available`, short: failure ? "It could not be installed by itself" : "This machine has an older one", where: projectName,
+      why: failure ? `Joint Bob tried to install it and AWS's tool said: ${failure}` : "Projects set up with AI-DLC here still use the older version. They work, without what AWS changed since.",
+      steps: ["Open AI-DLC and go to `AWS updates`.", "Read what is new, then choose Update, or keep the project on its version with a pin.", "To have new versions installed by themselves, tick that in the same step."],
+      action: { label: "Open AI-DLC", open: "aidlc", projectId },
     });
   }
   return messages;

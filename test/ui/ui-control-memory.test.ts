@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -43,7 +44,7 @@ test("Bob's memory tab: topics with links, search, paging, edit and delete; what
     };
   })()`);
 
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   // His memory opens from his chat, and the head names it.
   await page.getByTestId("bob-memory-button").click();
   assert.equal(await page.locator("#controlCenterPanel > .panel-bar h1").innerText(), "Bob's memory");
@@ -103,8 +104,8 @@ test("Bob's memory tab: topics with links, search, paging, edit and delete; what
     const { api } = await import("/app/api.js");
     for (const name of list) await api("/api/control-center/memory/topics", { method: "POST", body: JSON.stringify({ name, description: `About ${name}`, body: `Text of ${name}.` }) });
   }, names);
-  await page.getByTestId("projects-open-control-center-button").click();
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
+  await openControlCenter(page);
   await page.getByTestId("bob-memory-button").click();
   await page.waitForFunction(() => {
     const list = document.querySelector('[data-testid="memory-topic-list"]');
@@ -198,8 +199,8 @@ test("Bob's memory tab: topics with links, search, paging, edit and delete; what
   assert.equal(await page.getByTestId("memory-ask-before").isChecked(), false);
   await page.getByTestId("memory-ask-before").check();
   await page.waitForFunction(async () => (await (await fetch("/api/control-center/bob/settings")).json()).askBeforeSaving === true);
-  await page.getByTestId("projects-open-control-center-button").click();
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
+  await openControlCenter(page);
   await page.getByTestId("bob-memory-button").click();
   await page.waitForFunction(() => (document.querySelector('[data-testid="memory-ask-before"]') as HTMLInputElement).checked);
   await page.getByTestId("memory-ask-before").uncheck();
@@ -213,7 +214,7 @@ test("Bob's memory tab: topics with links, search, paging, edit and delete; what
     await api("/api/control-center/memory/topics", { method: "POST", body: JSON.stringify({ name: "elsewhere-only", description: "About the other project", body: "Only there.", project }) });
   }, elsewhere.id);
   await page.evaluate(async (id) => (await import("/app/control-center.js")).focusProject(id), here.id);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.getByTestId("bob-memory-button").click();
   await page.getByTestId("memory-search").fill("elsewhere");
   await page.waitForFunction(() => document.querySelector('[data-testid="memory-topic-list"]')?.textContent?.includes("No topic matches"));
@@ -225,7 +226,7 @@ test("Bob's memory tab: topics with links, search, paging, edit and delete; what
   assert.ok((await rowNames(page)).every((name) => name?.startsWith("topic-")), "topics about no project show");
   assert.match(await page.getByTestId("memory-filter-note").innerText(), new RegExp(here.name));
   await page.evaluate(async () => (await import("/app/control-center.js")).focusProject(null));
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.getByTestId("bob-memory-button").click();
   await page.getByTestId("memory-search").fill("elsewhere");
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="memory-topic"]').length === 1);

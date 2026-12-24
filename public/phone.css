@@ -54,7 +54,7 @@
     display: grid; place-items: center; width: 44px; height: 44px; padding: 4px; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--accent) 16%, transparent);
     background-clip: content-box; box-shadow: none; color: var(--heading); font: 700 13px/1 var(--sans);
   }
-  .ph-greeting { margin: 4px 20px 0; color: var(--heading); font: 400 clamp(26px, 7.6vw, 32px)/1.12 var(--serif); letter-spacing: -0.015em; overflow-wrap: anywhere; }
+  .ph-greeting { margin: 4px 20px 0; color: var(--heading); font: 650 clamp(26px, 7.6vw, 32px)/1.12 var(--serif); letter-spacing: -0.015em; overflow-wrap: anywhere; }
   .ph-counts { min-height: 22px; margin: 6px 20px 8px; color: var(--muted); font-size: 14.5px; }
   .ph-counts b { color: var(--ws-need); font-weight: 650; }
   /* Before the board has answered: a quiet bar where the counts will be, and the shape of the list under the greeting. */
@@ -109,7 +109,7 @@
   .inbox-tools.folded .inbox-tools-filters[hidden] { display: none; }
   .inbox-tools.folded .inbox-sheet-grab { display: block; flex: none; width: 36px; height: 4px; margin: 0 auto 2px; border-radius: 99px; background: var(--line-strong); }
   .inbox-tools.folded .inbox-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 4px; }
-  .inbox-tools.folded .inbox-sheet-head strong { color: var(--heading); font: 400 22px/1.2 var(--serif); }
+  .inbox-tools.folded .inbox-sheet-head strong { color: var(--heading); font: 650 22px/1.2 var(--serif); }
   .inbox-tools.folded .inbox-sheet-reset { min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--accent); font: 600 14px var(--sans); }
   .inbox-tools.folded .inbox-tools-filters > :is(.multi-select, .inbox-automation-toggle, .mine-toggle, .inbox-range) { flex: none; width: 100%; }
   .inbox-tools.folded .inbox-tools-filters .multi-select-trigger,
@@ -134,7 +134,7 @@
   }
   body.focus-ui .ws-groups .ws-group { display: block; flex: none; }
   body.focus-ui .ws-groups .ws-group + .ws-group { margin-top: 8px; }
-  body.focus-ui .ws-lab { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 42px; padding: 10px 2px 4px; color: var(--heading); font: 400 17px/1.2 var(--serif); }
+  body.focus-ui .ws-lab { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 42px; padding: 10px 2px 4px; color: var(--heading); font: 650 17px/1.2 var(--serif); }
   body.focus-ui .ws-lab i { color: var(--muted); font: 500 13px/1 var(--sans); font-style: normal; }
   body.focus-ui .ws-groups .ws-state-heading { position: sticky; top: 0; z-index: 2; height: 46px; padding-block: 0; background: var(--bg); }
   /* Filters hide part of what needs you, runs or waits for review: say so, and clear them in one tap. */
@@ -173,7 +173,7 @@
   body.focus-ui #workspaceGroupPage :is(button) { min-height: 44px; }
   body.focus-ui #workspaceGroupPage .ws-page-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 0 4px; }
   body.focus-ui #workspaceGroupPage .ws-page-crumb { margin: 0; color: var(--muted); font-size: 13px; }
-  body.focus-ui #workspaceGroupPage h1 { margin: 0; color: var(--heading); font: 400 28px/1.2 var(--serif); }
+  body.focus-ui #workspaceGroupPage h1 { margin: 0; color: var(--heading); font: 650 28px/1.2 var(--serif); }
   body.focus-ui #workspaceGroupPage #workspaceGroupClose { grid-column: 2; grid-row: 1; width: 44px; height: 44px; border: 0; background: var(--field); border-radius: 50%; }
   body.focus-ui #workspaceGroupPage .ws-page-tabs { grid-column: 1 / -1; display: flex; flex-wrap: wrap; min-width: 0; gap: 8px; }
   body.focus-ui #workspaceGroupList { flex: 1; min-height: 0; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: start; gap: 6px; }
@@ -183,10 +183,10 @@
 
   /* ---------- Projects: the list, then a project's conversations ---------- */
   body.focus-ui #projectsPanel .ws-picker-title { display: block; flex: 1; min-width: 0; }
-  body.focus-ui #projectsPanel .ws-picker-title h1 { font: 400 28px/1.15 var(--serif); }
+  body.focus-ui #projectsPanel .ws-picker-title h1 { font: 650 28px/1.15 var(--serif); }
   body.focus-ui #projectsPanel .brand-copy { display: none; }
   body.focus-ui :is(.panel-bar) { border-bottom: 0; }
-  body.focus-ui #chatsPanel .panel-title h1 { font: 400 24px/1.2 var(--serif); }
+  body.focus-ui #chatsPanel .panel-title h1 { font: 650 24px/1.2 var(--serif); }
   body.focus-ui :is(.project-card, .session-card) :is(span, small, p, em, time, b) { font-size: max(13px, 1em); }
   body.focus-ui :is(.project-card, .session-card) .project-sync-status { font-family: var(--sans); }
   body.focus-ui :is(.pin-button, .row-menu-button) { min-width: 44px; min-height: 44px; font-size: 13px; }
@@ -255,7 +255,7 @@
   .focus-grab { display: block; flex: none; width: 36px; height: 4px; margin: 0 auto 8px; border-radius: 2px; background: var(--muted); opacity: 0.4; }
   .focus-controls > header { display: flex; flex: none; align-items: flex-start; gap: 8px; padding: 0 0 12px; }
   .focus-head-copy { display: grid; flex: 1; gap: 3px; min-width: 0; padding-top: 6px; }
-  #focusContextTitle { overflow: hidden; color: var(--heading); font: 400 22px/1.2 var(--serif); text-overflow: ellipsis; white-space: nowrap; }
+  #focusContextTitle { overflow: hidden; color: var(--heading); font: 650 22px/1.2 var(--serif); text-overflow: ellipsis; white-space: nowrap; }
   #focusContextMeta { overflow: hidden; color: var(--muted); font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
   .focus-controls button:not(.searchable-select-trigger) {
     appearance: none; display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 48px; padding: 10px 12px; border: 0; border-radius: 14px;
@@ -267,7 +267,7 @@
   .focus-controls > header button { flex: 0 0 44px; justify-content: center; width: 44px; min-height: 44px; padding: 0; border-radius: 50%; background: var(--field); }
   .focus-controls > header button svg { flex-basis: 18px; width: 18px; height: 18px; }
   .focus-context-scroll { flex: 1 1 auto; min-height: 0; margin: 0 -4px; padding: 0 4px 8px; overflow: auto; overscroll-behavior: contain; }
-  .focus-heading { display: block; margin: 14px 4px 6px; color: var(--muted); font: 400 15px/1.2 var(--serif); }
+  .focus-heading { display: block; margin: 14px 4px 6px; color: var(--muted); font: 650 15px/1.2 var(--serif); }
 
   /* Activity / Files / Git / Tasks */
   .focus-panels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
@@ -374,7 +374,7 @@
   body.focus-ui #controlCenterPanel > .team-context-label { display: none; }
   body.focus-ui .control-chat-head { gap: 4px; min-height: 56px; padding: 6px 6px 6px 18px; border: 0; }
   body.focus-ui .control-chat-head > :is(.phone-back, #controlChatMonitor, #controlChatSettingsButton, #controlChatSide, .team-phone-entry) { display: none; }
-  body.focus-ui .control-chat-head > div > b { font: 400 24px/1.15 var(--serif); color: var(--heading); }
+  body.focus-ui .control-chat-head > div > b { font: 650 24px/1.15 var(--serif); color: var(--heading); }
   body.focus-ui .control-chat-head > div > small { font-size: 13px; }
   body.focus-ui #controlCenterPanel .phone-strip { flex: none; flex-wrap: nowrap; overflow-x: auto; gap: 8px; padding: 3px 16px 8px; scrollbar-width: none; }
   body.focus-ui #controlCenterPanel .phone-strip::-webkit-scrollbar, body.focus-ui #controlChatFilters::-webkit-scrollbar { display: none; }
@@ -405,9 +405,9 @@
   body.focus-ui #controlChatSettings:not([hidden]) > * { flex: none; }
   body.focus-ui #controlChatSettings input[type="checkbox"] { width: 22px; height: 22px; }
   body.focus-ui #controlChatSettings > .bob-settings-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; min-height: 56px; padding: 6px 16px 6px 6px; background: var(--bg); }
-  body.focus-ui #controlChatSettings > .bob-settings-head b { font: 400 22px/1.2 var(--serif); color: var(--heading); }
+  body.focus-ui #controlChatSettings > .bob-settings-head b { font: 650 22px/1.2 var(--serif); color: var(--heading); }
   body.focus-ui #controlChatSettings > .bob-settings-head button { min-width: 44px; min-height: 44px; font-size: 26px; }
-  body.focus-ui #controlChatSettings > b { margin: 12px 20px 6px; color: var(--muted); font: 400 15px/1.2 var(--serif); }
+  body.focus-ui #controlChatSettings > b { margin: 12px 20px 6px; color: var(--muted); font: 650 15px/1.2 var(--serif); }
   body.focus-ui #controlChatSettings > :is(label, .control-guard, .control-hint, .telegram-settings, section, div:not(.bob-settings-head)) { margin: 0 16px; }
   body.focus-ui #controlChatSettings > label {
     display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 8px 14px; background: var(--field);
@@ -438,13 +438,13 @@
   body.focus-ui #controlChatMessages .control-label { font-size: 11.5px; }
   body.focus-ui #controlChatMessages .control-time { font-size: 12.5px; }
   body.focus-ui #controlChatMessages .control-via { font-size: 13px; line-height: 1.4; }
-  body.focus-ui #controlChatMessages [data-testid="control-chat-about"] { display: inline-flex; align-items: center; min-height: 44px; font: 400 18px/1.25 var(--serif); }
+  body.focus-ui #controlChatMessages [data-testid="control-chat-about"] { display: inline-flex; align-items: center; min-height: 44px; font: 650 18px/1.25 var(--serif); }
 
   /* ---------- Teams: the same Paper page as Bob's, a tab of its own ---------- */
   /* The title is Teams (control-phone.js); Teams is a tab, so the head has no Back, and the team picker is one pill under it. */
   body.focus-ui.team-context-active .phone-view-bar { padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 6px; border-bottom: 0; background: var(--panel); }
   body.focus-ui.team-context-active .phone-view-bar > button { display: none; }
-  body.focus-ui.team-context-active .phone-view-bar > b { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; font: 400 24px/1.15 var(--serif); color: var(--heading); }
+  body.focus-ui.team-context-active .phone-view-bar > b { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; font: 650 24px/1.15 var(--serif); color: var(--heading); }
   body.focus-ui.team-context-active .phone-view-team { font: 500 15px/1.2 var(--sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   body.focus-ui .team-phone-context { display: none !important; }
   /* The sections of a team are a quiet row of tabs; the way back to Personal Bob is Bob's own tab below. */
@@ -498,7 +498,7 @@
   body.focus-ui.terminal-open:is([data-terminal-orientation="horizontal"], [data-terminal-orientation="vertical"]) .shell { width: 100vw; height: 100dvh; }
   body.focus-ui .terminal-dock :is(.terminal-resize-handle, .terminal-orientation) { display: none; }
   body.focus-ui .terminal-dock .terminal-heading { flex-wrap: wrap; gap: 8px 10px; padding: 10px 12px 10px 18px; }
-  body.focus-ui .terminal-dock .terminal-heading h2 { font: 400 22px/1.2 var(--serif); }
+  body.focus-ui .terminal-dock .terminal-heading h2 { font: 650 22px/1.2 var(--serif); }
   body.focus-ui .terminal-dock .terminal-actions { margin-left: auto; }
   body.focus-ui .terminal-dock .terminal-actions button { min-height: 44px; padding-inline: 14px; font-size: 14.5px; }
   body.focus-ui.browser-visible #browserPanel { inset: 0; z-index: 53; border: 0; border-radius: 0; box-shadow: none; padding-top: env(safe-area-inset-top, 0px); }

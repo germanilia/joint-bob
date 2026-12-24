@@ -118,7 +118,8 @@ test("what is done is told within seconds, in a region that was never used and b
   fake.made.deliver(HOME, "GuardDuty Finding", { id: "f2", type: "Recon:EC2/Portscan", title: "An instance scans ports.", description: "It asks for many ports.", severity: 8, region: HOME, createdAt: at, updatedAt: at, resource: {}, service: { eventFirstSeen: at, eventLastSeen: at } });
   const finding = await until(alerted("An instance scans ports."), 10, "the finding");
   for (const [what, { ms }] of Object.entries({ region, secret, user, finding })) assert.ok(ms < 5 * SECOND, `${what}: ${ms} ms`);
-  assert.equal([...fake.made.queues.values()].flatMap((queue) => queue.messages).length, 0, "what was judged is taken off the queue");
+  // The alert goes out first.
+  await until(() => [...fake.made.queues.values()].every((queue) => !queue.messages.length), 5, "what was judged to be taken off the queue");
 });
 
 test("each new thing has an alert of its own, however soon it follows the last one", async () => {

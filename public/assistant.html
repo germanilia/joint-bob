@@ -2,11 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f2ebdf"><link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#f7f7f9"><link rel="manifest" href="/manifest.webmanifest">
   <title>Personal assistant · Joint Bob</title>
   <script src="/assistant/theme.js"></script>
-  <link rel="preload" href="/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/fonts/young-serif.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assistant/assistant.css">
 </head>
 <body>
@@ -37,7 +35,7 @@
 
 <div class="app" id="app">
   <aside class="rail" id="rail" aria-label="Assistants, groups and requests">
-    <header class="brand"><a class="brand-home" href="/assistant.html"><span class="brand-mark" aria-hidden="true">b</span>joint bob</a><a class="brand-workspace" href="/">Workspace</a></header>
+    <header class="brand"><a class="brand-home" href="/assistant.html"><img class="brand-mark" src="/icon-mark.svg" alt="" width="26" height="26">Joint Bob</a><a class="brand-workspace" href="/">Workspace</a></header>
     <button class="rail-search" type="button" data-go="find">Find people and assistants</button>
     <div class="sec">Assistants</div><div id="rail-assistants"></div>
     <div class="sec">Groups<button class="ghost icon-small" type="button" data-sheet="new-group" aria-label="New group">+</button></div><div id="rail-groups"></div>

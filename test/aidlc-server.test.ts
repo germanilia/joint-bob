@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
+import { installFakeAidlc } from "./fake-aidlc.js";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "./dev-nodes.js";
 
 const execFileAsync = promisify(execFile);
@@ -13,7 +14,9 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
   const root = await mkdtemp(path.join(os.tmpdir(), "jb-aidlc-srv-"));
   const environment = await seedDevEnvironment(root, 1);
   const node = environment.nodes[0];
-  const server = await startDevNode(environment, node);
+  const bin = await mkdtemp(path.join(root, "bin-"));
+  await installFakeAidlc(bin);
+  const server = await startDevNode(environment, node, { PATH: `${bin}${path.delimiter}${process.env.PATH}` });
   t.after(async () => {
     try { await stopDevNode(server); }
     finally { await rm(root, { recursive: true, force: true }); }
@@ -57,6 +60,12 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
   assert.equal(statusBefore.body.legacyDetected, true);
   assert.ok(statusBefore.body.legacyPaths.includes(".aidlc-version"));
 
+  // The wizard is told which server a GitLab account signs in to, and nothing else from it.
+  const made = await api<{ account: { id: string } }>(node, session, "POST", "/secrets/accounts", { label: "Company GitLab", provider: "gitlab", replicate: false, variables: [{ name: "GITLAB_URL", kind: "value", value: "https://git.acme.test/gitlab/" }, { name: "GITLAB_TOKEN", kind: "value", value: "fake-gitlab-value" }] });
+  const withServer = await api<{ gitlabServers: Record<string, string> }>(node, session, "GET", `/projects/${encodeURIComponent(project.id)}/aidlc`);
+  assert.deepEqual(withServer.body.gitlabServers, { [made.body.account.id]: "https://git.acme.test/gitlab" });
+  assert.ok(!JSON.stringify(withServer.body).includes("fake-gitlab-value"));
+
   // 4. Preview returns files to write & legacy paths to delete
   const previewRes = await api<{ filesToWrite: Array<{ path: string }>; pathsToDelete: string[]; automationsCount: number }>(
     node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/preview`,
@@ -66,6 +75,18 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
   assert.ok(previewRes.body.filesToWrite.some((file) => file.path === ".aidlc/config.json"));
   assert.ok(previewRes.body.pathsToDelete.includes(".aidlc-version"));
   assert.equal(previewRes.body.automationsCount, 5);
+
+  // The plan lists what saving would create, and creates none of it.
+  interface Plan { missing: string | null; files: { write: string[] }; automations: { save: Array<{ slotKey: string; changes: string[] | null }>; remove: unknown[] }; webhooks: { create: unknown[]; remove: unknown[]; manual: unknown[] } }
+  const planOf = async (body: object) => (await api<Plan>(node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/plan`, body)).body;
+  const wanted = { config: catalogRes.body.recommended, bindings: { repoSlug: "example/demo" }, connect: true };
+  const planned = await planOf(wanted);
+  assert.equal(planned.automations.save.length, 5);
+  assert.ok(planned.automations.save.every((item) => item.changes === null));
+  assert.ok(planned.files.write.includes(".aidlc/config.json"));
+  assert.ok(planned.webhooks.manual.length > 0, "without an account every webhook is the person's to add");
+  assert.deepEqual(planned.webhooks.create, []);
+  assert.deepEqual((await api<{ automations: unknown[] }>(node, session, "GET", "/automations")).body.automations, []);
 
   // 5. Apply writes files, deletes legacy, commits to Git, creates managed automations
   const applyRes = await api<{
@@ -98,7 +119,21 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
   const called = await api<{ automations: Array<{ name: string; receivedCount: number }> }>(node, session, "GET", "/automations");
   assert.deepEqual(called.body.automations.filter((item) => item.receivedCount > 0), []);
 
+  // A half-filled notification channel is reported while looking, and refused when saving.
+  const unfinished = { config: catalogRes.body.recommended, bindings: { notifications: { channel: "ntfy", serviceId: null, destination: "" } } };
+  const looked = await api<{ missing: string | null; automations: unknown[] }>(node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/preview`, unfinished);
+  assert.equal(looked.status, 200);
+  assert.match(looked.body.missing!, /choose the ntfy server and a topic/);
+  assert.ok(looked.body.automations.length > 0);
+  const saved = await api(node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/apply`, unfinished);
+  assert.equal(saved.status, 400);
+
   // Project list now reports aidlcEnabled: true
+  // Planning the same settings again finds nothing to change: the plan and the save decide alike.
+  const again = await planOf({ config: catalogRes.body.recommended, bindings: { repoSlug: "example/demo" }, connect: true });
+  assert.deepEqual(again.automations.save.map((item) => item.changes), [[], [], [], [], []]);
+  assert.deepEqual([again.automations.remove, again.webhooks.create, again.webhooks.remove, again.webhooks.manual], [[], [], [], []]);
+
   const projectsAfter = await api<{ projects: Array<{ id: string; aidlcEnabled?: boolean }> }>(node, session, "GET", "/projects");
   assert.equal(projectsAfter.body.projects.find((item) => item.id === project.id)?.aidlcEnabled, true);
 
@@ -163,4 +198,32 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
     },
   );
   assert.equal(traversalRes.status, 400);
+
+  // 9. AWS's framework: its files are no leftovers once the project is set up, and a pin runs in the background
+  const configured = await api<{ enabled: boolean; legacyDetected: boolean }>(node, session, "GET", `/projects/${encodeURIComponent(project.id)}/aidlc`);
+  assert.deepEqual([configured.body.enabled, configured.body.legacyDetected], [true, false]);
+  const framework = `/projects/${encodeURIComponent(project.id)}/aidlc/framework`;
+  type Framework = { working?: boolean; installed: string; latest: string; pinned: string | null; outcome: { ok: boolean } | null };
+  const settled = async () => {
+    for (;;) {
+      const { body } = await api<Framework>(node, session, "GET", framework);
+      if (!body.working) return body;
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+    }
+  };
+  const before = await settled();
+  assert.deepEqual([before.installed, before.latest, before.pinned], ["2.11.5", "2.12.0", null]);
+  assert.equal((await api(node, session, "POST", framework, { action: "pin", version: "2.9; rm" })).status, 400);
+  assert.equal((await api(node, session, "POST", framework, { action: "pin", version: "2.9.0" })).status, 202);
+  const pinned = await settled();
+  assert.deepEqual([pinned.pinned, pinned.outcome?.ok], ["2.9.0", true]);
+  assert.equal((await api(node, session, "POST", framework, { action: "update" })).status, 202);
+  assert.equal((await settled()).installed, "2.12.0");
+
+  // 10. A project that is at GitLab is offered GitLab for its code and tasks
+  const other = projectsRes.body.projects[1];
+  await execFileAsync("git", ["init", "-q"], { cwd: other.path });
+  await execFileAsync("git", ["remote", "add", "origin", "https://git.acme.test/gitlab/team/app.git"], { cwd: other.path });
+  const first = await api<{ config: { connections: { code: { provider: string }; tasks: { provider: string } } } }>(node, session, "GET", `/projects/${encodeURIComponent(other.id)}/aidlc`);
+  assert.deepEqual([first.body.config.connections.code.provider, first.body.config.connections.tasks.provider], ["gitlab", "gitlab"]);
 });

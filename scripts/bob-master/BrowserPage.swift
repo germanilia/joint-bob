@@ -94,14 +94,14 @@ struct PageExcerpt {
         return result
     }
 
-    // The links for a step that wants view counts: those the page gave a count for. A ranking needs the count of every
-    // video. A list takes the counts the page shows: where it still shows too few on the last look, such as a page in
-    // another language, all its links go without them and Bob says so.
+    // The links for a step that wants view counts: those the page gave a count for. Where it still shows too few on the
+    // last look, a ranking has those alone, and a list takes the links without a count too. Bob says what is missing.
     func counted(ranked: Bool, atLeast limit: Int, lastLook: Bool) throws -> PageExcerpt {
         let counted = withViews(ranked: ranked)
         guard counted.links.count < limit && lastLook else { return counted }
-        if ranked { throw MasterError("Only \(counted.links.count) results have readable view counts. Load more results or ask for fewer.") }
-        return self
+        guard ranked else { return self }
+        guard !counted.links.isEmpty else { throw MasterError("The page shows no view count Bob could read, so it cannot rank the results.") }
+        return counted
     }
 
     var lines: [String] = []
@@ -170,16 +170,12 @@ struct PageExcerpt {
         let requested = Set(indices ?? [])
         guard requested.allSatisfy(links.indices.contains) else { throw MasterError("Could not verify the selected links.") }
         let matches = links.indices.filter(requested.contains).map { links[$0] }
-        guard let limit else { return matches }
-        guard matches.count >= limit else {
-            throw MasterError("Verified \(matches.count) of \(limit) requested links. No file saved. Load more results or request fewer.")
-        }
-        return Array(matches.prefix(limit))
+        return Array(matches.prefix(limit ?? matches.count))
     }
 
+    // The links that fit, `count` of them at most: fewer where the page shows fewer.
     @MainActor func selectLinks(goal: String, count: Int?, search: URL? = nil, key: String, bridge: MasterBridge) async throws -> [Link] {
-        guard !links.isEmpty else { throw MasterError("No links on this page yet.") }
-        if let count, links.count < count { throw MasterError("Only \(links.count) links available. Load more results or request fewer.") }
+        guard !links.isEmpty else { throw MasterError("No links on this page yet.", recoverable: true) }
         // The page supplies the order, not a guarantee that each result is relevant. A follow-up
         // like "put the first ten in the draft" need not name the original topic again.
         let topic = search.flatMap(Desktop.searchQuery)
@@ -194,8 +190,9 @@ struct PageExcerpt {
         let response = try await bridge.request(.init(op: "selectLinks", text: request, plannerKey: key,
                                                       linkTitles: links.map(\.title), limit: count))
         let chosen = try selected(response.linkIndices, limit: count)
-        if chosen.isEmpty && count == nil && resultHost == "www.youtube.com", let topic, !topic.isEmpty {
-            return Array(links.prefix(50))
+        // What a search on the website gave stands where none of the titles names its subject.
+        if chosen.isEmpty && resultHost == "www.youtube.com", let topic, !topic.isEmpty {
+            return Array(links.prefix(count ?? 50))
         }
         return chosen
     }
@@ -207,10 +204,9 @@ struct PageExcerpt {
     }
 
     static func writeTable(_ links: [Link], in directory: URL) throws -> URL {
-        let counted = !links.isEmpty && links.allSatisfy { $0.views != nil }
-        let dated = !links.isEmpty && links.allSatisfy { $0.uploaded != nil }
+        let counted = links.contains { $0.views != nil }, dated = links.contains { $0.uploaded != nil }
         let rows = links.map { link in
-            let extra = (counted ? "," + field(link.views!) : "") + (dated ? "," + field(link.uploaded!) : "")
+            let extra = (counted ? "," + field(link.views ?? "") : "") + (dated ? "," + field(link.uploaded ?? "") : "")
             return field(link.title) + "," + field(link.url.absoluteString) + extra
         }
         let file = directory.appendingPathComponent("Bob Links \(UUID().uuidString.prefix(8)).csv")
@@ -248,8 +244,8 @@ extension Desktop {
             try Task.checkCancellation()
             guard let node = stack.popLast(), excerpt.links.count < 120, ContinuousClock.now < deadline else { break }
             if index.isMultiple(of: 12) { await Task.yield() }
-            guard let role = try attribute(node, kAXRoleAttribute) as? String,
-                  try attribute(node, "AXHidden") as? Bool != true else { continue }
+            guard let part = try part(node, Part.ofPage), let role = try attribute(part, kAXRoleAttribute) as? String,
+                  try attribute(part, "AXHidden") as? Bool != true else { continue }
             if role == "AXWebArea" {
                 if document != nil { continue }
                 // On redirect, inspect roles for a password prompt only. Never read other page text.
@@ -259,12 +255,12 @@ extension Desktop {
             }
             if role == "AXSecureTextField" { throw PasswordRequired(field: node) }
             if ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role) {
-                if try attribute(node, kAXSubroleAttribute) as? String == "AXSecureTextField" { throw PasswordRequired(field: node) }
+                if try attribute(part, kAXSubroleAttribute) as? String == "AXSecureTextField" { throw PasswordRequired(field: node) }
                 continue
             }
             if requested && ["AXStaticText", "AXHeading", "AXLink"].contains(role) {
-                let value = role == "AXStaticText" ? try attribute(node, kAXValueAttribute) as? String : nil
-                let label = try value ?? attribute(node, kAXTitleAttribute) as? String ?? attribute(node, kAXDescriptionAttribute) as? String
+                let value = role == "AXStaticText" ? try attribute(part, kAXValueAttribute) as? String : nil
+                let label = try value ?? attribute(part, kAXTitleAttribute) as? String ?? attribute(part, kAXDescriptionAttribute) as? String
                 if let text = label?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
                    text.utf16.count <= 500, !AppControl.sensitive([text]) {
                     let address = role == "AXLink" ? try pageAddress(node) : nil
@@ -275,7 +271,7 @@ extension Desktop {
                        url.path == "/watch" || url.path.hasPrefix("/shorts/") { lastVideo = node }
                 }
             }
-            if let children = try attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
+            if let children = try attribute(part, kAXChildrenAttribute) as? [AXUIElement] {
                 stack.append(contentsOf: children.prefix(2400 - stack.count).reversed())
             }
         }
@@ -311,30 +307,37 @@ extension Desktop {
         let models = [planner, exporting ? config?.verifier : nil].compactMap { $0 }.joined(separator: " + ")
         let consent = Step(kind: "readPage", target: host, control: models, value: step.target, ifMissing: nil, goal: key)
         guard await approve(consent) else { throw CancellationError() }
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
-        guard running.count == 1, let browser = running.first else { throw MasterError("Open one instance of the requested browser.") }
+        guard let browser = Self.running(id) else { throw MasterError("The browser with that page is not open. Open the page first.") }
         let app = AXUIElementCreateApplication(browser.processIdentifier)
         AXUIElementSetMessagingTimeout(app, 0.15)
         let delays = [0, 200, 450, 800, 1200]
+        // How many links the page has to show before Bob chooses among them.
+        var wanted = step.limit
         for delay in delays {
             try await Task.sleep(for: .milliseconds(delay))
             if var excerpt = try await pageText(app, destination: url, includeViews: step.includeViews == true,
                                                 collectDates: step.rankByDate == true,
-                                                loadUpTo: exporting && delay != delays.last ? step.limit : nil) {
+                                                loadUpTo: exporting && delay != delays.last ? wanted : nil) {
                 if step.rankByDate == true {
                     excerpt = excerpt.newestFirst()
-                    if excerpt.links.count < (step.limit ?? 1) && delay == delays.last {
-                        throw MasterError("Only \(excerpt.links.count) video results had readable upload ages. No spreadsheet saved.")
+                    if excerpt.links.isEmpty && delay == delays.last {
+                        throw MasterError("The page shows no upload age Bob could read, so it cannot sort the results by date.")
                     }
                 }
                 if step.includeViews == true {
                     excerpt = try excerpt.counted(ranked: step.rankByViews == true, atLeast: step.limit ?? 1, lastLook: delay == delays.last)
                 }
                 if exporting {
-                    if excerpt.links.count < (step.limit ?? 1), delay != delays.last { continue }
-                    return ("", try await excerpt.selectLinks(goal: goal, count: step.limit,
-                                                              search: step.pageOrder == true || Desktop.searchQuery(url) != nil ? url : nil,
-                                                              key: key, bridge: bridge))
+                    if excerpt.links.count < (wanted ?? 1), delay != delays.last { continue }
+                    let chosen = try await excerpt.selectLinks(goal: goal, count: step.limit,
+                                                               search: step.pageOrder == true || Desktop.searchQuery(url) != nil ? url : nil,
+                                                               key: key, bridge: bridge)
+                    // Not all of the first results fit: the page shows more of them further down.
+                    if let limit = step.limit, chosen.count < limit, wanted == limit, delay != delays.last, excerpt.needsMoreVideos(limit * 3) {
+                        wanted = limit * 3
+                        continue
+                    }
+                    return ("", chosen)
                 }
                 let response = try await bridge.request(.init(op: "readPage", text: goal, page: excerpt.lines,
                                                                plannerKey: key, linkTitles: excerpt.links.map(\.title)))

@@ -71,7 +71,7 @@ export function closeMenu() {
   openMenu = null;
 }
 
-/** items: {label, checked?, run} or {input: placeholder, run(name)}. It sits on the body, so no scroll box clips it. */
+/** items: {label, checked?, testid?, danger?, disabled?, run} or {input: placeholder, run(name)}. It sits on the body, so no scroll box clips it. */
 export function popMenu(anchor, items) {
   closeMenu();
   const menu = document.createElement("div");
@@ -93,7 +93,9 @@ export function popMenu(anchor, items) {
     const choice = document.createElement("button");
     choice.type = "button";
     choice.classList.toggle("on", Boolean(item.checked));
-    choice.dataset.testid = "control-pop-choice";
+    choice.classList.toggle("danger", Boolean(item.danger));
+    choice.disabled = Boolean(item.disabled);
+    choice.dataset.testid = item.testid ?? "control-pop-choice";
     const label = document.createElement("span");
     label.textContent = item.label;
     if (item.depth) choice.style.paddingLeft = `${12 + item.depth * 16}px`;

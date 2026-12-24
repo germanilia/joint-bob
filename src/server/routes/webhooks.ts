@@ -35,7 +35,7 @@ import { peerMayRunHere } from "../cluster-helpers.js";
 import { listRuntimePeers } from "../runtime-peers.js";
 import {
   createWebhook, deleteWebhook, getWebhook, listWebhooks, readWebhookPayload, recordWebhookDelivery, regenerateWebhookSecret, updateWebhook,
-  TELEGRAM_SENDER_FIELDS, WEBHOOK_MAX_BODY_BYTES, webhookDeliveries, webhookForSecret, webhookInputSchema, WebhookError, webhookSender, type WebhookInput,
+  TELEGRAM_SENDER_FIELDS, WEBHOOK_MAX_BODY_BYTES, keepWebhookSecret, webhookDeliveries, webhookForSecret, webhookInputSchema, WebhookError, webhookSender, type WebhookInput,
 } from "../../webhooks.js";
 import { Feature, isClusterOriginUrl, requireFeature, sendError } from "../http-auth.js";
 import { listProjectSessionsWithReviewState } from "../sessions-helpers.js";
@@ -87,6 +87,7 @@ async function handleHook(request: IncomingMessage, response: ServerResponse, se
   const database = await clusterV2Database();
   const webhook = webhookForSecret(database, secret);
   if (!webhook) { request.resume(); reply(response, 404, "Not found"); return; }
+  keepWebhookSecret(database, webhook.id, secret);
   if (!webhook.enabled) { request.resume(); reply(response, 403, "This webhook is turned off"); return; }
   // GitHub tests a new webhook with a ping that carries the address itself, which must not reach a conversation.
   if (request.headers["x-github-event"] === "ping") { request.resume(); reply(response, 200, ""); return; }

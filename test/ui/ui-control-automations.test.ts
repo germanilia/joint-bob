@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import path from "node:path";
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { nativeUiFixture } from "./native-ui-fixture.js";
 import { backToList, dismissAddress, editorReady, editorTab, signInToApp } from "./automation-editor-driver.js";
 
@@ -15,21 +16,23 @@ function call<T = unknown>(page: Page, method: string, path: string, body?: unkn
   }, { method, path, body }) as Promise<T>;
 }
 
-/** The row with this text, wherever it is in the pages. Looks from the first page on. */
+/** The row with this text: the list is one page that scrolls. */
 async function findRow(page: Page, text: string) {
-  const row = page.locator('[data-testid="automation-row"]', { hasText: text });
-  for (let step = 0; step < 8; step += 1) {
-    const previous = page.getByTestId("automations-page-previous");
-    if (await previous.count() && await previous.isEnabled()) { await previous.click(); await page.waitForTimeout(80); } else break;
-  }
-  for (let step = 0; step < 8; step += 1) {
-    if (await row.count()) return row.first();
-    const next = page.getByTestId("automations-page-next");
-    if (!await next.count() || await next.isDisabled()) break;
-    await next.click();
-    await page.waitForTimeout(80);
-  }
-  throw new Error(`No row says "${text}"`);
+  const row = page.locator('[data-testid="automation-row"]', { hasText: text }).first();
+  await row.waitFor();
+  return row;
+}
+
+/** An entry of a row's own menu. */
+async function fromRowMenu(row: Locator, id: string) {
+  await row.getByTestId("automation-row-menu").click();
+  await row.page().getByTestId(id).click();
+}
+
+/** Chooses in one of the page's menus: what the automations belong to, their projects, or the page's own. */
+async function choose(page: Page, menu: string, id: string) {
+  await page.getByTestId(menu).click();
+  await page.getByTestId(id).click();
 }
 
 /** The input of one automation: a daily schedule at 02:00 UTC in a project. */
@@ -59,43 +62,36 @@ test("the Automations tab lists every scheduled task, webhook and Bob report, fi
   for (let index = 1; index <= 16; index += 1) await call(page, "POST", "/api/automations", schedule(alpha.id, `Zz filler ${String(index).padStart(2, "0")}`));
   const TOTAL = 19;
 
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.getByTestId("control-tab-automations").waitFor({ state: "attached" });
   // The count shows on the tab as soon as the control center opens.
   await page.waitForFunction((expected) => document.querySelector('[data-testid="control-tab-automations"] .control-tab-badge')?.textContent === String(expected), TOTAL);
   await page.getByTestId("workspace-automations-button").click();
+  await page.getByTestId("automations-view-table").click();
   await page.getByTestId("automation-row").first().waitFor();
 
-  // It pages to the height it has and never scrolls. It first shows a guess and then fits it to the rows it measured.
-  await page.waitForFunction(() => { const list = document.querySelector('[data-testid="automations-list"]')!; return list.scrollHeight <= list.clientHeight + 1; });
-  const rowsOnPage = await page.getByTestId("automation-row").count();
-  assert.ok(rowsOnPage >= 3 && rowsOnPage < TOTAL, `a page holds some of the rows, got ${rowsOnPage}`);
-  const fits = await page.getByTestId("automations-list").evaluate((list) => list.scrollHeight <= list.clientHeight + 1 && getComputedStyle(list).overflowY !== "scroll");
-  assert.equal(fits, true, "the list fits its box");
-  assert.match(await page.getByTestId("automations-page-label").textContent() ?? "", new RegExp(`^1–${rowsOnPage} of ${TOTAL}$`));
-  const firstPage = await page.getByTestId("automation-row").first().getAttribute("data-id");
-  await page.getByTestId("automations-page-next").click();
-  await page.waitForFunction((label) => document.querySelector('[data-testid="automations-page-label"]')?.textContent !== label, `1–${rowsOnPage} of ${TOTAL}`);
-  assert.notEqual(await page.getByTestId("automation-row").first().getAttribute("data-id"), firstPage, "the next page shows other rows");
-  await page.getByTestId("automations-page-previous").click();
-  await page.waitForFunction((id) => document.querySelector('[data-testid="automation-row"]')?.getAttribute("data-id") === id, firstPage);
+  // Every row is in one list that scrolls with the page: no pages to turn.
+  assert.equal(await page.getByTestId("automation-row").count(), TOTAL);
+  assert.equal(await page.getByTestId("automations-page-next").count(), 0);
+  assert.match(await page.getByTestId("automations-lead").innerText(), new RegExp(`\\d+ of ${TOTAL} are on\\.$`));
 
   // The project filter is the project focus: choosing a project here narrows this table and Bob's other pages.
-  await page.getByTestId(`automations-filter-${beta.id}`).click();
+  await choose(page, "automations-projects", `automations-filter-${beta.id}`);
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="automation-row"]').length === 1);
   assert.equal(await page.getByTestId("automation-name").first().textContent(), "DB slow query report");
-  assert.equal(await page.getByTestId("automation-kind").first().textContent(), "schedule");
-  assert.equal(await page.getByTestId("automation-last").first().textContent(), "paused");
+  assert.equal(await page.getByTestId("automation-kind").first().getAttribute("aria-label"), "schedule");
+  assert.equal(await page.getByTestId("automation-last").first().textContent(), "Paused");
   assert.equal(await page.getByTestId("automation-toggle").first().getAttribute("aria-checked"), "false");
   assert.equal(await page.locator('.control-tab-badge').first().textContent(), "1", "the badge follows the filter");
   // The project chosen here focuses Bob's other pages too (the memory, the dashboards).
   assert.deepEqual(await page.evaluate(async () => (await import("/app/state.js")).state.controlCenter.filter), [beta.id]);
   await page.getByTestId("workspace-automations-button").click();
-  await page.getByTestId("automations-filter-all").click();
+  await page.getByTestId("automations-view-table").click();
+  await choose(page, "automations-projects", "automations-filter-all");
   await page.waitForFunction((total) => document.querySelector('[data-testid="control-tab-automations"] .control-tab-badge')?.textContent === String(total), TOTAL);
-  await page.getByTestId(`automations-filter-${alpha.id}`).click();
+  await choose(page, "automations-projects", `automations-filter-${alpha.id}`);
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="automation-row"]').length > 3);
-  await page.getByTestId("automations-filter-all").click();
+  await choose(page, "automations-projects", "automations-filter-all");
 
   // Turning a task off is the existing update: the automations API agrees.
   await (await findRow(page, "Nightly release check")).getByTestId("automation-toggle").click();
@@ -105,7 +101,7 @@ test("the Automations tab lists every scheduled task, webhook and Bob report, fi
   await page.waitForFunction((id) => document.querySelector(`[data-id="${id}"] [data-testid="automation-toggle"]`)?.getAttribute("aria-checked") === "true", nightly.id);
 
   // Edit opens the full editor, which starts from what is stored and changes only what the person changes.
-  await (await findRow(page, "Nightly release check")).getByTestId("automation-edit").click();
+  await fromRowMenu((await findRow(page, "Nightly release check")), "automation-edit");
   await editorReady(page);
   assert.equal(await page.getByTestId("automation-setup-name").inputValue(), "Nightly release check");
   assert.equal(await page.getByTestId("automation-setup-instructions").inputValue(), "Run the release gate, report only");
@@ -119,7 +115,7 @@ test("the Automations tab lists every scheduled task, webhook and Bob report, fi
   await backToList(page);
   const daily = await findRow(page, "Nightly release check");
   assert.match(await daily.locator(".automation-when").innerText(), /02:00, 15:00, 19:30/);
-  await daily.getByTestId("automation-edit").click();
+  await fromRowMenu(daily, "automation-edit");
   await editorReady(page);
   await editorTab(page, "trigger");
   assert.equal(await page.getByTestId("automation-additional-times").inputValue(), "15:00, 19:30");
@@ -138,7 +134,7 @@ test("the Automations tab lists every scheduled task, webhook and Bob report, fi
   assert.deepEqual([changed.name, changed.context, changed.schedule.frequency, changed.schedule.weekday, changed.schedule.hour, changed.schedule.minute], ["Weekly release check", "Run the release gate, report only", "weekly", 5, 3, 30]);
 
   // An edit of something that was deleted meanwhile says so.
-  await (await findRow(page, "Weekly release check")).getByTestId("automation-edit").click();
+  await fromRowMenu((await findRow(page, "Weekly release check")), "automation-edit");
   await editorReady(page);
   await call(page, "DELETE", `${BASE}/schedule/${nightly.id}`);
   await page.getByTestId("automation-setup-name").fill("Weekly release check, edited");
@@ -178,44 +174,43 @@ test("the Automations tab lists every scheduled task, webhook and Bob report, fi
   assert.equal((await stored(page)).some((item) => item.name === "Stripe test events" && item.trigger === "webhook" && item.context === "Read only, report to me"), true, "the automations API lists it");
 
   // Bob's reports: the evening report starts at 19:00 and covers every project when none is chosen.
-  await page.getByTestId("automations-new-bob").click();
+  await choose(page, "automations-menu", "automations-new-bob");
   await page.getByTestId("automation-form-report").selectOption("evening");
   assert.equal(await page.getByTestId("automation-form-time").inputValue(), "19:00");
   await page.getByTestId("automation-form-save").click();
   await page.getByTestId("automation-form").waitFor({ state: "hidden" });
-  await page.getByTestId("automations-filter-all").click();
+  await choose(page, "automations-projects", "automations-filter-all");
   await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="automation-row"][data-kind="bob"] [data-testid="automation-name"]')].some((name) => name.textContent === "Evening report"));
   // General automations and those of one project are told apart, on the row and by a filter.
-  await page.getByTestId("automations-scope-project").click();
+  await choose(page, "automations-scopes", "automations-scope-project");
   assert.equal(await page.locator('[data-testid="automation-row"][data-kind="bob"]').count(), 0, "Bob's report on every project belongs to no project");
-  await page.getByTestId("automations-scope-general").click();
+  await choose(page, "automations-scopes", "automations-scope-general");
   const scopes = await page.locator('[data-testid="automation-row"] [data-testid="automation-scope"]').allTextContents();
   assert.ok(scopes.length > 0 && scopes.every((text) => text === "General"), scopes.join());
-  await page.getByTestId("automations-scope-all").click();
+  await choose(page, "automations-scopes", "automations-scope-all");
   const bobRow = page.locator('[data-testid="automation-row"][data-kind="bob"]').first();
-  assert.equal(await bobRow.getByTestId("automation-kind").textContent(), "Bob");
+  assert.equal(await bobRow.getByTestId("automation-kind").getAttribute("aria-label"), "Bob");
   assert.match(await bobRow.innerText(), /All projects[\s\S]*Daily 19:00 · Bob's chat/);
   // Bob's report shows under any project filter.
-  await page.getByTestId(`automations-filter-${beta.id}`).click();
+  await choose(page, "automations-projects", `automations-filter-${beta.id}`);
   await page.locator('[data-testid="automation-row"][data-kind="bob"]').first().waitFor();
-  await page.getByTestId("automations-filter-all").click();
+  await choose(page, "automations-projects", "automations-filter-all");
 
   // Send now puts the report in Bob's chat.
-  await bobRow.getByTestId("automation-send").click();
+  await fromRowMenu(bobRow, "automation-send");
   await page.waitForFunction(async () => (await (await fetch("/api/control-center/bob/messages?importance=reports")).json()).messages.some((message: { via: string }) => /Evening report · sent now/.test(message.via)));
 
-  // Delete asks twice, then removes it from the system that owns it.
+  // Delete asks, then removes it from the system that owns it.
   const filler = await findRow(page, "Zz filler 01");
-  await filler.getByTestId("automation-delete").click();
-  assert.equal((await filler.getByTestId("automation-delete").textContent())?.trim(), "Delete?");
-  assert.equal(await page.locator('[data-testid="automation-row"]', { hasText: "Zz filler 01" }).count(), 1, "the first press only asks");
-  await filler.getByTestId("automation-delete").click();
+  await fromRowMenu(filler, "automation-delete");
+  assert.equal(await page.locator('[data-testid="automation-row"]', { hasText: "Zz filler 10" }).count(), 1, "it asks first");
+  await page.locator("#confirmDialog").getByRole("button", { name: "Delete" }).click();
   await page.waitForFunction(() => ![...document.querySelectorAll('[data-testid="automation-name"]')].some((name) => name.textContent === "Zz filler 01"));
   assert.equal((await stored(page)).some((item) => item.name === "Zz filler 01"), false);
 
   // Edit on any row opens that automation's full editor.
-  await page.getByTestId("automations-filter-all").click();
-  await (await findRow(page, "Log check")).getByTestId("automation-edit").click();
+  await choose(page, "automations-projects", "automations-filter-all");
+  await fromRowMenu((await findRow(page, "Log check")), "automation-edit");
   await editorReady(page);
   assert.equal(await page.getByTestId("automation-setup-name").inputValue(), "Log check");
   assert.equal(await page.getByTestId("automation-editor-kind").textContent(), "⏱ schedule");
@@ -225,6 +220,7 @@ test("the automation editor explains when no project is available and can retry"
   const { page, environment, node } = await nativeUiFixture(t);
   await signInToApp(page, node.url, environment.username, environment.password);
   await page.getByTestId("workspace-automations-button").click();
+  await page.getByTestId("automations-view-table").click();
 
   const projects = "**/api/automations/projects";
   await page.route(projects, (route) => route.fulfill({ json: { projects: [] } }));
@@ -265,9 +261,10 @@ test("machines that could not be read are one line with their names, and the ful
   await page.waitForFunction(() => document.querySelectorAll("#projectList .list-row").length >= 2 && !document.body.classList.contains("booting"));
   await page.waitForFunction(async () => (await import("/app/state.js")).state.preferencesLoaded);
   await page.waitForTimeout(500);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.getByTestId("control-tab-automations").waitFor({ state: "attached" });
   await page.getByTestId("workspace-automations-button").click();
+  await page.getByTestId("automations-view-table").click();
   const problems = page.getByTestId("automations-problems");
   await problems.waitFor({ state: "visible" });
   assert.equal(await page.getByTestId("automations-problems-line").innerText(), "Idos-MacBook-Pro-3.local and Contigos EC2 could not be read. Some rows show what was last reported. Details");

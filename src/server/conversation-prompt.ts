@@ -102,19 +102,23 @@ const CONFIGURE_TIMEOUT_MS = 30_000;
 /** What to change in a conversation: its agent, then the model and effort it uses with that agent. */
 export interface ConversationChange { engine?: string; provider?: string; modelId?: string; level?: string }
 
-interface SocketEvent { type?: string; ownership?: unknown; readOnly?: unknown; error?: unknown; nonFatal?: boolean; status?: { model?: { id?: string }; thinkingLevel?: string } }
+interface SocketEvent { type?: string; ownership?: unknown; readOnly?: unknown; error?: unknown; nonFatal?: boolean; status?: ConversationModel }
+
+/** The model and effort a conversation uses. */
+export interface ConversationModel { model?: { id?: string; provider?: string }; thinkingLevel?: string }
 
 /**
  * Changes a local conversation's agent, model or effort through this node's own chat socket, as the conversation's own controls
  * do: another agent goes on in the conversation's next segment, and a model or effort is kept for its next turns. Resolves
- * once the conversation shows the change.
+ * once the conversation shows the change, with what it used before.
  */
-export async function configureConversation(options: { projectId: string; engine: string; sessionId: string; label: string }, change: ConversationChange): Promise<void> {
+export async function configureConversation(options: { projectId: string; engine: string; sessionId: string; label: string }, change: ConversationChange): Promise<ConversationModel | undefined> {
   const steps: Array<{ send: Record<string, unknown>; done: (event: SocketEvent) => boolean }> = [];
   if (change.engine && change.engine !== options.engine) steps.push({ send: { type: "setEngine", engine: change.engine }, done: (event) => event.type === "engineChanged" });
   if (change.modelId) steps.push({ send: { type: "setModel", provider: change.provider, modelId: change.modelId, ...(change.level ? { level: change.level } : {}) }, done: (event) => event.type === "status" && event.status?.model?.id === change.modelId });
   else if (change.level) steps.push({ send: { type: "setThinking", level: change.level }, done: (event) => event.type === "status" && event.status?.thinkingLevel === change.level });
   const { url, headers } = await localChatSocket(options);
+  let before: ConversationModel | undefined;
   await new Promise<void>((resolve, reject) => {
     const socket = new WebSocket(url, { headers });
     let settled = false;
@@ -138,6 +142,7 @@ export async function configureConversation(options: { projectId: string; engine
       if (step < 0) {
         if (event.type !== "ready") return;
         if (event.ownership || event.readOnly) { finish(new Error(`${options.label} conversation is not writable on this node`)); return; }
+        before = event.status;
         next();
         return;
       }
@@ -145,6 +150,7 @@ export async function configureConversation(options: { projectId: string; engine
       else if (steps[step].done(event)) next();
     });
   });
+  return before;
 }
 
 const recoveringQueues = new Set<string>();

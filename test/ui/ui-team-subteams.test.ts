@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { openControlCenter } from "./open-control-center.js";
 import test from 'node:test';
 import { nativeUiFixture } from './native-ui-fixture.js';
 import { api, signIn } from '../dev-nodes.js';
@@ -13,7 +14,7 @@ test('Sub-teams in Channels & Settings: add a team on this machine, then remove 
   await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
   await page.goto(node.url);
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
-  await page.getByTestId('projects-open-control-center-button').click();
+  await openControlCenter(page);
   await page.getByTestId(`team-sidebar-item-${main}`).click();
   await page.getByTestId('team-tab-settings').click();
   await page.getByTestId('team-settings-subtab-sharing').click();

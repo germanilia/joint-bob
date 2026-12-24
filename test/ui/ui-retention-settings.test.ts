@@ -230,7 +230,7 @@ before(async () => {
     if (request.method() === "PUT" && new URL(request.url()).pathname === "/api/settings") saved.push(JSON.parse(request.postData() ?? "{}") as Record<string, unknown>);
   });
   await page.goto(node.url);
-  await page.getByText("Internal Assistant", { exact: true }).waitFor();
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
 }, { timeout: 120_000 });
 
 after(async () => {
@@ -676,7 +676,7 @@ test("a save sends the fields of the chosen place and no others, and the node gi
 
   // A reload of the page shows what the node saved.
   await page.reload();
-  await page.getByText("Internal Assistant", { exact: true }).waitFor();
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
   await openSettings();
   assert.equal(await field("destination").inputValue(), "folder");
   assert.equal(await field("folder").inputValue(), folder);
@@ -824,7 +824,7 @@ test("a node that predates backups shows no backup group, and a save leaves the 
   try {
     // A page that never saw the setting: the group's number field is as empty as the page ships it.
     await page.reload();
-    await page.getByText("Internal Assistant", { exact: true }).waitFor();
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
     await page.getByTestId("settings-open-button").click();
     await page.getByTestId("settings-tab-conversations").click();
     await settingsLoaded();

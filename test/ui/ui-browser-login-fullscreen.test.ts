@@ -3,6 +3,7 @@ import test from "node:test";
 import type { WebSocketRoute } from "playwright-core";
 import { signIn } from "../dev-nodes.js";
 import { nativeUiFixture } from "./native-ui-fixture.js";
+import { showProjects } from "./workspace-menus.js";
 
 const sessionId = "11111111-1111-4111-8111-111111111111";
 const ownerNodeId = "22222222-2222-4222-8222-222222222222";
@@ -54,6 +55,7 @@ test("sign-in panel expands to full screen and back", { timeout: 120_000 }, asyn
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { openControlCenter } from "./open-control-center.js";
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -18,7 +19,7 @@ test('New team asks where memory lives; Storage shows the place and the check; M
   await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
   await page.goto(node.url);
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
-  await page.getByTestId('projects-open-control-center-button').click();
+  await openControlCenter(page);
   await page.getByTestId('team-sidebar-new').click();
 
   await page.getByTestId('team-wizard-name').fill('Archive team');

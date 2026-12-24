@@ -104,11 +104,15 @@ export async function pipeline(task, model) {
   transcriber.model = Object.assign(async () => ({ logits: { data: [1, 9, 3] } }), { generation_config: { decoder_start_token_id: 7, lang_to_id: { "<|en|>": 0, "<|he|>": 1, "<|fr|>": 2 } } });
   return transcriber;
 }`);
+    const transcribed = async () => {
+      const running = promisify(execFile)(process.execPath, [worker, loader, "/models"], { maxBuffer: 1024 * 1024 });
+      running.child.stdin!.end(`${JSON.stringify({ file: "/audio", language: "auto" })}\n`);
+      return JSON.parse((await running).stdout) as { text: string; cut: boolean; error?: string };
+    };
     const run = async (bytes: number) => {
       await writeFile(ffmpeg, `#!/bin/sh\nhead -c ${bytes} /dev/zero\n`);
       await chmod(ffmpeg, 0o700);
-      const { stdout } = await promisify(execFile)(process.execPath, [worker, loader, "/models", "/audio"], { maxBuffer: 1024 * 1024 });
-      const { text, cut } = JSON.parse(stdout) as { text: string; cut: boolean };
+      const { text, cut } = await transcribed();
       return { ...JSON.parse(text) as Record<string, unknown>, cut };
     };
     const short = await run(16_000 * 4);
@@ -116,6 +120,6 @@ export async function pipeline(task, model) {
     const long = await run((10 * 60 + 1) * 16_000 * 4);
     assert.deepEqual([long.samples, long.cut], [10 * 60 * 16_000, true]);
     await writeFile(ffmpeg, "#!/bin/sh\necho 'no audio in this file' >&2\nexit 1\n");
-    await assert.rejects(promisify(execFile)(process.execPath, [worker, loader, "/models", "/audio"]), /no audio in this file/, "an unreadable file fails and says why");
+    assert.match((await transcribed()).error!, /no audio in this file/, "an unreadable file fails and says why");
   } finally { await rm(folder, { recursive: true, force: true }); }
 });

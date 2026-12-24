@@ -1,4 +1,5 @@
 import { multiUserTurnedOn } from "../account-runtime.js";
+import { refreshPublishedDashboard } from "../server/dashboard-sharing.js";
 import { reviewAccountIds } from "../server/git-review-run.js";
 import { runtimeForProject } from "../project-runtime.js";
 import { agentEnvironment, genericSecretEnvironment, type SecretConversation } from "../secrets.js";
@@ -170,6 +171,9 @@ function definitionFor(record: DashboardRecord, target: PayloadTarget): { manife
 }
 
 async function refreshOnce(record: DashboardRecord, context: EntityContext, target: PayloadTarget, definition: ReturnType<typeof definitionFor>, run: Run): Promise<RefreshResult> {
+  if (target === "live" && record.origin === "received" && !definition.manifest.requiresCredentials) {
+    return refreshPublishedDashboard(record);
+  }
   const conversation = secretConversation(context);
   if (definition.manifest.refresh.method === "script") {
     return runScriptRefresh({

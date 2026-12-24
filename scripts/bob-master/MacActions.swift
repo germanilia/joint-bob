@@ -43,9 +43,10 @@ enum InboxUnavailable: LocalizedError {
     // The script receives a destination over stdin. It returns only positions and browser IDs,
     // never a list of the user's tabs. Selection is a second call after the takeover checkpoint.
     // `own` is the address Bob last opened in its own tab: among several tabs that match, that one is taken.
-    static func tab(_ url: URL, site: Bool, browsers: [Step.Browser], own: URL?, selected: String = "") async throws -> String {
+    // A browser is addressed by its process: under one name a hidden copy can run beside the one the person sees.
+    static func tab(_ url: URL, site: Bool, browsers: [(id: String, pid: pid_t)], own: URL?, selected: String = "") async throws -> String {
         let input = try JSONSerialization.data(withJSONObject: [
-            "url": url.absoluteString, "site": site, "browsers": browsers.map(\.bundleID), "selected": selected,
+            "url": url.absoluteString, "site": site, "browsers": browsers.map { ["id": $0.id, "pid": $0.pid] as [String: Any] }, "selected": selected,
             "own": own?.absoluteString ?? "",
             "active": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         ])
@@ -78,8 +79,8 @@ enum InboxUnavailable: LocalizedError {
     function lookup(request) {
         var exact = [], related = [], blocked = false, current = null;
         for (var b = 0; b < request.browsers.length; b++) {
-            var id = request.browsers[b], safari = id === "com.apple.Safari";
-            var app = Application(id);
+            var id = request.browsers[b].id, safari = id === "com.apple.Safari";
+            var app = Application(request.browsers[b].pid);
             if (!app.running()) continue;
             try {
                 var windows = app.windows();

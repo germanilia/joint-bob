@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import { signIn } from "../dev-nodes.js";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -10,7 +11,7 @@ test("Bob's page keeps theme and Settings in the workspace footer, not repeated 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(node.url);
   await page.waitForFunction(() => !document.body.classList.contains("booting"));
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.locator("body.bob-desk.view-control").waitFor();
 
   const theme = page.getByTestId("workspace-person-button");

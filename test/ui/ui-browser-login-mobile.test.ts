@@ -3,6 +3,7 @@ import test from "node:test";
 import type { WebSocketRoute } from "playwright-core";
 import { signIn } from "../dev-nodes.js";
 import { nativeUiFixture } from "./native-ui-fixture.js";
+import { showProjects } from "./workspace-menus.js";
 
 const sessionId = "11111111-1111-4111-8111-111111111111";
 const ownerNodeId = "22222222-2222-4222-8222-222222222222";
@@ -59,6 +60,7 @@ test("sign-in on a phone resizes the remote page to phone dimensions", { timeout
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();
@@ -142,6 +144,7 @@ test("a phone sign-in has no inline mode and keeps its actions reachable", { tim
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();
@@ -219,6 +222,7 @@ test("a handoff held by a stale controller is taken over automatically", { timeo
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();
@@ -280,6 +284,7 @@ test("a handoff already under human control still gets a phone-sized page", { ti
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();
@@ -342,6 +347,7 @@ test("typing keeps focus while a slow command is in flight", { timeout: 120_000 
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();
@@ -415,6 +421,7 @@ test("a failed phone-size request is retried until it succeeds", { timeout: 120_
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();
@@ -487,6 +494,7 @@ test("a finger drag on the remote screen scrolls the remote page", { timeout: 12
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.setViewportSize({ width: 412, height: 730 });
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();
@@ -564,6 +572,7 @@ test("a fast finger drag is coalesced into few scroll commands", { timeout: 120_
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();
@@ -665,6 +674,7 @@ test("a phone sign-in keeps the real page instead of reconstructing login fields
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();
@@ -718,6 +728,7 @@ test("a desktop sign-in keeps the real page instead of reconstructing login fiel
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();
@@ -774,6 +785,7 @@ test("a wide window asks for a desktop-sized page when the remote page is phone-
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
   await page.goto(node.url);
+  await showProjects(page);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();

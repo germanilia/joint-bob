@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { launchChrome } from "./launch-chrome.js";
 import { seedDevEnvironment, signIn, startDevNode, stopDevNode } from "../dev-nodes.js";
+import { showProjects } from "./workspace-menus.js";
 
 test("conversation actions stay inside the card when sub-agent tasks extend the row", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-agent-actions-"));
@@ -25,7 +26,8 @@ test("conversation actions stay inside the card when sub-agent tasks extend the 
     const login = await signIn(environment, node);
     await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
     await page.goto(node.url);
-    await page.getByText("Internal Assistant", { exact: true }).click();
+    await showProjects(page);
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
     const found = page.locator("#sessionList .list-row").filter({ has: page.getByTestId("agent-run-toggle") }).first();
     await found.waitFor();
     // The task lines come and go, so the row is addressed by its own path from here on.

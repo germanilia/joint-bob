@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
 import { waitInPage } from "./wait-in-page.js";
@@ -58,7 +59,7 @@ test("the Assistants tab lists cluster assistants; those who manage one edit it,
       return originalFetch(...args);
     };
   })()`);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.getByTestId("control-tab-assistants").click();
 
   const rows = page.getByTestId("control-cluster-assistant");

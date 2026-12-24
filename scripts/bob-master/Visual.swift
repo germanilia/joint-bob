@@ -32,18 +32,16 @@ struct VisualLabel {
         }
     }
 
-    // Several windows of one app can cover the same rectangle. Only a unique title
-    // from the focused accessibility window can break that tie.
+    // Several windows of one app can cover the same rectangle, such as two snapped to one half of the screen. The title
+    // of the window Bob works in tells them apart. Where none carries it, the one in front counts, as Bob works in the
+    // window in front of the others. `windows` run from front to back.
     static func windowIndex(_ windows: [(CGRect, String?)], frame: CGRect, title: String?) -> Int? {
         let matches = windows.indices.filter { index in
             let bounds = windows[index].0
             return abs(bounds.minX - frame.minX) <= 1 && abs(bounds.minY - frame.minY) <= 1
                 && abs(bounds.width - frame.width) <= 1 && abs(bounds.height - frame.height) <= 1
         }
-        if matches.count == 1 { return matches.first }
-        guard let title, !title.isEmpty else { return nil }
-        let named = matches.filter { windows[$0].1 == title }
-        return named.count == 1 ? named.first : nil
+        return matches.first { title != nil && windows[$0].1 == title } ?? matches.first
     }
 
     // A picture of one window, without its shadow or the pointer, at up to two pixels a point.
@@ -54,9 +52,13 @@ struct VisualLabel {
             throw MasterError("Bob may not take a picture of this window yet. Choose Bob → Permissions → Let Bob read windows without labels, then ask again.")
         }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        // The window server's own list runs from front to back. The list of windows for pictures promises no order.
+        let shown = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let order = shown.compactMap { $0[kCGWindowNumber as String] as? CGWindowID }
         let windows = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
+            .sorted { (order.firstIndex(of: $0.windowID) ?? order.count) < (order.firstIndex(of: $1.windowID) ?? order.count) }
         guard let index = windowIndex(windows.map { ($0.frame, $0.title) }, frame: frame, title: title) else {
-            throw MasterError("Could not identify a single visible window among \(windows.count) windows of the app. Bring the app forward and try again.")
+            throw MasterError("The window is not among the \(windows.count) windows of the app on the screen. Bring the app forward and try again.")
         }
         let filter = SCContentFilter(desktopIndependentWindow: windows[index])
         let config = SCStreamConfiguration()
@@ -98,17 +100,33 @@ extension Desktop {
     }
 
     func bounds(_ item: AXUIElement) throws -> CGRect {
-        guard let origin = try attribute(item, kAXPositionAttribute), let size = try attribute(item, kAXSizeAttribute),
-              CFGetTypeID(origin) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else {
-            throw MasterError("Cannot locate the window.")
-        }
+        guard let part = try part(item, Part.place), let place = frame(part) else { throw MasterError("Cannot locate the window.") }
+        guard place.width >= 2, place.height >= 2 else { throw MasterError("Invalid window bounds.") }
+        return place
+    }
+
+    // Where a part is on the screen, also when it is cut down to a line.
+    func frame(_ part: Part) -> CGRect? {
+        guard let origin = try? attribute(part, kAXPositionAttribute), let size = try? attribute(part, kAXSizeAttribute),
+              CFGetTypeID(origin) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
         var point = CGPoint.zero, extent = CGSize.zero
-        guard AXValueGetValue(origin as! AXValue, .cgPoint, &point), AXValueGetValue(size as! AXValue, .cgSize, &extent),
-              extent.width >= 2, extent.height >= 2 else { throw MasterError("Invalid window bounds.") }
+        guard AXValueGetValue(origin as! AXValue, .cgPoint, &point), AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
         return CGRect(origin: point, size: extent)
     }
 
-    // A key goes to the app alone. A click goes through the screen, and only while its place belongs to this window.
+    // Whether a part of the screen is this element or lies inside it.
+    private func lies(_ part: AXUIElement, in element: AXUIElement) throws -> Bool {
+        var one = part
+        for _ in 0..<5 {
+            if CFEqual(one, element) { return true }
+            guard let above = try attribute(one, kAXParentAttribute), CFGetTypeID(above) == AXUIElementGetTypeID() else { return false }
+            one = unsafeBitCast(above, to: AXUIElement.self)
+        }
+        return false
+    }
+
+    // A key goes to the app alone. A click goes through the screen, and only while its place belongs to this window or
+    // to the element itself: a list of suggestions lies in a window of its own.
     // Stop if the window, focus or the hit-tested app has changed.
     func sendInput(_ kind: String, window: AXUIElement, element: AXUIElement, visual: VisualLabel?) throws {
         let pid = try processID(window)
@@ -120,14 +138,14 @@ extension Desktop {
         let down, up: CGEvent?
         if kind == "click", let visual {
             let point = CGPoint(x: visual.frame.midX, y: visual.frame.midY)
-            guard let hit = onScreen(at: point), try processID(hit) == pid, let owner = try attribute(hit, kAXWindowAttribute),
-                  CFEqual(owner, window) else {
+            guard let hit = onScreen(at: point), try processID(hit) == pid,
+                  try attribute(hit, kAXWindowAttribute).map({ CFEqual($0, window) }) == true || lies(hit, in: element) else {
                 throw MasterError("That place is covered or has moved. No click was sent.")
             }
             down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)
             up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
         } else {
-            let codes: [String: CGKeyCode] = ["returnKey": 36, "tabKey": 48, "downKey": 125, "upKey": 126]
+            let codes: [String: CGKeyCode] = ["returnKey": 36, "tabKey": 48, "downKey": 125, "upKey": 126, "escapeKey": 53]
             guard let code = codes[kind], let focused = try attribute(app, kAXFocusedUIElementAttribute),
                   CFEqual(focused, element) else { throw MasterError("Keyboard focus changed. No key was sent.") }
             down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)
@@ -145,7 +163,8 @@ extension Desktop {
     // and only while it is in front with this field holding the keyboard focus. One key event carries twenty UTF-16
     // units at most. A line break is Shift+Return, which no message box takes for "send".
     func typeText(_ text: String, into element: AXUIElement) async throws {
-        guard try attribute(element, kAXSubroleAttribute) as? String != "AXSecureTextField" else {
+        guard let part = try part(element, Part.kind), let role = try role(of: part) else { throw AppUnreadable() }
+        guard role != "AXSecureTextField" else {
             throw MasterError("Bob types nothing into a password field. That part is yours.")
         }
         let pid = try processID(element)

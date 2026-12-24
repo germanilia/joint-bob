@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { launchChrome } from "./launch-chrome.js";
 import { seedDevEnvironment, startDevNode, stopDevNode } from "../dev-nodes.js";
+import { showProjects } from "./workspace-menus.js";
 
 test("bob-btw opens read-only Chat, preserves history and clears only side-chat messages", { timeout: 120_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-ui-btw-"));
@@ -27,7 +28,8 @@ test("bob-btw opens read-only Chat, preserves history and clears only side-chat 
     await page.getByTestId("login-username-input").fill(environment.username);
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).click();
+    await showProjects(page);
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
     await page.getByText("Short one", { exact: true }).click();
     const open = async () => {
       await page.getByTestId("chat-message-input").fill("/bob-btw");
@@ -95,7 +97,8 @@ test("bob-btw opens read-only Chat, preserves history and clears only side-chat 
     assert.match(await page.getByTestId("conversation-chat-status").textContent() ?? "", /Answering/);
     assert.equal(await page.getByTestId("conversation-chat-input").inputValue(), "next question draft");
     await page.reload();
-    await page.getByTestId("project-group").getByText("Internal Assistant", { exact: true }).click();
+    await showProjects(page);
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
     await page.locator(".session-card", { hasText: "Short one" }).first().click();
     await page.getByTestId("activity-chat-tab").click();
     await page.locator("#conversationChatMessages article.assistant .md").getByText("stubbed", { exact: true }).waitFor();
@@ -173,7 +176,8 @@ test("side-chat queues follow-ups, keeps them across reload, and updates automat
     await page.getByTestId("login-username-input").fill(environment.username);
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).click();
+    await showProjects(page);
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
     await page.getByText("Short one", { exact: true }).click();
     await page.locator("#messages").getByText("Single short line.", { exact: true }).waitFor();
     await page.getByTestId("activity-chat-tab").click();
@@ -227,7 +231,8 @@ test("pasting an image into Ask attaches it, sends it with the question and list
     await page.getByTestId("login-username-input").fill(environment.username);
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).click();
+    await showProjects(page);
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
     await page.getByText(/^short one$/i).first().click();
     await page.getByTestId("chat-message-input").fill("/bob-btw");
     await page.locator("#composer").evaluate((form: HTMLFormElement) => form.requestSubmit());

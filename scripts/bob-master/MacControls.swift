@@ -101,10 +101,10 @@ extension Desktop {
     private func windowOwner(after previous: Step?) async throws -> NSRunningApplication {
         if let wanted = Self.opened(by: previous) {
             for _ in 0..<30 {
-                let running = NSWorkspace.shared.runningApplications.first { app in
-                    guard !app.isTerminated, app.activationPolicy == .regular, let url = app.bundleURL else { return false }
+                let running = Self.seen(NSWorkspace.shared.runningApplications.filter { app in
+                    guard app.activationPolicy == .regular, let url = app.bundleURL else { return false }
                     return app.bundleIdentifier == wanted || Self.matches(wanted, app: url)
-                }
+                })
                 if let running { return running }
                 try await Task.sleep(for: .milliseconds(100))
             }
@@ -120,6 +120,7 @@ extension Desktop {
             throw MasterError("Enable Bob Master in System Settings → Privacy & Security → Accessibility to move windows.")
         }
         let app = try await windowOwner(after: previous)
+        pageAccess.withdraw(app.processIdentifier)
         let name = app.localizedName ?? "the app"
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.5)
@@ -208,20 +209,65 @@ extension Desktop {
         return places[name].flatMap { files.urls(for: $0, in: .userDomainMask).first }
     }
 
-    func openFolder(_ name: String) throws -> String {
-        guard let folder = Self.folder(name), NSWorkspace.shared.open(folder) else { throw MasterError("Could not open the folder \(name).") }
+    // The path of a folder in the person's home by the name they said, from the Mac's own search index: nothing is read
+    // from the disk, so no permission is needed. A name said in words may be written with dashes or as one word. Of
+    // several folders it is the one nearest to the home folder. A name that hundreds have says too little.
+    nonisolated static func folder(named name: String) -> String? {
+        func plain(_ text: String) -> String {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).filter { $0.isLetter || $0.isNumber }
+        }
+        let asSaid = name.replacingOccurrences(of: #"[\\"*]"#, with: #"\\$0"#, options: .regularExpression)
+        let asOneWord = name.split { !$0.isLetter && !$0.isNumber }.joined(separator: "*")
+        let names = [asSaid, asOneWord].map { "kMDItemFSName == \"\($0)\"cd" }.joined(separator: " || "), most = 200
+        guard !asOneWord.isEmpty,
+              let query = MDQueryCreate(nil, "kMDItemContentType == \"public.folder\" && (\(names))" as CFString, nil, nil) else { return nil }
+        MDQuerySetSearchScope(query, [kMDQueryScopeHome] as CFArray, 0)
+        MDQuerySetMaxCount(query, most)
+        guard MDQueryExecute(query, CFOptionFlags(kMDQuerySynchronous.rawValue)), MDQueryGetResultCount(query) < most else { return nil }
+        let items = (0..<MDQueryGetResultCount(query)).map { unsafeBitCast(MDQueryGetResultAtIndex(query, $0), to: MDItem.self) }
+        let places = MDItemsCopyAttributes(items as CFArray, [kMDItemPath] as CFArray) as? [[String: Any]] ?? []
+        // Asked for many at once, the index answers with the paths of the volume the home folder lies on.
+        return places.compactMap { ($0[kMDItemPath as String] as? String)?.replacingOccurrences(of: "/System/Volumes/Data/", with: "/", options: .anchored) }
+            .filter { plain(($0 as NSString).lastPathComponent) == plain(name) }
+            .min { ($0.split(separator: "/").count, $0) < ($1.split(separator: "/").count, $1) }
+    }
+
+    // macOS guards these three. Asked by Bob to open one, it asks the person whether Bob may read what is in it, and Bob
+    // stands still until they answer. Finder needs no permission for them, so it opens them by its own command.
+    private static let guarded = ["Downloads": "opt+cmd+l", "Documents": "shift+cmd+o", "Desktop": "shift+cmd+d"]
+
+    func openFolder(_ name: String, approve: @MainActor (Step) async -> Bool) async throws -> String {
+        guard let folder = Self.folder(name) else { throw MasterError("Could not open the folder \(name).") }
+        guard let keys = Self.guarded[name] else {
+            guard NSWorkspace.shared.open(folder) else { throw MasterError("Could not open the folder \(name).") }
+            return "Opened \(name) in Finder."
+        }
+        let finder = "com.apple.finder", title = FileManager.default.displayName(atPath: folder.path)
+        let open = Self.running(finder).map { app in
+            (Self.value(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute) as? [AXUIElement] ?? []).filter {
+                Self.value($0, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole && Self.value($0, kAXMinimizedAttribute) as? Bool != true
+            }
+        } ?? []
+        if let shown = open.first(where: { Self.value($0, kAXTitleAttribute) as? String == title }) {
+            _ = try await front(finder)
+            guard AXUIElementPerformAction(shown, kAXRaiseAction as CFString) == .success else { throw MasterError("Finder did not bring \(name) forward.") }
+            return "Switched to \(name) in Finder."
+        }
+        // The windows the person has open keep what they show.
+        for (command, keys) in [("File → New Finder Window", "cmd+n"), ("Go → " + name, keys)].suffix(open.isEmpty ? 1 : 2) {
+            _ = try await chooseMenu(Step(kind: "menu", target: finder, control: command, value: keys, ifMissing: nil), approve: approve)
+        }
         return "Opened \(name) in Finder."
     }
 
     // Quitting asks the app to quit, as its own menu does: an app with unsaved work still asks the person about it.
     func leave(_ step: Step) async throws -> String {
         let name = step.target, quit = step.kind == "quit"
-        let running = NSWorkspace.shared.runningApplications.filter { app in
-            guard !app.isTerminated, app.activationPolicy == .regular, let url = app.bundleURL else { return false }
+        let running = Self.seen(NSWorkspace.shared.runningApplications.filter { app in
+            guard app.activationPolicy == .regular, let url = app.bundleURL else { return false }
             return app.bundleIdentifier == name || Self.matches(name, app: url)
-        }
-        guard let app = running.first else { return "\(name) is not open." }
-        guard running.count == 1 else { throw MasterError("Several apps match \(name). Bring the intended one forward and try again.") }
+        })
+        guard let app = running else { return "\(name) is not open." }
         guard app.processIdentifier != getpid(), app.bundleIdentifier != "com.apple.finder" else {
             throw MasterError("Bob does not \(step.kind) \(name).")
         }

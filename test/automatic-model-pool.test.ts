@@ -7,7 +7,7 @@ const choice = (harness: string, provider: string, id: string, billing: "subscri
 });
 const current = { harness: "codex", provider: "openai-codex", modelId: "gpt-6.2-sol" };
 const existing = choice("codex", "openai-codex", "gpt-6.2-sol");
-const peer = choice("codex", "openai-codex", "gpt-6.2-astra");
+const peer = choice("codex", "openai-codex", "gpt-6.3-astra");
 const otherAgent = choice("claude", "claude", "sonnet");
 
 const prices = { [existing.id]: { input: 1, output: 5 }, [peer.id]: { input: 8, output: 40 }, [otherAgent.id]: { input: 0.5, output: 2 } };

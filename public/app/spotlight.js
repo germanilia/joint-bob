@@ -79,7 +79,6 @@ const CHAT_ACTIONS = {
 
 function actionResults() {
   const app = APP_ACTIONS.map(([title, selector]) => ({ kind: "action", title, subtitle: "Action", action: press(selector) }));
-  app.push({ kind: "action", title: "Change layout", subtitle: "Top bar, command bar, dock, tree or classic", action: () => openSettings("appearance") });
   const chatShown = Boolean(state.activeSessionId || state.activeSessionPath) && document.getElementById("chatPanel").checkVisibility();
   const chat = !chatShown ? [] : Object.entries(CHAT_ACTIONS)
     .filter(([command]) => !document.getElementById(CHAT_SHORTCUT_CONTROLS[command]).disabled)
@@ -87,9 +86,24 @@ function actionResults() {
   return [...chat, ...app];
 }
 
+/** Every page, settings section and command, by its title: what Bob can open when he is asked to (bob-hands.js). */
+export const appPlaces = () => [...placeResults(), ...actionResults(), ...windows];
+
+const OPEN_WORDS = /^(?:(?:please|bob|hey|ok|okay|can you|could you)[\s,]+)*(?:open|show(?: me)?|go(?: back)? to|take me(?: back)? to)\s+(?:(?:the|my)\s+)?(.+?)[\s.!?]*$/i;
+const placeName = (text) => text.toLowerCase().replace(/\b(?:page|screen|window|tab|section|settings)\b/g, "").replace(/\s+/g, " ").trim();
+
+/** "Open the costs page", "show me voice settings": the one place it names, which needs no thinking. Null for anything else. */
+export function placeNamed(text) {
+  const asked = text.match(OPEN_WORDS)?.[1];
+  if (!asked) return null;
+  if (/^settings$/i.test(asked)) return appPlaces().find((place) => place.title === "Settings") ?? null;
+  const settingsOnly = /\bsettings\b/i.test(asked);
+  return appPlaces().find((place) => (!settingsOnly || place.kind === "settings") && placeName(place.title) === placeName(asked)) ?? null;
+}
+
 function matchingDestinations(query) {
   if (!query.trim()) return [];
-  const all = [...placeResults(), ...actionResults(), ...windows];
+  const all = appPlaces();
   return rankChoices(query, all.map((result) => ({ ...result, label: result.title, detail: result.subtitle })))
     .map(({ choice }) => choice);
 }
@@ -118,20 +132,24 @@ async function run(result) {
   }
 }
 
-/** The last row hands what was typed to Bob: his chat opens with it, ready to send. */
+/** Opens Bob's chat with these words in its box, ready to send. */
+export function openBobChat(text) {
+  // On a computer his window floats over the page; on a phone his chat is a page.
+  if (!document.body.classList.contains("bob-desk")) setMobileView("control");
+  window.dispatchEvent(new CustomEvent("bob-chat-wanted"));
+  const input = document.querySelector("#controlChatInput");
+  input.value = text;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.focus();
+}
+
+/** The last row hands what was typed to Bob. */
 function askBob(query) {
   const text = query.trim();
   if (!text) return [];
   return [{
     kind: "bob", title: "Ask Bob", subtitle: "Opens Bob's chat with what you typed",
-    action: () => {
-      setMobileView("control");
-      window.dispatchEvent(new CustomEvent("bob-chat-wanted"));
-      const input = document.querySelector("#controlChatInput");
-      input.value = text;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.focus();
-    },
+    action: () => openBobChat(text),
   }];
 }
 

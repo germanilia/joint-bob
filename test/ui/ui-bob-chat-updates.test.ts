@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -29,7 +30,7 @@ test("Bob keeps background notices out of the chat and answers, whoever wrote th
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
     await page.locator("#loginDialog[open]").waitFor({ state: "detached" });
-    await page.getByTestId("projects-open-control-center-button").click();
+    await openControlCenter(page);
     await page.locator("body.view-control.bob-desk").waitFor();
     await page.getByTestId("control-tab-my-dashboard").click();
     await page.locator("#controlView-my-dashboard").waitFor({ state: "visible" });
@@ -85,7 +86,7 @@ test("Bob's window shows that a sent message is being worked on, then the answer
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
     await page.locator("#loginDialog[open]").waitFor({ state: "detached" });
-    await page.getByTestId("projects-open-control-center-button").click();
+    await openControlCenter(page);
     await page.locator("body.view-control.bob-desk").waitFor();
     await page.getByTestId("control-tab-my-dashboard").click();
     await page.locator("#controlView-my-dashboard").waitFor({ state: "visible" });
@@ -124,7 +125,7 @@ test("every scroll box in Bob's window has the thin styled scrollbar, and boxes 
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
     await page.locator("#loginDialog[open]").waitFor({ state: "detached" });
-    await page.getByTestId("projects-open-control-center-button").click();
+    await openControlCenter(page);
     await page.locator("body.view-control.bob-desk").waitFor();
     await page.getByTestId("control-tab-my-dashboard").click();
     await page.locator("#controlView-my-dashboard").waitFor({ state: "visible" });
@@ -161,7 +162,7 @@ test("a reloaded page still says Bob is working on a message, until he has answe
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
     await page.locator("#loginDialog[open]").waitFor({ state: "detached" });
-    await page.getByTestId("projects-open-control-center-button").click();
+    await openControlCenter(page);
     await page.locator("body.view-control.bob-desk").waitFor();
     await page.getByTestId("control-tab-my-dashboard").click();
     await page.locator("#controlView-my-dashboard").waitFor({ state: "visible" });
@@ -202,7 +203,7 @@ test("the page shows the server's working line after a reload and drops it when 
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
     await page.locator("#loginDialog[open]").waitFor({ state: "detached" });
-    await page.getByTestId("projects-open-control-center-button").click();
+    await openControlCenter(page);
     await page.locator("body.view-control.bob-desk").waitFor();
     await page.getByTestId("control-tab-my-dashboard").click();
     await page.locator("#controlView-my-dashboard").waitFor({ state: "visible" });

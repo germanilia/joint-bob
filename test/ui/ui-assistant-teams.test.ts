@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { openControlCenter } from "./open-control-center.js";
 import test from 'node:test';
 import { nativeUiFixture } from './native-ui-fixture.js';
 import { api, signIn } from '../dev-nodes.js';
@@ -97,7 +98,7 @@ test('team control center shows picked members with free roles and persists orde
   const other = await otherContext.newPage(); await other.goto(node.url);
   await other.waitForFunction(() => !document.body.classList.contains('booting'));
   assert.equal(await other.locator('#loginDialog').getAttribute('open'), null, (await other.locator('body').innerText()).slice(0, 600));
-  await other.getByTestId('projects-open-control-center-button').click();
+  await openControlCenter(other);
   assert.equal(await other.getByTestId('control-tab-team').count(), 0, 'no separate Team tab');
   await other.getByTestId('control-tab-assistants').click();
   await other.getByTestId('team-select').selectOption(created.body.team.id);
@@ -116,7 +117,7 @@ test('team control center shows picked members with free roles and persists orde
   await page.locator('#loginPasswordInput').fill(environment.password);
   await page.locator('#loginSubmitButton').click();
   await page.waitForFunction(() => !document.body.classList.contains('booting') && document.querySelectorAll('#projectList .list-row').length > 0);
-  await page.getByTestId('projects-open-control-center-button').click();
+  await openControlCenter(page);
   assert.equal(await page.getByTestId('control-tab-team').count(), 0, 'no separate Team tab');
   await page.getByTestId('control-tab-assistants').click();
   await page.getByTestId('team-select').selectOption(created.body.team.id);
@@ -127,10 +128,10 @@ test('team control center shows picked members with free roles and persists orde
   assert.equal(await page.getByTestId('control-tab-assistants').isVisible(), true, 'member roster reachable on wide screens');
   assert.match(await page.getByTestId('control-tab-assistants').innerText(), /Assistants/);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByTestId('projects-open-control-center-button').click();
+  await openControlCenter(page);
   await page.getByTestId('team-live-view').waitFor({ state: 'visible' });
   assert.equal(await page.getByTestId('team-assistants-view').isVisible(), false);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.getByTestId("bob-memory-button").click();
   await page.getByTestId('team-memory-view').waitFor({ state: 'visible' });
   assert.equal(await page.getByTestId('memory-topic-list').isVisible(), false, 'personal memory remains hidden, not repurposed');
@@ -218,7 +219,7 @@ test('team control center shows picked members with free roles and persists orde
   await page.getByText(/Expired — create a new challenge/).waitFor();
   assert.equal((await api(node, auth, 'POST', `/assistant-teams/${created.body.team.id}/telegram/group/${challenge.id}/confirm`, {})).status, 403);
   await page.getByTestId('settings-cancel-button').click();
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.getByTestId("bob-memory-button").click();
   await page.getByTestId('team-topics-toggle').click();
   await page.getByTestId('team-memory-new').click();
@@ -273,7 +274,7 @@ test('team control center shows picked members with free roles and persists orde
   assert.equal(sourced.status, 200, JSON.stringify(sourced.body));
   await page.getByTestId('team-select').selectOption('');
   await page.getByTestId('team-select').selectOption(created.body.team.id);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.getByTestId("bob-memory-button").click();
   await page.getByTestId('team-learning').getByText(/writer unavailable/).waitFor();
   await page.setViewportSize({ width: 390, height: 520 });
@@ -347,7 +348,7 @@ test('team control center shows picked members with free roles and persists orde
   assert.equal(await other.getByTestId('team-agent-card').count(), 0, 'revoked display cleared over SSE without polling');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByTestId('team-select').selectOption('');
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await page.getByTestId("bob-memory-button").click();
   await page.getByTestId('memory-topic-list').waitFor({ state: 'visible' });
 });

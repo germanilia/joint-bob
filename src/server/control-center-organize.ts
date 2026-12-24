@@ -31,7 +31,7 @@ import { sendError } from "./http-auth.js";
 import { getRuntimePeer, runtimeFetch } from "./runtime-peers.js";
 import { app } from "./state.js";
 import { writeSummaries } from "./control-center-summaries.js";
-import { offerOperation, OPERATE_INSTRUCTIONS, OPERATE_INTENTS, operateIntentShapes, type OperateIntent } from "./control-center-operate.js";
+import { offerOperation, OPERATE_INSTRUCTIONS, OPERATIONS_AT_ONCE, runOperation, OPERATE_INTENTS, operateIntentShapes, type OperateIntent } from "./control-center-operate.js";
 import { offerTeam, teamIntentShapes, teamWorldOf, TEAM_INSTRUCTIONS, TEAM_INTENTS, type TeamIntent, type TeamWorld } from "./control-center-team.js";
 import { hubTeams } from "./team-hub.js";
 import { listDiscoveredHarnesses } from "../harnesses/registry.js";
@@ -47,8 +47,10 @@ import { deleteConversationAsActor } from "./routes/sessions.js";
 import { saveWorkspaceAsActor } from "./routes/secrets.js";
 
 // Bob creates and arranges the person's workspaces, projects and conversations. One step of Bob's agent turns the message into
-// an intent; the intent may only name workspaces, projects and conversations from the lists it was given, and every change waits
-// for the person's button. The change itself runs through the same functions as the Projects screen, as the person.
+// an intent; the intent may only name workspaces, projects and conversations from the lists it was given. What can be taken back
+// happens at once and its message has an Undo button; deleting, sending a message, giving access and handing work over wait for
+// the person's button. The change itself runs through the same functions as the Projects screen, as the person.
+// He also opens a page, a project or a conversation, and works the app's own controls on the person's screen (control-center-app.ts).
 
 const id = z.string().min(1).max(240);
 const workspaceName = z.string().trim().min(1).max(40);
@@ -72,6 +74,9 @@ export const organizeIntentSchema = z.discriminatedUnion("intent", [
   z.object({ intent: z.literal("summarize-conversations"), conversations: z.array(id).min(1).max(10) }),
   z.object({ intent: z.literal("rename-assistant"), assistant: id, name: z.string().trim().min(1).max(60) }),
   z.object({ intent: z.literal("create-assistant"), name: z.string().trim().min(1).max(60), purpose: z.string().trim().min(1).max(8000), cluster: id.nullable().optional() }),
+  z.object({ intent: z.literal("open-project"), projectId: id }),
+  z.object({ intent: z.literal("open-conversation"), conversation: id }),
+  z.object({ intent: z.literal("use-app"), goal: z.string().trim().min(1).max(2_000) }),
   ...operateIntentShapes,
   ...teamIntentShapes,
 ]);
@@ -93,7 +98,7 @@ export interface OrganizeWorld {
   projects: Array<{ id: string; name: string; workspaceId: string }>;
   /** The person's conversations (those on the board and each project's recent ones), by the key the agent names them with. */
   /** `nodeId` is the machine that runs it when that is another of the person's machines; null when this one does. */
-  conversations: Array<{ key: string; projectId: string; projectName: string; engine: string; sessionId: string; conversationId: string; title: string; nodeId: string | null }>;
+  conversations: Array<{ key: string; projectId: string; projectName: string; engine: string; sessionId: string; conversationId: string; title: string; nodeId: string | null; inWorktree?: boolean }>;
   /** The secret accounts the person may attach (a project's own only in that project), and the agents this machine runs. */
   accounts: Array<{ id: string; label: string; provider: string; projectId: string | null }>;
   agents: Array<{ id: string; label: string }>;
@@ -108,7 +113,7 @@ export interface OrganizeWorld {
 const INSTRUCTIONS = [
   "You turn the user's message into one JSON object that says what they want done with their workspaces, projects or conversations. Answer with that JSON object and nothing else.",
   "Shapes:",
-  '{"intent":"none"} when the message is not about creating, renaming, moving, closing or deleting a workspace, project or conversation, starting a new conversation, sending a message to one of the conversations listed, writing their summaries, stopping one, its auto respond, its agent, model or effort, attaching a secret account to one, a project\'s git or pull requests, or adding a task or a quick note to a project.',
+  '{"intent":"none"} when the message is not about creating, renaming, moving, closing or deleting a workspace, project or conversation, starting a new conversation, sending a message to one of the conversations listed, writing their summaries, stopping one, its auto respond, its agent, model or effort, attaching a secret account to one, a project\'s git or pull requests, adding a task or a quick note to a project, or opening or operating a part of the app.',
   '{"intent":"create-workspace","name":"..."}',
   '{"intent":"rename-workspace","workspaceId":"<id>","name":"..."}',
   '{"intent":"delete-workspace","workspaceId":"<id>"}',
@@ -125,6 +130,8 @@ const INSTRUCTIONS = [
   '{"intent":"summarize-conversations","conversations":["<key>", ...]} to write or bring up to date the summary of one or more listed conversations (at most 10), when the user asks for their summaries or to update them. A question about why a summary is missing is not a request to write one.',
   '{"intent":"rename-assistant","assistant":"<assistant id>","name":"..."} when the user wants one of the assistants listed to be called something else. An assistant is not a conversation: "he should be called X" about an assistant is this, not rename-conversation.',
   '{"intent":"create-assistant","name":"a short name for it, such as \\"LinkedIn poster\\"","purpose":"what the user wants it to be able to do, in their words"} when the user asks you to create, make or set up a new assistant (a long-lived helper with its own sign-ins and skills) for some job. Add "cluster":"<cluster id>" only when the user says the assistant is for one of the clusters listed (for the team, for everyone in it); leave it out for an assistant of their own. A request for work to be done once is start-conversation, not this.',
+  '{"intent":"open-project","projectId":"<id>"} or {"intent":"open-conversation","conversation":"<key>"} when the user only wants to see one of them on their screen.',
+  '{"intent":"use-app","goal":"what the user wants done in the app, complete on its own, in their words"} for anything else the user wants done in the Joint Bob app itself and no shape above covers: opening a page or a settings section, changing a setting, a filter or a form, sharing, connecting an account. A request to change the code of a project is not this.',
   ...OPERATE_INSTRUCTIONS,
   ...TEAM_INSTRUCTIONS,
   "Use only the ids and keys listed below, exactly as written; never invent one. Choose none when you are not sure which one is meant.",
@@ -170,6 +177,8 @@ const SUMMARY_NOUNS = /\b(conversations?|chats?|sessions?|cards?)\b/i;
 /** What Bob can change in a conversation besides arranging it: stop it, its auto respond, agent, model or effort, a secret. */
 const CONTROL_WORDS = /\b(stop|abort|halt|interrupt|auto[\s-]?(?:respond|reply|responder)|models?|effort|reasoning|thinking|agent|harness|switch|secrets?|credentials?|tokens?|api[\s-]?keys?)\b/i;
 const GIT_WORDS = /\b(git|branch(?:es)?|pull[\s-]?requests?|prs?)\b/i;
+/** Asked of the app itself: "open the costs page", "turn on notifications", "show me only what is running". */
+const APP_WORDS = /^\s*(?:(?:please|bob|hey|ok|okay|can you|could you|now|and|then)[\s,]+)*(?:open|show(?:\s+me)?|go\s+(?:back\s+)?to|take\s+me|switch|turn|enable|disable|set|select|choose|pick|press|click|tap|filter|sort|hide|close|share|connect|invite)\b/i;
 const NOTE_WORDS = /\b(quick[\s-]?notes?|tasks?\s+(?:list|board|tab)|to\s+(?:the|my)\s+tasks)\b/i;
 
 /**
@@ -188,6 +197,7 @@ export function mayBeAboutOrganizing(message: string, decision: BobDecision | nu
   // "I want the internal assistant conversation to fix this": unsure what it is, and about a conversation, so the agent decides.
   if (!sure && conversation) return true;
   if (sure && (decision.kind === "task" || decision.kind === "automation")) return false;
+  if (APP_WORDS.test(message)) return true;
   return ORGANIZE_NOUNS.test(message) && ORGANIZE_VERBS.test(message);
 }
 
@@ -261,7 +271,7 @@ async function worldFor(session: AuthSession, message: string, teams: TeamWorld[
       const sessions = (await sharedProjectSessions(project, session.userId, session.accountId)).filter((entry) => !entry.draft || shown(entry))
         .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
       return sessions.filter((entry, index) => index < RECENT_PER_PROJECT || shown(entry) || namesTitle(message, entry.title))
-        .map((entry) => ({ projectId: project.id, projectName: project.name, engine: entry.harnessId, sessionId: entry.id, conversationId: entry.conversationId ?? entry.id, title: entry.title, nodeId: entry.executionNodeId && entry.executionNodeId !== here.id ? entry.executionNodeId : null }));
+        .map((entry) => ({ projectId: project.id, projectName: project.name, engine: entry.harnessId, sessionId: entry.id, conversationId: entry.conversationId ?? entry.id, title: entry.title, nodeId: entry.executionNodeId && entry.executionNodeId !== here.id ? entry.executionNodeId : null, inWorktree: Boolean(entry.worktree) }));
     }))).flat();
     return {
       workspaces: workspaces.map((workspace) => ({ id: workspace.id, label: workspace.label })),
@@ -300,7 +310,11 @@ const messageOperation = z.object({ op: z.literal("message-conversation"), proje
   /** The person hands the conversation over to Bob: his responder drives it to a verified end (see bobDelegationConfig). */
   delegated: z.boolean().optional() });
 
+const conversationOperation = { projectId: id, engine: z.string().min(1), sessionId: id };
 const operationSchema = z.discriminatedUnion("op", [
+  // Only an Undo runs these: a closed conversation comes back, and a project Bob just made goes while it is still empty.
+  z.object({ op: z.literal("reopen-conversation"), ...conversationOperation, title: z.string() }),
+  z.object({ op: z.literal("remove-new-project"), projectId: id, name: z.string() }),
   z.object({ op: z.literal("create-workspace"), name: workspaceName }),
   z.object({ op: z.literal("rename-workspace"), workspaceId: id, name: workspaceName }),
   z.object({ op: z.literal("delete-workspace"), workspaceId: id, name: z.string() }),
@@ -321,7 +335,7 @@ type Operation = z.infer<typeof operationSchema>;
 interface Proposal { text: string; button: string; danger: boolean; operation: Operation; project: { id: string; name: string } | null }
 
 /** What the intent would do, said plainly, or why it cannot be done. Only names that exist in the person's world get this far. */
-export function propose(intent: Exclude<OrganizeIntent, { intent: "none" | "summarize-conversations" | OperateIntent["intent"] | TeamIntent["intent"] }>, world: OrganizeWorld): Proposal | string {
+export function propose(intent: Exclude<OrganizeIntent, { intent: "none" | "summarize-conversations" | "open-project" | "open-conversation" | "use-app" | OperateIntent["intent"] | TeamIntent["intent"] }>, world: OrganizeWorld): Proposal | string {
   const workspace = (workspaceId: string) => world.workspaces.find((entry) => entry.id === workspaceId);
   const project = (projectId: string) => world.projects.find((entry) => entry.id === projectId);
   const conversation = (key: string) => world.conversations.find((entry) => entry.key === key);
@@ -431,6 +445,50 @@ const DELEGATION_PROMISE = "I'll drive it through the work, the fixes and an end
 /** What a delegated conversation is told when the person handed it over without new instructions. */
 const CARRY_ON = "Carry on with this work until it is ready for review.";
 
+/** What Bob does at once: it can be taken back, or only adds something. Everything else waits for the person's button. */
+function happensAtOnce(operation: Operation, world: OrganizeWorld): boolean {
+  switch (operation.op) {
+    case "create-workspace": case "rename-workspace": case "create-project": case "rename-project": case "move-project":
+    case "rename-conversation": case "rename-assistant": return true;
+    case "start-conversation": return !operation.delegated;
+    // Closing a conversation that has a worktree removes the worktree, which no Undo brings back.
+    case "close-conversation": return !world.conversations.find((entry) => entry.projectId === operation.projectId && entry.sessionId === operation.sessionId)?.inWorktree;
+    default: return false;
+  }
+}
+
+/** The change that takes this one back, from how things stood before it. Null when there is nothing to take back. */
+function undoOf(operation: Operation, world: OrganizeWorld, createdId: string | undefined): Operation | null {
+  switch (operation.op) {
+    case "create-workspace": return { op: "delete-workspace", workspaceId: createdId!, name: operation.name };
+    case "create-project": return { op: "remove-new-project", projectId: createdId!, name: operation.name };
+    case "rename-workspace": return { ...operation, name: world.workspaces.find((entry) => entry.id === operation.workspaceId)!.label };
+    case "rename-project": return { ...operation, name: world.projects.find((entry) => entry.id === operation.projectId)!.name };
+    case "move-project": {
+      const before = world.workspaces.find((entry) => entry.id === world.projects.find((project) => project.id === operation.projectId)!.workspaceId);
+      return before ? { ...operation, workspaceId: before.id, workspaceName: before.label } : null;
+    }
+    case "rename-conversation": return { ...operation, title: world.conversations.find((entry) => entry.projectId === operation.projectId && entry.sessionId === operation.sessionId)!.title };
+    case "close-conversation": return { ...operation, op: "reopen-conversation" };
+    case "rename-assistant": return { ...operation, name: world.assistants!.find((entry) => entry.id === operation.assistantId)!.name };
+    default: return null;
+  }
+}
+
+async function doAtOnce(turn: BobTurn, operation: Operation, world: OrganizeWorld): Promise<BobMessage> {
+  let done: Awaited<ReturnType<typeof run>>;
+  try {
+    done = await runAsAccount(actingAccountFromSession(turn.session), () => run(turn.session, turn.settings, operation));
+  } catch (error) {
+    return say(turn, `I could not do that: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`, { via: "Organize · failed" });
+  }
+  const undo = undoOf(operation, world, done.createdId);
+  return say(turn, done.text, {
+    importance: "done", via: `Organize · ${operation.op.replace("-", " ")}`, project: done.project,
+    actions: undo ? [{ id: "organize.undo", label: "Undo", data: { operation: undo } }] : [],
+  });
+}
+
 async function say(turn: BobTurn, text: string, extra: { importance?: BobMessage["importance"]; via?: string; actions?: BobAction[]; project?: { id: string; name: string } | null } = {}): Promise<BobMessage> {
   const reply = appendBobMessage(await bobDatabase(), turn.session.accountId, {
     role: "bob", text, importance: extra.importance ?? "fyi", via: extra.via, actions: extra.actions, projectId: extra.project?.id ?? null, projectName: extra.project?.name ?? null,
@@ -440,10 +498,20 @@ async function say(turn: BobTurn, text: string, extra: { importance?: BobMessage
 }
 
 /**
- * Bob's requests to create or arrange workspaces, projects and conversations. Returns the reply Bob posted, or null when the
- * message is not about that, so Bob answers it in the usual way. Every change waits for the person's button.
+ * Bob's requests to create or arrange workspaces, projects and conversations, and to work the app. Returns the reply Bob posted,
+ * or null when the message is not about that, so Bob answers it in the usual way. `onScreen` says the message came from the app,
+ * so something can be opened there; from Telegram there is no screen to work.
  */
-export async function handleBobOrganize(turn: BobTurn, decision: BobDecision | null, attachments: BobAttachments): Promise<BobMessage | null> {
+export async function handleBobOrganize(turn: BobTurn, decision: BobDecision | null, attachments: BobAttachments, onScreen = false): Promise<{ reply: BobMessage; screen?: ScreenWork } | null> {
+  let screen: ScreenWork | undefined;
+  const reply = await organize(turn, decision, attachments, onScreen ? (work) => { screen = work; } : null);
+  return reply && { reply, ...(screen ? { screen } : {}) };
+}
+
+/** What the page does for the person after Bob's reply: opens something, or works its controls toward a goal (public/app/bob-hands.js). */
+export type ScreenWork = { open: { projectId: string; conversationId?: string; title: string } } | { goal: string };
+
+async function organize(turn: BobTurn, decision: BobDecision | null, attachments: BobAttachments, onScreen: ((work: ScreenWork) => void) | null): Promise<BobMessage | null> {
   // Whether the message is about a team is the decision model's answer (decision.team), not a word in it. Teams are looked up over
   // the network, so only a message the model took for one waits for them; with none in the person's clusters it is about people.
   const organizing = mayBeAboutOrganizing(turn.message, decision, turn.settings.threshold);
@@ -466,6 +534,11 @@ export async function handleBobOrganize(turn: BobTurn, decision: BobDecision | n
   if (intent.intent === "summarize-conversations") return summarize(turn, intent.conversations, world);
   if (isOperateIntent(intent)) return operate(turn, intent, world);
   if (isTeamIntent(intent)) return team(turn, intent);
+  if (intent.intent === "open-project" || intent.intent === "open-conversation" || intent.intent === "use-app") {
+    // Without a screen Bob answers in the usual way.
+    if (!onScreen) return null;
+    return workScreen(turn, intent, world, onScreen);
+  }
   const proposal = propose(intent, world);
   if (typeof proposal === "string") return say(turn, proposal, { via: "Organize · nothing to do" });
   const attached = [...attachments.images, ...attachments.files];
@@ -473,10 +546,28 @@ export async function handleBobOrganize(turn: BobTurn, decision: BobDecision | n
     proposal.operation.attachments = await persistTaskAttachments(keptAttachmentsRoot(), attachments.images, attachments.files);
     proposal.text = `${proposal.text}\nWith ${attached.map((item) => item.name).join(", ")}.`;
   }
+  if (happensAtOnce(proposal.operation, world)) return doAtOnce(turn, proposal.operation, world);
   return say(turn, proposal.text, {
     importance: "needs-you", via: "Organize · waiting for you", project: proposal.project,
     actions: [{ id: "organize.run", label: proposal.button, style: proposal.danger ? "warn" : "primary", data: { operation: proposal.operation } }, { id: "organize.cancel", label: "Cancel" }],
   });
+}
+
+function workScreen(turn: BobTurn, intent: Extract<OrganizeIntent, { intent: "open-project" | "open-conversation" | "use-app" }>, world: OrganizeWorld, onScreen: (work: ScreenWork) => void): Promise<BobMessage> {
+  if (intent.intent === "use-app") {
+    onScreen({ goal: intent.goal });
+    return say(turn, "On it. Watch your screen.", { via: "Organize · on your screen" });
+  }
+  if (intent.intent === "open-project") {
+    const found = world.projects.find((entry) => entry.id === intent.projectId);
+    if (!found) return say(turn, "I could not find that project.", { via: "Organize · nothing to do" });
+    onScreen({ open: { projectId: found.id, title: found.name } });
+    return say(turn, `Opened the project "${found.name}".`, { via: "Organize · opened", project: found });
+  }
+  const found = world.conversations.find((entry) => entry.key === intent.conversation);
+  if (!found) return say(turn, "I could not find that conversation.", { via: "Organize · nothing to do" });
+  onScreen({ open: { projectId: found.projectId, conversationId: found.conversationId, title: found.title } });
+  return say(turn, `Opened the conversation "${found.title}".`, { via: "Organize · opened", project: { id: found.projectId, name: found.projectName } });
 }
 
 const isOperateIntent = (intent: OrganizeIntent): intent is OperateIntent => OPERATE_INTENTS.has(intent.intent);
@@ -496,6 +587,17 @@ async function team(turn: BobTurn, intent: TeamIntent): Promise<BobMessage> {
 async function operate(turn: BobTurn, intent: OperateIntent, world: OrganizeWorld): Promise<BobMessage> {
   const offer = await runAsAccount(actingAccountFromSession(turn.session), () => offerOperation(turn.session, intent, world));
   if (!offer.ask) return say(turn, offer.text, { via: offer.via, project: offer.project });
+  if (OPERATIONS_AT_ONCE.has(offer.operation.op)) {
+    try {
+      const { text, undo } = await runAsAccount(actingAccountFromSession(turn.session), () => runOperation(turn.session, turn.settings, offer.operation));
+      return await say(turn, text, {
+        importance: "done", via: `Organize · ${offer.operation.op.replace("-", " ")}`, project: offer.project,
+        actions: undo ? [{ id: "operate.undo", label: "Undo", data: { operation: undo } }] : [],
+      });
+    } catch (error) {
+      return say(turn, `I could not do that: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`, { via: "Organize · failed", project: offer.project });
+    }
+  }
   return say(turn, offer.text, {
     importance: "needs-you", via: "Organize · waiting for you", project: offer.project,
     actions: [{ id: "operate.run", label: offer.button, style: offer.danger ? "warn" : "primary", data: { operation: offer.operation } }, { id: "organize.cancel", label: "Cancel" }],
@@ -607,14 +709,14 @@ app.post(["/api/cluster/control-center/bob/send", "/api/cluster/v2/runtime/contr
   }
 });
 
-async function run(session: AuthSession, settings: BobSettings, operation: Operation): Promise<{ text: string; project: { id: string; name: string } | null }> {
+async function run(session: AuthSession, settings: BobSettings, operation: Operation): Promise<{ text: string; project: { id: string; name: string } | null; createdId?: string }> {
   switch (operation.op) {
-    case "create-workspace": { const workspace = await saveWorkspaceAsActor({ label: operation.name }); return { text: `Created the workspace "${workspace.label}".`, project: null }; }
+    case "create-workspace": { const workspace = await saveWorkspaceAsActor({ label: operation.name }); return { text: `Created the workspace "${workspace.label}".`, project: null, createdId: workspace.id }; }
     case "rename-workspace": { const workspace = await saveWorkspaceAsActor({ id: operation.workspaceId, label: operation.name }); return { text: `Renamed the workspace to "${workspace.label}".`, project: null }; }
     case "delete-workspace": { await deleteWorkspace(operation.workspaceId); return { text: `Deleted the workspace "${operation.name}".`, project: null }; }
     case "create-project": {
       const project = await createProjectAsActor({ name: operation.name, type: operation.workspaceId });
-      return { text: `Created the project "${project.name}" in "${operation.workspaceName}". Tell me what to do there and I'll start it.`, project: { id: project.id, name: project.name } };
+      return { text: `Created the project "${project.name}" in "${operation.workspaceName}". Tell me what to do there and I'll start it.`, project: { id: project.id, name: project.name }, createdId: project.id };
     }
     case "rename-project": { const project = await updateProjectAsActor(operation.projectId, { name: operation.name }); return { text: `Renamed the project to "${project.name}".`, project: { id: project.id, name: project.name } }; }
     case "move-project": { const project = await updateProjectAsActor(operation.projectId, { type: operation.workspaceId }); return { text: `Moved "${project.name}" to "${operation.workspaceName}".`, project: { id: project.id, name: project.name } }; }
@@ -634,6 +736,17 @@ async function run(session: AuthSession, settings: BobSettings, operation: Opera
     case "close-conversation": {
       await markConversationDoneAsActor(operation.projectId, { engine: operation.engine, sessionId: operation.sessionId, done: true });
       return { text: `Marked "${operation.title}" as done.`, project: { id: operation.projectId, name: (await getProject(operation.projectId))?.name ?? "" } };
+    }
+    case "reopen-conversation": {
+      await markConversationDoneAsActor(operation.projectId, { engine: operation.engine, sessionId: operation.sessionId, done: false });
+      return { text: `"${operation.title}" is open again.`, project: { id: operation.projectId, name: (await getProject(operation.projectId))?.name ?? "" } };
+    }
+    case "remove-new-project": {
+      const project = await getProject(operation.projectId);
+      if (!project) throw new BobActionError(404, "That project is no longer here");
+      if ((await sharedProjectSessions(project, session.userId, session.accountId)).length) throw new BobActionError(409, `"${project.name}" has conversations by now, so I left it. Ask me to delete it if you still want it gone.`);
+      await deleteProjectAsActor(project.id);
+      return { text: `Removed the project "${project.name}" again. Its empty folder is still on disk.`, project: null };
     }
     case "message-conversation": {
       const project = await getProject(operation.projectId);
@@ -667,10 +780,10 @@ async function run(session: AuthSession, settings: BobSettings, operation: Opera
 
 registerBobAction("organize.cancel", async ({ db, session }) => [bobSays(db, session, "Okay, nothing was changed.", { via: "Organize · cancelled" })]);
 
-registerBobAction("organize.run", async ({ db, session, action }) => {
-  const { operation } = z.object({ operation: operationSchema }).parse(action.data);
+for (const [action, via] of [["organize.run", null], ["organize.undo", "Organize · undone"]] as const) registerBobAction(action, async ({ db, session, action: pressed }) => {
+  const { operation } = z.object({ operation: operationSchema }).parse(pressed.data);
   const settings = readBobSettings(db, session.accountId);
   // The person pressed the button, so the change is theirs: it runs as them, with their rights.
   const done = await runAsAccount(actingAccountFromSession(session), () => run(session, settings, operation));
-  return [bobSays(db, session, done.text, { importance: "done", via: `Organize · ${operation.op.replace("-", " ")}`, projectId: done.project?.id ?? null, projectName: done.project?.name ?? null })];
+  return [bobSays(db, session, done.text, { importance: "done", via: via ?? `Organize · ${operation.op.replace("-", " ")}`, projectId: done.project?.id ?? null, projectName: done.project?.name ?? null })];
 });

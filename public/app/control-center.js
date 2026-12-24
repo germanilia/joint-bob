@@ -82,12 +82,6 @@ function visibleCards() {
   return board.cards.filter((card) => !filter.size || filter.has(card.projectId));
 }
 
-const isFolded = (id) => state.controlCenter.collapsed.includes(id);
-/** Folds a section into its button, or opens it again; remembered with the account. Bob's page folds the chat and the column. */
-export function toggleFolded(id) {
-  state.controlCenter.collapsed = isFolded(id) ? state.controlCenter.collapsed.filter((other) => other !== id) : [...state.controlCenter.collapsed, id];
-  save();
-}
 
 /**
  * Who moves a conversation forward when the person is not in it: the system answering for the agent (auto respond), or Bob
@@ -316,7 +310,7 @@ function refreshWaiting() {
   waitingChecked = waitingChecked.then(() => api("/api/control-center/summary")).then(({ waiting }) => {
     badge.textContent = waiting > 99 ? "99+" : String(waiting);
     badge.hidden = waiting === 0;
-    elements.openControlCenterButton.setAttribute("aria-label", waiting ? `Open the control center, ${waiting} waiting for you` : "Open the control center");
+    elements.openControlCenterButton.setAttribute("aria-label", waiting ? `Ask Bob, ${waiting} waiting for you` : "Ask Bob");
   }).catch((error) => console.warn("Could not read what waits for you", error));
 }
 // The running list and the server already announce every change; the board and the badge follow the same signals,

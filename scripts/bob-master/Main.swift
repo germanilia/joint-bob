@@ -8,7 +8,10 @@ import UniformTypeIdentifiers
 // What Bob carries out for a request while the person is still saying it.
 @MainActor final class EarlyWork {
     private(set) var steps: [Step] = []
-    private(set) var lines: [String] = []
+    // What each step did. A page that gave way to a later one of the same website says nothing.
+    private var did: [String?] = []
+    // Two steps can do the same thing, such as bringing the browser forward. Bob says it once.
+    var lines: [String] { did.compactMap { $0 }.reduce(into: []) { if $0.last != $1 { $0.append($1) } } }
     // The question to the planner about a part of the request, and the steps being carried out now.
     var asking: Task<Void, Never>?
     var task: Task<Void, Never>?
@@ -18,17 +21,36 @@ import UniformTypeIdentifiers
     var weighed = ""
     var asked: [String: Int] = [:]
     var reached = 0
+    // How often Bob asked the planning model about the request before its end.
+    var thoughts = 0
+    // The plan of the words so far whose steps Bob started on last, and how many of its steps that took.
+    var planned = (words: "", steps: 0)
     private var counted: Set<Int> = []
+    // The website the person was looking at as they began to speak, and the browser it is in.
+    var looking: (browser: String, site: String)?
 
-    func add(_ step: Step, _ line: String) {
-        steps.append(step)
-        // Two steps can do the same thing, such as bringing the browser forward. Bob says it once.
-        if lines.last != line { lines.append(line) }
+    // Bob can bring another app forward for the first words, as in "open Notes and write down what this article says".
+    // The page the rest is about is still the one the person began with.
+    func page(behind front: String?) -> (browser: String, site: String)? {
+        steps.isEmpty || front == looking?.browser ? nil : looking
     }
 
-    // Where a step was carried out, each place counted once: "bigger, and bigger again" asks for a step twice.
+    func add(_ step: Step, _ line: String) {
+        if let last = steps.last, last.kind == "browser", step.kind == "browser", let page = URL(string: step.target), page.host != nil,
+           URL(string: last.target)?.host == page.host { did[did.count - 1] = nil }
+        steps.append(step)
+        did.append(line)
+    }
+
+    // Where a step was carried out, each place counted once: "bigger, and bigger again" asks for a step twice. The
+    // recognizer writes a word with a capital once it closes the phrase, which makes no other search of it.
     func place(of step: Step, besides used: Set<Int>) -> Int? {
-        steps.indices.first { steps[$0] == step && !used.contains($0) }
+        steps.indices.first { place in
+            let done = steps[place]
+            let samePage = done.kind == "browser" && step.kind == "browser" && done.browser == step.browser && done.goal == step.goal
+                && done.target.caseInsensitiveCompare(step.target) == .orderedSame
+            return (done == step || samePage) && !used.contains(place)
+        }
     }
 
     // A request that runs again finds everything still done.
@@ -98,6 +120,8 @@ struct StoppedWork {
             pauseStart = Date()
         }
     }
+    // How often the person has taken over from Bob. What Bob had decided before is decided anew.
+    private var takeovers = 0
     @Published var pending: Step?
     @Published var voiceEnabled = false
     @Published var workflowName = ""
@@ -108,6 +132,7 @@ struct StoppedWork {
     private var lastApp: String?
     private var lastBrowser: Step?
     private let ownTab = OwnTab()
+    private let pageAccess = PageAccess()
     private var pageLinks: [PageExcerpt.Link] = []
     // The address their tab showed when Bob read them.
     private var pageLinksAt: URL?
@@ -162,6 +187,8 @@ struct StoppedWork {
     private var sinceClosed = 0.0
     private var heardOverBob = false
     private var audibleMark = 0.0
+    // How long the voice had been quiet when the recognizer last brought words.
+    private var quietAtWords = 0.0
     private var replyEnds = 0.0
     // The request in progress, for words that carry it on.
     private var sentText = ""
@@ -174,13 +201,14 @@ struct StoppedWork {
     // complete and say what becomes of it.
     private var working: StoppedWork?
     private var carried: StoppedWork?
-    // The words Bob asked the built-in rules about before the pause was over, that question while it is open,
-    // and what they made of the words.
+    // The words Bob asked about last before the pause was over, and the questions that are still open, by their words.
     private var probed = ""
-    private var probe: Task<Void, Never>?
+    private var probes: [String: Task<Void, Never>] = [:]
     // What the quick plan made of some words while the person might still speak, and when it began and was ready.
     typealias Planned = (plan: MasterResponse, began: Date, ready: Date)
     private(set) var ahead: (words: String, plan: Planned)?
+    // The words the planning model was asked about before the request was over, and its answer.
+    private var thinking: (words: String, answer: Task<Planned, Error>)?
     // The request sent last does only what is harmless to repeat.
     private var ranEarly = false
     // What Bob carries out while the person is still speaking, for the request being heard and for the one sent last.
@@ -196,7 +224,7 @@ struct StoppedWork {
     private let speaker = AVSpeechSynthesizer()
     private let bridge: MasterBridge
     private let approvals: SavedApprovals
-    private let bobURL: URL
+    let bobURL: URL
     private let ring = SpotRing()
     private let guide = ScreenGuide()
     var onConfig: ((MasterConfig) -> Void)?
@@ -214,7 +242,11 @@ struct StoppedWork {
         approvals = SavedApprovals(defaults: .standard, directory: bridge.dataDirectory)
         #endif
         self.bobURL = bobURL
+        bridge.inUse = { [weak self] in self?.inUse == true }
     }
+
+    // A call, a request, a question that waits for an answer, or words that are not sent yet.
+    private var inUse: Bool { conversation || recording || openingMic || busy || pending != nil || (typing && !draft.isEmpty) }
 
     func allowApp(_ url: URL) async {
         do {
@@ -291,6 +323,10 @@ struct StoppedWork {
         work.asking?.cancel()
         early = EarlyWork()
         carried = nil
+        // The planning model may have been asked about these very words already. Any other words are no use now.
+        let thought = thinking?.words == Self.wordsOnly(text) ? thinking?.answer : nil
+        if thought == nil { thinking?.answer.cancel() }
+        thinking = nil
         if VoiceCommand(text) == .start {
             if !conversation { toggleConversation() }
             return
@@ -320,13 +356,13 @@ struct StoppedWork {
         working = nil
         allowedNow = []
         deniedNow = Step.intent(in: text).deny
-        turn = Task { await handle(text, planned: planned, early: work, carrying: stopped) }
+        turn = Task { await handle(text, planned: planned, thought: thought, early: work, carrying: stopped) }
     }
 
     private func desktop(_ config: MasterConfig?) -> Desktop {
         Desktop(bobURL: bobURL, allowedApps: config?.allowedApps ?? [], allowAllApps: config?.allowAllApps == true,
                 readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook),
-                navigate: navigateJointBob, handoff: checkpoint, ownTab: ownTab,
+                navigate: navigateJointBob, handoff: checkpoint, takeovers: { self.takeovers }, ownTab: ownTab, pageAccess: pageAccess,
                 sight: config?.sight == true ? Sight(mark: ring.show) : nil, pictures: config?.pictures == true, guide: guide)
     }
 
@@ -387,6 +423,25 @@ struct StoppedWork {
         }
     }
 
+    // The plan with the work in a window that taking links leads to. A table takes them as a file, a web page in the
+    // steps that open it, and any other app in its window, where a plan that names that work already does it once.
+    static func withWindowWork(_ steps: [Step], goal: String) -> [Step] {
+        steps.enumerated().flatMap { index, step -> [Step] in
+            guard step.kind == "exportLinks", !Step.Browser.supports(step.target), !Desktop.opensTables(step.target),
+                  !steps.dropFirst(index + 1).contains(where: { $0.kind == "operate" && $0.target == step.target }) else { return [step] }
+            return [step, Step(kind: "operate", target: step.target, control: nil, value: nil, ifMissing: nil, goal: goal)]
+        }
+    }
+
+    // A run the way a saved workflow keeps it. The work in the app that takes the links comes with taking them each time,
+    // see above. In a spreadsheet, which takes them as a file, such work is a step of its own.
+    static func forWorkflow(_ steps: [Step], opensTables: @MainActor (String) -> Bool = Desktop.opensTables) -> [Step] {
+        steps.enumerated().filter { index, step in
+            step.kind != "operate" || index == 0 || steps[index - 1].kind != "exportLinks" || steps[index - 1].target != step.target
+                || opensTables(step.target)
+        }.map(\.element)
+    }
+
     private func saveTurn(_ entry: MasterTurn) {
         learning = ""
         let completed = entry.status == "completed" && !lastRun.isEmpty ? lastRun : nil
@@ -405,6 +460,7 @@ struct StoppedWork {
     // over, and neither does a click while Bob opens an app or a page.
     func mouseTakeover() {
         guard busy, inWindow, pending == nil, pauseReason == nil else { return }
+        takeovers += 1
         pauseReason = "Mouse control is yours. Resume when ready."
     }
 
@@ -436,6 +492,7 @@ struct StoppedWork {
         try Task.checkCancellation()
         if signIn {
             if conversation || recording { muted = true; stopVoice() }
+            takeovers += 1
             pauseReason = "Sign in directly in the app, then resume. Keep passwords out of Bob."
         }
         let paused = pauseReason != nil
@@ -444,7 +501,8 @@ struct StoppedWork {
         return paused
     }
 
-    private func handle(_ text: String, planned: Planned?, early work: EarlyWork, carrying stopped: StoppedWork? = nil) async {
+    private func handle(_ text: String, planned: Planned?, thought: Task<Planned, Error>?, early work: EarlyWork,
+                        carrying stopped: StoppedWork? = nil) async {
         // An offscreen panel test drives takeover itself and must ignore the user's input.
         let mouse = !(NSApp.delegate is MasterApp) ? nil : NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .leftMouseDragged]) { [weak self] event in
             if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) { self?.mouseTakeover() }
@@ -497,7 +555,14 @@ struct StoppedWork {
             let quick: MasterResponse?
             if stopped != nil { quick = nil }
             else if let planned { quick = planned.plan }
-            else { quick = try await quickPlan(text) }
+            else { quick = try await quickPlan(text, after: work) }
+            // The plan made before the request was over, when one is carried out.
+            var early = quick?.steps?.isEmpty == false ? planned : nil
+            if stopped == nil, quick?.steps?.isEmpty != false, let thought {
+                // When that question failed or found nothing, the request is asked about again below.
+                let answer = await withTaskCancellationHandler { try? await thought.value } onCancel: { thought.cancel() }
+                if let answer, answer.plan.steps?.isEmpty == false || answer.plan.reply != nil { early = answer }
+            }
             try Task.checkCancellation()
             if let stopped, stopped.resumes {
                 let settings = try await bridge.request(.init(op: "config"))
@@ -506,10 +571,12 @@ struct StoppedWork {
                                           config: settings.config, route: ["The work these words stopped, carried on"], place: nil, continuing: true)
             } else if let quick, quick.steps?.isEmpty == false {
                 response = quick
+            } else if let early {
+                response = early.plan
             } else {
                 let (apps, named, open) = await DesktopApp.available(config, text: text, lastApp: lastApp)
                 try Task.checkCancellation()
-                var request = planRequest(text, apps: apps, named: named, open: open)
+                var request = planRequest(text, apps: apps, named: named, open: open, after: work)
                 if let stopped { request.unfinished = .init(request: stopped.request, app: stopped.app) }
                 response = try await bridge.request(request, onStep: { [self] step, config in
                     acted = true
@@ -568,6 +635,7 @@ struct StoppedWork {
                     }
                 }
             }
+            steps = Self.withWindowWork(steps, goal: asked)
             guidance = steps.last?.kind == "guide"
             var tested: Interaction.TestRun?
             // The browser a page of this request opened in. Work inside that page goes there, whichever browser the
@@ -585,7 +653,7 @@ struct StoppedWork {
                 workedIn = task.target
                 defer { if !Task.isCancelled { working = nil } }
                 return try await desktop.operate(task, config: response.config, history: history, holding: holding,
-                                                 before: before, after: rest.map(\.outline), editor: start,
+                                                 before: before, after: rest.map(\.outline), editor: start, overText: response.overText == true,
                                                  typed: previous?.kind == "type" && previous?.target == task.target ? previous?.value : nil,
                                                  bridge: bridge, approve: approve, hold: {
                                                      self.holding = $0
@@ -597,7 +665,7 @@ struct StoppedWork {
             }
             let read = (response.route ?? []) + steps.map { "Step: " + $0.summary } + (response.reply.map { ["Answer: " + $0] } ?? [])
             flow.note("route", response.route?.last ?? plannerLabel, detail: read.joined(separator: "\n"),
-                      since: planned?.began ?? started, until: planned?.ready)
+                      since: early?.began ?? started, until: early?.ready)
             doing = nil
             guard steps.starts(with: issued) else { throw MasterError("The plan changed after an action ran. Stopped.") }
             if steps.isEmpty { try await waitForPause() }
@@ -666,26 +734,24 @@ struct StoppedWork {
                     let chosen = Array(pageLinks.prefix(step.limit ?? pageLinks.count))
                     let taken = Desktop.held(chosen.map(\.block), separator: "\n\n")
                     holding = taken.text
+                    // What the person asked for and the page did not show.
+                    var missing: [String] = []
+                    if let limit = step.limit, chosen.count < limit { missing.append("You asked for \(limit) links. The page showed \(chosen.count) that fit.") }
                     let uncounted = step.includeViews == true ? chosen.filter { $0.views == nil }.count : 0
+                    if uncounted > 0 { missing.append("The page showed no view count Bob could read for \(uncounted) of the \(chosen.count) links.") }
                     if Desktop.opensTables(step.target) {
                         status = "Preparing link table…"
                         restarts = false
                         lines.append(try await desktop.exportLinks(chosen, to: step.target, bridge: bridge, approve: approve))
-                        // A table lists view counts only when every link has one.
-                        if uncounted > 0 { lines.append("The table has no view counts: the page showed none Bob could read for \(uncounted) of its \(chosen.count) links.") }
+                        lines += missing
                     } else {
-                        // An email, a note or a document takes the links as text, typed into its window.
+                        // An email, a note, a document or a web page takes the links as text, in a step that follows.
                         guard !chosen.isEmpty else { throw MasterError("No matching links were exposed. Ask Bob to list the results on the selected page first.") }
                         guard taken.count > 0 else { throw MasterError("The first link is too long for Bob to carry over.") }
                         lines.append(taken.count < chosen.count
                             ? "Took the first \(taken.count) of \(chosen.count) links from the page. The rest are more than Bob can carry over at once."
                             : "Took \(chosen.count) links from the page.")
-                        if uncounted > 0 { lines.append("The page showed no view count Bob could read for \(uncounted) of the \(chosen.count) links.") }
-                        // Links for a web page are kept: the steps that follow open that page and enter them there.
-                        if !Step.Browser.supports(step.target) {
-                            let task = Step(kind: "operate", target: step.target, control: nil, value: nil, ifMissing: nil, goal: asked)
-                            lines.append(try await workInside(task, then: Array(steps[(index + 1)...])).0)
-                        }
+                        lines += missing
                     }
                 } else if step.kind == "overlay", let message = step.value {
                     guide.show(nil, title: "Bob Master", text: message)
@@ -740,7 +806,7 @@ struct StoppedWork {
                 lastRun = last.kind == "exportLinks" && steps.first?.kind != "browser" ? [] : steps
                 lastApp = ["operate", "guide", "menu", "keys", "type", "link", "scroll"].contains(last.kind) ? last.target : workedIn
             }
-            if let task = steps.last(where: { $0.kind == "operate" || ($0.kind == "exportLinks" && $0.target == workedIn) }) {
+            if let task = steps.last(where: { $0.kind == "operate" }) {
                 // What Bob did in the app and how it ended, so that the next words can lean on it.
                 recall(asked, (["Worked in \(task.target)."] + inside + (privateOutput ? [] : [result])).joined(separator: "\n"))
             } else if !steps.contains(where: { $0.kind == "inbox" || $0.kind == "readWindow" || ($0.kind == "bob" && $0.target == "navigate") || ($0.kind == "browser" && $0.goal != nil) }) {
@@ -811,7 +877,7 @@ struct StoppedWork {
 
     // The page of a website that a browser has in front.
     private func frontPage(of browser: String, _ desktop: Desktop) throws -> (app: NSRunningApplication, address: URL)? {
-        guard AXIsProcessTrusted(), let app = NSRunningApplication.runningApplications(withBundleIdentifier: browser).first,
+        guard AXIsProcessTrusted(), let app = Desktop.running(browser),
               let address = try desktop.frontTab(of: app)?.address, Desktop.site(address) != nil else { return nil }
         return (app, address)
     }
@@ -843,7 +909,7 @@ struct StoppedWork {
         turn = Task {
             defer { if !Task.isCancelled { turn = nil; busy = false } }
             do {
-                let response = try await bridge.request(.init(op: "remember", text: name, steps: lastRun))
+                let response = try await bridge.request(.init(op: "remember", text: name, steps: Self.forWorkflow(lastRun)))
                 try Task.checkCancellation()
                 result = response.reply ?? "Workflow saved"
                 status = "Ready"
@@ -944,6 +1010,8 @@ struct StoppedWork {
         lastBrowser = nil
         lastApp = nil
         conversation = false
+        // The first words of the next call are a new request.
+        ranEarly = false
         interrupt()
         stopVoice()
         saveMissed(flow.rest(), call: call)
@@ -1304,11 +1372,14 @@ struct StoppedWork {
             catch { status = "Could not prepare Joint Bob. \(error.localizedDescription)" }
             heardOverBob = false
             probed = ""
-            ahead = nil
+            forgetPlans()
             // What Bob started for words that were never sent, such as a stray "um", belongs to no request.
             early.asking?.cancel()
             early.task?.cancel()
             early = EarlyWork()
+            if let browser = workingBrowser(""), let page = pageInFront(browser), page.host != bobURL.host, let site = Desktop.site(page) {
+                early.looking = (browser, site)
+            }
             if conversation { startTurn(phrase) }
             flow.firstWords(phrase)
         }
@@ -1316,6 +1387,7 @@ struct StoppedWork {
         if heard.accept(phrase, final: final) {
             sinceWords = 0
             audibleMark = activity.audible
+            quietAtWords = activity.quiet
         }
         if final { sinceClosed = 0 }
         if final, !phrase.isEmpty { flow.note("heard", "Phrase", detail: phrase) }
@@ -1405,6 +1477,7 @@ struct StoppedWork {
             return
         }
         startPart()
+        startPlanned()
         if heard.text.isEmpty {
             if !conversation && sinceWords >= 9 { noTranscript() }
             if speaker.isSpeaking { audibleMark = activity.audible }
@@ -1427,12 +1500,30 @@ struct StoppedWork {
                       detail: String(format: "No new words for %.1f s and the recognizer left it open: ", sinceWords) + heard.text)
             heard.close()
             nextUtterance(continuing: true)
-        } else if early.steps.isEmpty, early.task == nil {
-            // Once the destination is open, startPart handles further instructions. Don't ask the
-            // planner to interpret the evolving text of an email or a query on every short pause.
+        } else if early.steps.isEmpty || activity.quiet >= 0.2 {
+            // Once Bob has started, the words are read again each time the voice rests, and not with every word of an
+            // email.
             planAhead()
         }
     }
+
+    // Bob has read these words ahead of the pause, so he starts on every step that another one follows. The last one
+    // may still go on: it waits for the voice to rest. The recognizer takes another second to close the phrase, and
+    // words that still come go on with the request.
+    private func startPlanned() {
+        let work = early
+        guard turn == nil, pending == nil, pauseReason == nil, carried == nil, work.asking == nil, work.task == nil, !work.failed,
+              let ahead, let steps = ahead.plan.plan.steps, let settings = ahead.plan.plan.config, Self.stillAsking(ahead.words, in: heard.text) else { return }
+        let ready = rests && ahead.words == Self.wordsOnly(heard.text) ? steps : Array(steps.dropLast())
+        guard !ready.isEmpty, work.planned != (ahead.words, ready.count) else { return }
+        work.planned = (ahead.words, ready.count)
+        carryOut(ready, config: settings, work: work)
+    }
+
+    // The voice rests, and the recognizer has brought all it said. The recognizer is up to a second behind: words it
+    // brought while the voice was still heard can end in the middle of one, as in "search for Hus". A voice the meter
+    // does not hear says nothing about a rest.
+    private var rests: Bool { activity.audible >= 0.3 && activity.quiet >= (quietAtWords >= 0.25 ? 0.3 : 1.1) }
 
     // The words alone, so a full stop the recognizer adds when it closes a phrase changes nothing.
     private static func wordsOnly(_ text: String) -> String {
@@ -1452,19 +1543,23 @@ struct StoppedWork {
     private func planAhead() {
         let text = heard.text, words = Self.wordsOnly(text)
         guard conversation, turn == nil, pending == nil, pauseReason == nil, carried == nil,
-              words != probed, !heard.unfinished, !ignorable(text) else { return }
+              !heard.unfinished, !ignorable(text) else { return }
+        if rests { thinkAhead(text, words) }
+        guard words != probed else { return }
         // Coalesce updates while a prefix is being read. Cancelling every time a word arrives
-        // can leave even a complete destination waiting until the person stops speaking.
-        if let probe, !probe.isCancelled, (words + " ").hasPrefix(probed + " ") { return }
+        // can leave even a complete destination waiting until the person stops speaking. Two questions run at a time,
+        // so the last words need not wait for the answer about the ones before them.
+        if !(words + " ").hasPrefix(probed + " ") { stopProbes() }
+        guard probes.count < 2 else { return }
         probed = words
         let work = early
-        probe?.cancel()
         let began = Date()
-        probe = Task {
-            defer { if !Task.isCancelled { probe = nil } }
+        probes[words] = Task {
+            defer { if !Task.isCancelled { probes[words] = nil } }
             do {
-                let plan = try await quickPlan(text, ahead: true, whileSpeaking: work)
-                guard !Task.isCancelled else { return }
+                let plan = try await quickPlan(text, ahead: true, after: work)
+                // The answer about fewer words can come after the one about more.
+                guard !Task.isCancelled, ahead.map({ !($0.words + " ").hasPrefix(words + " ") }) ?? true else { return }
                 ahead = (words, (plan, began, Date()))
             } catch is CancellationError {
             } catch {
@@ -1473,9 +1568,46 @@ struct StoppedWork {
         }
     }
 
+    // What neither the rules nor Jev can place is for the planning model, whose answer takes a second or two. The
+    // recognizer needs another second to close the phrase, so Bob asks once the voice rests and the answer is on its way
+    // when the request ends. Each further pause in a request has to be longer than the one before: every question counts
+    // toward what the provider allows in a minute.
+    private func thinkAhead(_ text: String, _ words: String) {
+        let found = ahead?.words == words && ahead?.plan.plan.steps?.isEmpty == false
+        guard config?.planner != nil, !found, thinking?.words != words, activity.quiet >= 0.3 * Double(early.thoughts) else { return }
+        early.thoughts += 1
+        thinking?.answer.cancel()
+        let answer = Task {
+            let began = Date()
+            let (apps, named, open) = await DesktopApp.available(config, text: text, lastApp: lastApp)
+            var request = planRequest(text, apps: apps, named: named, open: open, after: early)
+            request.ahead = true
+            // The whole plan comes at the end, so a step sent before it is not needed here.
+            let plan = try await bridge.request(request, onStep: { _, _ in })
+            return (plan: plan, began: began, ready: Date())
+        }
+        thinking = (words, answer)
+        Task {
+            guard let plan = try? await answer.value, thinking?.words == words else { return }
+            ahead = (words, plan)
+        }
+    }
+
+    private func forgetPlans() {
+        stopProbes()
+        thinking?.answer.cancel()
+        thinking = nil
+        ahead = nil
+    }
+
+    private func stopProbes() {
+        for probe in probes.values { probe.cancel() }
+        probes = [:]
+    }
+
     // A plan request with what the Mac knows about its apps: the one in front, the installed ones the words name,
     // the ones every Mac has, and the ones that are open.
-    private func planRequest(_ text: String, apps: [DesktopApp], named: [String], open: [DesktopApp]) -> MasterRequest {
+    private func planRequest(_ text: String, apps: [DesktopApp], named: [String], open: [DesktopApp], after work: EarlyWork) -> MasterRequest {
         var request = MasterRequest(op: "plan", text: text, history: history, apps: apps, lastApp: lastApp, lastBrowser: lastBrowser)
         request.front = DesktopApp.front
         request.named = named
@@ -1495,6 +1627,9 @@ struct StoppedWork {
         if let page = request.browser.flatMap(pageInFront) {
             if page.host != bobURL.host { request.site = Desktop.site(page) }
             else if page.port == bobURL.port { request.bobPage = true }
+        } else if let page = work.page(behind: NSWorkspace.shared.menuBarOwningApplication?.bundleIdentifier) {
+            request.browser = page.browser
+            request.site = page.site
         }
         return request
     }
@@ -1522,15 +1657,15 @@ struct StoppedWork {
     // What the built-in rules make of the words and, when they find nothing to do, whether the words name a command
     // in the menus of the app in front. Neither waits for a model. Ahead of the pause there is a moment to spare,
     // so Jev is asked too when it decides the standard actions.
-    private func quickPlan(_ text: String, ahead: Bool = false, whileSpeaking work: EarlyWork? = nil) async throws -> MasterResponse {
+    private func quickPlan(_ text: String, ahead: Bool = false, after work: EarlyWork) async throws -> MasterResponse {
         let (apps, named, open) = await DesktopApp.available(config, text: text, lastApp: lastApp)
-        var request = planRequest(text, apps: apps, named: named, open: open)
+        var request = planRequest(text, apps: apps, named: named, open: open, after: work)
         request.probe = true
         var plan = try await bridge.request(request)
         // Bring the named app or site forward while the rest is still being dictated. Never run a partial
         // query or a menu action, and never use a result from an old or corrected utterance.
         func startDestination(_ response: MasterResponse) {
-            guard let work, work === early, work.steps.isEmpty, !work.failed, work.task == nil, work.asking == nil,
+            guard work === early, work.steps.isEmpty, !work.failed, work.task == nil, work.asking == nil,
                   !Task.isCancelled, !heard.settled, turn == nil, pending == nil, pauseReason == nil, carried == nil,
                   Self.stillAsking(text, in: heard.text),
                   let step = response.destination, ["open", "browser"].contains(step.kind), let settings = response.config else { return }
@@ -1585,13 +1720,13 @@ struct StoppedWork {
             }
             do {
                 let (apps, named, open) = await DesktopApp.available(config, text: cut.said, lastApp: lastApp)
-                var request = planRequest(cut.said, apps: apps, named: named, open: open)
+                var request = planRequest(cut.said, apps: apps, named: named, open: open, after: work)
                 request.probe = true
                 request.ahead = true
                 request.rest = cut.next
                 let plan = try await bridge.request(request)
                 // The request may be over by now, and the recognizer may have changed the words.
-                guard !Task.isCancelled, work === early, let steps = plan.steps, !steps.isEmpty, let settings = plan.config,
+                guard !Task.isCancelled, work === early, let steps = plan.steps ?? plan.destination.map({ [$0] }), !steps.isEmpty, let settings = plan.config,
                       Self.stillAsking(cut.said, in: heard.text) else { return }
                 work.reached = cut.said.split(separator: " ").count
                 let read = ["Said so far: " + cut.said] + (plan.route ?? []) + steps.map { "Step: " + $0.summary }
@@ -1660,7 +1795,7 @@ struct StoppedWork {
     private func submitTurn() {
         finishing?.cancel()
         finishing = nil
-        probe?.cancel()
+        stopProbes()
         let text = heard.text
         heard = TurnText()
         guard !text.isEmpty else { noTranscript(); return }
@@ -1938,8 +2073,7 @@ struct StoppedWork {
         // With the words that stopped work inside an app gone, nothing says what becomes of that work. It stays stopped
         // and is not added to a later request.
         carried = nil
-        probe?.cancel()
-        ahead = nil
+        forgetPlans()
         early.asking?.cancel()
         early.task?.cancel()
         early = EarlyWork()
@@ -2143,8 +2277,10 @@ struct StoppedWork {
     private let statusFile: URL
     private let script: String
     private let release: String
+    private let quiet: Bool
 
-    init(model: MasterModel, bridge: MasterBridge, bridgeVersion: String) {
+    init(model: MasterModel, bridge: MasterBridge, bridgeVersion: String, quiet: Bool) {
+        self.quiet = quiet
         // The same Mac binary can serve several Joint Bob releases.
         self.release = bridgeVersion
         self.script = bridge.script
@@ -2166,10 +2302,11 @@ struct StoppedWork {
                     return
                 }
             }
+            let shown = !quiet || others.contains(where: showsWindow)
             for other in others { other.terminate() }
             for _ in 0..<30 {
                 if others.allSatisfy({ $0.isTerminated }) {
-                    setup()
+                    setup(shown: shown)
                     return
                 }
                 do { try await Task.sleep(for: .milliseconds(100)) }
@@ -2179,7 +2316,16 @@ struct StoppedWork {
         }
     }
 
-    private func setup() {
+    // Whether a copy that is about to go has its window on the screen.
+    private func showsWindow(_ app: NSRunningApplication) -> Bool {
+        let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains {
+            $0[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier
+                && $0[kCGWindowLayer as String] as? Int == NSWindow.Level.floating.rawValue
+        }
+    }
+
+    private func setup(shown: Bool) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = "Bob"
         let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
@@ -2212,7 +2358,7 @@ struct StoppedWork {
             self?.register([config.shortcuts.show, config.shortcuts.mute, config.shortcuts.kill])
         }
         register(["ctrl+option+b", "ctrl+option+m", "ctrl+option+escape"])
-        show()
+        if shown { show() } else { model.refresh() }
         model.showMissingPermissions()
     }
 
@@ -2220,7 +2366,7 @@ struct StoppedWork {
         let failed = hotKeys.configure(chords + ["ctrl+option+r"])
         model.hotKeyWarning = failed.isEmpty ? "" : "Shortcuts unavailable: \(failed.joined(separator: ", ")). Use the Bob menu."
         do {
-            let status = try JSONSerialization.data(withJSONObject: ["release": release, "script": script, "pid": ProcessInfo.processInfo.processIdentifier, "failed": failed, "show": chords[0]])
+            let status = try JSONSerialization.data(withJSONObject: ["release": release, "script": script, "url": model.bobURL.absoluteString, "pid": ProcessInfo.processInfo.processIdentifier, "failed": failed, "show": chords[0]])
             try status.write(to: statusFile, options: .atomic)
         } catch { NSLog("Could not save Bob Master shortcut status: %@", error.localizedDescription) }
     }
@@ -2460,6 +2606,9 @@ struct StoppedWork {
         # A question about a part of a sentence names the words that follow it.
         part=
         case "$input" in *'"rest":'*) part=1 ;; esac
+        # The whole question, asked before the request is over.
+        early=
+        case "$input" in *'"probe":true'*) ;; *'"ahead":true'*) early=1 ;; esac
         listening='"config":{"planner":"fixture","plannerKey":"test","voice":"system","language":"en-US","allowAllApps":false,"allowedApps":["com.test.Sketch"],"speak":false,"readInbox":false,"jev":true,"shortcuts":{"show":"ctrl+option+b","mute":"ctrl+option+m","kill":"ctrl+option+escape"}}'
         case "$input" in *'"op":"config"'*) printf 'BOB_MASTER %s {%s}\n' "$2" "$listening"; exit ;; esac
         # An app such as Preview or an earlier request must not select the review shortcut.
@@ -2503,6 +2652,10 @@ struct StoppedWork {
             if [ -n "$probe" ]; then printf 'BOB_MASTER %s {"reply":"Nothing yet"}\n' "$2"; exit; fi
             printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"hide","target":"com.test.Absent"},{"kind":"quit","target":"com.test.Other"}],'"$listening"'}'
             exit ;;
+          *fold*)
+            # The answer is the same while the person speaks and at the end.
+            printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"hide","target":"com.test.Absent"},{"kind":"hide","target":"com.test.Other"}],'"$listening"'}'
+            exit ;;
           *stow*)
             # The answer to the whole request leaves out what its first part asked for.
             if [ -n "$part" ]; then
@@ -2510,6 +2663,15 @@ struct StoppedWork {
               exit
             fi
             reply="That is all" ;;
+          *[Pp]onder*)
+            # Only the planning model knows what to do. It counts how often it was asked, before the end and at the end.
+            case "$input" in {*) printf 'BOB_MASTER %s {}\n' "$2"; exit ;; esac
+            if [ -n "$probe" ]; then printf 'BOB_MASTER %s {%s}\n' "$2" "$listening"; exit; fi
+            if [ -n "$early" ]; then printf . >> "$0.early"; else printf . >> "$0.late"; fi
+            case "$input" in *falter*) if [ -n "$early" ]; then printf 'BOB_MASTER %s {"error":"No answer"}\n' "$2"; exit; fi ;; esac
+            case "$input" in *slowly*) sleep 0.5 ;; esac
+            printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"hide","target":"com.test.Absent"},{"kind":"quit","target":"com.test.Other"}],'"$listening"'}'
+            exit ;;
           *linger*)
             # The person has not gone on to anything else, so the part has no plan yet.
             if [ -n "$part" ]; then : > "$0.asked"; fi
@@ -2732,6 +2894,62 @@ struct StoppedWork {
         long.trackTurn((level: 0, seconds: 1.4))
         await settle { !long.busy && long.result.contains("That is all") }
         precondition(long.result == "com.test.Absent is not open.\nThat is all", "What Bob did during the speech left the answer: " + long.result)
+        // Bob has read the words before the recognizer closes them. He starts on the step another one follows while the
+        // voice goes on, and on the last one once the voice rests. The recognizer is a second behind the voice, so words
+        // it brings while the voice is heard may lack their end.
+        long.trackTurn((level: 0, seconds: 6))
+        long.trackTurn((level: 0.2, seconds: 0.5))
+        long.hear("fold the map", final: false)
+        long.trackTurn((level: 0.2, seconds: 0.1))
+        await settle { long.ahead?.words == "fold the map" }
+        long.trackTurn((level: 0.2, seconds: 0.1))
+        await settle { long.result == "com.test.Absent is not open." }
+        long.trackTurn((level: 0, seconds: 0.6))
+        try! await Task.sleep(for: .milliseconds(200))
+        precondition(!long.busy && long.result == "com.test.Absent is not open.", "The first step waited, or the last one ran before the voice rested: " + long.result)
+        long.trackTurn((level: 0, seconds: 0.6))
+        await settle { long.result.contains("Other") }
+        precondition(!long.busy && long.result == "com.test.Absent is not open.\ncom.test.Other is not open.", "The last step waited for the recognizer: " + long.result)
+        shown = []
+        long.hear("Fold the map.", final: true)
+        long.trackTurn((level: 0, seconds: 0.4))
+        await settle { !long.busy }
+        precondition(long.result == "com.test.Absent is not open.\ncom.test.Other is not open." && !shown.contains { $0.hasPrefix("Hiding") },
+                     "What Bob did during the speech ran again: \(long.result) | \(shown)")
+        // What the rules and Jev leave goes to the planning model as soon as the voice rests. The step another one follows
+        // starts at once, and the request uses that answer, also when it is still on its way at the end. A question that
+        // failed is asked again.
+        func asked(_ when: String) -> Int { (try? Data(contentsOf: URL(fileURLWithPath: script.path + when)))?.count ?? 0 }
+        defer { for when in [".early", ".late"] { try? FileManager.default.removeItem(atPath: script.path + when) } }
+        long.trackTurn((level: 0, seconds: 6))
+        long.trackTurn((level: 0.2, seconds: 0.5))
+        long.hear("ponder the map", final: false)
+        long.trackTurn((level: 0.2, seconds: 0.1))
+        await settle { long.ahead?.words == "ponder the map" }
+        long.trackTurn((level: 0, seconds: 0.6))
+        try! await Task.sleep(for: .milliseconds(200))
+        precondition(asked(".early") == 0, "The planning model was asked before the voice rested")
+        long.trackTurn((level: 0, seconds: 0.6))
+        await settle { long.ahead?.plan.plan.steps?.count == 2 }
+        long.trackTurn((level: 0, seconds: 0.1))
+        await settle { long.result == "com.test.Absent is not open." }
+        precondition(!long.busy && long.result == "com.test.Absent is not open.", "The plan of the planning model waited for the end: " + long.result)
+        for phrase in ["Ponder the map.", "Ponder slowly.", "Ponder and falter."] {
+            if phrase != "Ponder the map." {
+                long.trackTurn((level: 0, seconds: 6))
+                long.trackTurn((level: 0.2, seconds: 0.5))
+                long.hear(phrase, final: false)
+                long.trackTurn((level: 0, seconds: 1.2))
+                await settle { asked(".early") > (phrase == "Ponder slowly." ? 1 : 2) }
+            }
+            long.hear(phrase, final: true)
+            long.trackTurn((level: 0, seconds: 0.4))
+            precondition(long.busy, "The request was not sent: " + phrase)
+            await settle { !long.busy }
+            precondition(long.result == "com.test.Absent is not open.\ncom.test.Other is not open.", "\(phrase) came to: \(long.result)")
+            precondition(asked(".late") == (phrase == "Ponder and falter." ? 1 : 0), "The planning model was asked again: " + phrase)
+        }
+        precondition(asked(".early") == 3, "The planning model was asked \(asked(".early")) times ahead of three requests")
         // Words that may still belong to the instruction before them start nothing.
         long.trackTurn((level: 0, seconds: 6))
         long.trackTurn((level: 0.2, seconds: 0.5))
@@ -2802,8 +3020,9 @@ struct StoppedWork {
         precondition(!MasterModel.stillAsking("open Notes", in: "open Notesbook"))
         let twins = [(frame, "Inbox" as String?), (frame, "Results" as String?)]
         precondition(VisualLabel.windowIndex(twins, frame: frame, title: "Results") == 1)
-        precondition(VisualLabel.windowIndex(twins, frame: frame, title: nil) == nil)
-        precondition(VisualLabel.windowIndex(twins + [twins[1]], frame: frame, title: "Results") == nil)
+        precondition(VisualLabel.windowIndex(twins, frame: frame, title: nil) == 0 && VisualLabel.windowIndex(twins, frame: frame, title: "Results · Work") == 0,
+                     "Two windows in one place left Bob without a picture")
+        precondition(VisualLabel.windowIndex(twins + [twins[1]], frame: frame, title: "Results") == 1)
         precondition(VisualLabel.windowIndex(twins, frame: frame.offsetBy(dx: 80, dy: 0), title: "Results") == nil)
         precondition(VisualLabel.windowIndex([(frame, nil)], frame: frame, title: "Results") == 0)
         let filter = Interaction.Attempt(kind: "press", label: "Filter", changed: true)
@@ -2909,6 +3128,10 @@ struct StoppedWork {
             _ = try await desktop.execute(restricted) { _ in preconditionFailure("Invalid request reached approval") }
             preconditionFailure("Expected desktop request to fail")
         } catch { precondition(error.localizedDescription.contains("Settings → Bob Master")) }
+        // An app that fails to tell one thing about a part has answered. One that does not answer has not.
+        func answers(_ error: AXError) -> Bool { do { return try Desktop.answer(error, nil) == nil } catch { return false } }
+        precondition([.noValue, .attributeUnsupported, .failure].allSatisfy(answers) && ![AXError.cannotComplete, .invalidUIElement, .apiDisabled].contains(where: answers),
+                     "A part without a kind hides its window, or an app that gives no answer passes for one that has nothing to say")
         // An app that gives no answer at first is asked again, and one that never answers ends the read.
         var asked = 0
         let answered = try! await desktop.observeAfterSignIn { () -> Int in
@@ -2964,8 +3187,17 @@ struct StoppedWork {
         precondition(Step.asked(in: "send it", language: "de-DE").isEmpty)
         for text in ["I added the address but don't send anything until I review it", "No, I said don’t send it",
                      "Don't send anything, just write the email", "Draft without sending or deleting it",
-                     "Do not pay or submit the order", "Never publish this", "Save a draft, no sending"] {
+                     "Do not pay or submit the order", "Never publish this", "Save a draft, no sending",
+                     "Put the shoes in the cart without placing the order", "Clean it up without sending, posting and deleting it"] {
             precondition(Step.asked(in: text, language: "en").isEmpty, "Asked for an explicitly forbidden action: " + text)
+        }
+        for text in ["No, send it to Dana", "Don't use the web page. Send it from Mail", "Write it without a greeting and send it"] {
+            let intent = Step.intent(in: text, language: "en")
+            precondition(intent.ask == ["send"] && intent.deny.isEmpty, "Read as forbidden: " + text)
+        }
+        for text in ["Don't. Send it later", "No! Don't send it", "No sending", "Never, ever send it",
+                     "Write an email to Dana without pressing send", "Fill in the form without hitting submit, and save it"] {
+            precondition(Step.intent(in: text, language: "en").deny == ["send"], "Read as allowed: " + text)
         }
         let refused = Step.intent(in: "Draft without sending it\nThe person then said: Add a closing.", language: "en")
         precondition(approvals.contains(sending) && refused.deny.contains(sending.approvalFamily!))
@@ -2980,9 +3212,14 @@ struct StoppedWork {
             precondition(filter.asksFirst && filter.approvalFamily == "money")
         }
         for label in ["AXCheckBox · Stops → Nonstop", "AXButton · Select currency", "AXLink · Result item 0",
-                      "AXButton · Flight → Search", "AXButton · Filters → Clear all", "AXButton · Filter flights"] {
+                      "AXButton · Flight → Search", "AXButton · Filters → Clear all", "AXButton · Filter flights",
+                      "AXButton · All Clear", "AXButton · Clear"] {
             precondition(!inWindow("press", label).asksFirst, label)
         }
+        precondition(inWindow("press", "AXButton · Clear History").approvalFamily == "delete")
+        var clearing = inWindow("press", "AXButton · Clear")
+        clearing.irreversible = true
+        precondition(clearing.asksFirst, "A key the planner marked as final did not ask")
         for label in ["AXButton · Reserve this room", "AXButton · Fare details → Book now", "AXButton · Results → Confirm reservation",
                       "AXButton · Book now", "AXButton · Confirm reservation", "AXButton · Pay now", "AXButton · Place order"] {
             precondition(inWindow("press", label).approvalFamily == "money", label)
@@ -3065,6 +3302,13 @@ struct StoppedWork {
             precondition(AppControl.sensitive([label]), label + " would be listed")
         }
         precondition(!AppControl.sensitive(["Full name", "Street", "Passenger name"]))
+        // A part of a form without a name goes by the text before or above it, a box to tick by the text after it.
+        func away(_ x: CGFloat, _ y: CGFloat, box: Bool = false) -> CGFloat? {
+            AppControl.distance(from: CGRect(x: x, y: y, width: 80, height: 16), to: CGRect(x: 120, y: 100, width: 150, height: 24), box: box)
+        }
+        precondition(away(30, 104) == 10 && away(120, 80) == 44 && away(280, 104, box: true) == 10 && away(30, 104, box: true) == 50)
+        precondition(away(280, 104) == nil && away(120, 80, box: true) == nil && away(120, 128) == nil && away(200, 80) == nil && away(-140, 104) == nil,
+                     "A text named a part it does not belong to")
         // A tab that shows no page yet is Bob's to use, one whose address is not known is not, and a site is the same
         // with or without "www.".
         for address in ["chrome://newtab/", "chrome://new-tab-page/", "edge://newtab/", "about:blank"] {
@@ -3144,6 +3388,21 @@ struct StoppedWork {
         let rerun = await work.did(larger), other = await work.did(mac("window", "smaller"))
         precondition(once && !twice && rerun && !other && work.lines == ["Made it larger."],
                      "A step carried out during the speech was not counted once")
+        // A search takes the place of the page Bob opened first on the same website. The recognizer writes a word with a
+        // capital once it closes the phrase, which is no other search.
+        let pages = EarlyWork(), site = "https://www.youtube.com/"
+        func page(_ target: String) -> Step { Step(kind: "browser", target: target, control: nil, value: nil, ifMissing: nil) }
+        pages.add(page(site), "Opened YouTube.")
+        pages.add(page(site + "results?search_query=otters"), "Opened a search.")
+        let sameSearch = await pages.did(page(site + "results?search_query=Otters")), otherSearch = await pages.did(page(site + "results?search_query=cats"))
+        precondition(sameSearch && !otherSearch && pages.lines == ["Opened a search."], "A page opened during the speech was not counted once")
+        // An app Bob opens for the first words hides the page the person began with. The rest is still about that page.
+        let reading = EarlyWork()
+        reading.looking = ("com.apple.Safari", "en.wikipedia.org")
+        precondition(reading.page(behind: "com.apple.TextEdit") == nil, "A page the person left themselves was taken for the one they mean")
+        reading.add(Step(kind: "open", target: "TextEdit", control: nil, value: nil, ifMissing: nil), "Opened TextEdit.")
+        precondition(reading.page(behind: "com.apple.TextEdit")?.site == "en.wikipedia.org" && reading.page(behind: "com.apple.Safari") == nil,
+                     "The page the person began with was lost behind the app Bob opened")
         // A window takes its part of the usable screen. A size change keeps its middle and stays on the screen.
         let area = CGRect(x: 0, y: 25, width: 1200, height: 800), placed = CGRect(x: 900, y: 500, width: 400, height: 300)
         precondition(Desktop.region("left", in: area, current: placed) == CGRect(x: 0, y: 25, width: 600, height: 800))
@@ -3314,24 +3573,42 @@ struct StoppedWork {
         let reads = Step(kind: "exportLinks", target: "com.test", control: nil, value: nil, ifMissing: nil, goal: "Top ten")
         let works = Step(kind: "operate", target: "com.test", control: nil, value: nil, ifMissing: nil, goal: "Write it")
         precondition(reads.restarts && !reads.repeatable && !works.restarts, "Work in a window would start a second time")
+        // Links for an app are taken, and then Bob works in its window with them: once, also where the plan names that
+        // work already. A web page is opened first, and what follows for another app stays as it is.
+        let note = Step(kind: "exportLinks", target: "com.apple.Notes", control: nil, value: nil, ifMissing: nil, goal: "Top ten into a note")
+        let inNote = Step(kind: "operate", target: note.target, control: nil, value: nil, ifMissing: nil, goal: "Top ten into a note")
+        precondition(MasterModel.withWindowWork([note], goal: inNote.goal!) == [note, inNote], "Links for an app got no work in its window")
+        var knownWay = inNote
+        knownWay.route = [RouteAction(kind: "press", role: "AXButton", label: "New Note", state: nil, irreversible: false)]
+        precondition(MasterModel.withWindowWork([note, knownWay], goal: inNote.goal!) == [note, knownWay], "Bob would do the work in one window twice")
+        // A saved workflow leaves that work to the Mac, which adds it each time. In a spreadsheet it is a step of its own.
+        precondition(MasterModel.forWorkflow([note, knownWay, works]) { _ in false } == [note, works], "A saved workflow would do the work in a window twice")
+        precondition(MasterModel.forWorkflow([note, knownWay]) { _ in true } == [note, knownWay], "A saved workflow lost its work in a spreadsheet")
+        let page = Step(kind: "exportLinks", target: "com.apple.Safari", control: nil, value: nil, ifMissing: nil, goal: "Top ten")
+        precondition(MasterModel.withWindowWork([page, works], goal: "x") == [page, works])
         var watched = PageExcerpt.Link(title: "Canal walk", url: URL(string: "https://www.youtube.com/watch?v=abc")!)
         precondition(watched.block == "Canal walk\nhttps://www.youtube.com/watch?v=abc")
         watched.views = "1.2M"
         watched.uploaded = "3 weeks ago"
         precondition(watched.block == "Canal walk\nhttps://www.youtube.com/watch?v=abc\n1.2M views · 3 weeks ago")
-        // A list of links takes the view counts the page shows, and goes without them where the page shows too few.
-        // A ranking by views does not.
+        // A list of links takes the view counts the page shows, and goes on without them where the page shows too few.
+        // A ranking by views has the results with a count alone, and none without any.
         precondition(Desktop.searchQuery(URL(string: "https://www.youtube.com/results?search_query=wild+birds")!) == "wild birds")
         precondition(Desktop.searchQuery(URL(string: "https://www.google.com/search?q=C%2B%2B")!) == "C++")
         precondition(Desktop.searchQuery(URL(string: "https://other.example/path?q=private")!) == nil)
         var results = PageExcerpt()
         results.links = [watched, PageExcerpt.Link(title: "Lock keeper", url: URL(string: "https://www.youtube.com/watch?v=def")!)]
         precondition(try! results.selected([1], limit: 1).first?.title == "Lock keeper")
-        precondition((try? results.selected([1], limit: 2)) == nil, "A shortage was filled with an unrelated result")
+        precondition(try! results.selected([1], limit: 2).map(\.title) == ["Lock keeper"], "A shortage was filled with an unrelated result, or gave nothing")
         precondition(try! results.counted(ranked: false, atLeast: 1, lastLook: true).links.count == 1)
         precondition(try! results.counted(ranked: false, atLeast: 2, lastLook: false).links.count == 1, "Bob stopped looking for counts too early")
         precondition(try! results.counted(ranked: false, atLeast: 2, lastLook: true).links.count == 2, "A list without every count was refused")
-        precondition((try? results.counted(ranked: true, atLeast: 2, lastLook: true)) == nil, "A ranking went on without a count")
+        precondition(try! results.counted(ranked: true, atLeast: 2, lastLook: true).links.map(\.title) == ["Canal walk"], "A ranking took a result without a count, or gave nothing")
+        precondition((try? PageExcerpt().counted(ranked: true, atLeast: 2, lastLook: true)) == nil, "A ranking went on without any count")
+        // One link without a count does not take the counts of the others out of the table.
+        let table = try! PageExcerpt.writeTable(results.links, in: FileManager.default.temporaryDirectory)
+        precondition(try! String(contentsOf: table, encoding: .utf8).hasSuffix("abc\",\"1.2M\",\"3 weeks ago\"\r\n\"Lock keeper\",\"https://www.youtube.com/watch?v=def\",\"\",\"\"\r\n"))
+        try! FileManager.default.removeItem(at: table)
         precondition(StoppedWork.spoken("okay") == .resumes && StoppedWork.spoken("um") == .resumes && StoppedWork.spoken("Thanks!") == .resumes)
         precondition(StoppedWork.spoken("But you need to fill the address bar") == .adds)
         precondition(StoppedWork.spoken("no, send it to Dana instead") == .adds)
@@ -3411,6 +3688,9 @@ struct StoppedWork {
         precondition(TurnText.cuts("Open the calculator, then put it") == [.init(said: "Open the calculator", next: "then put it")]
                      && TurnText.cuts("Mute the sound. Open Spotify") == [.init(said: "Mute the sound", next: "Open Spotify")],
                      "A request was not cut at its sentence marks")
+        // The recognizer can leave the full stop out.
+        precondition(TurnText.cuts("Open my Chrome browser I want you to search for boats")
+                     == [.init(said: "Open my Chrome browser", next: "I want you to search for boats")], "A request was not cut before a new wish")
         precondition(TurnText.cuts("search youtube for dogs and").isEmpty && TurnText.cuts("open chrome and then").isEmpty
                      && TurnText.cuts("open and close the window").isEmpty && TurnText.cuts("I want to and then open chrome").isEmpty
                      && TurnText.cuts("open my downloads folder").isEmpty && TurnText.cuts("In Pages, select the whole document").isEmpty,
@@ -3457,6 +3737,54 @@ struct StoppedWork {
         precondition(route.resolve([a, a], value: nil) == nil)
         precondition(route.resolve([b], value: nil) == nil)
         precondition(route.resolve([.init(role: a.role, label: a.label, actions: [], state: "disabled")], value: nil) == nil)
+        // A text that went into an empty editor does not go into one that holds a text, and the other way round.
+        let empty = AppControl(role: "AXTextArea", label: "Body", actions: ["set", "add"], state: nil)
+        let full = AppControl(role: empty.role, label: empty.label, actions: empty.actions, state: nil, more: AppControl.heldText)
+        for (was, other) in [(empty, full), (full, empty)] {
+            let typed = RouteAction(kind: "add", role: was.role, label: was.label, state: was.condition)
+            precondition(typed.resolve([was], value: "Tide")?.value == "Tide" && typed.resolve([other], value: "Tide") == nil)
+        }
+        // One button pressed several times may count on after each press. One that has come to do something else is left.
+        let button = { (label: String) in AppControl(role: "AXButton", label: label, actions: ["press"], state: nil) }
+        for (before, now) in [("Next month, May 2027", "Next month, June 2027"), ("Guests → 2 adults, add one", "Guests → 3 adults, add one"), ("7", "7")] {
+            precondition(button(now).sameButton(as: button(before)), "Left a button that only counts on: " + now)
+        }
+        for (before, now) in [("Next", "Finish"), ("Checkout → Next", "Checkout → Place order"), ("Follow", "Unfollow")] {
+            precondition(!button(now).sameButton(as: button(before)), "Went on with a button that does something else: " + now)
+        }
+        // A control asked about by itself has its bare name. The list puts its section and its place around that.
+        for label in ["Mute", "Call → Mute", "Mute · top right", "Call → Mute · top right"] { precondition(button(label).goes(by: "Mute")) }
+        for label in ["Unmute → Call", "Mute all", "Call → Mute all · top right"] { precondition(!button(label).goes(by: "Mute")) }
+        precondition(!button("Unmute").goes(by: "mute") && button("Playing 1:05").goes(by: AppControl(role: "AXStaticText", label: "Playing 1:06", actions: [], state: nil).steady))
+        do {
+            // Actions decided together, and the window after the first of them. An element is its number here.
+            func window(_ controls: [AppControl], _ elements: [pid_t]) -> AppWindow {
+                var window = AppWindow(window: AXUIElementCreateApplication(1))
+                (window.controls, window.elements) = (controls, elements.map(AXUIElementCreateApplication))
+                return window
+            }
+            func follow(_ index: Int, in window: AppWindow) -> FollowUp {
+                FollowUp(decision: AppDecision(kind: window.controls[index].actions[0], index: index, value: nil, reply: nil),
+                         control: window.controls[index], element: window.elements[index], listed: window.controls)
+            }
+            let rows = window(["Playing 1:05", "Milk", "Done · top right", "Bread", "Done · middle right", "Eggs", "Done · bottom right"].map(button), [11, 12, 13, 14, 15, 16, 17])
+            let bread = follow(4, in: rows)
+            let later = window(["Playing 1:06"].map(button) + rows.controls.dropFirst(), [11, 12, 13, 14, 15, 16, 17])
+            precondition(bread.now(in: later, after: rows.elements[2])?.index == 4, "Left a row that is where it was")
+            // The row of the milk is gone. The list gave its elements to the rows that are left, or drew them anew.
+            for elements: [pid_t] in [[11, 12, 13, 14, 15], [21, 22, 23, 24, 25]] {
+                let left = window(["Playing 1:05", "Bread", "Done · top right", "Eggs", "Done · middle right"].map(button), elements)
+                precondition(bread.now(in: left, after: rows.elements[2]) == nil, "Took the row below for the one it meant")
+            }
+            // A button pressed again may count on beside others of its name. Text read off a picture is only itself.
+            let guests = window(["Adults, add one · top right", "Children, add one"].map(button), [11, 12])
+            let counted = window(["Adults, add one · top right", "Children, add one", "3 adults"].map(button), [11, 12, 13])
+            precondition(follow(0, in: guests).now(in: counted, after: guests.elements[0])?.index == 0, "Left a button that is pressed again")
+            let text = { (label: String) in AppControl(role: "VisibleText", label: label, actions: ["click"], state: nil) }
+            let read = window(["Next month", "Next week"].map(text), [1, 1]), gone = window([text("Next month")], [1])
+            precondition(follow(1, in: read).now(in: read, after: read.elements[0])?.index == 1 && follow(1, in: read).now(in: gone, after: read.elements[0]) == nil,
+                         "Clicked other text that starts with the same word")
+        }
         do {
             // An action that typed a text of its own types it again. One without types the value of its task.
             let field = AppControl(role: "AXTextField", label: "To", actions: ["set"], state: nil)
@@ -3477,6 +3805,9 @@ struct StoppedWork {
             let again = Step(kind: "operate", target: "com.test", control: nil, value: "Dana", ifMissing: nil, goal: task.goal)
             precondition(desktop.learn(again, route: [bare, second], inputs: ["Dana", "Lunch on Friday"]).route == [first, second])
             precondition(desktop.learn(task, route: [], inputs: []).route == nil)
+            // A place read off a picture stays in the way that is learned: the helper keeps what comes before it.
+            let seen = RouteAction(kind: "click", role: "Sight", label: "the round button", state: nil)
+            precondition(desktop.learn(task, route: [first, seen], inputs: ["Dana", "the round button"]).route == [first, seen])
             // A task that came with the beginning of a way stays as it came once that beginning was gone in full,
             // whatever followed it. When the window led another way, the task takes the new one.
             var known = task
@@ -3643,7 +3974,10 @@ struct StoppedWork {
         } catch { preconditionFailure("Companion stream check failed: \(error.localizedDescription)") }
     }
 
-    @MainActor private static func start(_ args: [String]) {
+    @MainActor private static func start(_ arguments: [String]) {
+        // Joint Bob opens Bob Master again after an update. The window then shows only if the older copy showed it.
+        let quiet = arguments.last == "--quiet"
+        let args = quiet ? Array(arguments.dropLast()) : arguments
         let defaults = UserDefaults.standard
         let supplied = args.count == 5 || args.count == 6
         let launch = supplied ? Array(args.dropFirst()) : defaults.stringArray(forKey: "launchConfiguration")
@@ -3660,7 +3994,7 @@ struct StoppedWork {
         if supplied { defaults.set(launch, forKey: "launchConfiguration") }
         let bridge = MasterBridge(node: launch[0], script: launch[1], dataDirectory: launch[3])
         let version = launch.count == 5 ? launch[4] : Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as! String
-        let delegate = MasterApp(model: MasterModel(bridge: bridge, bobURL: bobURL), bridge: bridge, bridgeVersion: version)
+        let delegate = MasterApp(model: MasterModel(bridge: bridge, bobURL: bobURL), bridge: bridge, bridgeVersion: version, quiet: quiet)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.delegate = delegate

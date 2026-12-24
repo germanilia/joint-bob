@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createAutomation, deleteWebhook, getWebhook, listWebhooks, updateAutomation, webhookInputSchema } from "../src/webhooks.js";
 import { aidlcProjectBindingsSchema, describeAidlcAutomations, desiredAidlcAutomations, getProjectAidlcBindings, listManagedAidlcAutomations, setManagedHooks, reconcileProjectAidlcAutomations, setProjectAidlcBindings, type AidlcAutomationCommands } from "../src/aidlc/automations.js";
 import { classifyAidlcWork } from "../src/aidlc/classify.js";
-import { suggestJobs } from "../src/aidlc/existing.js";
+import { matchJobs } from "../src/aidlc/existing.js";
 import { buildAidlcConversationPrompt, buildHandoffIssuePayload, evaluateMergeClassification, suggestAidlcSetup } from "../src/aidlc/launch.js";
 
 const execFileAsync = promisify(execFile);
@@ -477,6 +477,33 @@ test("code and tasks can live in different tools, and only GitHub gets the merge
   assert.equal(existsSync(workflow), false);
 });
 
+test("pipelines, errors and deployments can each be in a tool of their own, with their own account", async () => {
+  const [code, builds, alerts] = ["1", "2", "3"].map((digit) => `${digit.repeat(8)}-0000-4000-8000-000000000000`);
+  const recommended = recommendedAidlcConfig();
+  const modules = Object.fromEntries(Object.keys(recommended.modules).map((id) => [id, { enabled: true }]));
+  const config = aidlcConfigSchema.parse({ ...recommended, modules, connections: {
+    code: { provider: "github" }, tasks: { provider: "github" },
+    pipelines: { provider: "jenkins", location: "shop/build" }, errors: { provider: "sentry", location: "acme/shop", notes: "Only production." }, deployments: { provider: "github", location: "acme/infra" },
+  } });
+  const db = new DatabaseSync(":memory:");
+  const project = { id: "p-sources", name: "Sources" };
+  const bindings = { repoSlug: "acme/shop", implementerAccountId: code, reviewerAccountId: null, tasksAccountId: null, pipelinesAccountId: builds, errorsAccountId: alerts, deploymentsAccountId: null, notificationsAccountId: null, notifications: { channel: "none" as const, serviceId: null, destination: "" }, existing: {}, engine: null };
+  setProjectAidlcBindings(db, project.id, bindings);
+  assert.deepEqual(getProjectAidlcBindings(db, project.id), bindings);
+  const { automations } = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
+  const job = (slotKey: string) => automations.find((item) => item.slotKey === slotKey)!.webhook;
+  assert.match(job("self_healing.pipeline_fixer").context, /CI pipelines: Jenkins, shop\/build/);
+  assert.deepEqual(job("self_healing.pipeline_fixer").secretAccountIds, [code, builds]);
+  assert.match(job("incident.error_intake").context, /Sentry, acme\/shop.*Only production\./);
+  assert.deepEqual(job("incident.error_intake").secretAccountIds, [code, alerts]);
+  assert.match(job("releases.notes").context, /Deployments: GitHub Actions, acme\/infra/);
+  assert.deepEqual(job("releases.notes").secretAccountIds, [code], "in the code's own tool the code's account is used");
+  assert.doesNotMatch(job("core.issue_implementer").context, /Jenkins|Sentry/, "a job is told only about what it works with");
+  assert.match(job("core.pr_reviewer").context, /Never merge and never turn on automatic merging/, "the merge gate needs its pipelines on GitHub");
+  assert.ok(!buildAidlcRepoPlan(config, [], false).filesToWrite.some((file) => file.path.startsWith(".github/")));
+  db.close();
+});
+
 test("unfinished connections are refused, and settings saved before they existed still mean GitHub", () => {
   const { connections, ...earlier } = recommendedAidlcConfig();
   assert.deepEqual(aidlcConfigSchema.parse(earlier).connections, connections);
@@ -485,6 +512,9 @@ test("unfinished connections are refused, and settings saved before they existed
   refused({ tasks: { provider: "trello" } }, /fill in where the Trello tasks are/);
   refused({ code: { provider: "gitlab" } }, /fill in where the GitHub Issues tasks are/);
   refused({ tasks: { provider: "other" } }, /describe how to reach your task tool/);
+  refused({ errors: { provider: "sentry" } }, /fill in “Sentry organization and project” for Errors from your app/);
+  refused({ pipelines: { provider: "gitlab" } }, /fill in “Project with the pipelines” for CI pipelines/);
+  refused({ deployments: { provider: "other" } }, /describe how to reach your tool for Deployments/);
   assert.ok(aidlcConfigSchema.parse({ ...earlier, connections: { code: { provider: "gitlab" }, tasks: { provider: "gitlab" } } }));
 
   const db = new DatabaseSync(":memory:");
@@ -506,7 +536,7 @@ test("a job done by one of the project's own automations is left to it", async (
   const first = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
   const created = first.automations.find((item) => item.slotKey === "core.pr_reviewer")!.webhookId;
 
-  setProjectAidlcBindings(db, project.id, bindings({ "core.pr_reviewer": { id: mine.id, nodeId: "node-1", name: mine.name } }));
+  setProjectAidlcBindings(db, project.id, bindings({ "core.pr_reviewer": [{ id: mine.id, nodeId: "node-1", name: mine.name }] }));
   const second = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
   assert.deepEqual(second.deleted, [created], "only the one AI-DLC made goes");
   assert.equal(second.automations.some((item) => item.slotKey === "core.pr_reviewer"), false);
@@ -525,13 +555,38 @@ test("a job done by one of the project's own automations is left to it", async (
   assert.equal(paths(false).some((file) => file.startsWith(".github/")), false);
 });
 
-test("existing automations are matched to jobs by name, each job once and one that is on first", () => {
-  const names = ["PR reviewer (old)", "PR reviewer", "Stale PR cleanup", "Fix failed pipelines", "Implement GitHub issues", "Prod release notes", "Daily customer conversations", "Billing alerts"];
-  const suggested = suggestJobs(names.map((name) => ({ id: name, name, enabled: !name.includes("old") })));
-  assert.deepEqual(Object.fromEntries(suggested), {
-    "PR reviewer": "core.pr_reviewer", "Stale PR cleanup": "self_healing.stale_pr_cleanup", "Fix failed pipelines": "self_healing.pipeline_fixer",
-    "Implement GitHub issues": "core.issue_implementer", "Prod release notes": "releases.notes",
-  });
+test("existing automations are matched to jobs by what they do, and by name only without a decision model", async (t) => {
+  const automation = (name: string, context: string) => ({ id: name, name, description: "", trigger: "webhook" as const, context });
+  const asked: string[] = [];
+  const model = async (state: string, criteria: Record<string, string>) => {
+    asked.push(state);
+    assert.ok(criteria["core.pr_reviewer"] && criteria.none);
+    return /Approve the diff/.test(state) ? { choice: "core.pr_reviewer", confidence: 0.9 } : { choice: "none", confidence: 0.8 };
+  };
+  const mine = [automation("Gatekeeper", "Approve the diff or ask for changes"), automation("PR review of the sales pipeline", "Summarise deals")];
+  const first = await matchJobs(mine, model);
+  assert.deepEqual([...first.matches.values()], [{ slotKey: "core.pr_reviewer", confidence: 0.9 }, { slotKey: null, confidence: 0.8 }]);
+  await matchJobs(mine, model);
+  assert.equal(asked.length, 2, "an unchanged automation is asked about once");
+
+  t.mock.method(console, "warn", () => {});
+  let calls = 0;
+  const away = async () => { calls += 1; throw new Error("no model"); };
+  const names = ["PR reviewer", "Stale PR cleanup", "Fix failed pipelines", "Implement GitHub issues", "Prod release notes", "Daily customer conversations", "Billing alerts"];
+  const byName = await matchJobs(names.map((name) => automation(name, "x")), away);
+  assert.equal(byName.byName, true);
+  assert.ok(calls < names.length, "a model that is away is not waited for again and again");
+  assert.deepEqual(names.map((name) => byName.matches.get(name)!.slotKey), ["core.pr_reviewer", "self_healing.stale_pr_cleanup", "self_healing.pipeline_fixer", "core.issue_implementer", "releases.notes", null, null]);
+});
+
+test("several automations can do one job, and a link saved before that still works", () => {
+  const db = new DatabaseSync(":memory:");
+  const link = (id: string) => ({ id, nodeId: "n", name: id });
+  setProjectAidlcBindings(db, "p", aidlcProjectBindingsSchema.parse({ existing: { "releases.notes": [link("dev"), link("prod")] } }));
+  assert.deepEqual(getProjectAidlcBindings(db, "p").existing, { "releases.notes": [link("dev"), link("prod")] });
+  db.prepare("UPDATE aidlc_project_bindings SET existing=?").run(JSON.stringify({ "core.pr_reviewer": link("old") }));
+  assert.deepEqual(getProjectAidlcBindings(db, "p").existing, { "core.pr_reviewer": [link("old")] });
+  db.close();
 });
 
 test("what starts an automation can be changed both ways, and its instructions follow", async () => {
@@ -657,11 +712,18 @@ test("an automation somebody changed outside the wizard leaves no dead webhook b
   db.prepare("UPDATE webhooks SET transferred=1 WHERE id=?").run(reviewer);
   assert.equal(listManagedAidlcAutomations(db, project.id).some((item) => item.webhookId === reviewer), false, "the moved one counts as one of the project's others");
 
-  setProjectAidlcBindings(db, project.id, aidlcProjectBindingsSchema.parse({ existing: { "core.pr_reviewer": { id: reviewer, nodeId: "node-2", name: "AI-DLC PR Reviewer" } } }));
+  setProjectAidlcBindings(db, project.id, aidlcProjectBindingsSchema.parse({ existing: { "core.pr_reviewer": [{ id: reviewer, nodeId: "node-2", name: "AI-DLC PR Reviewer" }] } }));
   const second = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
   assert.ok(second.secrets.has(fixer));
   assert.deepEqual(disconnected.sort(), [1, 2], "only the two whose address died");
   assert.ok(getWebhook(db, reviewer), "the moved automation is not deleted");
   assert.equal(second.created.length, 0);
   db.close();
+});
+
+test("a conversation is told the project's planning depth", () => {
+  const config = recommendedAidlcConfig();
+  config.defaultDepth = "minimal";
+  const prompt = buildAidlcConversationPrompt({ workType: "feature", roles: "auto", initialSpecs: "x" }, config, suggestAidlcSetup("x", config));
+  assert.match(prompt, /Planning depth: minimal, the project's default \(`--depth minimal`\)/);
 });

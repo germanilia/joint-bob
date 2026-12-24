@@ -32,6 +32,7 @@ test("automation history shows opening feedback and opens the requested conversa
   });
 
   await page.getByTestId("workspace-automations-button").click();
+  await page.getByTestId("automations-view-table").click();
   await openAutomationRow(page, "Log errors");
   await editorTab(page, "history");
   const missingRow = page.locator(".automation-history-row", { hasText: "Missing conversation" });

@@ -539,6 +539,11 @@
     return el("div", `kit-state ${kind}`, message || defaults[kind] || defaults.empty);
   }
 
-  const kit = { payload, mount, format, grid, section, kpi, timeSeries, bar, stackedBar, donut, heatmap, table, badges, text, lastRefreshed, state };
+  // The app can open its own reader. The sandbox gets no access to the discussion or the reply.
+  function openGitHub(url) {
+    window.parent.postMessage({ type: "dashboard-open-github", url }, location.origin);
+  }
+
+  const kit = { openGitHub, payload, mount, format, grid, section, kpi, timeSeries, bar, stackedBar, donut, heatmap, table, badges, text, lastRefreshed, state };
   window.JointBobKit = Object.freeze(kit);
 })();

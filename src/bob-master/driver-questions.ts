@@ -23,9 +23,12 @@ export const thresholds = {
   finished: 0.5,  // "nothing is left to do": when something was left, Jev never put this above 0.1
   within: 0.7,    // the whole request is work inside the one app the rules read it as
   act: 0.6,       // once in the right place, the person wants Bob to do something there, not to carry on themselves
+  lookUp: 0.6,    // one search of the web shows all the person asks for. Measured on 171 requests: 64 of the 69 look-ups gave
+                  // 0.6 or more, the 102 others 0.43 or less
   further: 0.7,   // in the middle of a sentence: the words that follow begin a further action, so the ones before can start
   seen: 0.5,      // in a picture of the window: the control the person asked for is there. Both looks have to say so
   agree: 0.03,    // how far the close-up's place may lie from the first look's, as a share of the picture's longer side
+  here: 0.7,      // what the person searches for is something of the app in front. Asked with the options in both orders too
   page: 0.9,      // a page of a website is in front and the request is carried out on that website. Asked with the options in
                   // both orders, and both have to say so: of 84 requests, 39 of the 40 for the website passed and no other one
   follows: 0.85,  // the words lean on the request before them, so they are read with it and not as a new command. Measured on
@@ -212,12 +215,13 @@ export const panes: Record<string, string> = {
 
 export const folders = ["Downloads", "Documents", "Desktop", "Applications", "Home", "Pictures", "Movies", "Music"] as const;
 
-// Where a named site lives and, when it has one, its search address. {{query}} is filled in, already encoded.
-export const sites: Record<string, { home: string; search?: string }> = {
+// Where a named site lives and, when it has one, its search address. {{query}} is filled in, already encoded. `unasked`:
+// a look-up goes there also when the person names no site, for videos and for places.
+export const sites: Record<string, { home: string; search?: string; unasked?: boolean }> = {
   Google: { home: "https://www.google.com/", search: "https://www.google.com/search?q={{query}}" },
-  YouTube: { home: "https://www.youtube.com/", search: "https://www.youtube.com/results?search_query={{query}}" },
+  YouTube: { home: "https://www.youtube.com/", search: "https://www.youtube.com/results?search_query={{query}}", unasked: true },
   Wikipedia: { home: "https://www.wikipedia.org/", search: "https://en.wikipedia.org/w/index.php?search={{query}}" },
-  "Google Maps": { home: "https://www.google.com/maps", search: "https://www.google.com/maps/search/{{query}}" },
+  "Google Maps": { home: "https://www.google.com/maps", search: "https://www.google.com/maps/search/{{query}}", unasked: true },
   Amazon: { home: "https://www.amazon.com/", search: "https://www.amazon.com/s?k={{query}}" },
   GitHub: { home: "https://github.com/", search: "https://github.com/search?q={{query}}" },
   Gmail: { home: "https://mail.google.com/" },
@@ -353,25 +357,51 @@ function routineQuestions(routines: Routine[], apps: App[], textSpans: string[])
 // Asked when the wording of a request names an action that takes words from it: what to search for, what to play,
 // what to type. The wording says which action and no more. Jev says whether that action is what the person asks for,
 // whether they ask for more than it, and which words each value is. `asks` holds the question for each value.
-export function valueQuestions(request: string, action: string, asks: Record<string, string>) {
-  const place = "A person said `request` to an assistant that operates their Mac for them. `action` is what the assistant is about to do for it.";
+// `heard` are the values as the wording takes them: "search for dentist" fits "Search the reminders for words" only
+// once Jev reads what is searched for. Measured on 770 wordings of the built-in flows and searches, 138 of them with
+// "open Chrome and" or the like in front, 726 are taken. Of 126 requests that only share words with one, or ask for
+// more than it, one is.
+// `front` says that nothing but the app in front made this the action. The search of every app fits "search for red
+// shoes", so Jev is also asked where the person would look for that. Measured on 60 searches with one of eight apps in
+// front: 28 of the 29 for the app stayed there, and of the 31 for the web or another app 7 did, down from 12.
+const findable = {
+  here: "In that app: something the person has or keeps there, or that the app offers itself, as `action` says",
+  web: "On the web: a fact, a place, a product, a recipe, a trip, news, pictures or videos that anybody can look up",
+  other: "Somewhere else: in another app or on a website the person names, or among the files on the computer",
+};
+
+export function valueQuestions(request: string, action: string, asks: Record<string, string>, heard: Record<string, string>, front = false) {
+  const said = "A person said `request` to an assistant that operates their Mac for them. ";
+  const place = said + "`action` is what the assistant is about to do for it.";
   const textSpans = spans(request);
   const lists: Record<string, Options> = {};
+  const words = Object.values(heard).map(value => "“" + value + "”").join(", ");
   const questions: Record<string, JevQuestion> = {
-    fits: { type: "noul", instructions: place + " Is `action` what the person is asking for?",
+    // Only this question names the values. In `action` they led Jev to the same words again, with an "um" among them.
+    fits: { type: "noul", instructions: said + "The assistant is about to do this for it: " + action + (words ? ": " + words : "")
+        + ". Is that what the person is asking for?",
       criteria: {
-        true: "`action` is what the person asks for, or the first thing they ask for, in whatever words they say it",
+        true: "`action` is what the person asks for, or the first thing they ask for once the app, the browser or the website "
+          + "it happens in is open, in whatever words they say it",
         false: "The person asks for something else that only shares words with `action`, such as skipping a song when `action` "
-          + "searches for one, or a question about the thing when `action` opens it",
+          + "searches for one, or a question about the thing when `action` opens it. Or the words in quotes only describe a "
+          + "thing the assistant would have to find first, such as “the selected text” or “the one I opened last”",
       } },
     more: { type: "noul", instructions: place + " Does the person also ask for something that `action` does not do?",
       criteria: {
-        true: "The request holds a further step besides `action`, such as doing something with what it finds, or opening, "
-          + "writing, saving, sending, adding or comparing something",
+        true: "The request holds a further step besides `action`, such as doing something with what it finds, opening one of "
+          + "them, or writing, saving, sending, adding or comparing something",
         false: "`action` is all the person asks for. Words that say what to search for, play, open or type belong to it, and "
-          + "so do polite words and words such as \"for me\"",
+          + "so do polite words and words such as \"for me\". So does opening or going to the app, the browser or the website "
+          + "that `action` happens in",
       } },
   };
+  if (front) {
+    const instructions = said + "The app in front has a search of its own, which `action` describes. Where would the person expect to "
+      + "find what they ask for?";
+    questions.forward = { type: "choice", instructions, criteria: findable };
+    questions.backward = { type: "choice", instructions, criteria: Object.fromEntries(Object.entries(findable).reverse()) };
+  }
   for (const [name, asked] of Object.entries(asks)) {
     lists["value." + name] = listed("s", textSpans.map(text => [text, text]), "The request does not say");
     questions["value." + name] = { type: "choice", instructions: place + " " + asked, criteria: lists["value." + name].criteria };
@@ -492,6 +522,18 @@ export function placeQuestions(request: string, website: string) {
   return { state: { request, website }, questions };
 }
 
+// "How many euros is fifty dollars", "show me pictures of …": among the families such a request looked like work inside
+// the app in front, and 3 of 23 became a search. A question of its own tells it apart.
+export const lookUpQuestion: JevQuestion = { type: "noul",
+  instructions: scene + " Would the first page of a web search for these words show all the person asks for?",
+  criteria: {
+    true: "They want to see, read or know something that is on the internet: a fact, a place, a person, a product, a recipe, "
+      + "pictures or a video of something, news, the weather, a price or opening hours.",
+    false: "What they want is on their own Mac or screen, such as their mail, files, photos, notes, calendar, contacts, an app, a "
+      + "setting or the page in front. Or they ask for something to be done, such as writing, translating, playing, buying, saving "
+      + "or sending, also after a search. Or they want to compare what several websites or shops have.",
+  } };
+
 // One call: what the next step is about, which action within each family, whether a routine fits, and every value such a
 // step could need. Nothing here needs the screen.
 export function stepQuestions({ request, done, app, apps, routines, within }: Situation) {
@@ -518,9 +560,10 @@ export function stepQuestions({ request, done, app, apps, routines, within }: Si
       criteria: { self: "To look around or work there themselves",
         act: "The assistant to carry out something specific there for them, such as adding, sending, searching for, changing or typing something",
         nothing: "Nothing more: being there was all they asked for" } };
-  } else if (within) {
+  } else {
+    questions.lookUp = lookUpQuestion;
     // "… and put the top ten in Excel" ends like work inside Excel and is not.
-    questions.within = { type: "noul", instructions: scene + " Does everything the person asks for happen inside the window of the app " + within + "?" };
+    if (within) questions.within = { type: "noul", instructions: scene + " Does everything the person asks for happen inside the window of the app " + within + "?" };
   }
   return { state: { request, done, app }, questions, lists };
 }

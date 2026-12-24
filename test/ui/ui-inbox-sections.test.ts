@@ -1,4 +1,5 @@
 import { waitForAppStarted } from "./wait-in-page.js";
+import { openControlCenter } from "./open-control-center.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -24,7 +25,8 @@ async function openInbox(t: Parameters<typeof nativeUiFixture>[0]) {
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
   await waitForAppStarted(page);
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
+  await page.getByTestId("workspace-inbox-button").click();
   await page.getByTestId("workspace-group-count-scheduled").getByText("1", { exact: true }).waitFor();
   return { page, project: projects[0].name };
 }
@@ -43,6 +45,7 @@ test("a sidebar section keeps its count and Show all when collapsed, including a
   assert.equal(await earlier.isVisible(), true);
   await page.reload();
   await waitForAppStarted(page);
+  await page.getByTestId("workspace-inbox-button").click();
   await toggle.waitFor();
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
   assert.equal(await rows.count(), 0);
@@ -56,10 +59,11 @@ test("a sidebar section keeps its count and Show all when collapsed, including a
 
 test("the project picker fits the sidebar and shares its selection with Projects", { timeout: 90_000 }, async (t) => {
   const { page, project } = await openInbox(t);
+  await page.getByTestId("workspace-list-filter").click();
   const inbox = page.getByTestId("inboxColumn-projects-trigger");
-  const side = page.getByTestId("workspace-side");
-  for (const width of [232, 460]) {
-    await page.locator(".shell").evaluate((shell, width) => (shell as HTMLElement).style.setProperty("--ws-side-preferred", `${width}px`), width);
+  const side = page.getByTestId("workspace-inbox-column");
+  for (const width of [296, 460]) {
+    await page.locator(".shell").evaluate((shell, width) => (shell as HTMLElement).style.setProperty("--ws-list-width", `${width}px`), width);
     assert.ok((await inbox.boundingBox())!.width >= 100, `All projects needs a readable trigger at ${width}px`);
     await inbox.click();
     const menu = (await page.getByTestId("inboxColumn-projects").locator(".searchable-select-popover").boundingBox())!;
@@ -116,6 +120,7 @@ test("a narrow sidebar keeps the filtered Needs you heading and actions above th
   const { page, project } = await openInbox(t);
   await page.setViewportSize({ width: 1000, height: 900 });
   await page.getByTestId("workspace-groups").evaluate((groups) => groups.style.setProperty("--ui-zoom-projects", "1.65"));
+  await page.getByTestId("workspace-list-filter").click();
   await page.getByTestId("inboxColumn-projects-trigger").click();
   await page.getByTestId("inboxColumn-projects-options").getByRole("option", { name: project }).click();
   await page.keyboard.press("Escape");

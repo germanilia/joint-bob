@@ -48,7 +48,7 @@ test("Resources → Git repos adds a repository, installs the ticked items, and 
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
     await page.goto(node.url); await page.getByTestId("login-username-input").fill(environment.username); await page.getByTestId("login-password-input").fill(environment.password); await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).waitFor(); await page.getByTestId("settings-open-button").click(); await page.getByTestId("settings-tab-resources").click();
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" }); await page.getByTestId("settings-open-button").click(); await page.getByTestId("settings-tab-resources").click();
     await page.getByTestId("resources-tab-git").click();
     await page.getByTestId("resources-summary").getByText(/not what open conversations have loaded/).waitFor();
     assert.equal(await page.getByTestId("resources-node-select").isVisible(), false, "Git repositories are explicitly scoped to this node");

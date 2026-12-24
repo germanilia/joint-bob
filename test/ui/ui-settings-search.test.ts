@@ -12,7 +12,7 @@ test("settings search finds a setting by its name, opens its section, and flashe
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 30_000 });
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached", timeout: 30_000 });
 
   await page.getByTestId("settings-open-button").click();
   await page.getByTestId("settings-tab-conversations").click();

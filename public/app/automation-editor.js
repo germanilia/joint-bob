@@ -23,7 +23,7 @@ const TRIGGERS = {
   webhook: {
     badge: "⚡ webhook", title: "⚡ When a webhook is called", hint: "Another service calls a secret address. The call's content goes to the agent.",
     label: "What should the agent do with each call?", help: "Goes ahead of the call's content in every message.", summary: "⚡ On each webhook call",
-    warning: "Switching to a webhook stops the schedule and makes a secret address when you save. It is shown once, right after saving.",
+    warning: "Switching to a webhook stops the schedule and makes a secret address when you save.",
   },
 };
 const EXECUTION_MODES = {
@@ -609,6 +609,7 @@ export async function openAutomationEditor({ item = null, id = null, name = "", 
     reload,
     /** The Trigger tab calls this after it makes a new address. */
     showAddress: (_title, secret, bases) => showAddress(secret, bases),
+    addressLines,
     /** The Context tab reports how many files and skills the automation has, and whether memory is on. */
     setCounts({ files, skills, memory }) {
       const count = files + skills;
@@ -866,7 +867,19 @@ export async function openAutomationEditor({ item = null, id = null, name = "", 
     });
   }
 
-  /** The address is shown once: right after a webhook is made, switched to, renewed or transferred. */
+  /** One line with a Copy button for each way the address is reached. */
+  function addressLines(secret, bases) {
+    return bases.map((base) => {
+      const address = `${base.base}/${secret}`;
+      const line = makeNode("div", "automation-address");
+      const code = makeNode("code", "", address);
+      code.dataset.testid = "automation-address";
+      line.append(makeNode("span", "automation-hint", base.label), code, makeButton("Copy", "automation-address-copy", () => copyText(address, "Webhook address copied")));
+      return line;
+    });
+  }
+
+  /** Shown right after a webhook is made, switched to, renewed or transferred. */
   function showAddress(secret, bases) {
     const crumbs = makeNode("div", "automation-crumb");
     crumbs.append(makeButton("‹ Automations", "automation-address-back", closeAutomationEditor, "ghost compact"), makeNode("span", "automation-hint", "/"),
@@ -875,16 +888,9 @@ export async function openAutomationEditor({ item = null, id = null, name = "", 
     head.append(crumbs);
     const body = makeNode("div", "automation-panels");
     const inner = makeNode("div", "automation-panel");
-    inner.append(makeNode("p", "automation-callout", "This is the only time the address is shown. Copy it now and give it to whatever should call it. You can make a new one later from the Trigger tab."));
+    inner.append(makeNode("p", "automation-callout", "Copy the address and give it to whatever should call it. You can read it again from the Trigger tab."));
     if (!bases.length) inner.append(makeNode("p", "automation-hint", "No address is available yet. Join a relay in Settings → Relay, or give this machine a public address, then make a new address from the Trigger tab."));
-    for (const base of bases) {
-      const address = `${base.base}/${secret}`;
-      const line = makeNode("div", "automation-address");
-      const code = makeNode("code", "", address);
-      code.dataset.testid = "automation-address";
-      line.append(makeNode("span", "automation-hint", base.label), code, makeButton("Copy", "automation-address-copy", () => copyText(address, "Webhook address copied")));
-      inner.append(line);
-    }
+    inner.append(...addressLines(secret, bases));
     const buttons = makeNode("div", "automation-address-buttons");
     buttons.append(
       makeButton("Done · open the automation", "automation-address-done", () => { page.replaceChildren(); page.hidden = true; view.hidden = false; showTab("setup"); }, "primary"),

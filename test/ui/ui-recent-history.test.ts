@@ -51,7 +51,7 @@ test("a long conversation opens on its newest turns and shows the earlier ones w
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).waitFor({ timeout: 30_000 });
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached", timeout: 30_000 });
   // Dispatched, not clicked: on main the project list's sticky group header covers the card where Playwright scrolls it
   // (every UI test that clicks it fails there), and this test is about the conversation, not the list.
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().dispatchEvent("click");

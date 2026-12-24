@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { openControlCenter } from "./open-control-center.js";
 import test from 'node:test';
 import { nativeUiFixture } from './native-ui-fixture.js';
 import { api, signIn } from '../dev-nodes.js';
@@ -16,7 +17,7 @@ test('Channels & Settings lists the host’s clusters under “Shared with”; t
   await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
   await page.goto(node.url);
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
-  await page.getByTestId('projects-open-control-center-button').click();
+  await openControlCenter(page);
   await page.getByTestId(`team-sidebar-item-${teamId}`).click();
   await page.getByTestId('team-tab-settings').click();
   await page.getByTestId('team-settings-subtab-sharing').click();
@@ -38,7 +39,7 @@ test('Channels & Settings lists the host’s clusters under “Shared with”; t
   // Shown again as saved after the page is loaded anew, and unticking takes it back.
   await page.reload();
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
-  await page.getByTestId('projects-open-control-center-button').click();
+  await openControlCenter(page);
   await page.getByTestId(`team-sidebar-item-${teamId}`).click();
   await page.getByTestId('team-tab-settings').click();
   await page.getByTestId('team-settings-subtab-sharing').click();
@@ -60,7 +61,7 @@ test('a team reached through a cluster it is shared with offers no Delete; a tea
   await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
   await page.goto(node.url);
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
-  await page.getByTestId('projects-open-control-center-button').click();
+  await openControlCenter(page);
   await page.getByTestId('team-sidebar-item-own-team').click();
   await page.getByRole('heading', { name: 'Own elsewhere', includeHidden: true }).first().waitFor({ state: 'attached' });
   assert.equal(await page.getByTestId('team-delete').count(), 1, 'a team of the own cluster can be deleted from here');

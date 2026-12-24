@@ -253,7 +253,7 @@ test("tool calls live in the activity panel, the thread keeps a marker, and the 
   assert.equal(await page.locator("#messages .tool-output").count(), 0, "no tool bubble stays in the thread");
   const marker = page.locator("#messages").getByTestId("activity-marker");
   assert.equal(await marker.count(), 1, "one marker per turn, not one per run of steps");
-  assert.match(await marker.innerText(), /3 steps · Skill · Bash · Read/);
+  assert.match(await marker.innerText(), /Show the work · 3 steps/);
   const order = await page.locator("#messages").evaluate((box) => [...box.querySelectorAll(".message.user, .message.assistant, [data-testid='activity-marker']")]
     .map((node) => node.matches(".message.user") ? "prompt" : node.textContent?.includes("Checking") ? "intro" : node.textContent?.includes("Rotated") ? "answer" : "marker"));
   assert.deepEqual(order, ["prompt", "marker", "intro", "answer"], "the marker sits under the prompt that started the turn");
@@ -457,8 +457,16 @@ test("tool calls live in the activity panel, the thread keeps a marker, and the 
   const widened = await page.locator("#messages").boundingBox();
   assert.ok(widened && messagesBox && widened.width > messagesBox.width + 200, "the thread takes the freed width");
 
-  // The marker reopens the panel on its group, with the steps open.
+  // The marker unfolds the turn's steps in the thread, and a step opens the panel on its output.
+  const work = page.locator("#messages").getByTestId("turn-work-row");
+  assert.equal(await work.count(), 0, "a finished turn keeps its steps folded");
   await marker.click();
+  assert.deepEqual((await work.locator(".turn-work-name").allInnerTexts()).slice(0, 3), ["Skill", "Bash", "Read"]);
+  assert.equal(await marker.getAttribute("aria-expanded"), "true");
+  await marker.click();
+  assert.equal(await work.count(), 0, "and folds them again");
+  await marker.click();
+  await work.last().click();
   await panel.waitFor({ state: "visible" });
   await page.getByTestId("activity-list").waitFor();
   await waitFrames();
@@ -489,6 +497,10 @@ test("tool calls live in the activity panel, the thread keeps a marker, and the 
   const runningMarkers = page.locator("#messages [data-testid='activity-marker'][data-status='running']");
   assert.ok(await runningMarkers.count() >= 1, "the turn's marker is running");
   assert.equal(await runningMarkers.evaluateAll((nodes) => nodes.filter((node) => getComputedStyle(node).display === "none").length), 0, "a running marker stays in the thread");
+  // The steps show under the marker while the agent works, the newest four of them.
+  const liveSteps = page.locator("#messages").getByTestId("turn-work-row");
+  assert.deepEqual((await liveSteps.locator(".turn-work-name").allInnerTexts()).slice(-2), ["Skill", "Bash"]);
+  assert.equal(await liveSteps.last().getAttribute("data-status"), "running");
   // A burst of steps and answers, the way a conversation opened on a running turn replays it: every painted frame
   // is at the bottom, and nothing in the thread moves back down.
   const painted = await page.evaluate(async () => {
@@ -549,7 +561,8 @@ test("tool calls live in the activity panel, the thread keeps a marker, and the 
   await working.waitFor({ state: "detached" });
   // Once the turn ends the markers come back with their final labels.
   assert.equal(await page.locator("#messages [data-testid='activity-marker']").evaluateAll((nodes) => nodes.filter((node) => getComputedStyle(node).display === "none").length), 0, "no marker stays hidden after the turn");
-  assert.match(await page.locator("#messages [data-testid='activity-marker']").last().innerText(), /\d+ steps? · /);
+  assert.match(await page.locator("#messages [data-testid='activity-marker']").last().innerText(), /Show the work · \d+ steps/);
+  assert.equal(await liveSteps.count(), 0, "the steps fold when the turn ends");
 
   // While auto respond decides what to answer, the thread says so and names what it checks,
   // and Stop can end it: the agent itself is idle, so nothing else would show the work.

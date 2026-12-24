@@ -16,13 +16,16 @@ extension Desktop {
     }
 
     func openForTask(_ id: String) async throws {
+        let started = Self.running(id) == nil
         let app = try await front(id)
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.15)
-        // An app that has just come forward may give no answer for a moment.
+        // An app that has just come forward may give no answer for a moment, and one that was just started can take many
+        // seconds to show a window. An app that is open without one is opened again, which a click on its icon does too.
         var busy = false
-        for _ in 0..<20 {
+        for turn in 0..<(started ? 200 : 60) {
             try Task.checkCancellation()
+            if turn == 10, !started, let url = app.bundleURL { _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: .init()) }
             do {
                 if try attribute(root, kAXFocusedWindowAttribute) != nil { return }
                 busy = false
@@ -30,16 +33,13 @@ extension Desktop {
             try await Task.sleep(for: .milliseconds(100))
         }
         if busy { throw AppUnreadable() }
-        throw MasterError("Open a window in \(id) and try again.")
+        throw MasterError("Open a window in \(app.localizedName ?? id) and try again.")
     }
 
     func window(for bundleID: String) throws -> AXUIElement {
         guard permits(bundleID) else { throw MasterError("Allow \(bundleID) in Settings → Bob Master first.") }
         guard AXIsProcessTrusted() else { throw MasterError("Grant Bob Master Accessibility access in System Settings.") }
-        let applications = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-        guard applications.count == 1, let application = applications.first else {
-            throw MasterError("Open exactly one instance of \(bundleID) first.")
-        }
+        guard let application = Self.running(bundleID) else { throw MasterError("Open \(bundleID) first.") }
         try Self.checkApp(bundleID, url: application.bundleURL)
         let app = AXUIElementCreateApplication(application.processIdentifier)
         AXUIElementSetMessagingTimeout(app, 0.15)

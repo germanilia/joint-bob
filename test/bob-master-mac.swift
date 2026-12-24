@@ -98,6 +98,112 @@ final class DeafField: NSTextView {
     override func setAccessibilityFocused(_ accessibilityFocused: Bool) {}
 }
 
+// A search field as some apps have it: a text that is only put in shows there, and the app looks for what is typed.
+final class TypedSearch: NSTextView {
+    var looked = ""
+    override func accessibilityRole() -> NSAccessibility.Role? { .textField }
+    override func accessibilitySubrole() -> NSAccessibility.Subrole? { .searchField }
+    override func setAccessibilityValue(_ accessibilityValue: Any?) { string = accessibilityValue as? String ?? "" }
+    override func didChangeText() {
+        super.didChangeText()
+        looked = string
+    }
+}
+
+// The search field of a window that is not wide enough: a button until it is pressed. The field it opens takes the keyboard.
+final class FoldedSearch: NSView {
+    let field = TypedSearch(frame: NSRect(x: 330, y: 100, width: 150, height: 30))
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilitySubrole() -> NSAccessibility.Subrole? { .searchField }
+    override func accessibilityLabel() -> String? { "Search" }
+    override func accessibilityPerformPress() -> Bool {
+        superview!.addSubview(field)
+        window!.makeFirstResponder(field)
+        removeFromSuperview()
+        return true
+    }
+}
+
+// A field that takes no text at all, neither through Accessibility nor from the keyboard.
+final class ClosedField: NSView {
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .textField }
+    override func accessibilityLabel() -> String? { "Colour" }
+    override func accessibilityValue() -> Any? { "" }
+    override func setAccessibilityValue(_ accessibilityValue: Any?) {}
+    override func setAccessibilityFocused(_ accessibilityFocused: Bool) {}
+}
+
+// A file's name in a list, as Finder has it: a field to rename the file in, which opens the file when it is asked to.
+final class FileName: NSView {
+    var name = "", opened: () -> Void = {}
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .textField }
+    override func accessibilityValue() -> Any? { name }
+    override func setAccessibilityValue(_ accessibilityValue: Any?) { name = accessibilityValue as? String ?? "" }
+    override func accessibilityActionNames() -> [NSAccessibility.Action] { [.init(rawValue: "AXOpen")] }
+    override func accessibilityPerformAction(_ action: NSAccessibility.Action) { opened() }
+}
+
+// A name in a sidebar that goes somewhere once it is clicked.
+final class Place: NSTextField {
+    var clicked: () -> Void = {}
+    override func mouseDown(with event: NSEvent) { clicked() }
+}
+
+// A cell that says what its row is and opens it when it is pressed, as for a message in Outlook.
+final class NamedCell: NSTableCellView {
+    var name = "", opened: () -> Void = {}
+    override func accessibilityLabel() -> String? { name }
+    override func accessibilityPerformPress() -> Bool { opened(); return true }
+}
+
+// A cell that says more than its text and does nothing, as for a folder in Outlook.
+final class PlainCell: NSTableCellView {
+    var name = ""
+    override func accessibilityLabel() -> String? { name }
+}
+
+// A search field that counts itself among its parts, as the one of Outlook does.
+final class LoopField: NSView {
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .textField }
+    override func accessibilitySubrole() -> NSAccessibility.Subrole? { .searchField }
+    override func accessibilityValue() -> Any? { "" }
+    override func accessibilityChildren() -> [Any]? { [self] }
+}
+
+// The rows of a list. What a row shows, by row and column, is made when the list asks for it.
+final class Entries: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    let count: Int, view: (Int, Int) -> NSView
+    var chosen: (Int) -> Void = { _ in }, clicked: (Int) -> Void = { _ in }
+    init(_ count: Int, view: @escaping (Int, Int) -> NSView) { (self.count, self.view) = (count, view) }
+    @objc func click(_ table: NSTableView) { clicked(table.clickedRow) }
+    // The list in a pane that shows four or five of its rows.
+    func pane(_ widths: [CGFloat]) -> NSScrollView {
+        let table = NSTableView(), pane = NSScrollView(frame: NSRect(x: 330, y: 40, width: 150, height: 90))
+        for width in widths {
+            let column = NSTableColumn()
+            column.width = width
+            table.addTableColumn(column)
+        }
+        (table.dataSource, table.delegate, table.target, table.action) = (self, self, self, #selector(click(_:)))
+        pane.documentView = table
+        return pane
+    }
+    func numberOfRows(in tableView: NSTableView) -> Int { count }
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let view = view(row, tableView.tableColumns.firstIndex(of: tableColumn!)!)
+        if view is NSTableCellView { return view }
+        let cell = NSTableCellView()
+        view.frame = NSRect(x: 0, y: 0, width: tableColumn!.width, height: 18)
+        cell.addSubview(view)
+        return cell
+    }
+    func tableViewSelectionDidChange(_ notification: Notification) { chosen((notification.object as! NSTableView).selectedRow) }
+}
+
 // A button that says yes to a press through Accessibility and does nothing. A real click opens it.
 final class DeafButton: NSView {
     var opened = false
@@ -108,13 +214,39 @@ final class DeafButton: NSView {
     override func mouseDown(with event: NSEvent) { opened = true }
 }
 
+// An entry in the list of suggestions below a search field. It refuses a press through Accessibility at once, and its
+// list stays open. A real click takes it.
+final class Suggestion: NSView {
+    var taken = false
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .menuItem }
+    override func accessibilityLabel() -> String? { "Maple Street" }
+    override func accessibilityPerformPress() -> Bool { false }
+    override func mouseDown(with event: NSEvent) { taken = true; removeFromSuperview() }
+}
+
 // A link or a button inside a page. A browser that serves assistive software lets it be pressed.
 final class PagePart: NSView {
-    var role = NSAccessibility.Role.button, label = "", pressed: () -> Void = {}
+    var role = NSAccessibility.Role.button, label = "", pressed: () -> Void = {}, reached: () -> Void = {}
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { role }
     override func accessibilityLabel() -> String? { label }
     override func accessibilityPerformPress() -> Bool { pressed(); return true }
+    // A browser brings a part of its page into view when it is asked to.
+    override func accessibilityPerformAction(_ action: NSAccessibility.Action) { if action.rawValue == "AXScrollToVisible" { reached() } }
+}
+
+// A part that fails to say what kind it is, as a plain group in the windows of Finder and Dictionary does.
+final class OddPart: NSView {
+    var role = NSAccessibility.Role.group
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { role }
+    override func accessibilityLabel() -> String? { role == .group ? nil : "Door code" }
+    override func accessibilitySubrole() -> NSAccessibility.Subrole? {
+        // A reader gets an error for a kind that raises.
+        NSException(name: .genericException, reason: "no kind", userInfo: nil).raise()
+        return nil
+    }
 }
 
 @MainActor final class Fixture: NSObject {
@@ -159,12 +291,13 @@ final class PagePart: NSView {
         try await Task.sleep(for: .milliseconds(300))
     }
 
-    func run(_ text: String, approve: @MainActor (Step) async -> Bool = { _ in true }) async throws -> Step {
+    func run(_ text: String, known: Step? = nil, editor: Step? = nil,
+             approve: @MainActor (Step) async -> Bool = { _ in true }, hold: @MainActor (String) -> Void = { _ in }) async throws -> Step {
         let apps = [DesktopApp(id: Self.target, name: appName, active: true)]
         let plan = try await bridge.request(.init(op: "plan", text: text, apps: apps))
         guard let step = plan.steps?.first, step.kind == "operate" else { throw MasterError(plan.reply ?? "Missing plan") }
-        let (reply, learned) = try await desktop.operate(step, config: plan.config, history: [], bridge: bridge,
-                                                         approve: approve, progress: { print($0) })
+        let (reply, learned) = try await desktop.operate(known ?? step, config: plan.config, history: [], editor: editor, overText: editor != nil, bridge: bridge,
+                                                         approve: approve, hold: hold, progress: { print($0) })
         guard reply == "Verified" else { throw MasterError(reply) }
         return learned
     }
@@ -263,7 +396,8 @@ final class PagePart: NSView {
         let ordered = ranked.withViews(ranked: true)
         precondition(ordered.links.map(\.title) == ["Sea", "Forest"])
         precondition(ordered.links.map(\.views) == ["1.2M", "810K"])
-        precondition((try? ordered.selected([0, 1], limit: 3)) == nil)
+        let fewer = try ordered.selected([0, 1], limit: 3)
+        precondition(fewer.count == 2)
         let counted = try LinkWorkbook.write(ordered.links, in: draft.deletingLastPathComponent())
         print("Counts: \(counted.lastPathComponent)")
         var first = PageExcerpt(resultHost: "www.youtube.com")
@@ -321,7 +455,8 @@ final class PagePart: NSView {
             results.append("Result \(i)", address: "https://site.example/item/\(i)")
             results.append("New", address: "https://site.example/item/\(i)")
         }
-        precondition((try? results.selected([0, 0, 1], limit: 10)) == nil)
+        let distinct = try results.selected([0, 0, 1], limit: 10)
+        precondition(distinct.map(\.title) == ["Home", "Result 1"])
         let ten = try await results.selectLinks(goal: "Save the first ten results", count: 10,
                                                key: config.plannerKey!, bridge: bridge)
         precondition(ten.count == 10 && ten.last?.title == "Result 10")
@@ -399,6 +534,298 @@ final class PagePart: NSView {
         precondition(opens == 1 && bodyField.string == "Verified text")
     }
 
+    // Several actions decided at once run without a new decision between them, as long as the window stays as the
+    // planner saw it.
+    private let guest = ["First name", "Last name"].map { name in
+        let field = NSTextField(string: "")
+        field.placeholderString = name
+        return field
+    }
+    private let diet = NSButton(checkboxWithTitle: "Vegetarian", target: nil, action: nil)
+    private let guests = NSTextField(labelWithString: "No guests")
+    @objc func addGuest() {
+        guests.stringValue = guest.map(\.stringValue).joined(separator: " ") + (diet.state == .on ? ", vegetarian" : "")
+    }
+    private var taken = 0
+
+    func verifyRow() async throws {
+        let add = NSButton(title: "Add guest", target: self, action: #selector(addGuest))
+        for (index, view) in (guest + [diet, add, guests] as [NSView]).enumerated() {
+            view.frame = NSRect(x: 330, y: 20 + index * 34, width: 150, height: 28)
+            window.contentView!.addSubview(view)
+        }
+        _ = try await run("In \(appName), add Dana Levi, vegetarian, to the guest list as written")
+        precondition(guests.stringValue == "Dana Levi, vegetarian", "A row of actions ended with \(guests.stringValue)")
+        func clear() {
+            guests.stringValue = "No guests"
+            diet.title = "Vegetarian"
+            diet.state = .off
+            for field in guest { field.stringValue = "" }
+        }
+        clear()
+        // The tick box gets another name while the names are typed.
+        let renamed = Task { @MainActor in
+            while guest[1].stringValue.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+            diet.title = "Eats no meat"
+        }
+        _ = try await run("In \(appName), add Dana Levi, vegetarian, to the guest list as changed")
+        _ = try await renamed.value
+        precondition(guests.stringValue == "Dana Levi, vegetarian")
+        clear()
+        // The person takes over after the first name and types another last name. Bob leaves it as it is.
+        desktop.takeovers = { self.taken }
+        let person = Task { @MainActor in
+            while guest[0].stringValue.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+            taken += 1
+            guest[1].stringValue = "Katz"
+        }
+        _ = try await run("In \(appName), add Dana Levi, vegetarian, to the guest list as interrupted")
+        _ = try await person.value
+        precondition(guests.stringValue == "Dana Katz, vegetarian", "After a takeover the row ended with \(guests.stringValue)")
+        for view in guest + [diet, add, guests] as [NSView] { view.removeFromSuperview() }
+    }
+
+    // A form whose parts have no names of their own, only a text beside or above each, as in many windows.
+    private let street = NSTextField(string: ""), town = NSTextField(string: ""), gift = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let parcel = NSTextField(labelWithString: "No parcel")
+    @objc func addParcel() { parcel.stringValue = street.stringValue + ", " + town.stringValue + (gift.state == .on ? ", wrapped" : "") }
+
+    func verifyNames() async throws {
+        let size = NSPopUpButton(frame: .zero, pullsDown: false), add = NSButton(title: "", target: self, action: #selector(addParcel))
+        add.toolTip = "Add parcel"
+        size.addItems(withTitles: ["Small", "Large"])
+        func text(_ words: String) -> NSTextField { NSTextField(labelWithString: words) }
+        // The button lies in a group that fails to say its kind, and a field that fails to say it may hold a password.
+        let group = OddPart(), secret = OddPart()
+        secret.role = .textField
+        add.frame = NSRect(x: 0, y: 0, width: 150, height: 28)
+        group.addSubview(add)
+        let form: [(NSView, NSRect)] = [
+            (text("Street"), NSRect(x: 330, y: 214, width: 55, height: 17)), (street, NSRect(x: 390, y: 210, width: 90, height: 24)),
+            (text("Town"), NSRect(x: 330, y: 186, width: 80, height: 17)), (town, NSRect(x: 330, y: 158, width: 150, height: 24)),
+            (text("Size"), NSRect(x: 330, y: 128, width: 55, height: 17)), (size, NSRect(x: 390, y: 124, width: 90, height: 26)),
+            (gift, NSRect(x: 330, y: 96, width: 20, height: 18)), (text("Gift wrap"), NSRect(x: 354, y: 97, width: 100, height: 17)),
+            (text("Password"), NSRect(x: 330, y: 66, width: 60, height: 17)), (NSTextField(string: ""), NSRect(x: 395, y: 62, width: 85, height: 24)),
+            (group, NSRect(x: 330, y: 26, width: 150, height: 28)), (secret, NSRect(x: 395, y: 56, width: 85, height: 6)),
+            (parcel, NSRect(x: 330, y: 4, width: 150, height: 17))]
+        for (view, frame) in form {
+            view.frame = frame
+            window.contentView!.addSubview(view)
+        }
+        _ = try await run("In \(appName), fill in the parcel form")
+        precondition(parcel.stringValue == "Canal 5, Delft, wrapped", "The form without names ended with \(parcel.stringValue)")
+        for (view, _) in form { view.removeFromSuperview() }
+    }
+
+    // Lists as most apps have them: an entry has no name of its own, and its row takes the selection. A note goes by its
+    // title, and not by the number before it. A file goes by the name in its field, and is opened, never renamed.
+    func verifyList() async throws {
+        let shown = NSTextField(labelWithString: "Nothing chosen"), texts = [["1", "Harbour plans", "Monday"], ["2", "Shopping", "Friday"]]
+        let bodies = ["Three boats", "Bread and tea"], names = ["Anchor list", "Crew names"].map { name in
+            let file = FileName()
+            file.name = name
+            file.opened = { shown.stringValue = "Opened " + name }
+            return file
+        }
+        let notes = Entries(2) { NSTextField(labelWithString: texts[$0][$1]) }
+        let files = Entries(2) { $1 == 0 ? names[$0] : NSTextField(labelWithString: "Today at 15:40") }
+        notes.chosen = { shown.stringValue = bodies[$0] }
+        shown.frame = NSRect(x: 330, y: 4, width: 150, height: 17)
+        window.contentView!.addSubview(shown)
+        for (entries, widths, request) in [(notes, [16, 90, 40], "show the note Harbour plans"), (files, [90, 60], "open the file Crew names")] as [(Entries, [CGFloat], String)] {
+            let pane = entries.pane(widths)
+            window.contentView!.addSubview(pane)
+            _ = try await run("In \(appName), \(request)")
+            pane.removeFromSuperview()
+        }
+        precondition(shown.stringValue == "Opened Crew names" && names.map(\.name) == ["Anchor list", "Crew names"], "The lists ended with \(shown.stringValue)")
+        // In columns a file has no row around its name.
+        let column = NSStackView(views: names)
+        column.orientation = .vertical
+        column.frame = NSRect(x: 330, y: 40, width: 150, height: 60)
+        for file in names { file.heightAnchor.constraint(equalToConstant: 18).isActive = true }
+        window.contentView!.addSubview(column)
+        _ = try await run("In \(appName), open the file Anchor list")
+        precondition(shown.stringValue == "Opened Anchor list" && names.map(\.name) == ["Anchor list", "Crew names"], "The column ended with \(shown.stringValue)")
+        column.removeFromSuperview()
+        // Outlook's folders and messages, beside its search field.
+        let folders = Entries(3) { row, _ in
+            let cell = PlainCell(), name = ["Inbox", "Sent", "Trash"][row]
+            cell.name = name + ", \(row + 1) unread"
+            cell.addSubview(NSTextField(labelWithString: name))
+            return cell
+        }
+        folders.chosen = { shown.stringValue = "In folder \($0)" }
+        let subjects = ["Rope and sails", "Lunch on Friday"]
+        let mails = Entries(2) { row, _ in
+            let cell = NamedCell()
+            cell.name = ["Unread, Dana Levi", "Noa Katz"][row] + ", " + subjects[row] + ", " + String(repeating: "We need more rope. ", count: 20)
+            cell.opened = { shown.stringValue = "Reading " + subjects[row] }
+            return cell
+        }
+        let loop = LoopField(frame: NSRect(x: 330, y: 135, width: 150, height: 20))
+        window.contentView!.addSubview(loop)
+        for (entries, request, end) in [(folders, "go to the folder Sent", "In folder 1"), (mails, "open the message from Dana", "Reading Rope and sails")] {
+            let pane = entries.pane([140])
+            var carried = ""
+            window.contentView!.addSubview(pane)
+            _ = try await run("In \(appName), \(request)")
+            precondition(shown.stringValue == end, "\(request) ended with \(shown.stringValue)")
+            _ = try await run("In \(appName), take along what the list says", hold: { carried = $0 })
+            precondition(carried.contains(entries === folders ? "Sent" : "Noa Katz, Lunch on Friday"), "Bob took along: \(carried)")
+            pane.removeFromSuperview()
+        }
+        loop.removeFromSuperview()
+        try await verifyLongList(shown)
+        // The Mac's own search field looks while Bob types.
+        (search.target, search.action) = (self, #selector(narrowed(_:)))
+        for view in [search, found] { window.contentView!.addSubview(view) }
+        _ = try await run("In \(appName), show only the shopping notes")
+        precondition(found.stringValue == "Found Shop", "The search ended with \(found.stringValue)")
+        for view in [shown, search, found] { view.removeFromSuperview() }
+    }
+
+    // Only the rows in view are listed: the rest of the window needs the room, and Bob scrolls for the others. A figure
+    // that changes all the time is no sign of another window. A sidebar can mark an entry and wait for a click.
+    func verifyLongList(_ shown: NSTextField) async throws {
+        let load = NSTextField(labelWithString: "0.5"), sort = NSButton(title: "Sort stones", target: self, action: #selector(sorted(_:)))
+        let fleet = NSTextField(labelWithString: "0.5 GB")
+        let stones = Entries(400) { row, _ in NSTextField(labelWithString: "Stone \(row + 1)") }
+        load.frame = NSRect(x: 330, y: 135, width: 44, height: 17)
+        sort.frame = NSRect(x: 375, y: 132, width: 105, height: 24)
+        fleet.frame = NSRect(x: 330, y: 22, width: 150, height: 17)
+        let pane = stones.pane([120])
+        pane.hasVerticalScroller = true
+        // AppKit makes up such a name for a view without one.
+        pane.setAccessibilityIdentifier("_NS:12")
+        pane.documentView!.setAccessibilityIdentifier("stones")
+        for view in [pane, load, sort, fleet] { window.contentView!.addSubview(view) }
+        var sailing = false, marked = -1
+        stones.chosen = { marked = $0 }
+        let ticking = Task { @MainActor in
+            for turn in 1... {
+                try await Task.sleep(for: .milliseconds(20))
+                load.stringValue = String(turn) + ".5"
+                fleet.stringValue = sailing ? "\(turn) ships at sea" : "\(turn).5 GB"
+            }
+        }
+        _ = try await run("In \(appName), sort the stones")
+        precondition(sort.title == "Stones sorted")
+        // Bob scrolls on to an entry further down by itself.
+        _ = try await run("In \(appName), mark Stone 250")
+        precondition(marked == 249, "Marked entry \(marked)")
+        // macOS hands a program that reads itself another reference to the same row each time.
+        (pane.documentView as! NSTableView).deselectAll(nil)
+        // It goes on while Bob asks the person, too. Bob asks again only where the figure can be a price. A count of
+        // something else makes Bob look again once.
+        for (title, counts, questions) in [("Sort stones", true, 0), ("Delete stones", false, 1), ("Delete stones", true, 2), ("Buy stones", false, 2)] {
+            sort.title = title
+            sailing = counts
+            try await Task.sleep(for: .milliseconds(60))
+            var asked = 0
+            _ = try await run("In \(appName), take care of the stones\(counts ? " while ships come in" : "")") { step in
+                guard step.asksFirst else { return true }
+                asked += 1
+                try? await Task.sleep(for: .milliseconds(100))
+                if title.hasPrefix("Buy") { ticking.cancel() }
+                return true
+            }
+            precondition(asked == questions && sort.title == "Stones sorted", "\(title) asked \(asked) times")
+        }
+        for view in [pane, load, sort, fleet] { view.removeFromSuperview() }
+        let places = ["Home", "Tools", "Paint", "Rope", "Sails", "Maps", "Logs", "Oars"], go = { shown.stringValue = "Now in " + places[$0] }
+        let sidebar = Entries(places.count) { row, _ in
+            let place = Place(labelWithString: places[row])
+            place.clicked = { go(row) }
+            return place
+        }
+        sidebar.clicked = go
+        // As the free space in Finder, a figure of the window changes while the entry is only marked.
+        sidebar.chosen = { _ in load.stringValue = "8.0 GB free" }
+        load.stringValue = "8.1 GB free"
+        let side = sidebar.pane([120])
+        side.hasVerticalScroller = true
+        for view in [side, load] { window.contentView!.addSubview(view) }
+        _ = try await run("In \(appName), go to Oars in the sidebar")
+        precondition(shown.stringValue == "Now in Oars", "The sidebar ended with \(shown.stringValue)")
+        _ = try await run("In \(appName), look for Keel in the sidebar")
+        for view in [side, load] { view.removeFromSuperview() }
+    }
+
+    // A field Bob cannot type in does not end the request, and a list without a name can be scrolled.
+    func verifyOtherWays() async throws {
+        let closed = ClosedField(frame: NSRect(x: 330, y: 100, width: 150, height: 26)), code = NSTextField(string: "")
+        code.placeholderString = "Colour code"
+        code.frame = NSRect(x: 330, y: 60, width: 150, height: 26)
+        for view in [closed, code] as [NSView] { window.contentView!.addSubview(view) }
+        _ = try await run("In \(appName), pick a colour, Teal")
+        precondition(code.stringValue == "Teal")
+        closed.removeFromSuperview()
+        code.removeFromSuperview()
+        let lines = NSTextField(labelWithString: (1...80).map { "Entry \($0)" }.joined(separator: "\n"))
+        lines.sizeToFit()
+        let list = NSScrollView(frame: NSRect(x: 330, y: 40, width: 150, height: 90))
+        list.hasVerticalScroller = true
+        list.documentView = lines
+        window.contentView!.addSubview(list)
+        // The text counts from its top, where macOS itself goes up on "page down".
+        let place = { list.documentVisibleRect.minY }
+        precondition(lines.isFlipped && place() == 0)
+        _ = try await run("In \(appName), scroll the unnamed list")
+        let first = place()
+        precondition(first > 0, "The unnamed list did not go down from its top")
+        _ = try await run("In \(appName), scroll the unnamed list")
+        precondition(place() > first, "The unnamed list did not go further down: \(first), then \(place())")
+        _ = try await run("In \(appName), scroll the unnamed list back")
+        precondition(place() == first, "The unnamed list did not go back up: \(first), now \(place())")
+        list.removeFromSuperview()
+        try await verifyScroll()
+    }
+
+    // The spoken command goes one page, also in a pane whose first part is a single line, and knows where it ends.
+    func verifyScroll() async throws {
+        final class Lines: NSView { override var isFlipped: Bool { true } }
+        let pane = NSScrollView(frame: NSRect(x: 330, y: 40, width: 150, height: 90)), lines = Lines(frame: NSRect(x: 0, y: 0, width: 130, height: 2000))
+        for index in 0..<100 {
+            let line = NSTextField(labelWithString: "Line \(index)")
+            line.frame = NSRect(x: 0, y: index * 20, width: 120, height: 18)
+            lines.addSubview(line)
+        }
+        pane.hasVerticalScroller = true
+        pane.documentView = lines
+        window.contentView!.addSubview(pane)
+        let end = lines.frame.height - pane.contentView.bounds.height
+        for (way, pages, stands) in [("down", 1, 60...120), ("down", 2, 200...300), ("up", 1, 120...220), ("bottom", 1, end...end), ("down", 1, end...end), ("top", 1, 0...0), ("up", 1, 0...0)] as [(String, Int, ClosedRange<CGFloat>)] {
+            var step = Step(kind: "scroll", target: Self.target, control: nil, value: way, ifMissing: nil)
+            step.limit = pages
+            let before = pane.documentVisibleRect.minY, reply = try await desktop.execute(step) { _ in true }, now = pane.documentVisibleRect.minY
+            precondition(stands.contains(now), "Scrolling \(way) from \(before) ended at \(now): \(reply)")
+            precondition(reply.contains("already") == (now == before), "Scrolling \(way) from \(before) to \(now) said: \(reply)")
+        }
+        pane.removeFromSuperview()
+    }
+
+    // A clock that goes on beside a button is no reason to look again before the press.
+    @objc func stopClock() { status.stringValue = "Stopped" }
+    func verifyClock() async throws {
+        let stop = NSButton(title: "Stop", target: self, action: #selector(stopClock)), clock = NSTextField(labelWithString: "0:00")
+        stop.frame = NSRect(x: 330, y: 60, width: 150, height: 28)
+        clock.frame = NSRect(x: 330, y: 100, width: 150, height: 28)
+        for view in [stop, clock] as [NSView] { window.contentView!.addSubview(view) }
+        var ticks = 0
+        let ticking = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                ticks += 1
+                clock.stringValue = "\(ticks / 60):" + String(format: "%02d", ticks % 60)
+            }
+        }
+        _ = try await run("In \(appName), stop the clock")
+        ticking.invalidate()
+        precondition(status.stringValue == "Stopped")
+        stop.removeFromSuperview()
+        clock.removeFromSuperview()
+    }
+
     func verifyLatePress() async throws {
         let late = LateButton(frame: NSRect(x: 330, y: 190, width: 150, height: 30))
         window.contentView!.addSubview(late)
@@ -456,6 +883,17 @@ final class PagePart: NSView {
         window.contentView!.addSubview(tag)
         await attempt("change the tag to Amber", tag) { tag.string == "Amber" ? nil : "field holds “\(tag.string)”" }
         tag.removeFromSuperview()
+        // The words for a search field are typed as well, over the last ones.
+        let rooms = TypedSearch(frame: NSRect(x: 330, y: 100, width: 150, height: 30))
+        rooms.string = "Old"
+        window.contentView!.addSubview(rooms)
+        await attempt("show only the Cedar rooms", rooms) { rooms.looked == "Cedar" ? nil : "the app looked for “\(rooms.looked)”" }
+        rooms.removeFromSuperview()
+        // One that is folded into a button is opened and typed into in one go.
+        let folded = FoldedSearch(frame: NSRect(x: 330, y: 100, width: 30, height: 30))
+        window.contentView!.addSubview(folded)
+        await attempt("show only the Walnut rooms", folded.field) { folded.field.looked == "Walnut" ? nil : "the app looked for “\(folded.field.looked)”" }
+        folded.field.removeFromSuperview()
         // A button that takes no notice of a press keeps it without a picture of the window: Bob cannot see that
         // nothing happened. With pictures it gets a real click.
         let palette = DeafButton(frame: NSRect(x: 330, y: 140, width: 150, height: 30))
@@ -467,6 +905,11 @@ final class PagePart: NSView {
         await attempt("open the palette", palette) { palette.opened ? nil : "the click did not reach the button" }
         desktop.pictures = false
         palette.removeFromSuperview()
+        // The entry of a list that is still open needs no picture: the press did nothing.
+        let suggestion = Suggestion(frame: NSRect(x: 330, y: 140, width: 150, height: 30)), asked = Date()
+        window.contentView!.addSubview(suggestion)
+        await attempt("take the suggestion Maple Street", suggestion) { suggestion.taken ? nil : "the click did not reach the entry" }
+        if Date().timeIntervalSince(asked) > 5 { failures.append("take the suggestion Maple Street: took too long") }
         guard failures.isEmpty else { throw MasterError(failures.joined(separator: "\n")) }
     }
 
@@ -474,9 +917,39 @@ final class PagePart: NSView {
     // of them, and text typed into the field a command opens.
     var chosen: [String] = []
     let search = NSSearchField(frame: NSRect(x: 330, y: 60, width: 150, height: 24))
-    @objc func choose(_ item: NSMenuItem) { chosen.append(item.title) }
+    @objc func choose(_ item: NSMenuItem) {
+        chosen.append(item.title)
+        found.stringValue = "Took " + item.title
+    }
     @objc func find(_ item: NSMenuItem) { window.makeFirstResponder(search) }
+    // Every page of this app stands in the same editor, as the notes in Notes do.
+    let leaf = NSTextView(frame: NSRect(x: 330, y: 100, width: 150, height: 60))
+    var pages: [String] = []
+    @objc func turnPage(_ item: NSMenuItem) {
+        pages.append(leaf.string)
+        leaf.string = ""
+    }
     @objc func looked(_ field: NSSearchField) { chosen.append("Looked for " + field.stringValue) }
+    // A box as Finder's “Go to Folder” is one: Return closes it on a name it knows, the second Escape on any.
+    final class Box: NSTextField {
+        var escapes = 0
+        override func cancelOperation(_ sender: Any?) {
+            escapes += 1
+            if escapes == 2 { removeFromSuperview() }
+        }
+    }
+    let box = Box(frame: NSRect(x: 330, y: 60, width: 150, height: 24))
+    @objc func openBox(_ item: NSMenuItem) {
+        box.stringValue = ""
+        box.target = self
+        box.action = #selector(goTo(_:))
+        window.contentView!.addSubview(box)
+        window.makeFirstResponder(box)
+    }
+    @objc func goTo(_ field: NSTextField) { if ["Harbour", "/Stones/Far shelf"].contains(field.stringValue) { field.removeFromSuperview() } }
+    @objc func sorted(_ button: NSButton) { button.title = "Stones sorted" }
+    let found = NSTextField(labelWithString: "Nothing found yet")
+    @objc func narrowed(_ field: NSSearchField) { found.stringValue = "Found " + field.stringValue }
 
     func verifyFlows() async throws {
         let shapes = NSMenu(title: "Shapes")
@@ -494,6 +967,8 @@ final class PagePart: NSView {
         add("Show Grid", #selector(choose(_:)))
         add("Stamp", #selector(choose(_:)), key: "9")
         add("Find Shape", #selector(find(_:)), key: "8")
+        add("Go to Shape", #selector(openBox(_:)))
+        add("New Page", #selector(turnPage(_:)))
         let bar = NSMenu(), own = NSMenuItem(), holder = NSMenuItem(title: "Shapes", action: nil, keyEquivalent: "")
         own.submenu = NSMenu(title: appName)
         holder.submenu = shapes
@@ -522,6 +997,20 @@ final class PagePart: NSView {
         _ = try await desktop.execute(menu(["Shapes → Hide Grid", "Shapes → Show Grid"])) { _ in true }
         try await wait { self.chosen.count == 2 }
         precondition(chosen.last == "Show Grid" && chosen.count == 2, "A command that is off: \(chosen)")
+        // One that is off with no other path is not available, and Bob says so when a dialog has switched it off.
+        let sheet = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 90), styleMask: .titled, backing: .buffered, defer: false)
+        for boxed in [false, true] {
+            if boxed { window.beginSheet(sheet, completionHandler: { _ in }) }
+            try await Task.sleep(for: .milliseconds(300))
+            do {
+                _ = try await desktop.execute(menu(["Shapes → Hide Grid"])) { _ in true }
+                throw CancellationError()
+            } catch let off as MasterError {
+                precondition(off.message.hasSuffix(boxed ? "while a dialog is open there." : "right now."), "A command that is off: \(off.message)")
+            }
+        }
+        window.endSheet(sheet)
+        try await Task.sleep(for: .milliseconds(500))
         // With none of the paths in the menus, the flow's shortcut is pressed.
         reply = try await desktop.execute(menu(["Shapes → Draw Star"], keys: "cmd+shift+9")) { _ in true }
         try await wait { self.chosen.count == 3 }
@@ -541,6 +1030,31 @@ final class PagePart: NSView {
         } catch is CancellationError {}
         try await Task.sleep(for: .milliseconds(300))
         precondition(chosen.count == 3, "A refused command ran: \(chosen)")
+        // The planner looks into one menu and still sees the others.
+        let colours = NSMenu(title: "Colours"), more = NSMenuItem(title: "Colours", action: nil, keyEquivalent: "")
+        colours.addItem(NSMenuItem(title: "Red", action: nil, keyEquivalent: ""))
+        more.submenu = colours
+        bar.addItem(more)
+        window.contentView!.addSubview(found)
+        _ = try await run("In \(appName), look into the menu Shapes and show the grid")
+        try await wait { self.chosen.count == 4 }
+        precondition(chosen.last == "Show Grid" && chosen.count == 4, "The planner's way through the menus: \(chosen)")
+        chosen.removeLast()
+        found.removeFromSuperview()
+        bar.removeItem(more)
+        // What is new goes on a page of its own where the page in front holds a text, also the way Bob learned it. An
+        // empty page is taken as it is.
+        leaf.string = "Ropes and anchors"
+        window.contentView!.addSubview(leaf)
+        let poem = "In \(appName), write a short poem about the tide", new = menu(["Shapes → New Page"])
+        let way = try await run(poem, editor: new)
+        precondition(pages == ["Ropes and anchors"] && leaf.string == "The tide", "A new text over another: \(pages), “\(leaf.string)”")
+        leaf.string = ""
+        _ = try await run(poem, editor: new)
+        precondition(pages.count == 1 && leaf.string == "The tide", "An empty page was turned: \(pages), “\(leaf.string)”")
+        _ = try await run(poem, known: way)
+        precondition(pages == ["Ropes and anchors", "The tide"] && leaf.string == "The tide", "The way Bob learned: \(pages), “\(leaf.string)”, \(String(describing: way.route))")
+        leaf.removeFromSuperview()
         // A shortcut of its own, as a flow step.
         _ = try await desktop.execute(Step(kind: "keys", target: Self.target, control: nil, value: "cmd+shift+9", ifMissing: nil)) { _ in true }
         try await wait { self.chosen.count == 4 }
@@ -566,6 +1080,25 @@ final class PagePart: NSView {
         } catch is FlowUnavailable {}
         precondition(search.stringValue == "red boat" && field.stringValue != "lost words")
         search.removeFromSuperview()
+        // A box that closes on Return has found the folder. For one it does not know Bob gives it the path the Mac knows.
+        // When the Mac knows none either, Bob closes the box, and the work goes on in the window.
+        desktop.folderNamed = { $0 == "far shelf" ? "/Stones/Far shelf" : nil }
+        func go(_ name: String) async throws -> String {
+            var step = Step(kind: "type", target: Self.target, control: "Shapes → Go to Shape", value: name, ifMissing: nil)
+            step.submit = true
+            step.names = "folder"
+            return try await desktop.execute(step) { _ in true }
+        }
+        reply = try await go("Harbour")
+        precondition(box.superview == nil && reply.hasPrefix("Went to “Harbour”"), "A box that took the words: \(reply)")
+        reply = try await go("far shelf")
+        precondition(box.superview == nil && reply.hasPrefix("Went to /Stones/Far shelf"), "A box that got the path: \(reply)")
+        do {
+            reply = try await go("Nowhere")
+            throw MasterError("A box that stayed open counted as done: \(reply)")
+        } catch is FlowUnavailable {}
+        try await wait { self.box.superview == nil }
+        precondition(box.stringValue == "Nowhere", "The words for the box: “\(box.stringValue)”")
     }
 
     @objc func pickProfile(_ button: NSButton) { button.title = "Active profile" }
@@ -597,6 +1130,24 @@ final class PagePart: NSView {
         // A page route belongs only to the site it was learned on.
         precondition(added == "Verified" && total.stringValue == "In the basket: 1")
         precondition(learned.site == "unfamiliar.example" && learned.route?.first?.label == "Add to basket")
+        // A page of many parts is listed as far as there is room. Bob goes on by itself to what is further down, which
+        // comes into view a moment later.
+        let before = page.accessibilityChildren() ?? []
+        let reviews = (1...400).map { PagePart(frame: NSRect(x: 25, y: -30 * $0, width: 150, height: 26)) }
+        for (index, review) in reviews.enumerated() {
+            review.label = "Review \(index + 1)"
+            review.pressed = { total.stringValue = "Reading review \(index + 1)" }
+            review.reached = {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { for other in reviews { other.frame.origin.y += 100 - review.frame.minY } }
+            }
+            page.addSubview(review)
+        }
+        page.setAccessibilityChildren(before + reviews)
+        _ = try await desktop.operate(work("read review 390"), config: response.config, history: [], bridge: bridge, approve: { _ in true }, progress: { print($0) })
+        precondition(total.stringValue == "Reading review 390", "The page ended with \(total.stringValue)")
+        for review in reviews { review.removeFromSuperview() }
+        page.setAccessibilityChildren(before)
+        total.stringValue = "In the basket: 1"
         // On a page that takes payment a press asks first, whatever the control is called, and "no" leaves the page as it was.
         page.setAccessibilityURL(URL(string: "https://unfamiliar.example/checkout")!)
         var asked: [Step] = []
@@ -651,7 +1202,29 @@ final class PagePart: NSView {
         precondition(response.steps == issued)
     }
 
+    // A test or a tool runs a browser of its own under the same name, without a window. That copy never stands for the
+    // app: the one the person sees does, whichever was started first.
+    func verifyCopies() {
+        final class Copy: NSRunningApplication {
+            let policy: NSApplication.ActivationPolicy, front: Bool, ended: Bool
+            init(_ policy: NSApplication.ActivationPolicy, front: Bool = false, ended: Bool = false) {
+                (self.policy, self.front, self.ended) = (policy, front, ended)
+                super.init()
+            }
+            override var activationPolicy: NSApplication.ActivationPolicy { policy }
+            override var isActive: Bool { front }
+            override var isTerminated: Bool { ended }
+            override var processIdentifier: pid_t { -1 }
+        }
+        let hidden = Copy(.prohibited), shown = Copy(.regular), front = Copy(.regular, front: true), menuBar = Copy(.accessory)
+        precondition(Desktop.seen([hidden, shown, hidden]) === shown)
+        precondition(Desktop.seen([hidden, shown, front]) === front)
+        precondition(Desktop.seen([hidden, menuBar]) === menuBar)
+        precondition(Desktop.seen([hidden]) == nil && Desktop.seen([Copy(.regular, ended: true)]) == nil && Desktop.seen([]) == nil)
+    }
+
     func verify() async throws {
+        verifyCopies()
         try await verifyStreaming()
         try await show()
         // Reuse our running process with its existing window and unfinished edit.
@@ -738,7 +1311,8 @@ final class PagePart: NSView {
         let composer = NSTextView(frame: NSRect(x: 0, y: 0, width: 180, height: 20))
         window.contentView!.addSubview(composer)
         let draft = try await run("In \(appName), type a message Hello")
-        precondition(composer.string == "Hello" && draft.route == nil)
+        // The way comes back whole. The helper keeps nothing that goes through a field without a name.
+        precondition(composer.string == "Hello" && draft.route?.map(\.label) == [AppControl.unlabeledArea], "The way to the message: \(String(describing: draft.route))")
         // Text Bob adds never takes the place of what the person has selected.
         composer.selectAll(nil)
         _ = try await run("In \(appName), extend the message with World")
@@ -746,6 +1320,11 @@ final class PagePart: NSView {
         composer.removeFromSuperview()
         try await verifyKeysAndMouse()
         try await verifyFlows()
+        try await verifyRow()
+        try await verifyNames()
+        try await verifyList()
+        try await verifyOtherWays()
+        try await verifyClock()
         try await verifySlowEditor()
         try await verifyLatePress()
         try await verifyBusyApp()

@@ -45,6 +45,8 @@ struct Step: Codable, Equatable {
     var stay: Bool? = nil
     // A built-in flow presses Return after the text it typed into a search field.
     var submit: Bool? = nil
+    // What the text names: a “folder”, for a box that closes once the app has found it.
+    var names: String? = nil
     var searchField: String? = nil
 
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
@@ -104,8 +106,9 @@ struct Step: Codable, Equatable {
         }
         if kind == "set" { return replaces == true ? "replace" : nil }
         guard ["press", "click", "confirm"].contains(kind), !Self.tabRoles.contains(role) else { return nil }
-        // Clearing a search filter only changes the view. Clearing data still requires permission.
-        if name.lowercased().contains(#/(?:^| → )filters? → clear (?:all|filters?)$/#) { return nil }
+        // Clearing a search filter only changes the view, and a key that is called just "Clear" or "All Clear", as on a
+        // calculator, empties what was typed. Clearing data still requires permission.
+        if name.lowercased().contains(#/^(?:all )?clear$|(?:^| → )filters? → clear (?:all|filters?)$/#) { return nil }
         return Self.commitFamily(name)
     }
 
@@ -128,13 +131,28 @@ struct Step: Codable, Equatable {
         for turn in request.components(separatedBy: "\nThe person then said: ") {
             let said = turn.lowercased().replacingOccurrences(of: "’", with: "'")
                 .replacingOccurrences(of: "in order", with: " ").replacingOccurrences(of: "check out", with: "checkout")
-            var negative = false, forbid = Set<String>()
-            for part in said.split(whereSeparator: { !$0.isLetter && $0 != "'" }) {
-                let word = String(part)
-                if ["but", "instead", "then"].contains(word) { negative = false }
-                if ["don't", "dont", "not", "never", "without", "no", "avoid"].contains(word) { negative = true }
-                guard let family = families[negative ? gerunds[word] ?? word : word] else { continue }
-                if negative { forbid.insert(family) }
+            let parts = said.matches(of: #/[\p{L}']+|[.,;!?]/#).map { String($0.output) }
+            // The word that forbids, and whether its sentence has said what: dictation puts a full stop into a pause, as in
+            // "Don't. Send it", and what one sentence forbids is no part of the next.
+            var forbids: String?, named = false, forbid = Set<String>()
+            for (index, word) in parts.enumerated() {
+                // "Without" forbids what it is followed by, as in "without pressing send", up to a comma or an "and": "without a
+                // title and send it" asks for it. Another "-ing" word still belongs to it: "without sending and deleting it".
+                if forbids == "without", named, [",", "and"].contains(word) { forbids = "and" }
+                if [".", ",", ";", "!", "?"].contains(word) {
+                    if word != ",", named { forbids = nil }
+                    continue
+                }
+                if ["but", "instead", "then"].contains(word) { forbids = nil }
+                if ["don't", "dont", "not", "never", "without", "no", "avoid"].contains(word) {
+                    // "No, send it" answers Bob and forbids nothing.
+                    if word != "no" || parts.count == index + 1 || parts[index + 1].first!.isLetter { (forbids, named) = (word, false) }
+                    continue
+                }
+                named = true
+                let forbidden = forbids != nil && (forbids != "and" || gerunds[word] != nil)
+                guard let family = families[forbidden ? gerunds[word] ?? word : word] else { continue }
+                if forbidden { forbid.insert(family) }
                 else { asked.insert(family); denied.remove(family) }
             }
             if said.contains("draft only") || said.contains("leave it unsent") || said.contains("keep it unsent") {
@@ -501,6 +519,31 @@ struct PasswordRequired: Error {
     }
 }
 
+// One part of a window, with what its app told about it in one answer. An attribute asked for by itself is a round trip
+// to the app, and Outlook took three seconds over a window of 160 controls that way (measured).
+struct Part {
+    let item: AXUIElement
+    fileprivate let told: [String: CFTypeRef]
+
+    // What a part says of itself. Left out is what it holds, which can be a password or a long document. That is asked for
+    // only where Bob needs it.
+    static let own = [kAXRoleAttribute, kAXSubroleAttribute, "AXHidden", kAXTitleAttribute, kAXDescriptionAttribute,
+                      kAXPlaceholderValueAttribute, kAXIdentifierAttribute, kAXEnabledAttribute, kAXSelectedAttribute, kAXFocusedAttribute]
+    static let ofWindow = own + [kAXVisibleChildrenAttribute, kAXChildrenAttribute]
+    // What stands in a scroll area can be a list of thousands of rows. Only those in view are asked for, see `parts`.
+    static let ofScrollArea = own + [kAXVisibleChildrenAttribute]
+    static let ofPage = own + [kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute]
+    static let place = [kAXPositionAttribute, kAXSizeAttribute]
+    static let kind = [kAXRoleAttribute, kAXSubroleAttribute]
+
+    // What the app answered in place of an attribute, when that was an error.
+    fileprivate func error(_ name: String) -> AXError {
+        var error = AXError.success
+        if let value = told[name], CFGetTypeID(value) == AXValueGetTypeID() { AXValueGetValue(value as! AXValue, .axError, &error) }
+        return error
+    }
+}
+
 @MainActor struct Desktop {
     let bobURL: URL
     let allowedApps: [String]
@@ -510,8 +553,13 @@ struct PasswordRequired: Error {
     var useVisibleOutlook = false
     var navigate: (@MainActor (Step) async throws -> String)?
     var handoff: (@MainActor (Bool) async throws -> Bool)?
+    // How often the person has taken over so far, by the mouse or for a sign-in.
+    var takeovers: @MainActor () -> Int = { 0 }
+    // The path of the folder the Mac knows by a name.
+    var folderNamed: @Sendable (String) -> String? = { Desktop.folder(named: $0) }
     // The tab Bob opens pages in, kept from one request to the next.
     var ownTab = OwnTab()
+    var pageAccess = PageAccess()
     // Set while the person lets Jev look at a picture of the window Bob works in.
     var sight: Sight?
     // The planner reads a picture of the window with each decision.
@@ -582,7 +630,7 @@ struct PasswordRequired: Error {
         case "volume":
             return try volume(step.value ?? "")
         case "folder":
-            return try openFolder(step.target)
+            return try await openFolder(step.target, approve: approve)
         case "quit", "hide":
             return try await leave(step)
         case "open":
@@ -669,11 +717,10 @@ struct PasswordRequired: Error {
     }
 
     // No tab titles, page text or addresses from other tabs go to a model or call history.
-    private func reusePage(_ url: URL, step: Step) async throws -> Step.Browser? {
+    private func reusePage(_ url: URL, step: Step) async throws -> (Step.Browser, NSRunningApplication)? {
         let site = step.goal == nil && Self.sameSite(url, destination: url)
         while true {
             try await checkpoint()
-            let running = NSWorkspace.shared.runningApplications
             if AXIsProcessTrusted(), let current = NSWorkspace.shared.frontmostApplication,
                let browser = Step.Browser.allCases.first(where: { $0.bundleID == current.bundleIdentifier }),
                (step.browser == nil || browser == step.browser), permits(browser.bundleID) {
@@ -681,31 +728,30 @@ struct PasswordRequired: Error {
                 AXUIElementSetMessagingTimeout(root, 0.15)
                 if let focused = try? attribute(root, kAXFocusedWindowAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID(),
                    let address = try? attribute(focused as! AXUIElement, kAXDocumentAttribute) as? String,
-                   address == url.absoluteString { return browser }
+                   address == url.absoluteString { return (browser, current) }
             }
             // Looking through a browser's tabs needs macOS Automation access. Without it the page
             // opens in a new tab: a system prompt must never interrupt a request.
             let browsers = Step.Browser.allCases.filter { browser in
                 browser != .firefox && (step.browser == nil || browser == step.browser) && permits(browser.bundleID)
-                    && running.contains { $0.bundleIdentifier == browser.bundleID && !$0.isTerminated }
-                    && MacActions.mayScript(browser.bundleID)
-            }
+            }.compactMap { browser in Self.running(browser.bundleID).map { (browser, $0) } }
+                .filter { MacActions.mayScript($0.0.bundleID) }
             if browsers.isEmpty { return nil }
-            let candidate = try await MacActions.tab(url, site: site, browsers: browsers, own: ownTab.address)
+            let open = browsers.map { (id: $0.0.bundleID, pid: $0.1.processIdentifier) }
+            let candidate = try await MacActions.tab(url, site: site, browsers: open, own: ownTab.address)
             if try await checkpoint() { continue }
             // No open tab shows the page, or a browser did not let its tabs be looked through: the page opens in a
             // tab of its own. Bob asks nothing here.
             if candidate == "missing" || candidate == "denied" { return nil }
-            let selected = try await MacActions.tab(url, site: site, browsers: browsers, own: ownTab.address, selected: candidate)
+            let selected = try await MacActions.tab(url, site: site, browsers: open, own: ownTab.address, selected: candidate)
             if try await checkpoint() {
                 throw MasterError("Control changed while selecting a tab. Check the selected tab before continuing.")
             }
-            guard let browser = browsers.first(where: { $0.bundleID == selected }),
-                  let app = running.first(where: { $0.bundleIdentifier == selected }) else {
+            guard let found = browsers.first(where: { $0.0.bundleID == selected }) else {
                 throw MasterError("The browser changed before I could verify the tab. Check it and try again.")
             }
-            try await Self.activate(app)
-            return browser
+            try await Self.activate(found.1)
+            return found
         }
     }
 
@@ -749,8 +795,7 @@ struct PasswordRequired: Error {
             let name = used.rawValue.capitalized
             return went ? "\(action) in the open \(name) tab." : "Switched to the open \(host) tab in \(name)."
         }
-        if let existing = try await reusePage(url, step: step),
-           let app = workspace.runningApplications.first(where: { $0.bundleIdentifier == existing.bundleID && !$0.isTerminated }) {
+        if let (existing, app) = try await reusePage(url, step: step) {
             let name = existing.rawValue.capitalized
             if try await pageAnswers(in: app) {
                 reused(existing)
@@ -768,10 +813,20 @@ struct PasswordRequired: Error {
         ownTab.opened = (url, Date())
         ownTab.address = url
         ownTab.browser = browser ?? Step.Browser.allCases.first { $0.bundleID == step.opensIn }
-        if let browser {
+        // macOS hands an address to the copy of a browser that was started first, a hidden one too, whichever is in
+        // front (measured on macOS 26). Then Bob opens the tab himself, in the copy the person sees.
+        let copies = (browser?.bundleID ?? step.opensIn).map { NSRunningApplication.runningApplications(withBundleIdentifier: $0) } ?? []
+        let shown = Self.seen(copies)
+        if let shown, shown != copies.first, try await openTab(url, in: shown) {
+            return "\(action) in \(shown.localizedName ?? "the browser")."
+        }
+        // With only hidden copies running, Bob starts one with a window, also when the request names no browser.
+        let hiddenOnly = shown == nil && !copies.isEmpty
+        if let browser = browser ?? (hiddenOnly ? ownTab.browser : nil) {
             let app = try browserApplication(browser)
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = true
+            configuration.createsNewApplicationInstance = hiddenOnly
             let opened = try await workspace.open([url], withApplicationAt: app, configuration: configuration)
             try Task.checkCancellation()
             guard opened.bundleIdentifier == browser.bundleID, !opened.isTerminated else {
@@ -814,20 +869,38 @@ struct PasswordRequired: Error {
         return match
     }
 
-    // Resolve again at execution, including on learned workflows. Never relaunch an
-    // existing instance or implicitly select one of several background copies.
+    // An app can run more than once: a test or a tool starts a browser of its own under the same name, without a
+    // window and for hours. macOS never lets such a hidden copy come forward, so it does not count. Of several others
+    // Bob takes the one in front, or else the one whose window lies nearest to the front.
+    static func seen(_ copies: [NSRunningApplication]) -> NSRunningApplication? {
+        let able = copies.filter { !$0.isTerminated && $0.activationPolicy != .prohibited }
+        guard able.count > 1 else { return able.first }
+        if let active = able.first(where: \.isActive) { return active }
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let owners = windows.filter { $0[kCGWindowLayer as String] as? Int == 0 }.compactMap { $0[kCGWindowOwnerPID as String] as? pid_t }
+        return owners.lazy.compactMap { owner in able.first { $0.processIdentifier == owner } }.first ?? able.first
+    }
+
+    // The open app with this bundle identifier, as the person sees it.
+    static func running(_ id: String) -> NSRunningApplication? {
+        seen(NSRunningApplication.runningApplications(withBundleIdentifier: id))
+    }
+
+    // Resolve again at execution, including on learned workflows. Never relaunch an app that is open.
     static func bringForward(_ url: URL) async throws -> NSRunningApplication {
         try Task.checkCancellation()
         let path = url.resolvingSymlinksInPath()
-        let matches = NSWorkspace.shared.runningApplications.filter {
+        let copies = NSWorkspace.shared.runningApplications.filter {
             !$0.isTerminated && $0.bundleURL?.resolvingSymlinksInPath() == path
         }
-        if let running = matches.first(where: \.isActive) ?? (matches.count == 1 ? matches[0] : nil) {
+        if let running = seen(copies) {
             try await activate(running)
             return running
         }
-        guard matches.isEmpty else { throw MasterError("Several copies are running. Bring the intended one forward and try again.") }
-        let opened = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        // With only a hidden copy running, macOS would hand the request to that copy and nothing would show.
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = !copies.isEmpty
+        let opened = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
         try Task.checkCancellation()
         guard !opened.isTerminated, opened.bundleURL?.resolvingSymlinksInPath() == path else {
             throw MasterError("Could not verify the opened application.")
@@ -858,23 +931,25 @@ struct PasswordRequired: Error {
         } else {
             app.activate(options: [])
         }
-        for _ in 0..<15 {
+        for wait in 0..<75 {
             if app.isActive { return }
+            // An app that is busy, or that macOS did not let forward, is asked for in two other ways.
+            if wait == 15 { _ = AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
+            if wait == 35, let url = app.bundleURL { _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: .init()) }
             try await Task.sleep(for: .milliseconds(40))
         }
         throw MasterError("macOS did not bring the existing app forward. Select its window and try again.")
     }
 
     private func open(_ name: String) async throws -> String {
-        let running = NSWorkspace.shared.runningApplications.filter { app in
-            guard !app.isTerminated, let url = app.bundleURL else { return false }
+        let running = Self.seen(NSWorkspace.shared.runningApplications.filter { app in
+            guard let url = app.bundleURL else { return false }
             return app.bundleIdentifier == name || Self.matches(name, app: url)
-        }
-        if let match = running.first(where: \.isActive) ?? (running.count == 1 ? running[0] : nil) {
-            try await Self.activate(match)
+        })
+        if let running {
+            try await Self.activate(running)
             return "Switched to \(name)."
         }
-        guard running.isEmpty else { throw MasterError("Several apps match \(name). Bring the intended one forward and try again.") }
         _ = try await Self.bringForward(findApp(name))
         return "Opened \(name)."
     }
@@ -899,17 +974,49 @@ struct PasswordRequired: Error {
         return text.trimmingCharacters(in: .whitespacesAndNewlines).count > 40
     }
 
-    // `name` is set for one of the names a control goes by. An app answers a name it does not have with a failure: a
-    // plain NSTextView for its description and identifier, a field of Outlook's event window for its identifier. Such
-    // a control has one name less, and the window it is in stays readable.
-    func attribute(_ element: AXUIElement, _ name: String, optionalName: Bool = false) throws -> CFTypeRef? {
+    func attribute(_ element: AXUIElement, _ name: String) throws -> CFTypeRef? {
         var value: CFTypeRef?
-        switch AXUIElementCopyAttributeValue(element, name as CFString, &value) {
+        let error = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        return try Self.answer(error, value)
+    }
+
+    // An app says in one of three ways that a part has no such thing, and a failure is one of them: Finder and Dictionary
+    // answer it for the subrole of a plain group, Word for its description, a plain NSTextView for its own name. That part
+    // tells one thing less, and the window it is in stays readable.
+    nonisolated static func answer(_ error: AXError, _ value: CFTypeRef?) throws -> CFTypeRef? {
+        switch error {
         case .success: return value
-        case .noValue, .attributeUnsupported: return nil
-        case .failure where optionalName: return nil
+        case .noValue, .attributeUnsupported, .failure: return nil
         default: throw AppUnreadable()
         }
+    }
+
+    // What a part is, with a password field and a search field told apart from other fields. Nothing for a field that
+    // fails to say which it is: Bob neither reads nor fills what may be a password.
+    func role(of part: Part) throws -> String? {
+        guard let role = try attribute(part, kAXRoleAttribute) as? String,
+              !AppControl.fields.contains(role) || part.error(kAXSubroleAttribute) != .failure else { return nil }
+        return AppControl.effectiveRole(role, subrole: try attribute(part, kAXSubroleAttribute) as? String)
+    }
+
+    // Nothing for a part that is gone. A window changes while Bob reads it, and the rest of it stays readable.
+    func part(_ item: AXUIElement, _ names: [String]) throws -> Part? {
+        var values: CFArray?
+        switch AXUIElementCopyMultipleAttributeValues(item, names as CFArray, [], &values) {
+        case .success: break
+        case .invalidUIElement: return nil
+        default: throw AppUnreadable()
+        }
+        guard let values = values as? [AnyObject], values.count == names.count else { throw AppUnreadable() }
+        return Part(item: item, told: Dictionary(uniqueKeysWithValues: zip(names, values)))
+    }
+
+    // What the app told of a part, or what it says now of an attribute Bob did not ask for at first.
+    func attribute(_ part: Part, _ name: String) throws -> CFTypeRef? {
+        guard let value = part.told[name] else { return try attribute(part.item, name) }
+        if CFGetTypeID(value) == CFNullGetTypeID() { return nil }
+        let error = part.error(name)
+        return error == .success ? value : try Self.answer(error, nil)
     }
 
     static func isMessageList(_ name: String) -> Bool {

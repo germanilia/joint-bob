@@ -32,13 +32,8 @@ test("the tree navigation opens the project index and only approved changes alte
       await page.getByTestId("login-password-input").fill(environment.password);
       await page.getByTestId("login-submit-button").click();
       await page.locator(".project-card", { hasText: "Organizer fixture" }).first().press("Enter");
-      await page.evaluate(async () => {
-        const modulePath = "/app/nav-layout.js";
-        const { setNavLayout } = await import(modulePath);
-        setNavLayout("tree");
-      });
-      await page.getByTestId("nav-more").click();
-      await page.getByTestId("nav-menu-project-knowledge").click();
+      await page.locator("#workspaceMoreButton").click();
+      await page.getByTestId("organize-rules-open").click();
 
       const dialog = page.getByTestId("organize-rules-dialog");
       const picker = dialog.locator("#organizeRulesProject");

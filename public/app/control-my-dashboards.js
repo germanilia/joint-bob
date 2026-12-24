@@ -250,7 +250,7 @@ form.addEventListener("submit", (event) => {
   }).catch((error) => toast.error(error.message)).finally(() => { formSend.disabled = false; });
 });
 
-registerControlView({ id: VIEW, title: "Dashboard", order: 1, element: root, onShow: () => { void load().catch((error) => toast.error(error.message)); } });
+registerControlView({ id: VIEW, title: "Dashboards", order: 1, element: root, onShow: () => { void load().catch((error) => toast.error(error.message)); } });
 
 // Bob's message that a dashboard is ready arrives the same way as any message from him.
 window.addEventListener("control-center-changed", () => {

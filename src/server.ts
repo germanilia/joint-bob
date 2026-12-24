@@ -1,6 +1,7 @@
-import { configureNetworkDefaults } from "./network-defaults.js";
+import { configureNetworkDefaults, trustSystemAuthorities } from "./network-defaults.js";
 import { installServiceLogging } from "./logging.js";
 configureNetworkDefaults();
+trustSystemAuthorities();
 import { registerStoredSecretsForLogging } from "./secrets.js";
 // Composition root. Route modules register on the shared Express app when they
 // load, so they are imported here in the original registration order: the /api
@@ -35,6 +36,7 @@ import { applyTempDirectory } from "./temp-directory.js";
 import { installBackendErrorCapture } from "./server/error-capture.js";
 import { flushPushSubscriptionOutbox } from "./server/push-flush.js";
 import { syncNtfyServiceShares } from "./server/ntfy-share.js";
+import { scheduleFrameworkReleaseChecks } from "./server/aidlc-framework.js";
 import { scheduleGitSourceUpdateChecks, syncGitResourceShares } from "./server/git-resources.js";
 import { scheduleProjectGitSync } from "./server/project-git-sync.js";
 import { flushV2ClusterAdministration } from "./server/cluster-manager.js";
@@ -82,7 +84,7 @@ import "./server/routes/routing.js";
 import "./server/routes/model-allocation.js";
 import "./server/routes/cluster.js";
 import "./server/routes/platform.js";
-import "./server/routes/bob-master.js";
+import { reopenMasterAfterUpdate } from "./server/routes/bob-master.js";
 import "./server/routes/error-publication.js";
 import "./server/routes/system-ai.js";
 import "./server/routes/secrets.js";
@@ -297,6 +299,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const checkStartupReadiness = (): void => {
       void initializeStartupReadiness().then(async (becameReady) => {
         if (!becameReady) return;
+        reopenMasterAfterUpdate(listeningPort);
         scheduleWaits();
         inBackground(runClusterWork);
         await recoverPendingUpdateRuns();
@@ -315,6 +318,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     setInterval(() => { if (clusterWorkAllowed()) inBackground(refreshSharedCommands).catch((error) => console.warn("Command sync failed", error)); }, 30_000).unref();
     // Git repositories cannot announce new commits, so their remotes are asked every six hours.
     scheduleGitSourceUpdateChecks();
+    scheduleFrameworkReleaseChecks();
     scheduleProjectGitSync(() => flags.startupReady);
     // Empty drafts go an hour after their last activity; the first sweep waits out the release health check.
     const sweepRetention = (): void => { sweepConversationRetention().catch((error) => console.warn("Conversation retention sweep failed", error)); };

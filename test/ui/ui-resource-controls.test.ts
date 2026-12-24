@@ -33,7 +33,7 @@ test("Resources exposes agent switches and enabled filtering for skills, MCP ser
     await page.getByTestId("login-username-input").fill(environment.username);
     await page.getByTestId("login-password-input").fill(environment.password);
     await page.getByTestId("login-submit-button").click();
-    await page.getByText("Internal Assistant", { exact: true }).waitFor();
+    await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).waitFor({ state: "attached" });
     await page.getByTestId("settings-open-button").click();
     await page.getByTestId("settings-tab-resources").click();
     await page.getByTestId("resources-search-input").fill("controls-");

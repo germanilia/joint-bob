@@ -43,6 +43,18 @@ test("a decision model only chooses saved workflows and a planner cannot introdu
   }), /could not turn that request into a supported action/i);
 });
 
+test("a request cut off after its first words asks for the rest, and a joining word left at its end is dropped", async () => {
+  const settings = masterSettingsSchema.parse({ planner: { provider: "ollama", model: "fixture" } });
+  for (const said of ["I want", "Can you?", "Could you", "so I can", "And then", "I need."]) {
+    const plan = await resolveMasterRequest(said, settings, [], noModels);
+    assert.deepEqual(plan, { reply: "I only heard the beginning. What should I do?" }, said);
+  }
+  for (const said of ["Search Google for lake houses .And", "search google for lake houses and", "Search Google for lake houses, but."]) {
+    const [page] = (await resolveMasterRequest(said, settings, [], noModels)).steps!;
+    assert.equal(new URL(page.target).searchParams.get("q"), "lake houses", said);
+  }
+});
+
 test("duplicate aliases, conflicting hotkeys and executable targets are rejected", () => {
   const workflow = { name: "Work", aliases: ["usual task"], steps: [{ kind: "open", target: "Calendar" }] };
   assert.equal(masterSettingsSchema.safeParse({ workflows: [workflow, { ...workflow, name: "Other" }] }).success, false);
@@ -512,12 +524,12 @@ test("an installed spreadsheet can be named anywhere in the output clause", asyn
   const request = "So I need you to open the browser and search for videos about clowns and create an Excel list for me with those videos";
   const plan = await resolveMasterRequest(request, withModels, [], noModels, undefined, undefined, apps);
   assert.deepEqual(plan.steps, [
-    { kind: "browser", target: "https://www.google.com/search?q=videos+about+clowns" },
+    { kind: "browser", target: "https://www.youtube.com/results?search_query=clowns" },
     { kind: "exportLinks", target: excel.id, goal: request.slice("So I need you to ".length) },
   ]);
   const saved = rememberMasterWorkflow(withModels, "Research", plan.steps!);
   const next = await resolveMasterRequest("Run Research with science & art", saved, [], noModels);
-  assert.equal(next.steps?.[0].target, "https://www.google.com/search?q=videos+about+science+%26+art");
+  assert.equal(next.steps?.[0].target, "https://www.youtube.com/results?search_query=science+%26+art");
   for (const [command, app, count] of [
     ["make a Studio Tables workbook for the first forty results", tables, 40],
     ["put the first three links in Excel for me", excel, 3],
@@ -560,7 +572,7 @@ test("free-form search exports accept only request text and locally selected des
 test("search boundaries preserve the topic and keep quantities out of the URL", async () => {
   const app = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
   for (const [text, target, limit] of [
-    ["Open Safari and search for forty videos about penguins and make an Excel list for me with the links", "https://www.google.com/search?q=videos+about+penguins", 40],
+    ["Open Safari and search for forty videos about penguins and make an Excel list for me with the links", "https://www.youtube.com/results?search_query=penguins", 40],
     ["Search YouTube for how to make paper birds and create an Excel list of five videos", "https://www.youtube.com/results?search_query=how+to+make+paper+birds", 5],
     ["Get me a spreadsheet in Excel, with the first five videos on YouTube about indoor gardening", "https://www.youtube.com/results?search_query=indoor+gardening", 5],
     ["Search YouTube for guitar lessons and pull together a spreadsheet of ten links in Excel", "https://www.youtube.com/results?search_query=guitar+lessons", 10],
@@ -572,6 +584,47 @@ test("search boundaries preserve the topic and keep quantities out of the URL", 
     assert.ok(output?.kind === "exportLinks" && output.target === app.id, text);
     assert.equal(output.limit, limit, text);
   }
+});
+
+test("results asked for without a subject are those of the page Bob opened last, or of the request before", async () => {
+  const shown = { kind: "browser", browser: "chrome", target: "https://www.youtube.com/results?search_query=paper+boats" } as const;
+  const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
+  const history = [{ role: "user" as const, text: "Search for paper boats" }, { role: "assistant" as const, text: "Stopped: The browser was busy." }];
+  const goal = "pick the first eight videos and save them in an Excel table";
+  const ask = (text: string, page?: { kind: "browser"; target: string }, before = history, plan: typeof noModels.plan = noModels.plan) =>
+    resolveMasterRequest(text, withModels, before, { rank: async () => undefined, plan }, undefined, page, [excel]);
+  const exported = { kind: "exportLinks", target: excel.id, goal, limit: 8 };
+  assert.deepEqual((await ask("Now please " + goal + ".", shown)).steps, [{ ...exported, pageOrder: true }]);
+  // A web search lists pages, so the videos come from YouTube, also when that search never opened.
+  const videos = [{ kind: "browser", target: "https://www.youtube.com/results?search_query=paper+boats" }, exported];
+  assert.deepEqual((await ask("Now please " + goal + ".", { kind: "browser", target: "https://www.google.com/search?q=paper+boats" })).steps, videos);
+  assert.deepEqual((await ask("Now please " + goal + ".")).steps, videos);
+  // No page is known. The planning model reads the words together with the request before them.
+  let prompt = "";
+  const unread = [{ role: "user" as const, text: "I'd love to see what others fold, boats out of paper most of all" }, history[1]];
+  const collect: typeof noModels.plan = async (_, asked) => {
+    prompt = asked;
+    return { steps: [{ kind: "collect", site: "youtube", query: "paper boats", app: excel.id, order: "shown", count: 8 }] };
+  };
+  const planned = await ask("Now please " + goal + ".", undefined, unread, collect);
+  assert.ok(prompt.includes(JSON.stringify(unread[0].text + "\nThe person then said: " + goal)));
+  assert.deepEqual(planned.steps, [{ kind: "browser", target: shown.target }, { ...exported, pageOrder: true }]);
+  // Words with a subject of their own are a search of their own.
+  const own = "Find eight videos about kites and put them into Excel";
+  assert.deepEqual((await ask(own, shown, unread)).steps, [{ kind: "browser", browser: "chrome", target: "https://www.youtube.com/results?search_query=kites" },
+    { kind: "exportLinks", target: excel.id, goal: own, limit: 8 }]);
+});
+
+test("ratings, which the results of YouTube do not show, come as view counts and the person is told", async () => {
+  const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
+  const text = "Save the first eight videos in an Excel table with their links and ratings";
+  const from = (target: string) => resolveMasterRequest(text, withModels, [], noModels, undefined, { kind: "browser", target }, [excel]);
+  const videos = await from("https://www.youtube.com/results?search_query=paper+boats");
+  assert.deepEqual(videos.steps, [{ kind: "exportLinks", target: excel.id, goal: text, limit: 8, includeViews: true }]);
+  assert.match(videos.reply!, /no ratings.*view counts/);
+  const shop = await from("https://shop.example/items");
+  assert.deepEqual(shop.steps, [{ kind: "exportLinks", target: excel.id, goal: text, limit: 8 }]);
+  assert.match(shop.reply!, /no ratings/);
 });
 
 test("a column added during a spreadsheet export keeps the page, size and destination", async () => {
@@ -586,32 +639,4 @@ test("a column added during a spreadsheet export keeps the page, size and destin
     const step = result.steps![0];
     assert.ok(step.kind === "exportLinks" && step.target === excel.id && step.limit === 10 && step.includeViews && !step.rankByViews);
   }
-});
-
-test("a stalled OpenAI Realtime plan gets one fresh attempt without replaying actions or cancellation", async t => {
-  const settings = masterSettingsSchema.parse({ planner: { provider: "openai-realtime", model: "gpt-realtime", secretAccountId: "fixture" } });
-  const ask = (signal: AbortSignal, plan: typeof import("../src/bob-master/providers.js").askPlanner) =>
-    resolveMasterRequest("Prepare a draft with this file attached", settings, [], { ...noModels, plan }, signal);
-  const timeout = AbortSignal.timeout;
-  t.mock.method(AbortSignal, "timeout", () => timeout(10));
-  const outer = new AbortController();
-  let attempts = 0;
-  const result = await ask(outer.signal, async (_config, _prompt, signal, _stream, issue) => {
-    assert.equal(issue, undefined);
-    if (++attempts === 1) {
-      assert.notEqual(signal, outer.signal);
-      await new Promise(resolve => setTimeout(resolve, 25));
-      signal!.throwIfAborted();
-    }
-    assert.equal(signal, outer.signal);
-    return { reply: "Which app?" };
-  });
-  assert.equal(result.reply, "Which app?");
-  assert.equal(attempts, 2);
-  await assert.rejects(ask(outer.signal, async () => {
-    attempts++;
-    outer.abort();
-    outer.signal.throwIfAborted();
-  }), /aborted/i);
-  assert.equal(attempts, 3);
 });

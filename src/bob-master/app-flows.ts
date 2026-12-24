@@ -25,8 +25,10 @@ const flowStep = z.union([
   // such as "Nothing is playing"; without it Bob goes on in the app's window.
   z.strictObject({ menu: menuPaths, keys: chord.optional(), stay: z.literal(true).optional(), else: z.string().trim().min(3).max(160).optional() }),
   z.strictObject({ keys: chord }),
-  // Text for the field that `via` puts the keyboard focus in: a search field, a quick switcher.
-  z.strictObject({ type: template, via: z.union([chord, menuPaths]), submit: z.literal(true).optional(),
+  // Text for the field that `via` puts the keyboard focus in: a search field, a quick switcher. `names` says that the
+  // text names a folder, for a box that closes once the app has found it. When it stays open, Bob looks the folder up on
+  // the Mac and gives the box its path. When there is none either, he goes on in the app's window.
+  z.strictObject({ type: template, via: z.union([chord, menuPaths]), submit: z.literal(true).optional(), names: z.literal("folder").optional(),
     searchField: z.string().trim().min(1).max(160).optional() }),
   z.strictObject({ link: template }),
   z.strictObject({ page: template }),
@@ -169,7 +171,8 @@ export interface FlowMatch {
   app: string;
   // The words the steps took from the request, by its wording alone. A model that reads the request gets what the
   // flow does in `action` and the question for each value in `asks`, and `with` gives the flow with the words it read.
-  said?: { action: string; asks: Record<string, string>; values: Record<string, string>; with(values: Record<string, string>): FlowMatch | undefined };
+  // `front` says that nothing but the app in front places the request there.
+  said?: { action: string; asks: Record<string, string>; values: Record<string, string>; front: boolean; with(values: Record<string, string>): FlowMatch | undefined };
 }
 
 // `site`: a page of the topic's website is in front, in a browser.
@@ -370,7 +373,8 @@ function build(topic: FlowTopic, flow: Flow, values: Record<string, string>, pla
       else if ("type" in step) {
         const [first, ...others] = typeof step.via === "string" ? [step.via] : step.via;
         steps.push({ kind: "type", target, value: fill(step.type, values), control: first, ...(others.length ? { options: others } : {}),
-          ...(step.searchField ? { searchField: step.searchField } : {}), ...(step.submit ? { submit: true } : {}) });
+          ...(step.searchField ? { searchField: step.searchField } : {}), ...(step.submit ? { submit: true } : {}),
+          ...(step.names ? { names: step.names } : {}) });
       } else if ("menu" in step) {
         // A switch asked one way: only the commands titled for it, and neither the shortcut nor the words for a
         // command that is missing, which may be missing because the switch is that way already.
@@ -391,12 +395,12 @@ const doing = (topic: FlowTopic, flow: Flow) => (topic.scope === "app" ? "In " +
 const asking = (flow: Flow, name: string) => flow.ask?.[name] ?? "Which words from `request` are the " + name + ", complete and with no extra words?";
 
 // The match together with the words its steps took from the request. Digits are read by code and stay as they are.
-function worded(match: FlowMatch, topic: FlowTopic, flow: Flow, phrase: Phrase, values: Record<string, string>,
+function worded(match: FlowMatch, topic: FlowTopic, flow: Flow, phrase: Phrase, values: Record<string, string>, front: boolean,
   again: (values: Record<string, string>) => FlowMatch | undefined): FlowMatch {
   const steps = JSON.stringify(flow.steps);
   const names = Object.keys(values).filter(name => phrase.slots[name] === "words" && steps.includes("{{" + name + "}}"));
   if (!names.length) return match;
-  return { ...match, said: { action: doing(topic, flow), asks: Object.fromEntries(names.map(name => [name, asking(flow, name)])),
+  return { ...match, said: { action: doing(topic, flow), front, asks: Object.fromEntries(names.map(name => [name, asking(flow, name)])),
     values: Object.fromEntries(names.map(name => [name, values[name]])), with: read => again({ ...values, ...read }) } };
 }
 
@@ -459,7 +463,7 @@ export function matchFlow(request: string, context: FlowContext, topics?: FlowTo
       if (!match) continue;
       // The first flow of a topic wins there. Two topics that fit equally well leave the choice to Jev.
       if (best && best.rank === found.rank) { tied ||= best.topic !== topic; continue; }
-      best = { rank: found.rank, match: worded(match, topic, flow, found.phrase, found.values, made), topic };
+      best = { rank: found.rank, match: worded(match, topic, flow, found.phrase, found.values, found.rank === 5 && !place.site, made), topic };
       tied = false;
     }
   }
@@ -482,7 +486,7 @@ export function placedFlow(request: string, app: string, context: FlowContext, t
           const values = valuesOf(flow, phrase, candidate, spoken);
           const made = (values: Record<string, string>) => build(topic, flow, values, place, context, request, wayAsked(flow, candidate));
           const match = values && made(values);
-          if (match) return worded(match, topic, flow, phrase, values, made);
+          if (match) return worded(match, topic, flow, phrase, values, false, made);
         }
       }
     }
@@ -621,6 +625,16 @@ export function siteHome(name: string): string | undefined {
     if (url?.protocol !== "https:" || !topic.sites.includes(url.hostname.replace(/^www\./, ""))) continue;
     return step === home && !step.page.includes("{{") ? url.href : url.origin + "/";
   }
+}
+
+// The search of a website whose topic has one: its name, and the page that shows the results for some words.
+export function siteSearch(name: string, context: FlowContext, request: string) {
+  const topics = library().filter(topic => topic.sites.length && namesOf(topic).includes(name));
+  const [topic] = topics, flow = topics.length === 1 ? topic.flows.find(flow => flow.id === "search") : undefined;
+  return flow && { app: topic.app, page(input: string) {
+    const step = build(topic, flow, { input }, placeOf(topic, context), context, request)?.steps[0];
+    return step?.kind === "browser" ? step.target : undefined;
+  } };
 }
 
 // What people call the apps of the library, by identifier: "zoom" is zoom.us.

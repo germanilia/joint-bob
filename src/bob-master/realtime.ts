@@ -1,6 +1,6 @@
 import { WebSocket } from "ws";
 import { realtimeCredential } from "../secrets.js";
-import { ModelOutput } from "./output.js";
+import { ModelOutput, Unanswered, watchSilence } from "./output.js";
 import { normalizeStructuredArgs, openAiToolFor, type PlannerSchema } from "./schemas.js";
 
 type Line = { key: string; socket: WebSocket; session: Promise<void> };
@@ -49,8 +49,8 @@ function sessionReady(socket: WebSocket) {
       resolve();
     };
     socket.on("message", receive);
-    socket.once("error", () => reject(new Error("Could not connect to OpenAI Realtime. Check the secret, model and network.")));
-    socket.once("close", () => reject(new Error("OpenAI Realtime disconnected before the plan was complete.")));
+    socket.once("error", () => reject(new Unanswered("Could not connect to OpenAI Realtime. Check the secret, model and network.")));
+    socket.once("close", () => reject(new Unanswered("OpenAI Realtime disconnected before the plan was complete.")));
   });
   // A prepared connection can fail before any request uses it. The request that takes it reports the failure.
   session.catch(() => undefined);
@@ -86,6 +86,7 @@ export function askRealtime(
   image?: string,
   schema?: PlannerSchema,
   reuse = false,
+  silence?: number,
 ) {
   signal?.throwIfAborted();
   const key = model + "\n" + accountId;
@@ -99,7 +100,7 @@ export function askRealtime(
   const onReuse = reuse
     ? (socket: WebSocket) => storeIdle({ key, socket, session: Promise.resolve() })
     : undefined;
-  return realtimeAnswer(line.socket, prompt, active, output, image, line.session, schema, onReuse);
+  return realtimeAnswer(line.socket, prompt, active, output, image, line.session, schema, onReuse, silence);
 }
 
 // An account that has run out of credit refuses every request, so Bob names that cause and not the secret or the model.
@@ -152,6 +153,7 @@ export async function realtimeAnswer(
   session = sessionReady(socket),
   schema?: PlannerSchema,
   onReuse?: (socket: WebSocket) => void,
+  silence?: number,
 ) {
   let text = "";
   let succeeded = false;
@@ -174,6 +176,7 @@ export async function realtimeAnswer(
   let receiveListener: ((data: Buffer) => void) | undefined;
   let closeListener: (() => void) | undefined;
   let errorListener: (() => void) | undefined;
+  let endWatch: (() => void) | undefined;
   return new Promise<unknown>((resolve, reject) => {
     const finishOk = (value: unknown) => {
       succeeded = true;
@@ -195,8 +198,8 @@ export async function realtimeAnswer(
         } else if (event.type === "response.done") {
           sawDone = true;
           if (event.response?.status === "failed") {
-            throw new Error(noCredit(event.response.status_details?.error) ? outOfCredit
-              : "OpenAI Realtime could not answer. Check the model access and usage limits of the saved secret.");
+            throw noCredit(event.response.status_details?.error) ? new Error(outOfCredit)
+              : new Unanswered("OpenAI Realtime could not answer. Check the model access and usage limits of the saved secret.");
           }
           // The smaller models can answer in plain text where a function call was asked for.
           finishOk(output.finish(text || spoken(event.response)));
@@ -210,8 +213,9 @@ export async function realtimeAnswer(
       } catch (error) { reject(error); }
       if (receiveListener) socket.off("message", receiveListener);
     };
-    closeListener = () => reject(new Error("OpenAI Realtime disconnected before the plan was complete."));
-    errorListener = () => reject(new Error("OpenAI Realtime encountered a connection error."));
+    closeListener = () => reject(new Unanswered("OpenAI Realtime disconnected before the plan was complete."));
+    errorListener = () => reject(new Unanswered("OpenAI Realtime encountered a connection error."));
+    endWatch = watchSilence(socket, silence, () => reject(new Unanswered("OpenAI Realtime stopped answering. Try again.")));
     socket.on("message", receiveListener);
     // The session covers a connection that fails before it is ready. One that drops in the middle of an answer fails here.
     socket.once("close", closeListener);
@@ -220,6 +224,7 @@ export async function realtimeAnswer(
     if (signal.aborted) return abortListener();
     session.then(() => { if (!signal.aborted) socket.send(JSON.stringify(request)); }, reject);
   }).finally(() => {
+    endWatch?.();
     if (abortListener) signal.removeEventListener("abort", abortListener);
     if (receiveListener) socket.off("message", receiveListener);
     if (closeListener) socket.off("close", closeListener);

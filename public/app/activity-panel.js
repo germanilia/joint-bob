@@ -473,6 +473,46 @@ export function currentActivityGroup() {
   return currentGroup?.marker.isConnected ? currentGroup : null;
 }
 
+/** How many of the newest steps the thread shows while the agent works. */
+const LIVE_STEPS = 4;
+const groupSteps = (group) => [...group.section.querySelectorAll(".tool-output")];
+const isLive = (group) => group === currentGroup && Boolean(state.sessionBusy);
+
+function workRow(group, tool) {
+  const row = document.createElement("button");
+  row.type = "button";
+  row.className = "turn-work-row";
+  row.dataset.testid = "turn-work-row";
+  row.dataset.status = tool.dataset.status || "running";
+  const part = (className, source) => Object.assign(document.createElement("span"), { className, textContent: tool.querySelector(source)?.textContent ?? "" });
+  row.append(part("turn-work-name", ".tool-name"), part("turn-work-target", ".tool-target"), part("turn-work-status", ".tool-status"));
+  row.title = "Show this step's output";
+  row.addEventListener("click", () => {
+    tool.open = true;
+    revealActivityGroup(group.section);
+  });
+  return row;
+}
+
+/** The turn's steps under its line: the newest ones while the agent works, folded when it ends, all of them when opened. */
+function renderWork(group) {
+  const live = isLive(group);
+  const open = group.opened ?? live;
+  const steps = open ? groupSteps(group) : [];
+  group.work.replaceChildren(...(group.opened ? steps : steps.slice(-LIVE_STEPS)).map((tool) => workRow(group, tool)));
+  group.work.hidden = !steps.length;
+  group.marker.setAttribute("aria-expanded", String(open));
+}
+
+/** The turn began or ended: its steps open or fold, unless the person chose while it ran. */
+export function syncLiveWork() {
+  const group = currentActivityGroup();
+  if (!group) return;
+  if (isLive(group) && !group.live) group.opened = null;
+  group.live = isLive(group);
+  syncActivityGroup(group);
+}
+
 /** Starts a turn's group; insertMarker places its marker in the main thread. */
 export function startActivityGroup(insertMarker, startedAt, prompt = "") {
   groupCount += 1;
@@ -506,7 +546,12 @@ export function startActivityGroup(insertMarker, startedAt, prompt = "") {
   marker.type = "button";
   marker.className = "activity-marker";
   marker.dataset.testid = "activity-marker";
-  marker.setAttribute("aria-controls", id);
+  const work = document.createElement("div");
+  work.className = "turn-work";
+  work.id = `${id}-work`;
+  work.dataset.testid = "turn-work";
+  work.hidden = true;
+  marker.setAttribute("aria-controls", work.id);
   const dot = document.createElement("span");
   dot.className = "activity-marker-dot";
   dot.setAttribute("aria-hidden", "true");
@@ -517,12 +562,16 @@ export function startActivityGroup(insertMarker, startedAt, prompt = "") {
   chevron.setAttribute("aria-hidden", "true");
   chevron.textContent = "›";
   marker.append(dot, label, chevron);
-  marker.addEventListener("click", () => revealActivityGroup(section));
-
   insertMarker(marker);
+  marker.after(work);
   appendFollowing(elements.activityList, section);
   // Empty until its first step arrives; appendToActivityGroup syncs the marker then.
-  currentGroup = { marker, section };
+  const group = { marker, section, work, opened: null, live: false };
+  marker.addEventListener("click", () => {
+    group.opened = work.hidden;
+    renderWork(group);
+  });
+  currentGroup = group;
   return currentGroup;
 }
 
@@ -539,6 +588,7 @@ export function syncActivityGroup(group) {
   const thinking = group.section.querySelector(".message.thinking");
   if (!tools.length && !thinking) {
     group.marker.remove();
+    group.work.remove();
     group.section.remove();
     if (currentGroup === group) currentGroup = null;
     syncStepsCount();
@@ -551,10 +601,14 @@ export function syncActivityGroup(group) {
   const parts = [tools.length ? stepCountLabel(tools.length) : "Thinking…"];
   if (shown) parts.push(shown);
   if (failed) parts.push(`${failed} failed`);
-  group.marker.querySelector(".activity-marker-label").textContent = parts.join(" · ");
+  // The names say what runs now; a finished turn is one quiet line.
+  const live = isLive(group);
+  const quiet = [parts[0], ...(failed ? [`${failed} failed`] : [])].join(" · ");
+  group.marker.querySelector(".activity-marker-label").textContent = live ? parts.join(" · ") : `Show the work · ${quiet}`;
+  renderWork(group);
   group.section.querySelector(".activity-group-title").textContent = parts.join(" · ");
   group.marker.dataset.status = running || (thinking && !tools.length) ? "running" : failed ? "error" : "done";
-  group.marker.title = `${parts.join(" · ")} — show in the activity panel`;
+  group.marker.title = parts.join(" · ");
   syncStepsCount();
 }
 

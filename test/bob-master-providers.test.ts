@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage } from "node:http";
 import { once } from "node:events";
 import { after, test } from "node:test";
-import { askPlanner, checkCandidate, rankCandidates, matchingLinks } from "../src/bob-master/providers.js";
+import { setTimeout as delay } from "node:timers/promises";
+import { askJev, askPlanner, checkCandidate, rankCandidates, matchingLinks } from "../src/bob-master/providers.js";
 
 // AbortSignal.timeout does not keep the process alive, and some of these turns wait on nothing else.
 const alive = setInterval(() => {}, 1000);
@@ -55,13 +56,39 @@ test("a typed decision provider must identify a single workflow and can abstain"
     assert.equal(await rankCandidates(config, "start work", workflows), "calendar");
     assert.equal(await rankCandidates(config, "ambiguous", workflows), undefined);
     assert.equal(await checkCandidate(config, "Finished?", "Partial evidence"), undefined);
+    assert.equal(await checkCandidate(config, "Finished?", "Partial evidence", undefined, 0.85, 0.5), false);
   } finally { server.closeAllConnections(); server.close(); await once(server, "close"); }
 });
 
-test("matchingLinks falls back to >= 0.5 when no title reaches 0.85, excluding low scores", async () => {
+test("the full request reuses what Jev answered about the same words while the person spoke", async () => {
+  const asked: unknown[] = [];
+  const server = createServer(async (request, response) => {
+    asked.push((await input(request)).state);
+    if (asked.length === 1) { response.statusCode = 503; response.end(); return; }
+    response.end(JSON.stringify({ answers: { fits: { noul: 0.9 } } }));
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const before = { ...process.env };
+  Object.assign(process.env, { JOINT_BOB_TYPESAFE_ENDPOINT: "http://127.0.0.1:" + address.port, TYPESAFE_API_KEY: "test", TYPESAFE_AI_API_KEY: "test" });
+  const ask = (request: string) => askJev({ provider: "jev" }, { request }, { fits: { type: "noul", instructions: "Does it fit?" } });
+  try {
+    // A question that failed has no answer to keep.
+    await assert.rejects(ask("open notes"), /503/);
+    for (let time = 0; time < 2; time++) assert.deepEqual(await ask("open notes"), { fits: { noul: 0.9 } });
+    await ask("open notes and");
+    assert.deepEqual(asked, ["open notes", "open notes", "open notes and"].map(request => ({ request })));
+  } finally {
+    process.env = before;
+    server.close(); await once(server, "close");
+  }
+});
+
+test("matchingLinks takes titles from 0.5 where too few reach 0.85, excluding low scores", async () => {
   const server = createServer(async (request, response) => {
     const body = await input(request);
-    const scores: Record<string, number> = { option0: 0.62, option1: 0.31, option2: 0.74 };
+    const scores: Record<string, number> = { option0: 0.62, option1: 0.31, option2: 0.74, option3: 0.93, option4: 0.12 };
     const answers = Object.fromEntries(Object.keys(body.questions as Record<string, unknown>).map(key => [key, { noul: scores[key] }]));
     response.end(JSON.stringify({ answers }));
   });
@@ -71,6 +98,11 @@ test("matchingLinks falls back to >= 0.5 when no title reaches 0.85, excluding l
   const config = { provider: "laya", endpoint: `http://127.0.0.1:${address.port}` } as const;
   try {
     assert.deepEqual(await matchingLinks(config, "skydive houses", ["Tiny house", "Menu", "Cliff house"], 5), [0, 2]);
+    // One sure result does not stand for the five asked for, and without a number it is the answer.
+    const titles = ["Tiny house", "Menu", "Cliff house", "Cliff house tour", "About"];
+    assert.deepEqual(await matchingLinks(config, "cliff houses", titles, 5), [0, 2, 3]);
+    assert.deepEqual(await matchingLinks(config, "cliff houses", titles, 2), [0, 3]);
+    assert.deepEqual(await matchingLinks(config, "cliff houses", titles), [3]);
   } finally { server.closeAllConnections(); server.close(); await once(server, "close"); }
 });
 
@@ -216,6 +248,55 @@ test("Realtime WebSocket uses text only, accepts split deltas and stops on cance
     await assert.rejects(realtimeAnswer(new WebSocket(url), "broke", AbortSignal.timeout(2000)), /no credits left/);
     await assert.rejects(realtimeAnswer(new WebSocket(url), "refused", AbortSignal.timeout(2000)), /rejected the request/);
     await assert.rejects(realtimeAnswer(new WebSocket(url), "detail", AbortSignal.timeout(2000)), /rejected the request \(Unknown parameter: 'response\.tools\[0\]\.strict'\.\)/);
+  } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
+});
+
+test("a connection that goes silent, drops or fails before a whole answer gets one more try on a new one", async () => {
+  const { WebSocket, WebSocketServer } = await import("ws");
+  const { realtimeAnswer } = await import("../src/bob-master/realtime.js");
+  const { askTwice } = await import("../src/bob-master/output.js");
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  let connections = 0;
+  server.on("connection", client => {
+    const first = ++connections === 1;
+    client.send(JSON.stringify({ type: "session.created" }));
+    client.once("message", async data => {
+      const wish = JSON.parse(data.toString()).response.input[0].content[0].text;
+      const send = (event: object) => client.send(JSON.stringify(event));
+      if (wish === "always silent" || first && wish === "silent") return;
+      if (first && wish === "drop") return client.terminate();
+      if (first && wish === "failed") return send({ type: "response.done", response: { status: "failed", status_details: { error: { type: "server_error" } } } });
+      if (first && wish === "cut short") return send({ type: "response.function_call_arguments.done", arguments: '{"reply":"rea' });
+      if (wish === "refused") return send({ type: "error", error: { type: "invalid_request_error" } });
+      // A long answer that keeps coming is no silence, however long it takes in all.
+      for (const delta of ['{"re', 'ply":', '"rea', 'dy"}']) {
+        if (wish === "slow") await delay(200);
+        send({ type: "response.function_call_arguments.delta", delta });
+      }
+    });
+  });
+  const ask = (wish: string, signal = AbortSignal.timeout(2000)) => {
+    connections = 0;
+    return askTwice(silence => realtimeAnswer(new WebSocket("ws://127.0.0.1:" + address.port), wish, signal, undefined, undefined, undefined, undefined, undefined, silence), signal, 600);
+  };
+  try {
+    for (const wish of ["silent", "drop", "failed", "cut short"]) {
+      assert.deepEqual(await ask(wish), { reply: "ready" }, wish);
+      assert.equal(connections, 2, wish);
+    }
+    assert.deepEqual(await ask("slow"), { reply: "ready" });
+    assert.equal(connections, 1);
+    // What the service refuses it refuses again, and a request the person stopped is over.
+    await assert.rejects(ask("refused"), /rejected the request/);
+    assert.equal(connections, 1);
+    await assert.rejects(ask("silent", AbortSignal.timeout(300)), /timeout/i);
+    assert.equal(connections, 1);
+    // The second try has the time that is left.
+    await assert.rejects(ask("always silent", AbortSignal.timeout(1_000)), /timeout/i);
+    assert.equal(connections, 2);
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
 });
 
@@ -400,7 +481,7 @@ test("Google Realtime uses header auth, AUDIO modality, inlineData images, and t
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
 });
 
-test("Google Realtime nudges once on the same socket after an audio-only turn without a tool call", async () => {
+test("Google Realtime asks again on the same socket after a turn without a tool call", async () => {
   const { WebSocket, WebSocketServer } = await import("ws");
   const { googleRealtimeAnswer } = await import("../src/bob-master/google-realtime.js");
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
@@ -427,10 +508,10 @@ test("Google Realtime nudges once on the same socket after an audio-only turn wi
         client.send(JSON.stringify({ serverContent: { turnComplete: true } }));
         return;
       }
-      assert.equal(turn, 2);
-      assert.match(text, /Call submit_json once now/);
+      assert.ok(turn <= (mode === "recover" ? 2 : 4));
+      assert.match(text, /Call submit_plan once now/);
       if (mode === "recover") {
-        client.send(JSON.stringify({ toolCall: { functionCalls: [{ name: "submit_json", args: { json: '{"steps":[],"reply":"ok"}' } }] } }));
+        client.send(JSON.stringify({ toolCall: { functionCalls: [{ name: "submit_plan", args: { steps: [], reply: "ok" } }] } }));
       } else {
         client.send(JSON.stringify({ serverContent: { turnComplete: true } }));
       }
@@ -448,4 +529,82 @@ test("Google Realtime nudges once on the same socket after an audio-only turn wi
     );
     assert.equal(connections, 2);
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
+});
+
+test("each answer of Gemini has a form of its own, and named values come as pairs", async () => {
+  const { extractGeminiToolArgs, geminiLiveTools, geminiToolNameFor } = await import("../src/bob-master/schemas.js");
+  const forms = JSON.stringify(geminiLiveTools());
+  for (const [schema, name] of [["plan", "submit_plan"], ["learn", "submit_flow"], ["export", "submit_export"], ["interact", "submit_interact"]] as const) {
+    assert.equal(geminiToolNameFor(schema), name);
+    assert.ok(forms.includes(`"name":"${name}"`), name);
+  }
+  // Written as JSON inside a string, an answer with an apostrophe was often lost on the way.
+  const joke = { reply: "Why don't they? They'd rather not." };
+  assert.deepEqual(extractGeminiToolArgs({ name: "submit_plan", args: joke }, "plan"), joke);
+  assert.deepEqual(extractGeminiToolArgs({ name: "submit_plan", args: { steps: [{ kind: "flow", id: "a", values: [{ name: "input", value: "paper boats" }] }, { kind: "open", target: "Notes" }] } }, "plan"),
+    { steps: [{ kind: "flow", id: "a", values: { input: "paper boats" } }, { kind: "open", target: "Notes" }] });
+  assert.deepEqual(extractGeminiToolArgs({ name: "submit_flow", args: { say: "Add a task", values: [{ name: "task", said: "water the plants", ask: "What is the task?" }] } }, "learn"),
+    { say: "Add a task", values: { task: { said: "water the plants", ask: "What is the task?" } } });
+  assert.deepEqual(extractGeminiToolArgs({ name: "submit_flow", args: { skip: true, say: "" } }, "learn"), { skip: true });
+  assert.deepEqual(extractGeminiToolArgs({ name: "submit_export", args: { query: "origami", quantity: "ten" } }, "export"), { query: "origami", quantity: "ten" });
+});
+
+test("an answer that Gemini begins to say aloud is cut off and asked for in the form", async () => {
+  const { WebSocket, WebSocketServer } = await import("ws");
+  const { googleRealtimeAnswer } = await import("../src/bob-master/google-realtime.js");
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const asked: string[] = [];
+  server.on("connection", client => {
+    const tell = (...messages: object[]) => { for (const message of messages) client.send(JSON.stringify(message)); };
+    const sound = { serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm", data: "AAAA" } }] } } };
+    const cut = [sound, { serverContent: { interrupted: true } }, { serverContent: { turnComplete: true } }];
+    const form = { toolCall: { functionCalls: [{ name: "submit_interact", args: { kind: "done", reply: "Selected." } }] } };
+    client.on("message", data => {
+      const msg = JSON.parse(data.toString());
+      if (msg.setup) return tell({ setupComplete: {} });
+      asked.push(msg.clientContent.turns[0].parts[0].text);
+      const always = asked[0].includes("always");
+      if (asked.length === 1) tell(sound);
+      else if (asked.length < (always ? 4 : 3)) tell(...cut, sound);
+      else tell(...cut, ...(always ? [sound, sound] : []), form);
+    });
+  });
+  try {
+    const answer = (prompt: string) => {
+      asked.length = 0;
+      const socket = new WebSocket("ws://127.0.0.1:" + address.port, { headers: { "x-goog-api-key": "synthetic-key" } });
+      return googleRealtimeAnswer(socket, "gemini-4-live", prompt, AbortSignal.timeout(2000), undefined, undefined, undefined, "interact");
+    };
+    assert.deepEqual(await answer("twice"), { kind: "done", reply: "Selected." });
+    assert.equal(asked.length, 3);
+    assert.match(asked[2], /Do not speak\. Call submit_interact once now/);
+    // One that goes on speaking is heard out: its form comes after the words.
+    assert.deepEqual(await answer("always"), { kind: "done", reply: "Selected." });
+    assert.equal(asked.length, 4);
+  } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
+});
+
+test("another Gemini Live model goes on when one reaches its limit per minute", async () => {
+  const { closeReason, withinLimits } = await import("../src/bob-master/google-realtime.js");
+  const limit = () => closeReason(1011, Buffer.from("You exceeded your current quota, please check your plan and billing details."));
+  const asked: string[] = [];
+  const ask = (full: string[]) => (model: string) => {
+    asked.push(model);
+    return full.includes(model) ? Promise.reject(limit()) : Promise.resolve(model);
+  };
+  assert.equal(await withinLimits("gemini-3.8-live", "one", ask(["gemini-3.8-live"])), "gemini-4-live");
+  // The one at its limit is left alone for a minute, and another key has a limit of its own.
+  assert.equal(await withinLimits("gemini-3.8-live", "one", ask([])), "gemini-4-live");
+  assert.equal(await withinLimits("gemini-3.8-live", "two", ask([])), "gemini-3.8-live");
+  assert.deepEqual(asked.splice(0), ["gemini-3.8-live", "gemini-4-live", "gemini-4-live", "gemini-3.8-live"]);
+  // With every model at its limit the person is told, and the next request tries the chosen model again.
+  const all = ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview"];
+  await assert.rejects(withinLimits("gemini-4-live", "two", ask(all)), /quota or billing.*ask again in a minute/i);
+  await assert.rejects(withinLimits("gemini-4-live", "two", ask(all)), /quota or billing/i);
+  assert.deepEqual(asked.splice(0), [...all, "gemini-4-live"]);
+  // Any other failure is none of its business.
+  await assert.rejects(withinLimits("gemini-4-live", "three", () => Promise.reject(closeReason(1008, Buffer.from("")))), /rejected the key/);
 });

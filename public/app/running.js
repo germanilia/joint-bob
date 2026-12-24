@@ -1,7 +1,8 @@
+import { sessionAgentId } from "./session-identity.js";
 import { api } from "./api.js";
 import { elements } from "./elements.js";
 import { sessionIsVisible } from "./layout.js";
-import { agentIcon, sessionAgentId } from "./icons.js";
+import { agentIcon } from "./icons.js";
 import { attachDigitShortcuts, LIST_SHORTCUT_LIMIT, shortcutIndexBadge } from "./list-shortcuts.js";
 import { selectProject } from "./project-selection.js";
 import { renderProjects } from "./project-list.js";

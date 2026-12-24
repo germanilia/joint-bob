@@ -18,9 +18,12 @@ function tabs(safari: string[], chrome: string[], active = "") {
     return { window, windows: () => [window], running: () => true };
   });
   const ids = ["com.apple.Safari", "com.google.Chrome"];
-  const run = runInNewContext(script + "\nlookup", { Application: (id: string) => builds[ids.indexOf(id)] });
+  // A browser is addressed by its process, so that a hidden copy under the same name gets no request.
+  const pids = [501, 502];
+  const run = runInNewContext(script + "\nlookup", { Application: (pid: number) => builds[pids.indexOf(pid)] });
   return {
-    query: (url: string, site = false, selected = "", browsers = ids, own = "") => run({ url, site, selected, browsers, active, own }),
+    query: (url: string, site = false, selected = "", browsers = ids, own = "") =>
+      run({ url, site, selected, browsers: browsers.map(id => ({ id, pid: pids[ids.indexOf(id)] })), active, own }),
     builds,
   };
 }

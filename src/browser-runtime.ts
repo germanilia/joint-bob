@@ -1098,7 +1098,8 @@ export class BrowserRuntime {
       this.askForLogin(session, { id: randomUUID(), expectedOrigin: current.origin, readySelector: "body", loginSelector: null, label: `Sign in to ${current.hostname}`.slice(0, 80), automatic: true, ...(returnOrigin ? { returnOrigin } : {}) });
       this.broadcastState(session);
     }).catch(error => {
-      if (!session.stopped && session.pages.get(pageId) === page && !/Execution context was destroyed|Target page, context or browser has been closed|Navigation/.test(message(error))) console.error("Browser login detection failed");
+      // A crashed tab stays open and fails every check until it is closed; the agent's own command already says so.
+      if (!session.stopped && session.pages.get(pageId) === page && !/Execution context was destroyed|Target page, context or browser has been closed|Target crashed|Navigation/.test(message(error))) console.error("Browser login detection failed");
     }).finally(() => { if (session.loginDetection === observation) session.loginDetection = undefined; });
     session.loginDetection = observation;
   }

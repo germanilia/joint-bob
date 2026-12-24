@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openControlCenter } from "./open-control-center.js";
 import test from "node:test";
 import { nativeUiFixture, openBobChat } from "./native-ui-fixture.js";
 
@@ -49,17 +50,18 @@ test("a step waiting for your OK is listed under Needs you and answered from its
   assert.equal(await page.getByTestId("control-center-waiting-badge").textContent(), "2");
 
   // Bob's page counts them, and his place in the column says how many wait for you.
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await openBobChat(page);
   await page.waitForFunction(() => document.querySelector('[data-testid="control-center-count"]')?.textContent === "1 running · 2 need you · 1 watched by Bob");
   assert.equal(await page.getByTestId("control-tab-live").textContent(), "Bob2");
   // The Inbox lists both under Needs you.
+  await page.getByTestId("workspace-inbox-button").click();
   const needs = page.getByTestId("workspace-group-needs-you");
   await needs.getByTestId("workspace-group-row").filter({ hasText: "Prod 5xx" }).waitFor();
   assert.equal(await page.getByTestId("workspace-group-count-needs-you").textContent(), "2");
 
   // Home shows each one as a card with its answer: the held step's command and Allow once / Block.
-  await page.getByTestId("control-center-close-button").click();
+  await page.getByTestId("workspace-nav-home-button").click();
   await page.getByTestId("workspace-home-button").click();
   const review = page.getByTestId("home-card").filter({ hasText: "Prod 5xx" });
   await review.waitFor();
@@ -69,7 +71,7 @@ test("a step waiting for your OK is listed under Needs you and answered from its
   await review.waitFor({ state: "detached" });
   assert.deepEqual(await page.evaluate("window.__decisions"), [{ projectId: "p1", conversationId: "c1", reviewId: "r1", decision: "allow" }]);
 
-  await page.getByTestId("projects-open-control-center-button").click();
+  await openControlCenter(page);
   await openBobChat(page);
   // Bob's settings show whether severe-action protection is on, and an administrator can enable it.
   await page.getByTestId("control-chat-settings-button").click();

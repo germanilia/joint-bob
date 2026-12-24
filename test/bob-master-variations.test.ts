@@ -133,6 +133,26 @@ test("multi-clause dictation keeps the browser and exports a count without a rep
   }
 });
 
+test("a request for a text, or about the one article or video in front, is no search for links", async () => {
+  const notes = { name: "Notes", id: "com.apple.Notes", active: false };
+  async function ask(text: string, app: { id: string }, page?: { kind: "browser"; target: string }, ...answers: unknown[]) {
+    const asked: unknown[] = [];
+    const plan = async (...args: unknown[]) => { asked.push(args.at(-1)); return answers.shift() ?? { steps: [{ kind: "operate", target: app.id, goal: text }] }; };
+    const { steps } = await resolveMasterRequest(text, config, [], { ...local, plan }, undefined, page, [...apps, notes]);
+    assert.deepEqual(steps?.map(step => [step.kind, step.target]), [["operate", app.id]], text);
+    return asked;
+  }
+  const page = { kind: "browser" as const, target: "https://en.wikipedia.org/w/index.php?search=origami" };
+  for (const text of ["Write a short summary of this article in Notes", "Copy this article into Notes", "Add this video to my Notes", "Copy the link to this article into Notes",
+    "Write an article about bees in Notes", "Write a short summary of the top five articles about bees in Notes", "Write a summary of these articles in Notes",
+    "Write a list of five online games in Notes", "Write a list of questions about this video in Notes"]) {
+    for (const shown of [undefined, page]) assert.ok(!(await ask(text, notes, shown)).includes("export"), text);
+  }
+  assert.ok(!(await ask("Make a list of web browsers in Excel", apps[0])).includes("export"));
+  // Where the wording leaves it open the model says that there is nothing to search for, and the request is read as a whole.
+  for (const nothing of [{}, { query: "" }]) assert.equal((await ask("Put the videos I made last week into Excel", apps[0], undefined, nothing))[0], "export");
+});
+
 test("an export that names no search of its own uses the page Bob opened last", async () => {
   const page = { kind: "browser" as const, browser: "chrome" as const, target: "https://www.youtube.com/results?search_query=dogs" };
   const ask = (text: string, shown?: typeof page) => resolveMasterRequest(text, config, [], local, undefined, shown, apps);
@@ -150,10 +170,10 @@ test("an export that names no search of its own uses the page Bob opened last", 
   assert.deepEqual(viewed?.[0], { ...page, target: page.target + "&sp=CAM%253D" });
   assert.ok(viewed?.[1].kind === "exportLinks" && viewed[1].rankByViews);
   // A subject of its own is a new search, which the model words.
-  let asked = 0;
-  const model = { ...local, plan: async () => { asked++; return {}; } };
-  for (const text of ["Put the top 10 videos about cats in Excel", "Put ten cat videos in Excel"]) {
-    assert.ok((await resolveMasterRequest(text, config, [], model, undefined, page, apps)).reply, text);
+  for (const [text, query, quantity] of [["Put the top 10 videos about cats in Excel", "videos about cats", "10"], ["Put ten cat videos in Excel", "cat videos", "ten"]]) {
+    const model = { ...local, plan: async () => ({ query, quantity }) };
+    const [search, sheet] = (await resolveMasterRequest(text, config, [], model, undefined, page, apps)).steps!;
+    assert.match(search.target, /\bcats?\b/, text);
+    assert.ok(sheet.kind === "exportLinks" && sheet.limit === 10, text);
   }
-  assert.equal(asked, 2);
 });

@@ -3,6 +3,7 @@ import test from "node:test";
 import type { SessionSummary } from "../../src/types.js";
 import { api, signIn } from "../dev-nodes.js";
 import { nativeUiFixture } from "./native-ui-fixture.js";
+import { showProjects } from "./workspace-menus.js";
 
 // A missing picker, saving to the parent scope, or failing to reset after clear breaks this journey.
 test("Activity Chat secret picker edits its own attachments and resets on clear", { timeout: 120_000 }, async t => {
@@ -29,7 +30,8 @@ test("Activity Chat secret picker edits its own attachments and resets on clear"
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).click();
+  await showProjects(page);
+  await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.getByText("Short one", { exact: true }).click();
   await page.getByTestId("chat-message-input").fill("/bob-btw");
   await page.locator("#composer").evaluate((form: HTMLFormElement) => form.requestSubmit());
