@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.405.0 — 2026-12-24
+## 2.405.1 — 2026-12-24
 
 - **Bob Master acts while you speak.** It opens the app or the page as soon as you have named it, works out the rest while you finish the sentence, and goes on without a pause after your last word. What sends, deletes, buys or replaces something still waits for the whole request.
 - Bob Master works in your browser again when another program on your Mac runs a hidden copy of that browser, such as an automated test. Every request for a web page ended with “Several copies are running” or “Open exactly one instance” until that program was gone.
