@@ -91,8 +91,8 @@ function backgroundAgentSetting(): BackgroundAgentSettings {
 export interface ResolvedBackgroundAgent extends ConversationDefault { harnessId: string; source: "setting" | "automatic" }
 
 /**
- * Automatic picks the first agent, in Settings order (Pi, Claude, Kiro), that is installed and
- * signed in here, at its default model and effort. Until the first sign-in check has
+ * Automatic picks the first agent, in Settings order (Pi, Claude, Kiro), that is installed,
+ * signed in and able to run its default model here, at that model and effort. Until the first sign-in check has
  * answered, or when it found none, it falls back to the first agent that can run here.
  */
 function resolveBackgroundAgent(choice: BackgroundAgentSettings, defaults: Record<string, ConversationDefault>): ResolvedBackgroundAgent {

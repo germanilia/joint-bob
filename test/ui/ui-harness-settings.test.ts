@@ -565,7 +565,7 @@ test("node settings run background work on an automatic agent and let the user c
   const harness = page.getByTestId("settings-background-agent-harness");
   assert.equal(await harness.inputValue(), "", "background work starts on Automatic");
   assert.equal(await page.locator("#settingsBackgroundAgentModel").locator("select, input, button").count(), 0, "Automatic has no model of its own");
-  await page.getByTestId("settings-background-agent-status").filter({ hasText: /Automatic is using .+\. Signed in here: / }).waitFor();
+  await page.getByTestId("settings-background-agent-status").filter({ hasText: /Automatic is using .+\. Ready here: / }).waitFor();
 
   await harness.selectOption("claude");
   await page.getByTestId("settings-background-agent-model").waitFor({ state: "attached" });

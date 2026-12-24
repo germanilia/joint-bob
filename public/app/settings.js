@@ -456,7 +456,7 @@ function backgroundAgentSummary(status) {
   const model = [status.agent.modelId, status.agent.thinkingLevel].filter(Boolean).join(", ");
   const how = status.agent.source === "automatic" ? "Automatic is using" : "Using";
   const ready = status.ready.map((id) => harnessDescriptors.find((descriptor) => descriptor.id === id)?.label ?? id);
-  return `${how} ${label}${model ? ` (${model})` : ""}. Signed in here: ${ready.length ? ready.join(", ") : "none found"}.`;
+  return `${how} ${label}${model ? ` (${model})` : ""}. Ready here: ${ready.length ? ready.join(", ") : "none found"}.`;
 }
 
 function renderBackgroundAgentSettings(settings) {
