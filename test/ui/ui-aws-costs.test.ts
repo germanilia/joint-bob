@@ -17,29 +17,61 @@ before(async () => {
 });
 after(async () => { await app?.close(); });
 
-test("costs are set up from the project's menu: the key is tried, and what was typed stays until it is saved", async () => {
+test("costs are set up from the project's menu: what there is to get in with is tried, and what was ticked stays", async () => {
+  const way = (name: string) => page.getByRole("checkbox", { name }), start = page.getByTestId("aws-choice-add"), problems = page.getByTestId("aws-choice-problems");
   const openFromMenu = async () => {
     await page.locator(`[data-project-id="${app.project.id}"]`).getByTestId("project-menu-button").first().click();
     await page.getByTestId("project-aws-costs-button").click();
-    await page.getByTestId("aws-settings").waitFor();
+    await page.getByTestId("aws-choice").waitFor();
   };
   await openFromMenu();
-  assert.equal(await page.getByTestId("aws-tab-overview").isVisible(), false, "there is nothing else to look at yet");
-  await page.getByTestId("aws-account").selectOption({ label: "Production costs" });
-  await page.getByTestId("aws-test-access").click();
-  await page.getByTestId("aws-access").getByText("AWS account 111122223333").waitFor();
-  assert.match(await text("aws-access"), /Activity \(CloudTrail\).*were tried in eu-central-1\./s);
-  await page.getByTestId("aws-budget").fill("1500");
+  assert.deepEqual(await Promise.all(["aws-tab-overview", "aws-refresh", "aws-check"].map((id) => page.getByTestId(id).isVisible())), [false, false, false], "there is nothing else to look at yet");
+  await start.click();
+  await problems.getByText("Choose at least one AWS account").waitFor();
+  await way("Production costs").check();
+  await way("Role of Dev node A").check();
   await page.keyboard.press("Escape");
   await page.getByTestId("aws-costs").waitFor({ state: "hidden" });
   await openFromMenu();
-  assert.equal(await page.getByTestId("aws-budget").inputValue(), "1500");
-  await page.getByTestId("aws-settings-save").click();
-  await page.getByTestId("aws-forecast-total").filter({ hasText: /^\$[\d,]+$/ }).waitFor(READING);
-  assert.match(await text("aws-budget-state"), /the \$1,500 budget/);
+  await rested(page);
+  await start.click();
+  await problems.getByText("Role of Dev node A is AWS account 111122223333, and so is Production costs. Its costs would be counted twice.").waitFor();
+  assert.equal(await app.ask({ action: "status" }), null, "nothing is followed while something is wrong");
+  await way("Role of Dev node A").uncheck();
+  await rested(page);
+  await start.click();
+  await page.getByTestId("aws-forecast-total").filter({ hasText: /^\$[\d,.]+$/ }).waitFor(READING);
+  await page.getByTestId("aws-account-row").filter({ hasText: /^Production costs✓Read .+ ago\.111122223333 · Every minute/ }).waitFor(READING);
   await page.getByTestId("aws-analysis-headline").filter({ hasText: "The month is heading for" }).waitFor(READING);
+  const [{ security, scanSeconds, bill }] = (await app.costsOf()).settings.accounts;
+  assert.deepEqual([security.instant, scanSeconds, bill.enabled], [true, 60, false]);
+});
+
+test("an account is changed in place: its access is tried, and its name, its pace and its bill are saved", async () => {
+  const editor = page.getByTestId("aws-followed-editor");
+  await page.getByTestId("aws-change-accounts").click();
+  await page.getByTestId("aws-followed-edit").click();
+  assert.equal(await page.getByTestId("aws-settings-save").isVisible(), false, "the editor has a Save of its own");
+  await page.getByTestId("aws-bill").check();
+  await editor.getByText("About $3.90 a month").waitFor();
+  await page.getByTestId("aws-test-access").click();
+  await page.getByTestId("aws-access").getByText("AWS account 111122223333").waitFor();
+  assert.match(await text("aws-access"), /The bill \(Cost Explorer\).*Activity \(CloudTrail\).*were tried in eu-central-1\./s);
+  await page.getByTestId("aws-account-name").fill("Production");
+  await page.getByTestId("aws-often").selectOption("30");
+  await page.getByTestId("aws-followed-save").click();
+  await page.getByTestId("aws-followed-item").filter({ hasText: /Production111122223333 · Production costs \(access key in Secrets\)Read every 30 seconds, the bill every 8 hours\./ }).waitFor();
+  await tab("overview");
+  await page.getByTestId("aws-panel-month").getByText("The days to come are AWS's own forecast.").waitFor(READING);
+  assert.match(await text("aws-panel-month"), /Last month\s+\$[\d,]+/);
+  await page.getByTestId("aws-set-budget").click();
+  await page.getByTestId("aws-budget").fill("1500");
+  await page.getByTestId("aws-settings-save").click();
+  await page.locator(".toast", { hasText: "Settings saved" }).waitFor();
+  await tab("overview");
+  assert.match(await text("aws-budget-state"), /the \$1,500 budget/);
   const saved = await app.ask({ action: "status" });
-  assert.deepEqual([saved.account, saved.budget], ["111122223333", 1500]);
+  assert.deepEqual([saved.account, saved.accounts, saved.budget], ["111122223333", 1, 1500]);
 });
 
 test("a chart is read with the pointer, with the arrow keys and as a table", async () => {
@@ -64,15 +96,16 @@ test("a chart is read with the pointer, with the arrow keys and as a table", asy
 
 test("the panels are arranged by the person, and a link opens the page as they left it", async () => {
   const shown = () => page.locator("#awsCosts .aws-grid > section").evaluateAll((panels) => panels.map((panel) => (panel as HTMLElement).dataset.testid!.replace("aws-panel-", "")));
-  const [month, live, ...rest] = await shown();
+  const [month, watched, live, ...rest] = await shown();
   await page.getByTestId("aws-arrange").click();
   await page.getByTestId("aws-hide-regions").click();
   await page.getByTestId("aws-add-alerts").click();
   await page.getByTestId(`aws-earlier-${live}`).click();
+  await page.getByTestId(`aws-earlier-${live}`).click();
   await page.getByTestId("aws-width-alerts").click();
   await page.getByTestId("aws-arrange-save").click();
   await page.getByTestId("aws-arrange").waitFor();
-  const wanted = [live, month, ...rest.filter((id) => id !== "regions"), "alerts"];
+  const wanted = [live, month, watched, ...rest.filter((id) => id !== "regions"), "alerts"];
   assert.deepEqual(await shown(), wanted);
   await page.goto(`${app.node.url}/?projectId=${app.project.id}&awsCosts=overview`);
   await page.getByTestId("aws-forecast-total").waitFor();
@@ -101,12 +134,17 @@ test("alerts are put into words or chosen, and one that is raised reaches the op
   assert.match(await text("aws-live-rate"), /^\$\d\.\d\d an hour$/);
   app.fake.account.instances.push({ region: "eu-central-1", id: "i-0big", type: "p5.48xlarge", name: "experiment" });
   app.fake.account.prices["EUC1-BoxUsage:p5.48xlarge"] = 60;
-  await app.ask({ action: "check", billing: false });
-  const raised = page.locator(".toast", { hasText: "experiment started" });
+  await app.ask({ action: "check", accounts: [] });
+  const raised = page.locator(".toast", { hasText: "an hour" });
   await raised.waitFor(READING);
   await page.getByTestId("aws-live-rate").filter({ hasText: /^\$6\d\.\d\d an hour$/ }).waitFor();
+  // Spending is unusual when the next reading says so too. That is told in the same notice, which stays until somebody takes it away.
+  await page.locator('[data-testid="aws-check"]:enabled').waitFor(READING);
+  await app.ask({ action: "check", accounts: [] });
+  await raised.filter({ hasText: /an hour instead of about .* Before that: / }).waitFor(READING);
   await raised.getByRole("button", { name: "Show" }).click();
   await page.getByTestId("aws-alerts").getByText("experiment started: +$60.00 an hour").waitFor();
+  await page.getByTestId("aws-alerts").getByText(/AWS costs jumped to \$6\d\.\d\d an hour/).waitFor();
   assert.equal(await page.getByTestId("aws-tab-alerts").getAttribute("aria-pressed"), "true");
 });
 
@@ -134,58 +172,85 @@ test("what looks suspicious is listed with who did it, from where and what happe
   await page.getByTestId("aws-rules-item").filter({ hasText: "Something suspicious that is serious, of these kinds: Databases" }).waitFor();
 });
 
+/** Opens the editor of the only account, and saves it. */
+const editAccount = async () => { await tab("settings"); await rested(page); await page.getByTestId("aws-followed-edit").click(); }, saveAccount = async () => { await rested(page); await page.getByTestId("aws-followed-save").click(); };
+const accountSaved = () => page.getByTestId("aws-followed-editor").waitFor({ state: "detached" });
+
 test("the look for suspicious activity is told whom to expect, and says when it is switched off", async () => {
-  const security = async () => (await app.costsOf()).settings.security, saved = page.locator(".toast", { hasText: "Settings saved" });
-  await tab("settings");
+  const security = async () => (await app.costsOf()).settings.accounts[0].security;
+  await editAccount();
   await page.getByTestId("aws-security-expected").fill("terraform, 203.0.113.0/40");
-  await page.getByTestId("aws-settings-save").click();
+  await saveAccount();
   await page.locator(".toast", { hasText: "A range of addresses looks like" }).waitFor();
   assert.equal(app.refusals.splice(0).length, 1);
   await page.getByTestId("aws-security-expected").fill("terraform, 203.0.113.0/24");
-  await rested(page);
-  await page.getByTestId("aws-settings-save").click();
-  await saved.waitFor();
-  assert.deepEqual(await security(), { enabled: true, instant: false, expected: ["terraform", "203.0.113.0/24"] });
-  await saved.waitFor({ state: "detached" });
+  await saveAccount();
+  await accountSaved();
+  assert.deepEqual(await security(), { enabled: true, instant: true, expected: ["terraform", "203.0.113.0/24"] });
+  await editAccount();
   await page.getByTestId("aws-security-on").uncheck();
-  await page.getByTestId("aws-settings-save").click();
-  await saved.waitFor();
+  await saveAccount();
+  await accountSaved();
   await tab("anomalies");
   await page.getByTestId("aws-security-settings").click();
   await page.getByTestId("aws-security-on").check();
-  await rested(page);
-  await page.getByTestId("aws-settings-save").click();
-  await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('[data-testid="aws-settings-save"]')?.disabled === false);
+  await saveAccount();
+  await accountSaved();
   await tab("anomalies");
   await page.getByTestId("aws-security-off").waitFor({ state: "hidden" });
   assert.equal((await security()).enabled, true);
 });
 
-test("what happens can be told within seconds: Settings say how well that works, and what stays in AWS when it is switched off", async () => {
-  const save = async () => { await rested(page); await page.getByTestId("aws-settings-save").click(); await page.locator(".toast", { hasText: "Settings saved" }).waitFor(); }, state = page.getByTestId("aws-instant-state");
-  await tab("anomalies");
-  assert.match(await text("aws-security-delay"), /one to three minutes after it happened/);
-  await page.getByTestId("aws-security-instant-settings").click();
-  await page.getByTestId("aws-security-instant").check();
-  assert.equal(await state.isVisible(), false, "nothing is set up before it is saved");
-  app.fake.refused.add("sqs:* in eu-west-1");
-  await save();
-  await state.filter({ hasText: /What happens in \d+ regions arrives, mostly within ten seconds\./ }).waitFor(READING);
-  assert.match(await state.innerText(), /From 1 region it comes later\. eu-west-1: .*not authorized to perform: sqs:/);
-  app.fake.refused.clear();
-  await page.getByTestId("aws-instant-again").click();
-  await page.getByTestId("aws-instant-again").waitFor({ state: "hidden" });
+test("what happens is told within seconds: the settings say how well that works, and what stays in AWS when it is switched off", async () => {
+  const account = page.getByTestId("aws-followed-item"), works = account.filter({ hasText: /What happens in \d+ regions is here mostly within ten seconds\./ });
+  await tab("settings");
+  await works.waitFor(READING);
   await tab("anomalies");
   assert.equal(await text("aws-security-delay"), "What people and programs do is here mostly within ten seconds.");
-
+  app.fake.refused.add("sqs:* in eu-west-1");
+  await app.ask({ action: "set-up-instant", account: (await app.costsOf()).accounts[0].id });
   await tab("settings");
-  await page.getByTestId("aws-security-instant").uncheck();
+  await account.filter({ hasText: /From 1 region it comes later\. eu-west-1: .*not authorized to perform: sqs:/ }).waitFor(READING);
+  app.fake.refused.clear();
+  await editAccount();
+  await page.getByTestId("aws-instant-again").click();
+  await page.getByTestId("aws-followed-cancel").click();
+  await account.filter({ hasText: "it comes later" }).waitFor({ state: "detached", ...READING });
+
+  await editAccount();
+  await page.getByTestId("aws-followed-editor").getByTestId("aws-security-instant").uncheck();
   app.fake.refused.add("events:DeleteRule in eu-west-1");
-  await save();
+  await saveAccount();
   await page.locator(".toast", { hasText: /This is still in AWS\. joint-bob-events-[0-9a-f]{8} in AWS account 111122223333: the rule and the queue in eu-west-1/ }).waitFor();
   app.fake.refused.clear();
   await app.save({ monthlyBudgetUsd: 1500 });
   assert.equal(app.fake.made.empty(), true, "the next save removes the rest");
+  await tab("anomalies");
+  await page.getByTestId("aws-security-delay").filter({ hasText: "one to three minutes after it happened" }).waitFor();
+  await page.getByTestId("aws-security-instant-settings").click();
+  await page.getByTestId("aws-followed-editor").waitFor();
+  await page.getByTestId("aws-followed-cancel").click();
+});
+
+test("events to be told of are ticked in a list or named, and one that comes says how long after it happened", async () => {
+  const editor = page.getByTestId("aws-rules-editor");
+  await tab("alerts");
+  await page.getByTestId("aws-rules-add-events").click();
+  await page.getByTestId("aws-rules-save").click();
+  await editor.getByText("Choose what has to happen").waitFor();
+  await page.getByTestId("aws-events-0").click();
+  await editor.getByLabel("A role is created").check();
+  await page.getByTestId("aws-events-3").click();
+  await editor.getByLabel("A bucket is created").check();
+  await page.getByTestId("aws-rule-names").fill("states:CreateStateMachine");
+  await page.getByTestId("aws-rules-save").click();
+  const rule = page.getByTestId("aws-rules-item").filter({ hasText: "One of these is done in AWS: A role is created; A bucket is created; states:CreateStateMachine." });
+  await rule.waitFor();
+  assert.deepEqual((await app.costsOf()).settings.rules.at(-1).condition, { kind: "event", names: ["iam:CreateRole", "s3:CreateBucket", "states:CreateStateMachine"], actor: "" });
+  await rule.getByTestId("aws-rules-edit").click();
+  assert.deepEqual([await editor.getByLabel("A role is created").isChecked(), await page.getByTestId("aws-rule-names").inputValue()], [true, "states:CreateStateMachine"]);
+  assert.deepEqual(await editor.locator("details").evaluateAll((groups) => groups.map((group) => (group as HTMLDetailsElement).open)), [true, false, false, true, false, false, false], "a group with something chosen is open");
+  await page.getByTestId("aws-rules-cancel").click();
 });
 
 test("a service leads to what it is made of, and the bill opens up by region too", async () => {
@@ -235,7 +300,13 @@ const VIEWS: Record<string, (on: Page) => Promise<void>> = {
   anomalies: async (on) => { await on.getByTestId("aws-found").locator("summary").first().click(); await on.getByTestId("aws-looked").click(); },
   alerts: async (on) => { await on.getByTestId("aws-rules-edit").nth(1).click(); },
   reports: async (on) => { await on.getByTestId("aws-plans-add").click(); },
-  settings: async (on) => { await on.getByTestId("aws-policy").click(); await on.getByTestId("aws-security-instant").check(); await on.getByTestId("aws-instant-policy").click(); },
+  settings: async (on) => {
+    await on.getByTestId("aws-followed-edit").click();
+    await on.getByTestId("aws-followed-editor").getByTestId("aws-security-instant").check();
+    await on.getByTestId("aws-followed-add").click();
+    // What is in a closed part has no colours to measure.
+    for (const part of await on.locator("#awsCosts summary").all()) await part.click();
+  },
 };
 
 /** A busy machine takes longer to change its colours than setTheme waits. */
@@ -280,15 +351,15 @@ test("everything fits and can be read on a phone and a desktop, in every theme",
 
 test("someone who did not set the costs up sees them, and nothing to change them with", async () => {
   const { as, own, person } = await app.member("bea");
-  await app.save({}, { projectId: own, account: await app.saveKey(as, "The shop's key"), as });
+  await app.save({}, { projectId: own, key: await app.saveKey(as, "The shop's key"), as });
   app.giveAway(own);
   const reader = await app.enter(`/?projectId=${own}&awsCosts=overview`, undefined, person);
   await reader.getByTestId("aws-forecast-total").filter({ hasText: "$" }).waitFor(READING);
   const visible = async (...ids: string[]) => Promise.all(ids.map((id) => reader.getByTestId(id).first().isVisible()));
-  assert.deepEqual(await visible("aws-tab-settings", "aws-arrange", "aws-check", "aws-analyse", "aws-question", "aws-set-budget"), Array(6).fill(false));
+  assert.deepEqual(await visible("aws-tab-settings", "aws-arrange", "aws-check", "aws-analyse", "aws-question", "aws-set-budget", "aws-change-accounts"), Array(7).fill(false));
   await tab("alerts", reader);
   await reader.getByTestId("aws-rules-item").first().waitFor();
-  assert.deepEqual(await visible("aws-rules-add", "aws-rules-edit"), [false, false]);
+  assert.deepEqual(await visible("aws-rules-add", "aws-rules-add-events", "aws-rules-edit"), [false, false, false]);
   assert.equal(await reader.getByTestId("aws-rules-enabled").first().isDisabled(), true);
   await tab("reports", reader);
   assert.deepEqual(await visible("aws-report-make", "aws-plans-add"), [false, false]);
@@ -301,7 +372,7 @@ test("stopping forgets everything and leads back to the start", async () => {
   assert.notEqual(await app.ask({ action: "status" }), null, "it asks once more");
   await page.getByTestId("aws-remove").click();
   await page.getByTestId("aws-tab-overview").waitFor({ state: "hidden" });
-  assert.equal(await page.getByTestId("aws-budget").inputValue(), "");
+  await page.getByTestId("aws-choice").waitFor();
   assert.equal(await app.ask({ action: "status" }), null);
   assert.deepEqual([app.errors, app.refusals], [[], []], "no page had an error");
 });

@@ -30,6 +30,8 @@ async function signedCostCommand(peer: ClusterPeer, command: CostCommand, admin:
       headers: { "Content-Type": "application/json", Authorization: signClusterRequest(await clusterV2Database(), local.id, peer.id, "POST", TARGET, body) },
     }, peer.id);
   } catch { throw new AwsCostError(503, `${peer.name} did not answer`); }
+  // Up to 2.406 a project had one AWS account and no board, and that machine does not know the word.
+  if (reply.status === 400 && command.action === "board") throw new AwsCostError(409, `${peer.name} runs an older Joint Bob. Update it to see its AWS costs from here.`);
   const answer = await reply.json() as { error?: string } | null;
   if (!reply.ok) throw new AwsCostError(reply.status, answer?.error ?? `${peer.name} refused the request`);
   return answer;

@@ -7,12 +7,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
-import { openNodeDatabase } from "../src/node-database.js";
 import { sampleAccount, SUSPICIOUS } from "./aws-costs-sample.js";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode, type DevEnvironment, type SeededNode, type SignedIn } from "./dev-nodes.js";
 import { startFakeAws, type FakeAws, type FakeEvent } from "./fake-aws.js";
 
-const HOME = "eu-central-1", US = "us-east-1", LATE = "us-west-2", SECOND = 1000;
+/** `SHOP` is the AWS account on the board. */
+const HOME = "eu-central-1", US = "us-east-1", LATE = "us-west-2", SECOND = 1000, SHOP = "6d1f0a3e-5b7c-4d2a-9e8f-0c1b2a3d4e5f";
 let root: string, environment: DevEnvironment, node: SeededNode, session: SignedIn, child: ChildProcess, fake: FakeAws, projectId: string, settings: any, count = 0;
 
 const ask = (body: object) => api<any>(node, session, "POST", "/aws-costs", { projectId, ...body });
@@ -21,22 +21,27 @@ async function done(body: object): Promise<any> {
   assert.equal(answer.status, 200, `${JSON.stringify(body).slice(0, 200)}: ${JSON.stringify(answer.body)}`);
   return answer.body;
 }
-const overview = async () => (await done({ action: "overview", period: "last-7-days", watching: false })).costs;
+/** The board, and how its only account is doing. */
+async function board(): Promise<any> {
+  const { costs } = await done({ action: "board", accounts: [], period: "last-7-days", watching: false });
+  return costs && { ...costs, ...Object.fromEntries(["check", "instant", "sources"].map((name) => [name, costs.accounts[0][name]])) };
+}
 /** Reads the costs until they are as they should be, and answers them with how long that took. */
 async function until(ready: (costs: any) => unknown, seconds: number, what: string): Promise<{ costs: any; ms: number }> {
   const from = Date.now();
-  let costs = await overview();
+  let costs = await board();
   while (!ready(costs)) {
     if (Date.now() - from > seconds * SECOND) throw new Error(`Timed out waiting for ${what}: ${JSON.stringify({ instant: costs?.instant, sources: costs?.sources, suspicions: costs?.suspicions.map((item: any) => item.title) })}`);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    costs = await overview();
+    costs = await board();
   }
   return { costs, ms: Date.now() - from };
 }
 async function save(changes: object): Promise<any> {
   settings = { ...settings, ...changes };
-  return done({ action: "save", settings, replaces: (await overview())?.savedAt ?? null });
+  return done({ action: "save", settings, replaces: (await board())?.savedAt ?? null });
 }
+const watched = (instant: boolean) => save({ accounts: settings.accounts.map((account: any) => ({ ...account, security: { ...account.security, instant } })) });
 const titled = (words: string) => (costs: any) => costs.suspicions.find((item: any) => item.title.includes(words));
 const alerted = (words: string) => (costs: any) => costs.alerts.find((alert: any) => alert.title.includes(words) && alert.deliveries.length);
 
@@ -54,10 +59,11 @@ before(async () => {
   projectId = node.projects[0].id;
   child = await startDevNode(environment, node, { AWS_ENDPOINT_URL: fake.url, AWS_EC2_METADATA_SERVICE_ENDPOINT: fake.url, JOINT_BOB_TEST_MULTI_USER_READY: "1" });
   session = await signIn(environment, node);
-  const { defaults } = await done({ action: "options", timezone: "UTC" }), channels = { inApp: true, push: false, ntfy: null, telegram: null };
+  const { defaults, account } = await done({ action: "options", timezone: "UTC" }), channels = { inApp: true, push: false, ntfy: null, telegram: null };
   // By the schedule there is one check a day, so every other one has another reason.
-  settings = { ...defaults, credentials: { kind: "instance-role" }, schedule: defaults.analysis.schedule, analysis: { ...defaults.analysis, enabled: false },
-    rules: [...defaults.rules, { id: randomUUID(), name: "New machines", enabled: true, condition: { kind: "event", names: ["RunInstances"], actor: "" }, channels, repeatHours: null }] };
+  const shop = { ...account, id: SHOP, name: "Production", credentials: { kind: "instance-role" }, scanSeconds: null, schedule: defaults.analysis.schedule, bill: { enabled: true, hours: 8 }, security: { ...account.security, instant: false } };
+  settings = { ...defaults, accounts: [shop], analysis: { ...defaults.analysis, enabled: false },
+    rules: [...defaults.rules, { id: randomUUID(), name: "New machines", enabled: true, accounts: [], condition: { kind: "event", names: ["RunInstances"], actor: "" }, channels, repeatHours: null }] };
   await save({});
   const { costs } = await until((read) => read?.check && !read.working.check, 60, "the first check");
   assert.deepEqual(costs.suspicions.map((item: any) => `${item.kind}: ${item.title}`).sort(), SUSPICIOUS, "what the first check finds");
@@ -70,7 +76,7 @@ after(async () => {
 });
 
 test("between two checks the event history is read again and again", async () => {
-  const { check } = await overview();
+  const { check } = await board();
   act("dana", "guardduty:DeleteDetector", { request: { detectorId: "d1" } });
   const { costs } = await until(alerted("engineer / dana switched off GuardDuty"), 45, "the alert");
   assert.equal(costs.check.at, check.at, "no check ran since");
@@ -81,7 +87,7 @@ test("between two checks the event history is read again and again", async () =>
 test("instant events are set up in every region, with a trail when the account has none, and are tried in each", async () => {
   // A new trail does not begin everywhere at the same time.
   fake.made.late.add(LATE);
-  await save({ security: { ...settings.security, instant: true } });
+  await watched(true);
   const all = fake.account.regions.length, some = await until((read) => read.instant?.coming === all - 1, 40, "events from all regions but one");
   assert.deepEqual({ ...some.costs.instant, at: 0 }, { works: false, at: 0, regions: all, coming: all - 1, ownTrail: true, error: null, failures: [] });
   fake.made.late.clear();
@@ -137,23 +143,15 @@ test("each new thing has an alert of its own, however soon it follows the last o
   }
 });
 
-/** Makes the last check one of two minutes ago. */
-function checkedEarlier(): void {
-  const db = openNodeDatabase(path.join(node.dataDir, "node.db"));
-  db.exec("PRAGMA busy_timeout = 10000");
-  db.prepare("UPDATE aws_cost_monitors SET state=json_set(state, '$.check.at', ?) WHERE project_id=?").run(Date.now() - 120 * SECOND, projectId);
-  db.close();
-}
-
-test("what moves the bill is told at once and has the costs read before their time, twice", async () => {
-  checkedEarlier();
+test("what moves the bill is told at once, and what was started is on the board with its price seconds later", async () => {
+  const { live } = await board(), started = (costs: any) => costs.changes.find((change: any) => change.resource.name === "report");
   fake.account.instances.push({ region: HOME, id: "i-0new", type: "m6i.large", name: "report" });
   act("dana", "ec2:RunInstances", { response: { instancesSet: { items: [{ instanceId: "i-0new" }] } } });
   const told = await until(alerted("engineer / dana: RunInstances"), 10, "the alert about the event");
   assert.ok(told.ms < 5 * SECOND, `${told.ms} ms`);
-  const { costs: { check } } = await until((costs) => !costs.working.check && costs.changes.some((change: any) => change.resource.name === "report" && change.actor === "engineer / dana"), 30, "a check that has the machine");
-  checkedEarlier();
-  await until((costs) => costs.check.at > check.at, 30, "the second reading, by which unusual spending is known");
+  const { costs, ms } = await until(started, 10, "the machine"), { what, actor, after } = started(costs);
+  assert.deepEqual([what, actor, after.toFixed(3), costs.live.resourceCount - live.resourceCount], ["started", "engineer / dana", "0.115", 1]);
+  assert.ok(told.ms + ms < 9 * SECOND, `${told.ms + ms} ms`);
 });
 
 test("whoever takes the rule away is told about, and it is made again", async () => {
@@ -162,13 +160,17 @@ test("whoever takes the rule away is told about, and it is made again", async ()
   fake.made.rules.delete(key);
   await until(alerted("engineer / mallory took away what brings Joint Bob the events of this account"), 10, "the alert");
   fake.refused.add("sqs:* in eu-west-1");
-  await done({ action: "set-up-instant" });
+  // The trail takes its time. A refusal that is told before the end of it is one that nobody can have tried again yet.
+  const trails = fake.made.json.get("cloudtrail:DescribeTrails")!;
+  fake.made.json.set("cloudtrail:DescribeTrails", async (region, body) => { await new Promise((resolve) => setTimeout(resolve, 2 * SECOND)); return trails(region, body); });
+  await done({ action: "set-up-instant", account: SHOP });
   const refused = await until((costs) => costs.instant.failures.length, 15, "the region that refuses");
   assert.deepEqual(refused.costs.instant.failures.map((failure: any) => failure.region), ["eu-west-1"]);
   assert.match(refused.costs.instant.failures[0].error, /not authorized to perform: sqs:/);
   assert.ok(fake.made.rules.has(key));
+  fake.made.json.set("cloudtrail:DescribeTrails", trails);
   fake.refused.clear();
-  await done({ action: "set-up-instant" });
+  await done({ action: "set-up-instant", account: SHOP });
   await until((costs) => costs.instant.works && !costs.instant.failures.length, 40, "every region");
 });
 
@@ -176,7 +178,7 @@ test("switched off, all of it is taken out of the account again, and what cannot
   const [[bucket, [file]]] = fake.made.buckets;
   fake.made.kept.add(file);
   fake.refused.add(`events:DeleteRule in ${LATE}`);
-  const { left } = await save({ security: { ...settings.security, instant: false } });
+  const { left } = await watched(false);
   assert.equal(left.length, 2, left.join("\n"));
   assert.match(left.find((what: string) => what.includes(LATE)), /^joint-bob-events-[0-9a-f]{8} in AWS account 111122223333: the rule and the queue in us-west-2: .*not authorized to perform: events:DeleteRule/);
   assert.match(left.find((what: string) => what.includes("bucket")), /: the trail and its bucket: Access Denied$/);
@@ -185,12 +187,12 @@ test("switched off, all of it is taken out of the account again, and what cannot
   fake.made.kept.clear();
   assert.deepEqual(await save({ monthlyBudgetUsd: 900 }), { ok: true, left: [] });
   assert.equal(fake.made.empty(), true, "the next save tries it again");
-  assert.equal((await overview()).instant, null);
+  assert.equal((await board()).instant, null);
 });
 
 test("with a trail that records everything none is made, and deleting the project removes the rest", async () => {
   fake.made.trails.push({ name: "company", region: US, everywhere: true, organization: false, logging: true, selectors: { AdvancedEventSelectors: [{ FieldSelectors: [{ Field: "eventCategory", Equals: ["Management"] }] }] } });
-  await save({ security: { ...settings.security, instant: true } });
+  await watched(true);
   const { costs } = await until((read) => read.instant?.works, 40, "the first event");
   assert.equal(costs.instant.ownTrail, false);
   assert.equal(fake.made.buckets.size, 0);

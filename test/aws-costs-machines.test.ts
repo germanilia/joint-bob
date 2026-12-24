@@ -28,13 +28,15 @@ test("costs read by a machine with a role are set up from a twin and only read b
     children.push(await startDevNode(mine, instance, stand), ...await Promise.all([startDevNode(mine, laptop), startDevNode(team, maya)]));
     const project = instance.projects.find((item) => item.name === "Internal Assistant")!, other = instance.projects.find((item) => item.id !== project.id)!;
     // Costs that were set up before the machines were paired.
-    const early = { projectId: other.id }, before = await signIn(mine, instance), { defaults } = (await api<any>(instance, before, "POST", "/aws-costs", { ...early, action: "options", timezone: "UTC" })).body;
-    assert.equal((await api<any>(instance, before, "POST", "/aws-costs", { ...early, action: "save", settings: { ...defaults, credentials: { kind: "instance-role" } }, replaces: null })).status, 200);
-    const checkedAt = async (session: SignedIn): Promise<number> => { const { costs } = (await api<any>(instance, session, "POST", "/aws-costs", { ...early, action: "overview", period: "last-7-days", watching: false })).body; return costs.working.check ? 0 : costs.check?.at ?? 0; };
+    const early = { projectId: other.id }, before = await signIn(mine, instance), { defaults, account } = (await api<any>(instance, before, "POST", "/aws-costs", { ...early, action: "options", timezone: "UTC" })).body;
+    /** The account that the instance's own role may read, with its bill. */
+    const shop = () => ({ ...account, id: randomUUID(), name: "Production", credentials: { kind: "instance-role" }, bill: { enabled: true, hours: 8 }, security: { ...account.security, instant: false } });
+    assert.equal((await api<any>(instance, before, "POST", "/aws-costs", { ...early, action: "save", settings: { ...defaults, accounts: [shop()] }, replaces: null })).status, 200);
+    const checkedAt = async (session: SignedIn): Promise<number> => { const { costs } = (await api<any>(instance, session, "POST", "/aws-costs", { ...early, action: "board", accounts: [], period: "last-7-days", watching: false })).body; return costs.working.check ? 0 : costs.accounts[0].check?.at ?? 0; };
     const first = await until(() => checkedAt(before), Boolean, "the check before the pairing");
     await pairTwinNodes(mine);
     const [onInstance, onLaptop, onMaya] = await Promise.all([signIn(mine, instance), signIn(mine, laptop), signIn(team, maya)]);
-    await api(instance, onInstance, "POST", "/aws-costs", { ...early, action: "check", billing: false });
+    await api(instance, onInstance, "POST", "/aws-costs", { ...early, action: "check", accounts: [] });
     await until(() => checkedAt(onInstance), (at) => at > first, "a check after the pairing, which gives a person another account id");
     const ask = (node: SeededNode, session: SignedIn, body: object, projectId = project.id) => api<any>(node, session, "POST", `/aws-costs?nodeId=${instance.nodeId}`, { projectId, ...body });
     const machines = async (node: SeededNode, session: SignedIn) => (await api<any>(node, session, "GET", `/aws-costs/machines?projectId=${project.id}`)).body.machines;
@@ -49,31 +51,31 @@ test("costs read by a machine with a role are set up from a twin and only read b
     assert.deepEqual((await machines(laptop, onLaptop)).map((item: any) => [item.id, item.local, item.twin, item.costs, item.error]), [[laptop.nodeId, true, true, null, null], [instance.nodeId, false, true, null, null]]);
     const options = await ask(laptop, onLaptop, { action: "options", timezone: "UTC" });
     assert.equal(options.body.machineCredentials, true, "a twin's admin is the instance's admin too");
-    assert.equal((await ask(laptop, onLaptop, { action: "test-access", credentials: { kind: "instance-role" }, region: "eu-central-1" })).body.account.id, "111122223333");
+    assert.equal((await ask(laptop, onLaptop, { action: "test-access", credentials: { kind: "instance-role" }, region: "eu-central-1", bill: true })).body.account.id, "111122223333");
     const { analysis, ...others } = options.body.defaults;
-    const saved = await ask(laptop, onLaptop, { action: "save", settings: { ...others, analysis: { ...analysis, instructions: "Mind the training machines." }, credentials: { kind: "instance-role" } }, replaces: null });
+    const saved = await ask(laptop, onLaptop, { action: "save", settings: { ...others, accounts: [shop()], analysis: { ...analysis, instructions: "Mind the training machines." } }, replaces: null });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
-    const overview = (node: SeededNode, session: SignedIn) => async () => (await ask(node, session, { action: "overview", period: "last-7-days", watching: true })).body;
-    const seen = await until(overview(laptop, onLaptop), ({ costs }) => costs?.check && costs.runs.analysis && !costs.working.check, "the first check on the instance");
-    assert.deepEqual([seen.canChange, seen.costs.account.id, seen.costs.check.error], [true, "111122223333", null]);
+    const board = (node: SeededNode, session: SignedIn) => async () => (await ask(node, session, { action: "board", accounts: [], period: "last-7-days", watching: true })).body;
+    const seen = await until(board(laptop, onLaptop), ({ costs }) => costs?.accounts[0].check && costs.runs.analysis && !costs.working.check, "the first check on the instance");
+    assert.deepEqual([seen.canChange, seen.costs.accounts[0].awsId, seen.costs.accounts[0].check.error], [true, "111122223333", null]);
     assert.equal((await api<any>(laptop, onLaptop, "POST", "/aws-costs", { action: "status", projectId: project.id })).body, null, "the laptop itself follows nothing");
 
     // The teammate looks.
-    const theirs = (await overview(maya, onMaya)()), listed = await machines(maya, onMaya);
-    assert.deepEqual([theirs.canChange, theirs.costs.account.id], [false, "111122223333"]);
-    assert.deepEqual(seen.costs.settings.rules.map((rule: any) => typeof rule.channels), ["object", "object", "object"]);
-    assert.deepEqual(theirs.costs.settings.rules.map((rule: any) => [rule.name, rule.channels]), [["Unusual spending", undefined], ["Something suspicious", undefined], ["Forecast over budget", undefined]]);
+    const theirs = (await board(maya, onMaya)()), listed = await machines(maya, onMaya);
+    assert.deepEqual([theirs.canChange, theirs.costs.accounts[0].awsId], [false, "111122223333"]);
+    assert.deepEqual(seen.costs.settings.rules.map((rule: any) => typeof rule.channels), ["object", "object", "object", "object"]);
+    assert.deepEqual(theirs.costs.settings.rules.map((rule: any) => [rule.name, rule.channels]), [["Something suspicious", undefined], ["Costs jump", undefined], ["Unusual spending", undefined], ["Forecast over budget", undefined]]);
     assert.ok(!/training machines|instance-role/.test(JSON.stringify(theirs.costs.settings)), "neither the credentials nor what the AI is asked");
     assert.deepEqual(listed.find((item: any) => item.id === instance.nodeId) && [listed.find((item: any) => item.id === instance.nodeId).twin, listed.find((item: any) => item.id === instance.nodeId).costs.account], [false, "111122223333"]);
-    for (const body of [{ action: "save", settings: seen.costs.settings, replaces: seen.costs.savedAt }, { action: "remove" }, { action: "check", billing: true }, { action: "options", timezone: "UTC" }, { action: "ask", question: "How much is it?" }, { action: "test-access", credentials: { kind: "instance-role" }, region: "eu-central-1" }]) {
+    for (const body of [{ action: "save", settings: seen.costs.settings, replaces: seen.costs.savedAt }, { action: "remove" }, { action: "check", accounts: [] }, { action: "options", timezone: "UTC" }, { action: "ask", accounts: [], question: "How much is it?" }, { action: "test-access", credentials: { kind: "instance-role" }, region: "eu-central-1", bill: true }]) {
       const refused = await ask(maya, onMaya, body);
       assert.deepEqual([refused.status, refused.body.error], [403, "Only the person who set up these costs, or this machine's admin, can do that"], body.action);
     }
-    assert.equal((await ask(maya, onMaya, { action: "overview", period: "last-7-days", watching: false }, other.id)).status, 404, "a project that is not shared does not exist for the teammate");
+    assert.equal((await ask(maya, onMaya, { action: "board", accounts: [], period: "last-7-days", watching: false }, other.id)).status, 404, "a project that is not shared does not exist for the teammate");
 
     // A report made on the instance opens on both.
-    await ask(laptop, onLaptop, { action: "create-report", content: { name: "This week", period: "last-7-days", sections: ["services"] } });
-    const { costs } = await until(overview(laptop, onLaptop), (answer) => answer.costs.reports.length, "the report");
+    await ask(laptop, onLaptop, { action: "create-report", content: { name: "This week", accounts: [], period: "last-7-days", sections: ["services"] } });
+    const { costs } = await until(board(laptop, onLaptop), (answer) => answer.costs.reports.length, "the report");
     for (const [node, session] of [[laptop, onLaptop], [maya, onMaya]] as const) {
       const page = await fetch(`${node.url}/api/aws-costs/reports/${costs.reports[0].id}?projectId=${project.id}&nodeId=${instance.nodeId}&format=html`, { headers: { Cookie: session.cookie } });
       assert.match(await page.text(), /<title>This week: Internal Assistant<\/title>/);
@@ -85,7 +87,7 @@ test("costs read by a machine with a role are set up from a twin and only read b
     await stopDevNode(children[0]);
     const offline = await onInstanceNow();
     assert.deepEqual([offline.costs?.account, offline.error], ["111122223333", null]);
-    const unanswered = await ask(laptop, onLaptop, { action: "overview", period: "last-7-days", watching: true });
+    const unanswered = await ask(laptop, onLaptop, { action: "board", accounts: [], period: "last-7-days", watching: true });
     assert.deepEqual([unanswered.status, unanswered.body.error], [503, `${instance.name} did not answer`]);
   } finally {
     await Promise.all(children.map(stopDevNode));

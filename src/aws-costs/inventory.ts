@@ -35,13 +35,17 @@ export interface Resource {
   meters: Meter[];
   /** The end of the ARN a tag hangs on, when that is not the id. */
   tagId?: string;
-  /** The instance a volume is attached to. */
+  /** The instance a volume or an address is attached to. */
   attachedTo?: string;
+  /** How many vCPUs it has, by what AWS counts them as for its quotas (ended.ts). */
+  cpus?: Record<string, number>;
 }
 
-export interface Collector { id: string; label: string; covers: RegExp; permissions: string[]; list(aws: AwsClient, region: string): Promise<Resource[]> }
+/** `changedBy`: the services, as CloudTrail calls them, in which something can be done that changes the list. */
+export interface Collector { id: string; label: string; covers: RegExp; permissions: string[]; changedBy: string[]; list(aws: AwsClient, region: string): Promise<Resource[]> }
 
-const EC2 = "Amazon Elastic Compute Cloud - Compute";
+export const EC2 = "Amazon Elastic Compute Cloud - Compute";
+export const ECS = "Amazon Elastic Container Service";
 const EC2_OTHER = "EC2 - Other";
 const VPC = "Amazon Virtual Private Cloud";
 const RUNNING_INSTANCE = /^(pending|running)$/;
@@ -86,16 +90,26 @@ const nameTag = (node: XmlNode): string | undefined => xmlList(node, "tagSet").f
 /** The JSON services give times as seconds since 1970. */
 const fromSeconds = (seconds: number | undefined): string | null => seconds === undefined ? null : new Date(seconds * 1000).toISOString();
 
+/** The machines AWS counts apart from the standard ones, by how their types begin. */
+const APART: Record<string, RegExp> = { G: /^(g|vt)/, P: /^p/, Inf: /^inf/, Trn: /^trn/, DL: /^dl/, F: /^f/, X: /^x/, HighMem: /^u/, HPC: /^hpc/ };
+export const COUNTED_CLASSES = ["Standard", ...Object.keys(APART)];
+/** What AWS counts the vCPUs of a machine as. */
+export const countedAs = (type: string, spot: boolean): string => `EC2 ${Object.keys(APART).find((name) => APART[name].test(type)) ?? "Standard"}/${spot ? "Spot" : "OnDemand"}`;
+
+/** What an hour of a machine is billed as. `operation` and `product` are what it runs: a licence costs more. */
+export const machineMeter = (type: string, operation = "RunInstances"): Meter => ({ usage: `BoxUsage:${type}`, offer: "AmazonEC2", match: { operation }, quantity: 1, per: "hour" });
+export const spotMeter = (type: string, product = "Linux/UNIX"): Meter => ({ usage: `SpotUsage:${type}`, offer: "spot", match: { instanceType: type, product }, quantity: 1, per: "hour" });
+
 function instanceMeters(type: string, node: XmlNode): Meter[] {
-  const tenancy = xmlText(node, "placement", "tenancy");
-  if (xmlText(node, "instanceLifecycle") === "spot") return [{ usage: `SpotUsage:${type}`, offer: "spot", match: { instanceType: type, product: xmlText(node, "platformDetails") }, quantity: 1, per: "hour" }];
+  const tenancy = xmlText(node, "placement", "tenancy"), meter = machineMeter(type, xmlText(node, "usageOperation"));
+  if (xmlText(node, "instanceLifecycle") === "spot") return [spotMeter(type, xmlText(node, "platformDetails"))];
   // A dedicated host is billed as a whole; the instances on it are not.
   if (tenancy === "host") return [];
-  return [{ usage: `${tenancy === "dedicated" ? "DedicatedUsage" : "BoxUsage"}:${type}`, offer: "AmazonEC2", match: { operation: xmlText(node, "usageOperation") }, quantity: 1, per: "hour" }];
+  return [tenancy === "dedicated" ? { ...meter, usage: `DedicatedUsage:${type}` } : meter];
 }
 
 const instances: Collector = {
-  id: "instance", label: "EC2 instance", covers: /^Amazon Elastic Compute Cloud - Compute\|(BoxUsage|DedicatedUsage|SpotUsage):/, permissions: ["ec2:DescribeInstances", "ec2:DescribeSpotPriceHistory"],
+  id: "instance", label: "EC2 instance", covers: /^Amazon Elastic Compute Cloud - Compute\|(BoxUsage|DedicatedUsage|SpotUsage):/, permissions: ["ec2:DescribeInstances", "ec2:DescribeSpotPriceHistory"], changedBy: ["ec2", "autoscaling"],
   async list(aws, region) {
     const reservations = await ec2(aws, region, "DescribeInstances", "reservationSet", { MaxResults: "1000" });
     return reservations.flatMap((reservation) => xmlList(reservation, "instancesSet")).flatMap((node) => {
@@ -103,7 +117,8 @@ const instances: Collector = {
       if (state === "terminated" || state === "shutting-down") return [];
       const running = RUNNING_INSTANCE.test(state), lifecycle = xmlText(node, "instanceLifecycle");
       return [{ id, name: nameTag(node) ?? id, kind: "instance", service: EC2, region, detail: [type, xmlText(node, "platformDetails"), lifecycle, running ? "" : state].filter(Boolean).join(", "),
-        running, startedAt: xmlText(node, "launchTime") || null, idle: null, meters: running ? instanceMeters(type, node) : [] }];
+        running, startedAt: xmlText(node, "launchTime") || null, idle: null, meters: running ? instanceMeters(type, node) : [],
+        cpus: { [countedAs(type, lifecycle === "spot")]: Number(xmlText(node, "cpuOptions", "coreCount")) * Number(xmlText(node, "cpuOptions", "threadsPerCore")) } }];
     });
   },
 };
@@ -121,7 +136,7 @@ function volumeMeters(node: XmlNode): Meter[] {
 }
 
 const volumes: Collector = {
-  id: "volume", label: "EBS volume", covers: /^EC2 - Other\|EBS:Volume(Usage|P-IOPS|P-Throughput)/, permissions: ["ec2:DescribeVolumes"],
+  id: "volume", label: "EBS volume", covers: /^EC2 - Other\|EBS:Volume(Usage|P-IOPS|P-Throughput)/, permissions: ["ec2:DescribeVolumes"], changedBy: ["ec2", "autoscaling"],
   async list(aws, region) {
     return (await ec2(aws, region, "DescribeVolumes", "volumeSet", { MaxResults: "500" })).map((node) => {
       const id = xmlText(node, "volumeId"), attached = xmlList(node, "attachmentSet").map((item) => xmlText(item, "instanceId")).find(Boolean);
@@ -132,7 +147,7 @@ const volumes: Collector = {
 };
 
 const addresses: Collector = {
-  id: "address", label: "Public IPv4 address", covers: /^Amazon Virtual Private Cloud\|PublicIPv4:(InUse|Idle)Address$/, permissions: ["ec2:DescribeNetworkInterfaces", "ec2:DescribeAddresses"],
+  id: "address", label: "Public IPv4 address", covers: /^Amazon Virtual Private Cloud\|PublicIPv4:(InUse|Idle)Address$/, permissions: ["ec2:DescribeNetworkInterfaces", "ec2:DescribeAddresses"], changedBy: ["ec2", "autoscaling", "elasticloadbalancing", "ecs"],
   async list(aws, region) {
     const meter = (usage: string): Meter[] => [{ usage, offer: "AmazonVPC", quantity: 1, per: "hour" }];
     const [interfaces, elastic] = await Promise.all([
@@ -141,7 +156,7 @@ const addresses: Collector = {
     ]);
     const used = interfaces.flatMap((node) => xmlList(node, "privateIpAddressesSet").map((item) => xmlText(item, "association", "publicIp")).filter(Boolean).map((ip) => ({
       id: ip, name: ip, kind: "address", service: VPC, region, detail: xmlText(node, "attachment", "instanceId") || xmlText(node, "description") || xmlText(node, "networkInterfaceId"),
-      running: true, startedAt: null, idle: null, meters: meter("PublicIPv4:InUseAddress"), tagId: xmlText(node, "networkInterfaceId") })));
+      running: true, startedAt: xmlText(node, "attachment", "attachTime") || null, idle: null, meters: meter("PublicIPv4:InUseAddress"), tagId: xmlText(node, "networkInterfaceId"), attachedTo: xmlText(node, "attachment", "instanceId") || undefined })));
     const spare = elastic.filter((node) => !xmlText(node, "associationId")).map((node) => ({
       id: xmlText(node, "publicIp"), name: nameTag(node) ?? xmlText(node, "publicIp"), kind: "address", service: VPC, region, detail: xmlText(node, "allocationId"),
       running: true, startedAt: null, idle: "Reserved but not used by anything", meters: meter("PublicIPv4:IdleAddress"), tagId: xmlText(node, "allocationId") }));
@@ -150,7 +165,7 @@ const addresses: Collector = {
 };
 
 const natGateways: Collector = {
-  id: "nat-gateway", label: "NAT gateway", covers: /^EC2 - Other\|NatGateway-Hours$/, permissions: ["ec2:DescribeNatGateways"],
+  id: "nat-gateway", label: "NAT gateway", covers: /^EC2 - Other\|NatGateway-Hours$/, permissions: ["ec2:DescribeNatGateways"], changedBy: ["ec2"],
   async list(aws, region) {
     return (await ec2(aws, region, "DescribeNatGateways", "natGatewaySet")).filter((node) => /^(pending|available)$/.test(xmlText(node, "state"))).map((node) => {
       const id = xmlText(node, "natGatewayId");
@@ -161,7 +176,7 @@ const natGateways: Collector = {
 };
 
 const vpcEndpoints: Collector = {
-  id: "vpc-endpoint", label: "VPC endpoint", covers: /^Amazon Virtual Private Cloud\|VpcEndpoint-Hours$/, permissions: ["ec2:DescribeVpcEndpoints"],
+  id: "vpc-endpoint", label: "VPC endpoint", covers: /^Amazon Virtual Private Cloud\|VpcEndpoint-Hours$/, permissions: ["ec2:DescribeVpcEndpoints"], changedBy: ["ec2"],
   async list(aws, region) {
     // A gateway endpoint (S3, DynamoDB) is free; an interface endpoint is billed in each zone it is in.
     return (await ec2(aws, region, "DescribeVpcEndpoints", "vpcEndpointSet")).filter((node) => xmlText(node, "vpcEndpointType") === "Interface" && xmlText(node, "state").toLowerCase() === "available").map((node) => {
@@ -173,7 +188,7 @@ const vpcEndpoints: Collector = {
 };
 
 const loadBalancers: Collector = {
-  id: "load-balancer", label: "Load balancer", covers: /^Amazon Elastic Load Balancing\|LoadBalancerUsage$/, permissions: ["elasticloadbalancing:DescribeLoadBalancers"],
+  id: "load-balancer", label: "Load balancer", covers: /^Amazon Elastic Load Balancing\|LoadBalancerUsage$/, permissions: ["elasticloadbalancing:DescribeLoadBalancers"], changedBy: ["elasticloadbalancing"],
   async list(aws, region) {
     const make = (id: string, name: string, type: string, operation: string, startedAt: string): Resource => ({ id, name, kind: "load-balancer", service: "Amazon Elastic Load Balancing", region, detail: type,
       running: true, startedAt: startedAt || null, idle: null, meters: [{ usage: "LoadBalancerUsage", offer: "AWSELB", match: { operation }, quantity: 1, per: "hour" }] });
@@ -213,7 +228,7 @@ function instanceHours(node: XmlNode, type: string): { usage: string; quantity: 
 }
 
 const databases: Collector = {
-  id: "database", label: "Database", permissions: ["rds:DescribeDBInstances"],
+  id: "database", label: "Database", permissions: ["rds:DescribeDBInstances"], changedBy: ["rds"],
   covers: /^Amazon (Relational Database Service|DocumentDB \(with MongoDB compatibility\)|Neptune)\|((InstanceUsage(IOOptimized)?|Multi-AZ(Cluster)?Usage):db\.(?!serverless)|RDS:(Multi-AZ-)?(GP2|GP3|PIOPS)-Storage$)/,
   async list(aws, region) {
     return (await marked(aws, "rds", region, "DescribeDBInstances", "2014-10-31", "DBInstances")).map((node) => {
@@ -233,7 +248,7 @@ const databases: Collector = {
 };
 
 const caches: Collector = {
-  id: "cache", label: "ElastiCache cluster", covers: /^Amazon ElastiCache\|NodeUsage:cache\./, permissions: ["elasticache:DescribeCacheClusters"],
+  id: "cache", label: "ElastiCache cluster", covers: /^Amazon ElastiCache\|NodeUsage:cache\./, permissions: ["elasticache:DescribeCacheClusters"], changedBy: ["elasticache"],
   async list(aws, region) {
     return (await marked(aws, "elasticache", region, "DescribeCacheClusters", "2015-02-02", "CacheClusters")).map((node) => {
       const id = xmlText(node, "CacheClusterId"), type = xmlText(node, "CacheNodeType"), engine = xmlText(node, "Engine"), nodes = Number(xmlText(node, "NumCacheNodes"));
@@ -255,7 +270,7 @@ const otherNodes = (cluster: SearchCluster): SearchNodes[] => [
 ].filter((nodes) => nodes.Enabled);
 
 const searchDomains: Collector = {
-  id: "search", label: "OpenSearch domain", covers: /^Amazon OpenSearch Service\|(ESInstance:|ES:(GP2|GP3|PIOPS)-Storage$)/, permissions: ["es:ListDomainNames", "es:DescribeDomains"],
+  id: "search", label: "OpenSearch domain", covers: /^Amazon OpenSearch Service\|(ESInstance:|ES:(GP2|GP3|PIOPS)-Storage$)/, permissions: ["es:ListDomainNames", "es:DescribeDomains"], changedBy: ["es"],
   async list(aws, region) {
     const { DomainNames } = await aws.rest<{ DomainNames: Array<{ DomainName: string }> }>("es", region, "GET", "/2021-01-01/domain");
     const domains: SearchDomain[] = [];
@@ -276,7 +291,7 @@ const searchDomains: Collector = {
 };
 
 const warehouses: Collector = {
-  id: "warehouse", label: "Redshift cluster", covers: /^Amazon Redshift\|Node:/, permissions: ["redshift:DescribeClusters"],
+  id: "warehouse", label: "Redshift cluster", covers: /^Amazon Redshift\|Node:/, permissions: ["redshift:DescribeClusters"], changedBy: ["redshift"],
   async list(aws, region) {
     return (await marked(aws, "redshift", region, "DescribeClusters", "2012-12-01", "Clusters")).map((node) => {
       const id = xmlText(node, "ClusterIdentifier"), type = xmlText(node, "NodeType"), nodes = Number(xmlText(node, "NumberOfNodes")), running = xmlText(node, "ClusterStatus") !== "paused";
@@ -287,7 +302,7 @@ const warehouses: Collector = {
 };
 
 const kubernetes: Collector = {
-  id: "kubernetes", label: "EKS cluster", covers: /^Amazon Elastic Container Service for Kubernetes\|AmazonEKS-Hours:perCluster$/, permissions: ["eks:ListClusters", "eks:DescribeCluster"],
+  id: "kubernetes", label: "EKS cluster", covers: /^Amazon Elastic Container Service for Kubernetes\|AmazonEKS-Hours:perCluster$/, permissions: ["eks:ListClusters", "eks:DescribeCluster"], changedBy: ["eks"],
   async list(aws, region) {
     const names = await paged<string>(async (token) => {
       const page = await aws.rest<{ clusters: string[]; nextToken?: string }>("eks", region, "GET", `/clusters${token ? `?nextToken=${encodeURIComponent(token)}` : ""}`);
@@ -324,13 +339,14 @@ function fargateMeters(tasks: FargateTask[]): Meter[] {
 function fargateResource(cluster: string, group: string, tasks: FargateTask[], region: string): Resource {
   const spot = tasks.filter(onSpot).length, name = group.replace(/^(service|family):/, "");
   const started = tasks.map((task) => task.startedAt).filter((at): at is number => at !== undefined);
-  return { id: `${group.startsWith("service:") ? "service" : "task-definition"}/${cluster}/${name}`, name, kind: "fargate", service: "Amazon Elastic Container Service", region,
+  return { id: `${group.startsWith("service:") ? "service" : "task-definition"}/${cluster}/${name}`, name, kind: "fargate", service: ECS, region,
     detail: `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"} in ${cluster}, ${totalOf(tasks, "cpu")} vCPU, ${totalOf(tasks, "memory")} GB${spot ? `, ${spot} on spot` : ""}`, running: true,
-    startedAt: started.length ? fromSeconds(Math.min(...started)) : null, idle: null, meters: fargateMeters(tasks) };
+    startedAt: started.length ? fromSeconds(Math.min(...started)) : null, idle: null, meters: fargateMeters(tasks),
+    cpus: { "Fargate Standard/OnDemand": totalOf(tasks.filter((task) => !onSpot(task)), "cpu"), "Fargate Standard/Spot": totalOf(tasks.filter(onSpot), "cpu") } };
 }
 
 const fargate: Collector = {
-  id: "fargate", label: "Fargate service", covers: /^Amazon Elastic Container Service\|(SpotUsage-)?Fargate-(ARM-|Windows-)?(vCPU-Hours:perCPU|GB-Hours|OS-Hours:perCPU)$/, permissions: ["ecs:ListClusters", "ecs:ListTasks", "ecs:DescribeTasks"],
+  id: "fargate", label: "Fargate service", covers: /^Amazon Elastic Container Service\|(SpotUsage-)?Fargate-(ARM-|Windows-)?(vCPU-Hours:perCPU|GB-Hours|OS-Hours:perCPU)$/, permissions: ["ecs:ListClusters", "ecs:ListTasks", "ecs:DescribeTasks"], changedBy: ["ecs"],
   async list(aws, region) {
     const ecs = <T>(action: string, body: object) => aws.json<T>("ecs", region, `AmazonEC2ContainerServiceV20141113.${action}`, body);
     const clusters = await paged<string>(async (nextToken) => {
@@ -355,7 +371,7 @@ const fargate: Collector = {
 
 const machineLearning: Collector = {
   id: "machine-learning", label: "SageMaker endpoint or notebook", covers: /^Amazon SageMaker\|(Host|Notebk):ml\./,
-  permissions: ["sagemaker:ListEndpoints", "sagemaker:DescribeEndpoint", "sagemaker:DescribeEndpointConfig", "sagemaker:ListNotebookInstances"],
+  permissions: ["sagemaker:ListEndpoints", "sagemaker:DescribeEndpoint", "sagemaker:DescribeEndpointConfig", "sagemaker:ListNotebookInstances"], changedBy: ["sagemaker"],
   async list(aws, region) {
     const ask = <T>(action: string, body: object) => aws.json<T>("sagemaker", region, `SageMaker.${action}`, body);
     const base = { kind: "machine-learning", service: "Amazon SageMaker", region, running: true, idle: null };
@@ -381,7 +397,28 @@ const machineLearning: Collector = {
   },
 };
 
-export const COLLECTORS: Collector[] = [instances, volumes, addresses, natGateways, vpcEndpoints, loadBalancers, databases, caches, searchDomains, warehouses, kubernetes, fargate, machineLearning];
+interface LightsailInstance { name: string; arn: string; bundleId: string; createdAt: number; state: { name: string }; hardware: { ramSizeInGb: number } }
+
+/** A bundle on the bill: "MemoryOptimizedBundleUsage:16GB_win_IPv6" for m_large_win_ipv6_1_0. */
+function bundleUsage({ bundleId, hardware: { ramSizeInGb } }: LightsailInstance): string {
+  const kind = bundleId.startsWith("m_") ? "MemoryOptimized" : bundleId.startsWith("c_") ? "ComputeOptimized" : "";
+  return `${kind}BundleUsage:${ramSizeInGb}GB${bundleId.includes("_win_") ? "_win" : ""}${bundleId.includes("_ipv6_") ? "_IPv6" : ""}`;
+}
+
+const lightsail: Collector = {
+  id: "lightsail", label: "Lightsail instance", covers: /^Amazon Lightsail\|(Memory|Compute)?(Optimized)?BundleUsage:/, permissions: ["lightsail:GetInstances"], changedBy: ["lightsail"],
+  async list(aws, region) {
+    const found = await paged<LightsailInstance>(async (pageToken) => {
+      const page = await aws.json<{ instances: LightsailInstance[]; nextPageToken?: string }>("lightsail", region, "Lightsail_20161128.GetInstances", { pageToken });
+      return { items: page.instances, next: page.nextPageToken };
+    });
+    // One that is stopped costs the same until it is deleted.
+    return found.map((instance) => ({ id: instance.arn.split(":").at(-1)!, name: instance.name, kind: "lightsail", service: "Amazon Lightsail", region, detail: `${instance.bundleId}, ${instance.hardware.ramSizeInGb} GB of memory`, running: true,
+      startedAt: fromSeconds(instance.createdAt), idle: instance.state.name === "stopped" ? "Stopped, and still paid for" : null, meters: [{ usage: bundleUsage(instance), offer: "AmazonLightsail", quantity: 1, per: "hour" }] }));
+  },
+};
+
+export const COLLECTORS: Collector[] = [instances, volumes, addresses, natGateways, vpcEndpoints, loadBalancers, databases, caches, searchDomains, warehouses, kubernetes, fargate, machineLearning, lightsail];
 
 export interface RegionFailure { region: string; error: string }
 export interface InventoryFailure extends RegionFailure { kind: string }
@@ -412,18 +449,21 @@ const arnEnds = (arn: string): string[] => [...arn.matchAll(/[/:]/g)].map(({ ind
 /** Every service of every region is a server of its own, with its own limits, so many can be asked at the same time. */
 const LISTS_AT_ONCE = 40;
 
-/** Lists everything in the regions. A kind the credentials may not read, or that fails, is reported and the rest is still read. */
-export async function readInventory(aws: AwsClient, regions: string[], tag: { key: string; values: string[] } | null): Promise<Inventory> {
-  const failures: InventoryFailure[] = [], read = new Set<string>();
-  const jobs = regions.flatMap((region) => COLLECTORS.map((collector) => ({ region, collector })));
+/** One list in one region. */
+export interface Listing { region: string; collector: Collector }
+export const everythingIn = (regions: string[]): Listing[] => regions.flatMap((region) => COLLECTORS.map((collector) => ({ region, collector })));
+
+/** Reads lists, those of a tag's resources when there is one. A kind the credentials may not read, or that fails, is reported and the rest is still read. `before` is what the last reading had. */
+export async function readInventory(aws: AwsClient, jobs: Listing[], tag: { key: string; values: string[] } | null, before: Array<Pick<Resource, "kind" | "region">> = []): Promise<Inventory> {
+  const failures: InventoryFailure[] = [], read = new Set<string>(), regions = [...new Set(jobs.map(({ region }) => region))];
   const found = await mapWithConcurrency(jobs, LISTS_AT_ONCE, async ({ region, collector }) => {
     try {
       const list = await collector.list(aws, region);
       read.add(region);
       return list;
     } catch (error) {
-      // Not every service is offered in every region; where it is not, nothing of it runs.
-      if ((error as AwsError).code !== NO_SUCH_HOST) failures.push({ kind: collector.id, region, error: (error as Error).message });
+      // Not every service is offered in every region; where it is not, nothing of it ran before either.
+      if ((error as AwsError).code !== NO_SUCH_HOST || before.some((resource) => resource.kind === collector.id && resource.region === region)) failures.push({ kind: collector.id, region, error: (error as Error).message });
       return [];
     }
   });
@@ -432,7 +472,7 @@ export async function readInventory(aws: AwsClient, regions: string[], tag: { ke
     const arns = (await mapWithConcurrency(regions, 5, async (region) => {
       try { return await taggedArns(aws, region, tag); }
       // Without the tags nobody can say which resources are the project's, so none of the region's lists counts as read.
-      catch (error) { failures.push(...COLLECTORS.map((collector) => ({ kind: collector.id, region, error: (error as Error).message }))); return []; }
+      catch (error) { failures.push(...jobs.filter((job) => job.region === region).map(({ collector }) => ({ kind: collector.id, region, error: (error as Error).message }))); return []; }
     })).flat();
     const tagged = new Set(arns.flatMap(arnEnds));
     resources = resources.filter((resource) => tagged.has(resource.tagId ?? resource.id));

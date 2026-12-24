@@ -1,135 +1,218 @@
 // Runs the AWS costs of the projects that follow them: checks, analyses and reports, each at the times its settings say.
-// A check reads the account (../aws-costs/check.ts), looks for what is suspicious in it, compares what it found with the
+// A check reads an account (../aws-costs/check.ts), looks for what is suspicious in it, compares what it found with the
 // person's alerts and starts an analysis when something is unusual. What is done in the account is watched beside the checks
-// (aws-cost-watch.ts). All of it runs as the person who set the costs up, with their credentials and channels.
+// (aws-cost-watch.ts), and what that can have changed is looked at right away. All of it runs as the person who set the costs
+// up, with their credentials and channels.
 import type { DatabaseSync } from "node:sqlite";
+import { setTimeout as wait } from "node:timers/promises";
 import type { Anomaly } from "../aws-costs/anomalies.js";
-import { readAwsCosts, type Reading } from "../aws-costs/check.js";
-import type { AwsCostSettings, ReportPlan } from "../aws-costs/config.js";
+import { readAwsCosts, readChanged, type Place, type Reading } from "../aws-costs/check.js";
+import { accountSettings, isAbout, type AccountSettings, type AwsCostSettings, type ReportPlan } from "../aws-costs/config.js";
+import type { CostDay } from "../aws-costs/costs.js";
 import { DAY_MS } from "../aws-costs/days.js";
-import { knownDays, snapshot } from "../aws-costs/snapshot.js";
-import { watchUse } from "../aws-costs/watch.js";
-import { forgetHistory, getMonitor, listMonitors, readLive, removeMonitor, saveRun, saveSettings, saveState, type Monitor } from "../aws-costs/store.js";
+import { knownDays } from "../aws-costs/snapshot.js";
+import { watchList, watchUse } from "../aws-costs/watch.js";
+import { forgetCosts, forgetHistory, getBoard, getMonitor, listBoards, monitorsOf, readLive, removeBoard, saveBoard, saveBoardRun, saveState, type Board, type Monitor } from "../aws-costs/store.js";
 import { nextCronRun, type Schedule } from "../schedule.js";
-import { closeAlertsWithoutRule, raiseAlerts, tellFailing } from "./aws-cost-alerts.js";
+import { closeUnchecked, raiseAlerts, tellFailing } from "./aws-cost-alerts.js";
 import { analyseCosts } from "./aws-cost-ai.js";
 import { asCostOwner, awsCostDatabase, awsCostsChanged } from "./aws-cost-database.js";
 import { sendScheduledReport } from "./aws-cost-reports.js";
-import { analyseUnusual, costsMoved, costsMovedAt, endInstant, readHistoryNow, tellFound, watchWhatIsDue } from "./aws-cost-watch.js";
+import { analyseUnusual, costsMoved, costsMovedAt, costsRead, endInstant, readHistoryNow, tellFound, watchWhatIsDue } from "./aws-cost-watch.js";
 import { flags } from "./state.js";
 
-const TICK_MS = 10_000;
-/** Projects checked at the same time by their schedules. */
-const CHECKS_AT_ONCE = 2;
-/** A page that is open asks every minute; two pages do not double that. */
+const TICK_MS = 5_000;
+/** Accounts checked at the same time by themselves. */
+const CHECKS_AT_ONCE = 4;
+/** With a schedule, a page that is open has an account checked every minute; two pages do not double that. */
 const VIEWER_CHECK_MS = 45_000;
-/** Something was started or stopped in the account. In a busy one that goes on all day, so it is no more often than this. */
+/** Everything is read again this long after something was done in the account: some of it takes AWS that long. */
 const MOVED_CHECK_MS = 60_000;
+/** Whoever builds something makes one thing after the other, so looks at what they changed begin at least this far apart. */
+const LOOK_PAUSE_MS = 5_000;
+
+// ---- one reading ----
 
 /** Unusual spending worth telling: what goes on, and what a check found just after it ended. A first check finds a month of old ones, which are only shown. */
 const isNews = (item: Anomaly, { found }: Reading, now: number): boolean => item.to === null || found.includes(item) && item.to > now - 3 * DAY_MS;
 
+/** The days of an account as they were known after its last reading. */
+function daysBefore(db: DatabaseSync, monitor: Monitor): CostDay[] {
+  const last = readLive(db, monitor.id);
+  return last ? knownDays(db, monitor, last.at) : [];
+}
+
+/** Tells what a reading found, and answers whether something of it is unusual. */
+async function tellReading(db: DatabaseSync, monitor: Monitor, project: string, reading: Reading, before: CostDay[], now: number): Promise<boolean> {
+  const { id, projectId, settings } = monitor, { changes, events } = reading, anomalies = reading.anomalies.filter((item) => isNews(item, reading, now)), listed = watchList(db, monitor, reading, now);
+  const rules = settings.rules.filter((rule) => isAbout(rule, id) && rule.condition.kind !== "question" && rule.condition.kind !== "suspicion");
+  await Promise.all([raiseAlerts(db, getBoard(db, projectId)!, project, rules, { account: id, before, anomalies, changes, events }), tellFound(db, monitor, project, { suspicions: listed })]);
+  // Spending is unusual when two readings say so, and the second one does not wait for the schedule.
+  if (changes.length) costsMoved(id);
+  await awsCostsChanged(projectId);
+  return listed.length > 0 || reading.found.some((item) => isNews(item, reading, now));
+}
+
+/** The first analysis has everything that the first checks of all the accounts found. */
+function awaitsFirstAnalysis(db: DatabaseSync, projectId: string): boolean {
+  const board = getBoard(db, projectId);
+  return board !== undefined && board.settings.analysis.enabled && !board.runs.analysis && monitorsOf(db, board).every(({ settings, state }) => !settings.enabled || state.check !== undefined);
+}
+
 async function runCheck(db: DatabaseSync, monitor: Monitor, project: string, billing: boolean): Promise<void> {
-  const { projectId, settings } = monitor, now = Date.now(), last = readLive(db, projectId), before = last ? knownDays(db, monitor, last.at) : [];
+  const { id, projectId } = monitor, now = Date.now(), before = daysBefore(db, monitor);
+  costsRead(id);
   let reading: Reading;
   try { reading = await readAwsCosts(db, monitor, billing, now); }
   catch (error) {
-    if (monitor.state.failing?.since === now) console.warn(`The AWS costs of ${projectId} cannot be read`, error);
+    if (monitor.state.failing?.since === now) console.warn(`The AWS account ${id} of ${projectId} cannot be read`, error);
     await tellFailing(monitor, project, now);
-    saveState(db, projectId, monitor.state);
+    saveState(db, id, monitor.state);
     return;
   }
-  const { days, forecast } = snapshot(db, monitor, now), anomalies = reading.anomalies.filter((item) => isNews(item, reading, now)), rules = settings.rules.filter(({ condition: { kind } }) => kind !== "question" && kind !== "suspicion");
-  await raiseAlerts(db, monitor, project, rules, { days, before, forecast, live: reading.live, anomalies, suspicions: [], changes: reading.changes, events: reading.events, answers: {}, now });
-  // Spending is unusual when two readings say so, and the second one does not wait for the schedule.
-  if (reading.changes.length) costsMoved(projectId);
   // The costs are shown while the account is looked at, which takes longer.
-  await awsCostsChanged(projectId);
+  const unusual = await tellReading(db, monitor, project, reading, before, now);
   // The watch reads the event history on its own. The first check, and one that somebody asks for, wait for it.
-  const [suspicions] = await Promise.all([watchUse(db, monitor, reading.regions, now), billing || !monitor.runs.watch ? readHistoryNow(projectId) : undefined]);
+  const [suspicions] = await Promise.all([watchUse(db, monitor, reading.regions, now), billing || !monitor.runs.watch ? readHistoryNow(id) : undefined]);
   await tellFound(db, monitor, project, { suspicions });
-  // The first analysis has everything the first check found.
-  if (settings.analysis.enabled && !getMonitor(db, projectId)?.runs.analysis) void analyseCosts(projectId, "scheduled");
-  else if (reading.found.some((item) => isNews(item, reading, now)) || suspicions.some((item) => item.severity !== "low")) analyseUnusual(db, projectId, settings);
+  if (awaitsFirstAnalysis(db, projectId)) void analyseCosts(projectId, "scheduled");
+  else if (unusual || suspicions.some((item) => item.severity !== "low")) analyseUnusual(db, projectId);
+}
+
+/** Looks at what can be different after something was done. */
+async function runLook(db: DatabaseSync, monitor: Monitor, project: string, places: Place[]): Promise<void> {
+  const now = Date.now(), before = daysBefore(db, monitor), reading = await readChanged(db, monitor, places, now);
+  if (reading && await tellReading(db, monitor, project, reading, before, now)) analyseUnusual(db, monitor.projectId);
 }
 
 /** Keeps why a check did not get to its end, for the page. */
-async function checkFailed(projectId: string, error: Error): Promise<void> {
-  console.error(`The AWS cost check of ${projectId} failed`, error);
-  const db = await awsCostDatabase(), monitor = getMonitor(db, projectId);
-  if (monitor) saveState(db, projectId, { ...monitor.state, check: { at: Date.now(), ms: 0, error: error.message } });
+async function checkFailed(id: string, error: Error): Promise<void> {
+  console.error(`The check of the AWS account ${id} failed`, error);
+  const db = await awsCostDatabase(), monitor = getMonitor(db, id);
+  if (monitor) saveState(db, id, { ...monitor.state, check: { at: Date.now(), ms: 0, error: error.message } });
 }
 
-const checks = new Map<string, { billing: boolean; done: Promise<void> }>();
-export const checkRunning = (projectId: string): boolean => checks.has(projectId);
+// ---- one reading of an account after the other ----
 
-/** Reads a project's costs now, or joins the check under way. `billing` reads the bill as well, which AWS charges for. */
-export function checkAwsCosts(projectId: string, billing = false): Promise<void> {
-  const going = checks.get(projectId);
-  if (going) return billing && !going.billing ? going.done.then(() => checkAwsCosts(projectId, true)) : going.done;
-  const done = (async () => {
-    try { await asCostOwner(projectId, (db, monitor, project) => runCheck(db, monitor, project, billing)); }
-    catch (error) { await checkFailed(projectId, error as Error); }
-    finally {
-      checks.delete(projectId);
-      await awsCostsChanged(projectId);
-    }
+/** A whole check, with the bill when it is wanted, or a look at some places. */
+interface Job { whole: boolean; billing: boolean; places: Place[]; done: Promise<void> }
+const running = new Map<string, Job>(), waiting = new Map<string, Job>();
+const lookedAt = new Map<string, number>();
+
+async function runJob(id: string, { whole, billing, places }: Job): Promise<void> {
+  try { await asCostOwner(id, (db, monitor, project) => whole ? runCheck(db, monitor, project, billing) : runLook(db, monitor, project, places)); }
+  catch (error) {
+    // The next check finds what a look did not.
+    if (whole) await checkFailed(id, error as Error); else console.warn(`What was changed in the AWS account ${id} could not be looked at`, error);
+  }
+}
+
+/** Lets the open pages know that an account is not being read any more. */
+async function checkEnded(id: string): Promise<void> {
+  const monitor = getMonitor(await awsCostDatabase(), id);
+  if (monitor) await awsCostsChanged(monitor.projectId);
+}
+
+/** Has something read once what goes on is done. What is asked for until then is read together. */
+function read(id: string, wanted: Omit<Job, "done">): Promise<void> {
+  const going = running.get(id), known = waiting.get(id);
+  if (known) {
+    Object.assign(known, { whole: known.whole || wanted.whole, billing: known.billing || wanted.billing, places: [...known.places, ...wanted.places] });
+    return known.done;
+  }
+  const job: Job = { ...wanted, done: Promise.resolve() };
+  job.done = (async () => {
+    await going?.done;
+    if (!job.whole) await wait(Math.max(0, (lookedAt.get(id) ?? 0) + LOOK_PAUSE_MS - Date.now()));
+    waiting.delete(id);
+    running.set(id, job);
+    if (!job.whole) lookedAt.set(id, Date.now());
+    await runJob(id, job);
+    running.delete(id);
+    if (job.whole) void checkEnded(id);
   })();
-  checks.set(projectId, { billing, done });
-  return done;
+  waiting.set(id, job);
+  return job.done;
 }
 
-/** Someone looks at the project's costs, so they are kept current by the minute, whatever the schedule. */
-export async function checkForViewer(projectId: string): Promise<void> {
-  const monitor = getMonitor(await awsCostDatabase(), projectId);
-  if (!monitor?.settings.enabled || !monitor.settings.live || Date.now() - (monitor.state.check?.at ?? 0) < VIEWER_CHECK_MS) return;
-  void checkAwsCosts(projectId);
+export const checkRunning = (id: string): boolean => Boolean(running.get(id)?.whole || waiting.get(id)?.whole);
+
+/** Reads an account now, or joins the check under way. `billing`: every region and every service, and the bill where it is read, which AWS charges for. */
+export function checkAwsCosts(id: string, billing = false): Promise<void> {
+  const going = running.get(id);
+  return going?.whole && (going.billing || !billing) ? going.done : read(id, { whole: true, billing, places: [] });
 }
+
+/** Reads only what can be different after something was done at some places. */
+export const lookAt = (id: string, places: Place[]): Promise<void> => read(id, { whole: false, billing: false, places });
+
+/** Waits until nothing of an account is read. */
+const settled = async (id: string): Promise<void> => (waiting.get(id) ?? running.get(id))?.done;
+
+/** Someone looks at the board, so what is read by a schedule is kept current by the minute. */
+export async function checkForViewer(projectId: string): Promise<void> {
+  const db = await awsCostDatabase(), board = getBoard(db, projectId);
+  for (const { id, settings, state } of board ? monitorsOf(db, board) : []) if (settings.enabled && settings.scanSeconds === null && settings.live && Date.now() - (state.check?.at ?? 0) >= VIEWER_CHECK_MS) void checkAwsCosts(id);
+}
+
+// ---- when ----
 
 const nextRuns = new Map<string, { after: number; updatedAt: number; at: number }>();
 
-/** When something runs next. Working it out walks the calendar minute by minute, so the answer is kept until the settings or the last run change. */
-export function nextRun({ projectId, updatedAt }: Monitor, what: string, schedule: Schedule, after: number): number {
-  const key = `${projectId}|${what}`, known = nextRuns.get(key);
+/** When something runs next by its schedule. Working it out walks the calendar minute by minute, so the answer is kept until the settings or the last run change. */
+export function nextRun(what: string, { updatedAt }: Pick<Board, "updatedAt">, schedule: Schedule, after: number): number {
+  const known = nextRuns.get(what);
   if (known?.after === after && known.updatedAt === updatedAt) return known.at;
   const at = nextCronRun(schedule, after);
-  nextRuns.set(key, { after, updatedAt, at });
+  nextRuns.set(what, { after, updatedAt, at });
   return at;
 }
+export const nextAnalysis = (board: Board, after: number): number => nextRun(`${board.projectId}|analysis`, board, board.settings.analysis.schedule, after);
+export const nextReport = (board: Board, plan: ReportPlan): number => nextRun(plan.id, board, plan.schedule, board.runs.reports[plan.id].at);
+/** When an account is checked next. */
+export const nextCheck = (monitor: Monitor, after: number): number => monitor.settings.scanSeconds === null ? nextRun(monitor.id, monitor, monitor.settings.schedule, after) : after + monitor.settings.scanSeconds * 1000;
 
-/** By the schedule, or because something was done since the last check that moves the bill. */
-const checkIsDue = (monitor: Monitor, { at }: { at: number }, now: number): boolean => nextRun(monitor, "check", monitor.settings.schedule, at) <= now || costsMovedAt(monitor.projectId) > at && now - at >= MOVED_CHECK_MS;
+/** By its interval or schedule, or because something was done since the last check that moves the bill. */
+const checkIsDue = (monitor: Monitor, now: number): boolean => !checkRunning(monitor.id) && (!monitor.state.check || nextCheck(monitor, monitor.state.check.at) <= now || now - (costsMovedAt(monitor.id) ?? now) >= MOVED_CHECK_MS);
 
-function runWhatIsDue(monitor: Monitor, now: number): void {
-  const { projectId, settings, state, runs } = monitor;
-  watchWhatIsDue(monitor, now);
-  if (!checks.has(projectId) && checks.size < CHECKS_AT_ONCE && (!state.check || checkIsDue(monitor, state.check, now))) void checkAwsCosts(projectId);
-  // The first analysis follows the first check.
-  if (settings.analysis.enabled && runs.analysis && nextRun(monitor, "analysis", settings.analysis.schedule, runs.analysis.at) <= now) void analyseCosts(projectId, "scheduled");
-  for (const plan of settings.reports) if (plan.enabled && nextRun(monitor, plan.id, plan.schedule, runs.reports[plan.id].at) <= now) void sendScheduledReport(projectId, plan);
+/** Boards that are being saved or removed. Nothing begins for them until that is done. */
+const changing = new Set<string>();
+
+function writeWhatIsDue(board: Board, now: number): void {
+  const { projectId, settings, runs } = board;
+  // The first analysis follows the first checks.
+  if (settings.analysis.enabled && runs.analysis && nextAnalysis(board, runs.analysis.at) <= now) void analyseCosts(projectId, "scheduled");
+  for (const plan of settings.reports) if (plan.enabled && nextReport(board, plan) <= now) void sendScheduledReport(projectId, plan);
 }
 
 async function tick(): Promise<void> {
   if (!flags.startupReady || flags.updatePreparing) return;
-  for (const monitor of listMonitors(await awsCostDatabase())) if (monitor.settings.enabled) runWhatIsDue(monitor, Date.now());
+  const db = await awsCostDatabase(), now = Date.now(), boards = listBoards(db).filter(({ projectId, settings }) => settings.enabled && !changing.has(projectId)), monitors = boards.flatMap((board) => monitorsOf(db, board)).filter(({ settings }) => settings.enabled);
+  for (const monitor of monitors) watchWhatIsDue(monitor, now);
+  // Whoever was read the longest ago comes first.
+  const due = monitors.filter((monitor) => checkIsDue(monitor, now)).sort((left, right) => (left.state.check?.at ?? 0) - (right.state.check?.at ?? 0)), busy = [...running.values()].filter((job) => job.whole).length;
+  for (const { id } of due.slice(0, Math.max(0, CHECKS_AT_ONCE - busy))) void checkAwsCosts(id);
+  for (const board of boards) writeWhatIsDue(board, now);
 }
 
 export function startAwsCosts(): void {
   setInterval(() => { void tick().catch((error) => console.error("The AWS costs schedule failed", error)); }, TICK_MS).unref();
 }
 
+// ---- settings ----
+
 /** Settings under which what was read so far is about other costs. */
-const followed = ({ tag, accounts, includeCredits }: AwsCostSettings): string => JSON.stringify([tag, accounts, includeCredits]);
-const billAsked = ({ credentials, costBasis, breakdownTags }: AwsCostSettings): string => JSON.stringify([credentials, costBasis, breakdownTags]);
-const listAsked = ({ enabled, regions }: AwsCostSettings): string => JSON.stringify([enabled, regions]);
+const costsMeant = ({ tag, members, includeCredits }: AccountSettings): string => JSON.stringify([tag, members, includeCredits]);
+const billAsked = ({ credentials, costBasis, breakdownTags }: AccountSettings): string => JSON.stringify([credentials, costBasis, breakdownTags]);
+const listAsked = ({ enabled, regions }: AccountSettings): string => JSON.stringify([enabled, regions]);
 /** For whom and where instant events are made; null when they are not wanted. */
-const instantAsked = ({ enabled, credentials, regions, security }: AwsCostSettings): string | null => enabled && security.enabled && security.instant ? JSON.stringify([credentials, regions]) : null;
+const instantAsked = ({ enabled, credentials, regions, security }: AccountSettings): string | null => enabled && security.enabled && security.instant ? JSON.stringify([credentials, regions]) : null;
 
 const planned = ({ enabled }: AwsCostSettings, plan: ReportPlan): string => JSON.stringify([enabled && plan.enabled, plan.schedule]);
 
 /** From when each report counts to its next time. One that is new, that got other times or that was switched on again waits for the next one: what it was not there for is not missed. */
 function countReportsFrom(db: DatabaseSync, projectId: string, before: AwsCostSettings | undefined, settings: AwsCostSettings, now: number): void {
-  saveRun(db, projectId, (runs) => {
+  saveBoardRun(db, projectId, (runs) => {
     runs.reports = Object.fromEntries(settings.reports.map((plan) => {
       const known = runs.reports[plan.id], earlier = before?.reports.find((item) => item.id === plan.id);
       return [plan.id, known && earlier && planned(before!, earlier) === planned(settings, plan) ? known : { at: now, error: known?.error ?? null }];
@@ -138,39 +221,63 @@ function countReportsFrom(db: DatabaseSync, projectId: string, before: AwsCostSe
 }
 
 /** Reads again what other settings changed. What a check under way asks for is still what the settings before said. */
-async function checkAgain(projectId: string, billing: boolean): Promise<void> {
-  await checks.get(projectId)?.done;
-  await checkAwsCosts(projectId, billing);
+async function checkAgain(id: string, billing: boolean): Promise<void> {
+  await running.get(id)?.done;
+  await checkAwsCosts(id, billing);
 }
 
-/** Saves a project's settings in place of those that were saved at `replaces`, and reads again what they changed. Null, and nothing is saved, when they are not the current ones any more. Otherwise it answers what could not be taken out of the account of the instant events that are not wanted like this any more. */
+/** Does something with a board that nothing may begin for meanwhile. */
+async function whileChanging<T>(projectId: string, work: () => Promise<T>): Promise<T> {
+  changing.add(projectId);
+  try { return await work(); } finally { changing.delete(projectId); }
+}
+
+/** Takes what was made for instant events out of some accounts. Answers what could not be. What could not be removed earlier is tried again. */
+const endInstants = async (monitors: Monitor[]): Promise<string[]> => (await Promise.all(monitors.filter(({ runs }) => runs.instant).map(({ id }) => endInstant(id)))).flat();
+
+/** Saves a board in place of the one that was saved at `replaces`, and reads again what that changed. Null, and nothing is saved, when that is not the current one any more. Otherwise it answers what could not be taken out of the accounts of the instant events that are not wanted like this any more. */
 export async function saveAwsCosts(projectId: string, ownerAccountId: string | null, settings: AwsCostSettings, replaces: number | null): Promise<string[] | null> {
-  const db = await awsCostDatabase(), known = getMonitor(db, projectId), other = known !== undefined && followed(known.settings) !== followed(settings);
-  if (other) await checks.get(projectId)?.done;
-  // What could not be removed earlier is tried again.
-  const instant = instantAsked(settings), instantEnds = known?.runs.instant !== undefined && known.updatedAt === replaces && (instant === null || instant !== instantAsked(known.settings)), left = instantEnds ? await endInstant(projectId) : [];
-  const saved = getMonitor(db, projectId), before = saved?.settings, now = Date.now();
-  if ((saved?.updatedAt ?? null) !== replaces) return null;
-  if (other) forgetHistory(db, projectId);
-  saveSettings(db, projectId, ownerAccountId, settings, now);
-  countReportsFrom(db, projectId, before, settings, now);
-  closeAlertsWithoutRule(db, projectId, settings, now);
-  const bill = before !== undefined && billAsked(before) !== billAsked(settings);
-  if (settings.enabled && (!before || other || bill || listAsked(before) !== listAsked(settings))) void checkAgain(projectId, bill);
+  const db = await awsCostDatabase(), isCurrent = (board: Board | undefined): boolean => (board?.updatedAt ?? null) === replaces;
+  const board = getBoard(db, projectId), known = board ? monitorsOf(db, board) : [], wanted = new Map(settings.accounts.map((account) => [account.id, accountSettings(settings, account)]));
+  if (!isCurrent(board)) return null;
+  const differs = ({ id, settings: before }: Monitor, asked: (of: AccountSettings) => unknown): boolean => { const next = wanted.get(id); return !next || asked(before) !== asked(next); };
+  const otherCosts = known.filter((monitor) => differs(monitor, costsMeant)), otherCounting = known.filter((monitor) => differs(monitor, ({ bill }) => bill.enabled));
+  const left = await whileChanging(projectId, async () => {
+    const ended = await endInstants(known.filter((monitor) => !wanted.has(monitor.id) || instantAsked(wanted.get(monitor.id)!) === null || differs(monitor, instantAsked)));
+    await Promise.all([...otherCosts, ...otherCounting].map(({ id }) => settled(id)));
+    return ended;
+  });
+  // Nothing waits from here on until all of it is saved.
+  if (!isCurrent(getBoard(db, projectId))) return null;
+  for (const { id } of otherCosts) forgetHistory(db, id);
+  for (const { id } of otherCounting) forgetCosts(db, id);
+  const now = Date.now();
+  saveBoard(db, projectId, ownerAccountId, settings, now);
+  countReportsFrom(db, projectId, board?.settings, settings, now);
+  closeUnchecked(db, projectId, settings, now);
+  for (const [id, next] of wanted) {
+    const monitor = known.find((item) => item.id === id), bill = monitor !== undefined && differs(monitor, billAsked);
+    if (next.enabled && (!monitor || bill || otherCosts.includes(monitor) || otherCounting.includes(monitor) || differs(monitor, listAsked))) void checkAgain(id, bill);
+  }
   await awsCostsChanged(projectId);
   return left;
 }
 
-/** Stops following a project's costs and removes everything kept about them. Answers what could not be taken out of the account. */
+/** Stops following a project's costs and removes everything kept about them. Answers what could not be taken out of the accounts. */
 export async function removeAwsCosts(projectId: string): Promise<string[]> {
-  await checks.get(projectId)?.done;
-  const left = await endInstant(projectId);
-  removeMonitor(await awsCostDatabase(), projectId);
+  const db = await awsCostDatabase(), monitors = monitorsOf(db, getBoard(db, projectId)!);
+  const left = await whileChanging(projectId, async () => {
+    const ended = await endInstants(monitors);
+    await Promise.all(monitors.map(({ id }) => settled(id)));
+    return ended;
+  });
+  removeBoard(db, projectId);
   await awsCostsChanged(projectId);
   return left;
 }
 
-/** Takes what was made in the account out of it before a project is deleted, while it is known whose credentials made it. The rest goes with the project. */
-export async function leaveAwsAccount(projectId: string): Promise<void> {
-  for (const what of await endInstant(projectId)) console.warn(`A project is deleted, and this is still in AWS. ${what}`);
+/** Takes what was made in the AWS accounts out of them before a project is deleted, while it is known whose credentials made it. The rest goes with the project. */
+export async function leaveAwsAccounts(projectId: string): Promise<void> {
+  const db = await awsCostDatabase(), board = getBoard(db, projectId);
+  for (const what of board ? await endInstants(monitorsOf(db, board)) : []) console.warn(`A project is deleted, and this is still in AWS. ${what}`);
 }

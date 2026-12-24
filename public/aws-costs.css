@@ -24,6 +24,7 @@
 .aws-card { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 100%; padding-top: 14px; }
 .aws-card > .usage-heading { padding: 0 18px; }
 .aws-card .usage-title h2 { overflow: hidden; max-width: 28ch; text-overflow: ellipsis; white-space: nowrap; }
+.aws-status { margin-left: 10px; color: var(--muted); font-weight: 400; letter-spacing: 0; text-transform: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .aws-card .usage-head-actions select { width: auto; max-width: 220px; min-height: 30px; padding-block: 3px; font-size: 12.5px; }
 .aws-body { container: aws / inline-size; overflow-y: auto; padding: 14px 18px 22px; overscroll-behavior: contain; }
 /* The last line can be scrolled clear of Bob's button, which on a phone is in this page and not over a tab bar. */
@@ -39,6 +40,11 @@
 .aws-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .aws-toolbar > select { width: auto; min-height: 36px; padding-block: 5px; font-size: 13px; }
 .aws-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+/* Which of several AWS accounts the page is about. */
+.aws-filter { display: flex; flex-wrap: wrap; gap: 6px; }
+.aws-chip { min-height: 32px; max-width: 100%; overflow: hidden; padding: 4px 13px; border: 1px solid var(--line-strong); border-radius: 999px; background: none; color: var(--muted); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.aws-chip:hover { color: var(--text); }
+.aws-chip[aria-pressed="true"] { border-color: var(--text); background: var(--text); color: var(--bg); }
 .aws-content, .aws-view { min-width: 0; }
 .aws-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
 .aws-reading { opacity: 0.55; transition: opacity 0.15s 0.25s; }
@@ -125,6 +131,9 @@
 .aws-table small { color: var(--muted); font-size: 12px; }
 .aws-table .aws-idle { display: flex; align-items: flex-start; gap: 6px; margin-top: 3px; color: var(--text); }
 .aws-idle .aws-state-icon { width: 14px; height: 14px; margin-top: 1px; font-size: 9.5px; }
+.aws-table .aws-account-state { display: flex; gap: 6px; margin: 2px 0; color: var(--text); overflow-wrap: anywhere; }
+.aws-table .aws-link { padding: 0; }
+.aws-table .aws-not-shown > td { opacity: 0.5; }
 .aws-breakdown td { vertical-align: middle; }
 .aws-open { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--text); font-weight: 600; text-align: left; }
 .aws-open::before { content: "›"; flex: none; width: 8px; color: var(--muted); font-size: 15px; line-height: 1; transition: transform 0.12s; }
@@ -183,22 +192,30 @@
 .aws-list-text > .atab-toggle ~ small { padding-left: 48px; }
 .aws-list-text .aws-problem { color: var(--text); }
 .aws-problem::before { content: "!"; display: inline-grid; place-items: center; width: 14px; height: 14px; margin-right: 6px; border-radius: 50%; background: var(--aws-warning); color: #2b1d00; font: 700 9.5px/1 var(--sans); }
-.aws-edit-list > .ghost { align-self: flex-start; }
+.aws-edit-list { align-self: stretch; }
+/* An open editor has a Save of its own. */
+.aws-settings:has(.aws-editor) > .aws-save { display: none; }
 .aws-list > .aws-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 6px 0; padding: 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-ctl); outline: 0; }
 .aws-list > .aws-editor + li { border-top: 0; }
 .aws-reports > li { flex-direction: column; gap: 9px; }
 .aws-error { margin: 0; color: var(--danger); font-size: 13px; }
 .aws-error:empty { display: none; }
+ul.aws-error { display: grid; gap: 4px; padding: 0; list-style: none; overflow-wrap: anywhere; }
 .aws-button { display: inline-flex; align-items: center; text-decoration: none; }
 .aws-words { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: end; align-self: stretch; padding: 11px 13px; border-radius: var(--radius-ctl); background: var(--field); }
 .aws-words .compact { min-height: 38px; }
 .aws-words small { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; }
 .aws-words small:empty { display: none; }
 .aws-fieldset { display: grid; gap: 12px; align-self: stretch; min-width: 0; margin: 0; padding: 12px 14px 14px; border: 1px solid var(--line); border-radius: var(--radius-ctl); }
+.atab-grid > .aws-fieldset { grid-column: 1 / -1; }
 .aws-fieldset legend { padding: 0 5px; font-size: 13px; font-weight: 600; }
 .aws-sections { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 7px 14px; }
 .aws-sections label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.aws-sections input { width: 16px; height: 16px; min-width: 0; margin: 0; accent-color: var(--accent); }
+.aws-event-group > .aws-fieldset { padding: 8px 0 4px 16px; border: 0; }
+.aws-event-group legend { display: none; }
+.aws-ways { align-self: stretch; }
+.aws-ways .aws-sections { grid-template-columns: minmax(0, 1fr); }
+.aws-sections input { flex: none; width: 16px; height: 16px; min-width: 0; margin: 0; accent-color: var(--accent); }
 .aws-channels, .aws-schedule-field, .aws-schedule { display: grid; gap: 12px; min-width: 0; align-self: stretch; }
 .aws-schedule-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 14px; }
 /* A channel that cannot be chosen says why; only its switch fades. */
@@ -214,7 +231,9 @@
 .aws-short { width: min(100%, 420px); }
 .aws-intro h3 { font: 600 19px var(--serif); }
 .aws-policy { min-width: 0; }
-.aws-policy summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+:is(.aws-policy, .aws-event-group) > summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.aws-policy > .atab-stack { margin-top: 10px; }
+.aws-adding { padding: 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-ctl); }
 .aws-policy pre { max-height: 240px; overflow: auto; margin: 10px 0; padding: 10px 12px; border-radius: var(--radius-ctl); background: var(--field); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .aws-policy .atab-hint { margin-top: 6px; }
 .aws-access:empty { display: none; }
@@ -246,7 +265,7 @@
   .aws-card .usage-tabs button { flex: none; }
   .aws-card .usage-icon-button { width: 44px; height: 44px; }
   .aws-card .usage-head-actions { margin-left: auto; padding-bottom: 0; }
-  .aws-card .usage-updated { display: none; }
+  .aws-card .usage-head-actions select { max-width: 132px; }
   .aws-body { padding: 12px 12px calc(20px + env(safe-area-inset-bottom)); }
   .aws-panel { padding: 13px 14px 15px; }
   .aws-panel .aws-hero { font-size: 48px; }

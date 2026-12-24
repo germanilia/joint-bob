@@ -68,7 +68,7 @@ export function createBreakdown(ctx) {
   async function load() {
     const mine = ++asked;
     element.classList.add("aws-reading");
-    const next = await ctx.ask("breakdown", { period: ctx.period(), dimension });
+    const next = await ctx.ask("breakdown", { accounts: ctx.picked(), period: ctx.period(), dimension });
     if (mine !== asked) return;
     element.classList.remove("aws-reading");
     if (!next) return;

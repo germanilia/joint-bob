@@ -6,17 +6,18 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import test, { after, beforeEach } from "node:test";
 import { readAwsCosts } from "../src/aws-costs/check.js";
-import { defaultSettings, type AwsCostSettings } from "../src/aws-costs/config.js";
+import { defaultAccount, defaultSettings, type Followed } from "../src/aws-costs/config.js";
 import { forgetInstanceRole } from "../src/aws-costs/credentials.js";
 import { DAY_MS, HOUR_MS } from "../src/aws-costs/days.js";
 import { deedOf } from "../src/aws-costs/deeds.js";
-import { ensureAwsCostSchema, getMonitor, readEntries, readLive, saveSettings, type Monitor } from "../src/aws-costs/store.js";
+import { ensureAwsCostSchema, getMonitor, readEntries, readLive, saveBoard, type Monitor } from "../src/aws-costs/store.js";
 import type { Suspicion } from "../src/aws-costs/suspicions.js";
-import { judgeEvents, readHistory, watchUse, type History } from "../src/aws-costs/watch.js";
+import { arrivedRecord, type ArrivedEvent } from "../src/aws-costs/trail.js";
+import { judgeEvents, readHistory, watchList, watchUse, type History } from "../src/aws-costs/watch.js";
 import { openNodeDatabase } from "../src/node-database.js";
-import { emptyAccount, startFakeAws, type BillLine, type FakeAccount, type FakeEvent } from "./fake-aws.js";
+import { emptyAccount, recorded, startFakeAws, type BillLine, type FakeAccount, type FakeEvent } from "./fake-aws.js";
 
-const PROJECT = "shop", MINUTE = 60_000, NOW = Date.parse("2026-12-23T12:00:00Z"), HOME = "eu-central-1", US = "us-east-1", OWN = "111122223333", THEIRS = "999988887777";
+const PROJECT = "shop", ACCOUNT = "6d1f0a3e-5b7c-4d2a-9e8f-0c1b2a3d4e5f", MINUTE = 60_000, NOW = Date.parse("2026-12-23T12:00:00Z"), HOME = "eu-central-1", US = "us-east-1", OWN = "111122223333", THEIRS = "999988887777";
 const OFFICE = "203.0.113.7", STRANGE = "185.220.101.4", MACHINE = "i-0abc1234567890def";
 const EC2 = "Amazon Elastic Compute Cloud - Compute", S3 = "Amazon Simple Storage Service", POLLY = "Amazon Polly";
 
@@ -37,7 +38,7 @@ function event(who: string, what: string, ago: number, more: Partial<FakeEvent> 
 }
 /** The same on several days of the last weeks. */
 const usual = (who: string, what = "ec2:StopInstances", more: Partial<FakeEvent> = {}): FakeEvent[] => [50, 30, 10, 3].map((days) => event(who, what, days * DAY_MS, more));
-const times = (howMany: number, make: (index: number) => FakeEvent): FakeEvent[] => Array.from({ length: howMany }, (_, index) => make(index));
+const times = <T>(howMany: number, make: (index: number) => T): T[] => Array.from({ length: howMany }, (_, index) => make(index));
 const secret = (name: string): Partial<FakeEvent> => ({ request: { secretId: name } });
 const signIn = (who: string, ago: number, outcome: "Success" | "Failure", more: Partial<FakeEvent> = {}): FakeEvent =>
   event(who, "signin:ConsoleLogin", ago, { region: US, response: { ConsoleLogin: outcome }, extra: { MFAUsed: "Yes" }, ...more });
@@ -47,12 +48,13 @@ const company = (events: FakeEvent[] = [], more: (day: string) => BillLine[] = (
   ...emptyAccount(), role: { name: "joint-bob", accessKeyId: "ASIAROLE", token: "session" }, keys: { ASIAROLE: { token: "session" } }, regions: [US, HOME, "us-west-2"], events,
   bill: (day) => day < "2026-12-22" ? [{ service: EC2, usage: "EUC1-BoxUsage:m6i.large", region: HOME, usd: 4.8, quantity: 48 }, ...more(day)] : [],
 });
-const setUp = (security: Partial<AwsCostSettings["security"]> = {}): void => saveSettings(db, PROJECT, null, { ...defaultSettings("UTC"), credentials: { kind: "instance-role" }, security: { enabled: true, instant: false, expected: [], ...security } }, NOW);
-const monitor = (): Monitor => getMonitor(db, PROJECT)!;
+const setUp = (security: Partial<Followed["security"]> = {}): void => saveBoard(db, PROJECT, null, { ...defaultSettings("UTC"),
+  accounts: [{ ...defaultAccount("UTC"), id: ACCOUNT, name: "Shop", credentials: { kind: "instance-role" }, bill: { enabled: true, hours: 8 }, security: { enabled: true, instant: false, expected: [], ...security } }] }, NOW);
+const monitor = (): Monitor => getMonitor(db, ACCOUNT)!;
 let history: History;
 /** What has happened since the last time. */
 async function look(at: number, thorough = true): Promise<Suspicion[]> {
-  history = await readHistory(db, monitor(), readLive(db, PROJECT)!, thorough, at);
+  history = await readHistory(db, monitor(), readLive(db, ACCOUNT)!, thorough, at);
   return judgeEvents(db, monitor(), history.records, at, history);
 }
 /** A check, and a look at what has happened. */
@@ -60,8 +62,10 @@ async function watch(at = NOW, billing = false): Promise<Suspicion[]> {
   const { regions } = await readAwsCosts(db, monitor(), billing, at);
   return [...await watchUse(db, monitor(), regions, at), ...await look(at)];
 }
+/** Somebody does something, and EventBridge brings it by itself. */
+const arrive = (happened: FakeEvent): Promise<Suspicion[]> => judgeEvents(db, monitor(), [arrivedRecord(recorded(fake.account, happened) as ArrivedEvent, happened.region)], happened.at);
 const told = (found: Suspicion[]): string[] => found.map(({ kind, severity, title }) => `${kind} ${severity}: ${title}`).sort();
-const kept = (): Suspicion[] => readEntries<Suspicion>(db, PROJECT, "suspicion");
+const kept = (): Suspicion[] => readEntries<Suspicion>(db, ACCOUNT, "suspicion");
 
 beforeEach(() => {
   db = openNodeDatabase(path.join(mkdtempSync(path.join(folder, "node-")), "node.db"));
@@ -90,8 +94,12 @@ const DEEDS: Array<[what: string, request: object, told: string | null]> = [
   ["iam:PutRolePolicy", { roleName: "app", policyDocument: JSON.stringify({ Statement: { Effect: "Allow", Action: "s3:*", Resource: "*" } }) }, null],
   ["iam:CreateRole", role({ AWS: `arn:aws:iam::${THEIRS}:root` }), `identity medium: let AWS account ${THEIRS} take the role partner`],
   ["iam:CreateRole", role({ AWS: "*" }), "identity high: let everyone take the role partner"],
-  ["iam:CreateRole", role({ AWS: `arn:aws:iam::${OWN}:root` }), null],
-  ["iam:CreateRole", role({ Service: "ec2.amazonaws.com" }), null],
+  ["iam:CreateRole", role({ AWS: `arn:aws:iam::${OWN}:root` }), "identity medium: created the role partner"],
+  ["iam:CreateRole", role({ Service: "ec2.amazonaws.com" }), "identity medium: created the role partner"],
+  ["iam:UpdateAssumeRolePolicy", role({ AWS: `arn:aws:iam::${THEIRS}:root` }), `identity medium: let AWS account ${THEIRS} take the role partner`],
+  ["iam:UpdateAssumeRolePolicy", role({ Service: "ec2.amazonaws.com" }), null],
+  ["iam:CreateServiceSpecificCredential", { userName: "demo", serviceName: "bedrock.amazonaws.com", credentialAgeDays: 30 }, "identity high: created a Bedrock API key for demo"],
+  ["iam:CreateServiceSpecificCredential", { userName: "demo", serviceName: "codecommit.amazonaws.com" }, "identity medium: created credentials for codecommit for demo"],
   ["ec2:AuthorizeSecurityGroupIngress", firewall(22, 22, "0.0.0.0/0"), "public high: opened SSH (22) to the whole internet in sg-1"],
   ["ec2:AuthorizeSecurityGroupIngress", firewall(-1, -1, "0.0.0.0/0", "-1"), "public high: opened nearly every port to the whole internet in sg-1"],
   ["ec2:AuthorizeSecurityGroupIngress", firewall(443, 443, "0.0.0.0/0"), null],
@@ -141,7 +149,7 @@ const SCENES: Array<{ what: string; events: FakeEvent[]; told: string[] }> = [
   { what: "an administrator and one more user", events: [...usual("admin", "iam:CreateUser", { region: US }), event("admin", "iam:CreateUser", 20 * MINUTE, { region: US, request: { userName: "new" } })], told: ["identity medium: admin created the user new"] },
   { what: "a program that makes users all the time", events: [...usual("onboarding / 5f3e9a77c1d2b4e60", "iam:CreateUser", { region: US }), event("onboarding / 5f3e9a77c1d2b4e60", "iam:CreateUser", 20 * MINUTE, { region: US, request: { userName: "customer-7" } })], told: [] },
   { what: "a program that suddenly makes many", events: [...usual("signup / 5f3e9a77c1d2b4e60", "iam:CreateAccessKey", { region: US }), ...times(3, (index) => event("signup / 5f3e9a77c1d2b4e60", "iam:CreateAccessKey", (20 - index) * MINUTE, { region: US, request: { userName: `customer-${index}` } }))], told: ["identity high: signup created 3 users, keys or passwords within an hour"] },
-  { what: "many users", events: [...usual("ana"), ...times(3, (index) => event("ana", "iam:CreateUser", (20 - index) * MINUTE, { region: US, request: { userName: `backup-${index}` } }))], told: ["identity high: ana created 3 users, keys or passwords within an hour"] },
+  { what: "many users", events: [...usual("ana"), ...times(3, (index) => event("ana", "iam:CreateUser", (20 - index) * MINUTE, { region: US, request: { userName: `backup-${index}` } }))], told: ["identity high: ana created 3 users, keys or passwords within an hour", ...times(3, (index) => index).map((index) => `identity medium: ana created the user backup-${index}`)] },
   { what: "a developer whose tests clean up after themselves", events: [...usual("yael", "dynamodb:DeleteTable", { request: { tableName: "test-1" } }), ...times(4, (index) => event("yael", "dynamodb:DeleteTable", (20 - index) * MINUTE, { request: { tableName: `test-${index}` } }))], told: [] },
   { what: "a database given away, as before", events: [...usual("omri", "rds:ModifyDBSnapshotAttribute", { request: { dBSnapshotIdentifier: "orders-0", valuesToAdd: [THEIRS] } }), event("omri", "rds:ModifyDBSnapshotAttribute", 20 * MINUTE, { request: { dBSnapshotIdentifier: "orders-1", valuesToAdd: [THEIRS] } })], told: [`database high: omri gave AWS account ${THEIRS} the database snapshot orders-1`] },
   { what: "logging switched off", events: [...usual("engineer / tal", "cloudtrail:StopLogging", { request: { name: "main" } }), event("engineer / tal", "cloudtrail:StopLogging", 20 * MINUTE, { request: { name: "main" } })], told: ["protection high: engineer / tal stopped the CloudTrail trail main"] },
@@ -196,6 +204,22 @@ test("a program that does more than can be looked up is known after three days",
   assert.deepEqual(told(await watch(NOW + 4 * DAY_MS + 5 * MINUTE)), ["address high: web acts from an unknown address, 91.1.2.3"]);
 });
 
+test("what is read later though it was done earlier is compared with the time before all of it", async () => {
+  const scale = "autoscaling:SetDesiredCapacity";
+  // Every three minutes for a day is more than one look reads.
+  fake.account = company([...usual("scaler / scaler", scale), ...times(480, (index) => event("scaler / scaler", scale, index * 3 * MINUTE)), ...usual("dana"), event("dana", "polly:PutLexicon", 20 * HOUR_MS)]);
+  assert.deepEqual(told(await watch()), []);
+  assert.deepEqual(told(await watch(NOW + MINUTE)), ["new medium: First use of polly: PutLexicon by dana"], "the older part of the day");
+});
+
+test("what one machine did before says nothing about the others with its role", async () => {
+  const token = secret("ci/token"), runner = (index: number, what: string, ago: number, more = {}) => event(`runner / i-0${String(index).repeat(16)}`, what, ago, { from: "3.120.4.5", ...more });
+  // Each of them runs for some minutes, and reads what the ones before it read too.
+  const runs = times(6, (index) => [runner(index, "ec2:DescribeTags", (index * 50 + 9) * MINUTE), runner(index, "secretsmanager:GetSecretValue", (index * 50 + 5) * MINUTE, token)]).flat();
+  fake.account = company([...usual("scaler / scaler", "secretsmanager:GetSecretValue", token), event("scaler / scaler", "secretsmanager:GetSecretValue", 8 * HOUR_MS, token), ...runs]);
+  assert.deepEqual(told(await watch()), []);
+});
+
 test("what could not be read is judged when it can be", async () => {
   fake.account = company([...usual("engineer / omer"), event("engineer / omer", "ec2:StopInstances", 20 * MINUTE)]);
   assert.deepEqual(await watch(), []);
@@ -223,7 +247,7 @@ test("a database that is used far more than in the weeks before is told once", a
   assert.deepEqual(others, []);
   assert.deepEqual([found.kind, found.severity, found.title, found.at], ["database", "medium", "The database orders is used far more than ever: 90 connections at once", peak]);
   assert.match(found.text, /The most in the two weeks before was 12 connections at once/);
-  const asked = () => fake.requests.filter((request) => request.action === "GetMetricData" && request.body.MetricDataQueries[0].Label).length, before = asked();
+  const asked = () => fake.requests.filter((request) => request.action === "GetMetricData" && request.body.MetricDataQueries[0].Label?.includes("DBInstanceIdentifier")).length, before = asked();
   assert.deepEqual(await watch(NOW + 10 * MINUTE), []);
   assert.equal(asked(), before, "it costs money, so it is asked for once an hour");
   assert.deepEqual(await watch(NOW + HOUR_MS), []);
@@ -260,6 +284,62 @@ test("what GuardDuty found is told, and again when it changes, also when a regio
   assert.deepEqual(await watch(NOW + 10 * MINUTE), []);
   fake.account.guardDuty = { [HOME]: [finding(8, NOW + 15 * MINUTE)] };
   assert.deepEqual(told(await watch(NOW + 20 * MINUTE)), ["guardduty high: An instance asks for a mining pool."]);
+});
+
+test("a role, a Bedrock API key and a role for outsiders that a person makes are told each time, also when they make the same again a minute later", async () => {
+  const make = (what: string, minutes: number, request: object, who = "demo"): FakeEvent => event(who, what, -minutes * MINUTE, { region: US, request }), key = { userName: "BedrockAPIKey-x1", serviceName: "bedrock.amazonaws.com" };
+  fake.account = company([...usual("demo"), ...usual("terraform / 5f3e9a77c1d2b4e60", "iam:CreateRole", { region: US, request: role({ Service: "ec2.amazonaws.com" }) })]);
+  await watch();
+  const [first] = await arrive(make("iam:CreateServiceSpecificCredential", 1, key));
+  assert.deepEqual([first.severity, first.title, first.text, first.actor, first.last], ["high", "demo created a Bedrock API key for BedrockAPIKey-x1", "Whoever has it can use the models of this account, at its cost. demo was not seen doing this before.", "demo", NOW + MINUTE]);
+  const [again] = await arrive(make("iam:CreateServiceSpecificCredential", 2, key));
+  assert.equal(again.title, first.title);
+  assert.notEqual(again.id, first.id, "another incident, so that it is told again");
+  assert.deepEqual(told(await arrive(make("iam:CreateRole", 3, role({ Service: "lambda.amazonaws.com" })))), ["identity medium: demo created the role partner"]);
+  assert.deepEqual(told(await arrive(make("iam:CreateRole", 4, role({ AWS: `arn:aws:iam::${THEIRS}:root` })))), [`identity medium: demo let AWS account ${THEIRS} take the role partner`]);
+  assert.deepEqual(told(await arrive(make("iam:CreateRole", 5, role({ AWS: "*" })))), ["identity high: demo let everyone take the role partner", "identity medium: demo created 3 roles within an hour"]);
+  assert.deepEqual(told(await arrive(make("iam:CreateRole", 6, role({ Service: "ec2.amazonaws.com" }), "terraform / 5f3e9a77c1d2b4e60"))), [], "a program that makes roles all the time");
+});
+
+const GPU = "g5.2xlarge", FIRST = "i-0aaa1111bbbb2222c";
+/** Somebody starts machines, or AWS refuses it. */
+const start = (who: string, minutes: number, ids: string[], more: Partial<FakeEvent> = {}): FakeEvent =>
+  event(who, "ec2:RunInstances", -minutes * MINUTE, { request: { instanceType: GPU, minCount: 1, maxCount: ids.length || 1 }, response: { instancesSet: { items: ids.map((instanceId) => ({ instanceId })) } }, ...more });
+
+test("the first GPU machine is told with its price when somebody starts it, or tries to, and not one beside it", async () => {
+  fake.account = company([...usual("dana"), ...usual("omer")]);
+  fake.account.prices = { [`EUC1-BoxUsage:${GPU}`]: 1.516, "EUC1-BoxUsage:p5.48xlarge": 60 };
+  await watch();
+  assert.deepEqual(await arrive(start("dana", 1, [], { error: "Client.DryRunOperation", response: undefined })), [], "only asked whether they may");
+  const [tried] = await arrive(start("dana", 2, [], { error: "Client.VcpuLimitExceeded", response: undefined }));
+  assert.deepEqual([tried.kind, tried.severity, tried.title, tried.text], ["gpu", "medium", `dana tried to start a GPU machine, ${GPU}`, "AWS refused it: Client.VcpuLimitExceeded. No GPU machine runs in this account."]);
+  const [started, ...others] = await arrive(start("dana", 3, [FIRST]));
+  assert.deepEqual([started.severity, started.title, started.text, others.length], ["medium", `dana started a GPU machine, ${GPU}: $1.52 an hour`, "No other GPU machine runs in this account. That is $1,106.68 a month if it keeps running.", 0]);
+  assert.deepEqual(await arrive(start("omer", 4, ["i-0bbb1111bbbb2222c"])), [], "one that was started a minute before runs, though no list has it yet");
+  fake.account.instances = [{ region: HOME, id: FIRST, type: GPU, name: "training", launched: new Date(NOW + 3 * MINUTE).toISOString() }];
+  await readAwsCosts(db, monitor(), false, NOW + 5 * MINUTE);
+  assert.deepEqual(await arrive(start("omer", 30, ["i-0ccc1111bbbb2222c"])), [], "the list has the first one");
+  fake.account.instances = [];
+  await readAwsCosts(db, monitor(), false, NOW + 31 * MINUTE);
+  assert.deepEqual(told(await arrive(start("omer", 32, ["i-0ddd1111bbbb2222c", "i-0eee1111bbbb2222c"], { request: { instanceType: "p5.48xlarge" } }))), ["gpu high: omer started 2 GPU machines, p5.48xlarge: $120.00 an hour"], "none ran any more");
+});
+
+test("a GPU machine that no event names is told from the list, and every first one where nobody watches the events", async () => {
+  const listed = async (minutes: number): Promise<string[]> => told(watchList(db, monitor(), await readAwsCosts(db, monitor(), false, NOW + minutes * MINUTE), NOW + minutes * MINUTE));
+  fake.account.prices = { [`EUC1-BoxUsage:${GPU}`]: 1.516, "EUC1-Host:ml.g5.xlarge": 1.5 };
+  assert.deepEqual(await listed(0), []);
+  const machine = { region: HOME, id: FIRST, type: GPU, name: "training" }, endpoint = { region: HOME, name: "ranker", type: "ml.g5.xlarge", count: 1 };
+  fake.account.instances = [machine];
+  assert.deepEqual(await listed(1), [], "its event tells who started it");
+  Object.assign(fake.account, { instances: [], endpoints: [endpoint] });
+  assert.deepEqual(await listed(2), ["gpu medium: A GPU machine runs: ranker, ml.g5.xlarge: $1.50 an hour"]);
+  fake.account.endpoints.push({ ...endpoint, name: "ranker-2" });
+  assert.deepEqual(await listed(3), [], "the first one still runs");
+  setUp({ enabled: false });
+  fake.account.endpoints = [];
+  assert.deepEqual(await listed(4), []);
+  fake.account.instances = [machine];
+  assert.deepEqual(await listed(5), [`gpu medium: A GPU machine runs: training, ${GPU}: $1.52 an hour`]);
 });
 
 test("with the look at the account switched off a check only judges the bill", async () => {

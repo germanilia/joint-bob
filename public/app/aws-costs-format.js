@@ -1,5 +1,6 @@
 // Words, amounts and small pieces shared by the views of the AWS costs page.
 import { dollars } from "./aws-cost-charts.js";
+import { eventWords } from "./aws-costs-events.js";
 import { makeButton } from "./relay-ui.js";
 
 /** An element with its properties and children. `testid` and `attrs` become attributes; an absent child is left out. */
@@ -21,8 +22,15 @@ const KINDS = {
   instance: "EC2 instance", volume: "EBS volume", address: "Public IPv4 address", "nat-gateway": "NAT gateway", "vpc-endpoint": "VPC endpoint", "load-balancer": "Load balancer", database: "Database",
   cache: "ElastiCache cluster", search: "OpenSearch domain", warehouse: "Redshift cluster", kubernetes: "EKS cluster", fargate: "Fargate service", "machine-learning": "SageMaker",
 };
+/** What the AWS accounts of the board that is shown are called. */
+let called = new Map();
+export const nameAccounts = (accounts) => { called = new Map(accounts.map(({ id, name }) => [id, name])); };
+/** The name of the account something is in, where there are several to tell apart. */
+export const accountName = (account) => called.size > 1 && called.get(account) || "";
+export const accountWords = (ids) => new Intl.ListFormat("en").format(ids.map((id) => called.get(id)));
+
 /** "EC2 instance, g5.2xlarge, us-east-1". */
-export const resourceWords = ({ kind, detail, region }) => [KINDS[kind], detail, region].filter(Boolean).join(", ");
+export const resourceWords = ({ kind, detail, region, account }) => [KINDS[kind], detail, region, accountName(account)].filter(Boolean).join(", ");
 
 export const SOURCE_NAMES = {
   billing: "The bill (Cost Explorer)", forecast: "AWS's forecast", detector: "AWS Cost Anomaly Detection", resources: "Running resources", prices: "Public prices", usage: "Usage (CloudWatch)", activity: "Activity (CloudTrail)",
@@ -31,7 +39,7 @@ export const SOURCE_NAMES = {
 
 /** What can look suspicious, as src/aws-costs/config.ts SUSPICION_KINDS has it. */
 export const SUSPICIONS = {
-  new: "New services and regions", usage: "Unusual usage", address: "Unknown IP addresses", secrets: "Secrets", database: "Databases", identity: "New users, keys and rights", signin: "Sign-ins", refused: "Refused requests",
+  new: "New services and regions", gpu: "GPU machines", usage: "Unusual usage", address: "Unknown IP addresses", secrets: "Secrets", database: "Databases", identity: "New users, keys and rights", signin: "Sign-ins", refused: "Refused requests",
   protection: "Protection switched off", public: "Open to the internet", guardduty: "GuardDuty findings",
 };
 
@@ -58,6 +66,19 @@ export const moment = (at) => new Date(at).toLocaleString(undefined, { month: "s
 /** When something began that can be years old: its time only matters in the first days. */
 export const sinceWords = (at) => Date.now() - at < 7 * 86_400_000 ? moment(at) : new Date(at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 
+/** Some seconds or minutes: "4 s", "3 min". */
+export const lasting = (ms) => ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`;
+/** The same as `ago`, to the second while it is that new. */
+const justAgo = (at) => Date.now() - at < 60_000 ? `${lasting(Date.now() - at)} ago` : ago(at);
+const soon = (at) => at - Date.now() < 60_000 ? at - Date.now() < 1000 ? "now" : `in ${lasting(at - Date.now())}` : ahead(at);
+
+const COUNTING = { ago: justAgo, soon };
+/** A time in words that go on counting while they are on the page: how long `ago`, or how `soon`. */
+export const counting = (how, at) => el("time", { attrs: { "data-counts": how, "data-at": at } }, COUNTING[how](at));
+export function countOn(box) {
+  for (const node of box.querySelectorAll("time[data-counts]")) node.textContent = COUNTING[node.dataset.counts](Number(node.dataset.at));
+}
+
 export function ago(at) {
   const minutes = Math.round((Date.now() - at) / 60_000);
   if (minutes < 1) return "just now";
@@ -78,6 +99,8 @@ export function ahead(at) {
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const pad = (value) => String(value).padStart(2, "0");
 const every = (number, unit) => `Every ${number === 1 ? unit : `${number} ${unit}s`}`;
+/** "Every 10 seconds", "Every minute", "Every 2 hours". */
+export const everyWords = (seconds) => seconds % 60 ? every(seconds, "second") : seconds % 3600 ? every(seconds / 60, "minute") : every(seconds / 3600, "hour");
 
 /** A schedule in words: "Every 5 minutes, on Mon, Tue, Wed, not from 22:00 to 08:00". */
 export function scheduleWords(schedule) {
@@ -93,6 +116,10 @@ export function scheduleWords(schedule) {
 
 // ---- what the server names by a code ----
 
+/** An alert can wait for many events; a sentence has the first ones. */
+const EVENTS_NAMED = 6;
+const eventsNamed = (names) => [...names.slice(0, EVENTS_NAMED).map(eventWords), ...(names.length > EVENTS_NAMED ? [`${names.length - EVENTS_NAMED} more`] : [])].join("; ");
+
 /** What an alert waits for, as a sentence. */
 export function conditionWords(condition) {
   const of = condition.service ? ` for ${condition.service}` : "";
@@ -100,11 +127,12 @@ export function conditionWords(condition) {
     case "spend": return `Spending${of} ${{ day: "today", week: "this week", month: "this month" }[condition.period]} reaches ${dollars(condition.usd)}`;
     case "forecast": return `The month is heading for ${condition.usd === null ? `${condition.percentOfBudget}% of the budget` : dollars(condition.usd)} or more`;
     case "rate": return `The cost${of} right now is ${dollars(condition.usdPerHour)} an hour or more`;
+    case "spike": return `The cost right now jumps by ${dollars(condition.usdPerHour)} an hour or more, and by ${condition.percent}% or more, within ${count(condition.minutes, "minute")}`;
     case "increase": return `Yesterday's cost${of} was ${condition.percent}% above the week before, by at least ${dollars(condition.minUsd)}`;
     case "anomaly": return `Unusual spending of ${dollars(condition.minUsd)} or more`;
     case "suspicion": return `${{ low: "Anything suspicious", medium: "Something suspicious that is worth a look", high: "Something suspicious that is serious" }[condition.severity]}${condition.kinds.length ? `, of these kinds: ${condition.kinds.map((kind) => SUSPICIONS[kind]).join(", ")}` : ""}`;
     case "resource": return `Something new runs${condition.text ? ` that matches “${condition.text}”` : ""}${condition.minUsdPerHour ? `, for ${dollars(condition.minUsdPerHour)} an hour or more` : ""}`;
-    case "event": return `${condition.names.join(", ")}${condition.actor ? ` by ${condition.actor}` : ""} is recorded in CloudTrail`;
+    case "event": return `One of these is done in AWS${condition.actor ? ` by ${condition.actor}` : ""}: ${eventsNamed(condition.names)}`;
     case "question": return `The AI answers yes to: “${condition.text}”`;
   }
 }
@@ -128,7 +156,7 @@ const filled = new WeakMap();
  * stays. Otherwise the focus stays on the control in the same place.
  */
 export function refill(box, nodes) {
-  const next = nodes.map((node) => node.outerHTML).join("");
+  const next = nodes.map((node) => typeof node === "string" ? node : node.outerHTML).join("");
   if (box.hasChildNodes() && filled.get(box) === next) return;
   const controls = () => [...box.querySelectorAll("a, button, input, summary")], at = controls().indexOf(document.activeElement);
   box.replaceChildren(...nodes);

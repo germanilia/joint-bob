@@ -82,6 +82,12 @@ export interface MonthForecast {
 
 const rangeOf = (days: Array<{ usd: number; low: number; high: number }>) => ({ usd: sum(days.map((day) => day.usd)), low: sum(days.map((day) => day.low)), high: sum(days.map((day) => day.high)) });
 
+/** The day a budget runs out; null when it does not, or when there is none. */
+export function reachedOn(points: ForecastPoint[], budget: number | null): string | null {
+  let reached = 0;
+  return budget === null ? null : points.find((point) => (reached += point.usd) >= budget)?.day ?? null;
+}
+
 export function monthForecast(days: CostDay[], aws: ForecastDay[], hourly: number, budget: number | null, now: number): MonthForecast {
   const today = dayOf(now), first = firstOfMonth(today), next = monthStart(today, 1);
   const soFar = days.filter((day) => day.day >= first), spent = sum(soFar.map((day) => day.usd)), todayUsd = soFar.at(-1)?.usd ?? 0;
@@ -97,13 +103,11 @@ export function monthForecast(days: CostDay[], aws: ForecastDay[], hourly: numbe
   };
   const past = soFar.filter((day) => day.day < today).map((day): ForecastPoint => ({ day: day.day, kind: day.state, usd: day.usd, low: day.usd, high: day.usd }));
   const points = [...past, ...daysBetween(today, next).map(ahead)], total = rangeOf(points);
-  let reached = 0;
-  const budgetReachedOn = budget === null ? null : points.find((point) => (reached += point.usd) >= budget)?.day ?? null;
   const after = aws.filter((day) => day.day >= next), daysNext = daysBetween(next, monthStart(today, 2)).length;
   const last = days.filter((day) => monthOf(day.day) === monthOf(monthStart(today, -1)));
   return {
     month: monthOf(today), spent, estimated: sum(soFar.filter((day) => day.state === "estimated").map((day) => day.usd)), total: total.usd, low: total.low, high: total.high, source,
-    atCurrentRate: spent + hourly * (hoursLeftToday + 24 * daysBetween(addDays(today, 1), next).length), budget, budgetReachedOn, days: points,
+    atCurrentRate: spent + hourly * (hoursLeftToday + 24 * daysBetween(addDays(today, 1), next).length), budget, budgetReachedOn: reachedOn(points, budget), days: points,
     nextMonth: after.length >= daysNext ? rangeOf(after) : null,
     lastMonth: last.length ? { usd: sum(last.map((day) => day.usd)), toSameDay: sum(last.filter((day) => day.day.slice(8) <= today.slice(8)).map((day) => day.usd)) } : null,
   };
@@ -122,7 +126,7 @@ export function unbilledRows(days: CostDay[], billed: BilledRow[], basis: "unble
 }
 
 export interface BreakdownRow { name: string; usd: number; share: number; previous: number | null; days: number[]; details: Array<{ name: string; usd: number; previous: number | null; quantity: number; unit: string }> }
-export interface Breakdown { dimension: string; from: string; to: string; days: string[]; total: number; previousTotal: number | null; rows: BreakdownRow[]; /** The first day whose bill is not complete. */ incompleteFrom: string }
+export interface Breakdown { dimension: string; from: string; to: string; days: string[]; total: number; previousTotal: number | null; rows: BreakdownRow[]; /** The first day whose bill is not complete; the day after the last one where no bill is read. */ incompleteFrom: string }
 
 /** What a name cost before. What is not billed yet has nothing to be compared with: the bill of the days before is complete. */
 const earlier = ({ name, previous }: { name: string; previous: number | null }): number | null => name === UNBILLED ? null : previous;
@@ -142,6 +146,6 @@ export function breakdown(rows: BilledRow[], basis: "unblended" | "amortized", d
   }
   const total = sum([...found.values()].map((entry) => entry.usd));
   const ranked = [...found.values()].filter((entry) => Math.abs(entry.usd) >= 0.005 || Math.abs(entry.previous ?? 0) >= 0.005).sort((left, right) => right.usd - left.usd);
-  return { dimension, from, to, days, total, previousTotal: comparable ? sum([...found.values()].map((entry) => entry.previous!)) : null, incompleteFrom: addDays(settledThrough(billedAt), 1),
+  return { dimension, from, to, days, total, previousTotal: comparable ? sum([...found.values()].map((entry) => entry.previous!)) : null, incompleteFrom: billedAt ? addDays(settledThrough(billedAt), 1) : addDays(to, 1),
     rows: ranked.map(({ parts, ...entry }) => ({ ...entry, previous: earlier(entry), share: total ? entry.usd / total : 0, details: [...parts.values()].map((part) => ({ ...part, previous: earlier(part) })).filter((part) => Math.abs(part.usd) >= 0.005 || Math.abs(part.previous ?? 0) >= 0.005).sort((left, right) => right.usd - left.usd) })) };
 }

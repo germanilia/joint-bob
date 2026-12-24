@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.408.0 — 2026-12-24
+
+- **AWS costs** follows several AWS accounts of a project on one page. Tick the access keys, AWS CLI profiles and the machine's own role you want, or paste IAM roles to take, and add them all at once. The buttons above the page choose which accounts it is about, and an alert or a report can be about some of them.
+- Costs no longer wait for AWS's bill. Joint Bob calculates them from what runs, what is used and AWS's prices, model by model for Bedrock. Read the bill as well if you want AWS's own numbers; accounts you follow already go on doing so.
+- What somebody starts shows with its price within seconds, not half a minute. Lightsail machines and Bedrock AgentCore are counted too.
+- An alert when the cost jumps: by the amount and the percent you choose, within the minutes you choose, with what grew and who started it.
+- An alert when the first GPU machine starts, when somebody tries to start one, when a role is created, and when a Bedrock API key is made. What a person does by hand is told each time.
+- Choose the events you want to be told of from a list, or name any other that CloudTrail records.
+- Set how often each account is read, from every 10 seconds to once a day, and how often the page is refreshed.
+- An alert stays on the page until you close it, and the **Alerts** tab says how long after it happened you were told.
+- When the network fails for a moment, what runs in AWS no longer looks as if it had stopped and started again.
+- Fewer false alarms: what a role has done for weeks is not told as its first time when CloudTrail's older events are read late, or when the role's machines come and go. In the first two days of an account, a busy hour is not unusual spending.
+- The **Anomalies** tab says at once when events begin to come within seconds. It could go on saying one to three minutes.
+- **Set up again**, for alerts within seconds, works however soon you press it. Pressed too early, it did nothing.
+
 ## 2.407.0 — 2026-12-24
 
 - AI-DLC can work across a workspace. Choose its projects from the workspace's header, and Joint Bob creates an orchestrator project whose repository holds the shared settings, specs and conversations.

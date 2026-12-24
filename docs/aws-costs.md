@@ -1,48 +1,69 @@
 # AWS costs
 
-A project can follow what it costs in AWS: what was billed, what it costs right now, where the month is heading, what is unusual, and who changed what. It also tells you what looks suspicious in the account: a service nobody used before, an unknown IP address, secrets or a database used in an unusual way, new users. Code reads all of it from AWS at the times you choose, and an AI explains it. Alerts and reports go to the channels Joint Bob already has.
+A project can follow what it costs in AWS, in one account or in several: what runs, what it costs right now, where the month is heading, what is unusual, and who changed what. It also tells you what looks suspicious, within seconds: a new user, role or key, the first GPU machine, a service nobody used before, an unknown IP address, secrets or a database used in an unusual way. Code reads all of it from AWS and calculates the costs, and an AI explains them. Alerts and reports go to the channels Joint Bob already has.
 
-Open the project's row menu and choose **AWS costs**. The first time, the page asks how to get into AWS. **Test access** says which parts the credentials may read, and **Start** begins. Every project has its own access, schedule, budget, alerts, reports and panels. **Settings → AWS costs** lists the projects this machine follows, with what each has spent and is heading for.
+Open the project's row menu and choose **AWS costs**. The first time, the page lists everything there is to get into AWS with. Tick one account or several and press **Start**: Joint Bob tries each of them first and says what does not work. Every project has its own accounts, budget, alerts, reports and panels. **Settings → AWS costs** lists the projects this machine follows, with what each has spent and is heading for.
 
 ## How current it is
 
-AWS does not bill in real time. It updates Cost Explorer up to three times a day, and a day is complete about a day after it ends. So the page does not wait for the bill: it also lists what runs, measures what is used and puts prices on both.
+AWS does not bill in real time: what somebody starts now is in Cost Explorer some hours later. So Joint Bob does not wait for it. It lists what runs, measures what is used and puts prices on both.
 
 | What | Where it comes from | Read |
 | --- | --- | --- |
-| Complete days by service, usage type, region, account and tag | Cost Explorer | Every 8 hours (1 to 24, your choice) |
-| The forecast for this month and the next | Cost Explorer's own forecast, or the current rate while AWS has too little history to make one | With the bill |
-| The cost right now, an hour | Three parts that do not overlap: what runs × its price, what CloudWatch counted in the last hour × what a unit cost on the bill, and everything else at its usual billed day | Every check |
-| Today and yesterday | The hourly cost measured since then, or the bill where it already says more | Every check |
-| Who changed what | CloudTrail's event history, or Amazon EventBridge | Twice a minute, or at once |
-| Unusual spending | The cost right now against the last week; billed days against the two weeks before them, and AWS Cost Anomaly Detection | Every check; with the bill |
-| What looks suspicious | The same events, the bill, the use of each database in CloudWatch, and Amazon GuardDuty where it is on | Twice a minute, or at once; the bill and GuardDuty with every check; the databases once an hour |
+| What runs, and what it costs an hour | The lists of resources, and AWS's public price list | With every scan. That is every minute, or as often as you choose for each account, from 10 seconds to a day. After somebody starts, stops or changes something, the lists it can be in are read within seconds |
+| What is used, such as the tokens of each Bedrock model | CloudWatch | Every 5 minutes, or every 1 to 60 |
+| What was spent today and this month | What everything cost an hour in the time between two scans, added up | With every scan |
+| The forecast for this month | What was spent, and the cost right now until the month ends | With every scan |
+| Who did what | CloudTrail's event history, or Amazon EventBridge | Twice a minute, or at once |
+| Jumps and unusual spending | The cost right now against some minutes ago, and against the last week | With every scan |
+| What looks suspicious | The same events, the use of each database in CloudWatch, and Amazon GuardDuty where it is on | Twice a minute, or at once; GuardDuty with every scan; the databases once an hour |
 
-A check runs every 5 minutes, about every minute while someone uses the page, and within about a minute after something was started or stopped. It takes 5 to 10 seconds. A new instance or database shows in it with its cost an hour, and with the person or role that started it once the event is known. Unusual spending needs two checks that agree, and the second one follows a minute after the first. Amounts that are measured and not billed yet are marked everywhere they are shown, and the bill replaces them when it arrives.
+The first scan also fills the month so far as well as it can be told: from when everything was started that runs now, and from what CloudWatch counted. Machines and containers that have ended by then are in it too, because AWS counts the vCPUs in use for its quotas; their types are those that were started last. In a real account where hundreds of short-lived machines come and go this came to $708, and the bill to $723. What else was deleted before the first scan, such as a load balancer, a NAT gateway or a database, is not known. Hours in which nothing was read, because the machine was off, count at what was known to run then. Amounts are US dollars and days are UTC days, as on the AWS bill.
 
-A price comes from your own bill when the bill has one, so discounts are included, and what is free or paid for in advance counts as it does on the bill. Otherwise it is AWS's public price. Hours in which nothing was read, because the machine was off, count at the usual billed day, or at what is known to have run then where that is more. Amounts are US dollars and days are UTC days, as on the AWS bill.
+The first scan takes about half a minute, and each one after it 5 to 10 seconds. Unusual spending against the last week needs two scans that agree, and the second one follows a minute after the first; a jump and everything somebody does are told at once.
 
 ### Within seconds
 
-CloudTrail's event history has an event one to three minutes after it happened, and sometimes later. If that is too slow, switch on **Tell me within seconds** under **Security** in the page's settings. The alert then goes out as soon as AWS hands the event on. In a real account that took:
+CloudTrail's event history has an event one to three minutes after it happened, and sometimes later. With **Tell me within seconds** the alert goes out as soon as AWS hands the event on. In a real account that took:
 
 | What was done | Seconds |
 | --- | --- |
-| A user or an access key was made | 2 to 5 |
+| A role, a user, an access key or a Bedrock API key was made | 2 to 7 |
+| Somebody tried to start a GPU machine, and AWS refused it | 2 to 6 |
+| A service was used that nobody had used in 90 days | 8 |
+| The cost jumped, because a machine for $0.53 an hour was started | 4 to 6 |
 | A secret was read, or the trail was changed | 2 to 6 |
 | A port was opened, or an address or a machine was started | 2 to 8 |
 | A database was changed | 1 to 7 |
 | A bucket was changed | 4 to 11 |
 | Something in DynamoDB, CloudWatch Logs, SNS or SQS was changed | 3 to 33 |
 
-This is the only part that makes something in the AWS account, so it is off until you want it:
+This is the only part that makes something in the AWS account. The switch is on when you add an account, and says so; switch it off if you do not want it. It makes:
 
 - in every region a rule in Amazon EventBridge, which picks the events, and a queue in Amazon SQS, at which Joint Bob waits;
 - a trail in CloudTrail with an S3 bucket, only if the account has no trail that records everything in every region, because EventBridge gets its events from a trail. The bucket's files are deleted after a day.
 
-All of it is called `joint-bob-events-` and eight letters and digits. It needs a second IAM policy, which the page shows and which only reaches what has this name. A new trail takes about three minutes to begin with every service in every region. For the first ten minutes, and wherever events do not come at once, Joint Bob also goes on reading the event history. Once an hour it makes a harmless change in every region to see that events still come, and the settings say so when they do not. If somebody takes the rule, the queue or the trail away, you are told, and it is made again.
+All of it is called `joint-bob-events-` and eight letters and digits. It needs a second IAM policy, which the page shows and which only reaches what has this name. A new trail takes three to six minutes to begin in every region. For the first ten minutes, and wherever events do not come at once, Joint Bob also goes on reading the event history. Once an hour it makes a harmless change in every region to see that events still come, and the settings say so when they do not. If somebody takes the rule, the queue or the trail away, you are told, and it is made again.
 
-When you switch it off, stop following the costs or delete the project, Joint Bob deletes all of it again. If AWS refuses that, it says what is still there.
+When you switch it off, take the account from the page, stop following the costs or delete the project, Joint Bob deletes all of it again. If AWS refuses that, it says what is still there.
+
+### The bill too
+
+Some costs cannot be calculated from what runs and what is used: storage in S3 and in snapshots, data transfer, support, tax, discounts, and services that are not in the list under [Limits](#limits). To have those as well, switch on **Read the bill too** for an account. Joint Bob then reads Cost Explorer every 8 hours, or every 1 to 24, and shows:
+
+- complete days as AWS billed them, by service, usage type, region, account and tag, going back to the months before;
+- AWS's own forecast for this month and the next;
+- today and yesterday as they are calculated, until the bill has them. They are marked everywhere they are shown, and the bill replaces them;
+- prices from your own bill, so discounts are included, and what is free or paid for in advance counts as it does there;
+- what AWS Cost Anomaly Detection found, and days that were well above the two weeks before them.
+
+## Several accounts
+
+Add accounts under **Settings → AWS accounts** on the page, several at once if you want. Each has its own access, scan interval, regions, security settings and its own switch, so one can be paused while the others go on. The **AWS accounts** panel shows how each one does, when it was read, and what it costs.
+
+With two accounts or more, the row of buttons above the page chooses which ones it is about: the amounts, charts, anomalies, activity, alerts and answers of the AI then cover only those. Your choice is remembered in your browser and does not change what others see. An alert or a report can be about some of the accounts too. The monthly budget is for all of them together.
+
+An AWS account counts once: the same one with other credentials or another tag is refused.
 
 ## What looks suspicious
 
@@ -50,35 +71,39 @@ As soon as an event is known, code compares it with what is usual in the account
 
 | Kind | What is told |
 | --- | --- |
-| New services and regions | The first change in a service or a region in 90 days, and whatever is on the bill for the first time in two weeks or more, whatever it costs |
+| New services and regions | The first change in a service or a region in 90 days and, where the bill is read, whatever is on it for the first time in two weeks or more |
+| GPU machines | A machine with GPUs or other AI chips, in EC2 or SageMaker, that somebody starts while no other one runs, with what it costs an hour. A try that AWS refuses is told too |
 | Unusual usage | A day with more than three times the most, and five times the usual, of the two weeks before |
 | Unknown IP addresses | A user, a role or a machine that acts from a network it was never seen in. For the credentials of an EC2 instance this is serious: somebody else may have them |
 | Secrets | A secret in Secrets Manager or Parameter Store that somebody reads for the first time; five within an hour are serious; several that AWS refused |
 | Databases | Far more connections, data sent or reads than in the two weeks before; a snapshot given to another account; a copy made from a backup; a new master password; a database deleted without a last snapshot |
-| New users, keys and rights | Every user, access key and console password that a person makes; three within an hour are serious, also when a program makes them; administrator rights; a role that another account may take |
+| New users, keys and rights | Every user, role, access key, Bedrock API key and console password that a person makes; three users, keys or passwords within an hour are serious, also when a program makes them; administrator rights; a role that another account may take |
 | Sign-ins | Five failed ones within an hour, one that succeeds after them, the root user, and a user without a second factor |
 | Refused requests | Ten changes within an hour that AWS did not allow |
 | Protection switched off | CloudTrail, GuardDuty, Security Hub, AWS Config, flow logs, backups and encryption keys |
 | Open to the internet | A port such as SSH or a database's, a bucket, a snapshot, a machine image, a database or a function |
 | GuardDuty findings | What Amazon GuardDuty found, in the regions where it is on |
 
-Each different thing somebody does is an incident of its own and is told at once: a second port that is opened, another user, another key. When the same user or role does three of a kind within an hour, they are told together as one serious incident, so that a script does not send you fifty alerts; after a quiet hour the next one is told again. The same thing done again within a day is not. What is usual is not told either: databases that somebody copies, changes or deletes regularly, and users and rights that a program changes regularly.
+Each thing somebody does is an incident of its own and is told at once: a second port that is opened, another user, another key. What a person does by hand is told each time, also when it is the same thing again, up to ten of a kind within an hour. When the same user, role or program does three of a kind within an hour, they are told together as well, as one serious incident. A program that does the same again within a day is not told again, so that a script does not send you fifty alerts. What is usual is not told either: databases that somebody copies, changes or deletes regularly, and users and rights that a program changes regularly.
 
 It looks at the whole account the credentials belong to, also when a tag narrows the costs to a part of it. If several projects follow the same account, leave this on in one of them, or each of them tells you the same.
 
-A program that does more than can be looked up is watched for three days before something about it can be unusual. Under **Security** in the page's settings you can name the users, roles, IP addresses and ranges you expect, such as a deployment role or an office, or switch this part off.
+The API keys for Bedrock that last are told when they are made. The ones that last up to twelve hours are made without a call to AWS, so CloudTrail has nothing about them until they are used.
+
+A program that does more than can be looked up, and a role whose machines come and go, are watched for three days before something about them can be unusual. Under **Security** in an account's settings you can name the users, roles, IP addresses and ranges you expect, such as a deployment role or an office, or switch this part off.
 
 **What it cannot see.** CloudTrail's event history does not have what is asked inside a database, sign-ins to one, single files read from S3, single items read from DynamoDB, or reading that AWS refused. Failed sign-ins through IAM Identity Center are not judged. Joint Bob sees that a database is used far more than usual, but not by whom. GuardDuty sees more of this, for a price of its own; Joint Bob does not switch it on. It tells you what happened and stops nothing, so this is a second pair of eyes and not a guard at the door.
 
 ## Access
 
-Choose one under **Settings** on the page:
+An account on the page is one of these:
 
-- **Access key from Secrets.** An AWS account in Secrets that this project may use. If it is taken away from the project later, the checks stop and say so.
-- **Role of the machine.** The IAM role of the EC2 instance Joint Bob runs on. Nothing is stored.
-- **AWS CLI profile.** A profile on the machine, which can use single sign-on or a role in another account. It needs the AWS CLI on the machine.
+- **An access key in Secrets.** An AWS account in Secrets that this project may use. If it is taken away from the project later, the checks stop and say so.
+- **An AWS CLI profile.** A profile on the machine, which can use single sign-on or a role in another account. It needs the AWS CLI on the machine.
+- **The role of the machine.** The IAM role of the EC2 instance Joint Bob runs on. Nothing is stored.
+- **An IAM role** that one of these takes, in the same account or another one, with an external ID if the role asks for one. Paste several, one in each line, to add them together. Each role has to trust the user or the role that takes it.
 
-**The permissions it needs** holds an IAM policy to copy. It only reads: costs, activity, metrics, prices and lists of what runs. If you leave a part out, the page says what AWS refused and shows the rest. Only **Tell me within seconds** needs more, and has a policy of its own. If nobody has used Cost Explorer in the account yet, open it once in the AWS console, which switches it on; AWS then needs about a day to prepare the bill. Use credentials of the management account of an organization to see all of the organization's accounts.
+**The permissions this needs in AWS** holds an IAM policy to copy. It only reads: activity, metrics, prices, lists of what runs, and the bill if you want it. If you leave a part out, the page says what AWS refused and shows the rest. Only **Tell me within seconds** needs more, and has a policy of its own. If nobody has used Cost Explorer in the account yet and you want the bill, open it once in the AWS console, which switches it on; AWS then needs about a day to prepare it. Use credentials of the management account of an organization to see the bill of all of the organization's accounts.
 
 Everyone who can open the project on the machine can look, except people signed in from another machine of the cluster, who have no Settings. They see the costs, but not the credentials, where alerts and reports go, or what the AI was told to pay attention to. Changing the settings, running a check and asking the AI are for the person who saved the settings last and for the machine's admin. The machine's role, its CLI profiles and its Telegram groups reach further than one project, so only the admin can choose them.
 
@@ -86,13 +111,18 @@ Everything runs as the person who saved the settings last. If they can no longer
 
 ## What belongs to the project
 
-Everything in the account, unless you narrow it with a tag or a list of accounts. A tag has to be activated as a cost allocation tag in AWS first; AWS bills by it from then on. You can also choose the regions to look in, up to three tags to break the costs down by, unblended or amortized costs, and whether credits count.
+Everything in the account, unless you narrow it with a tag or, for an organization's bill, a list of accounts. For the bill a tag has to be activated as a cost allocation tag in AWS first; AWS bills by it from then on. You can also choose the regions to look in and, for a bill, up to three tags to break the costs down by, unblended or amortized costs, and whether credits count.
 
-By default the regions on the bill are read with every check, and every region that is switched on once an hour, so something started in a new region is found; a region where somebody just did something is read at once. A region that your organization keeps closed with a service control policy is left alone and tried again once a day; what is billed there counts at its usual day.
+By default the regions where something runs or is billed are read with every check, and every region that is switched on once an hour, so something started in a new region is found; a region where somebody just did something is read at once. A region that your organization keeps closed with a service control policy is left alone and tried again once a day; what is billed there counts at its usual day.
 
 ## When it runs
 
-**How often** in the page's settings has the schedule of the checks. Press **Change**, write it in your own words (“Every 10 minutes on workdays, but not at night”) and the AI fills in the form, or fill it in yourself. Analyses and reports have schedules of the same kind. The bill has its own pace, because AWS charges for reading it; when AWS refuses it, it is asked for again after an hour, then after two, four and so on. The button beside the time of the last check reads everything now, the bill too.
+Two things have a pace of their own:
+
+- **How often AWS is read** is set for each account, under **How often** in its settings: every 10 seconds, every minute, every hour. **On a schedule…** takes a schedule instead. Press **Change**, write it in your own words (“Every 10 minutes on workdays, but not at night”) and the AI fills in the form, or fill it in yourself. How much is used and the bill have paces of their own, because AWS charges for asking.
+- **How often the page is refreshed** is chosen at the top of the page and remembered in your browser. **Live** shows everything as soon as it is known. Otherwise it is refreshed every 5 seconds to 5 minutes, or only by hand.
+
+Analyses and reports have schedules of the same kind as an account. When AWS refuses the bill, it is asked for again after an hour, then after two, four and so on. The button at the top reads the accounts you look at now, and the bill of those whose bill is read.
 
 ## Alerts
 
@@ -103,18 +133,21 @@ An alert waits for one of these:
 | Spending reaches an amount, in a day, a week or a month | Bedrock costs $20 today |
 | The month is heading over a limit | 100% of the monthly budget, or $5,000 |
 | The cost right now is high | $5 an hour |
+| The cost right now jumps | By $1 an hour and 20% within 15 minutes |
 | A day costs more than the week before it | 50% and at least $10 more |
 | Spending is unusual | At least $5 more than usual |
 | Something looks suspicious | Everything, what is worth a look, or only what is serious; of every kind or of some |
 | Something new runs | Anything matching `g5`, from $1 an hour or at a price that is not known |
-| Someone changes something in AWS | `RunInstances` by anyone |
+| Someone does something in AWS | A role is created, a machine is started, a secret is read, by anyone or by somebody you name |
 | The AI answers yes to a question | “Is anything running that nobody used this week?” |
 
-Spending, the cost right now and a day's increase can be limited to one service. **In your own words** fills in the form for you. A project starts with three alerts: unusual spending, something suspicious that is worth a look, and a forecast over the monthly budget, which waits until you enter a budget.
+A jump is counted from the lowest cost within its minutes, so what ends meanwhile does not hide it. Spending, the cost right now and a day's increase can be limited to one service. **In your own words** fills in the form for you. A project starts with four alerts: something suspicious that is worth a look, a jump of $0.50 an hour and 20% within 15 minutes, unusual spending, and a forecast over the monthly budget, which waits until you enter a budget.
+
+**Choose events to watch** lists what people commonly want to hear about, in groups: users, keys and rights, machines, AI, databases and storage, network, secrets and protection, and what binds for long. Tick what you want to be told of, and add anything else as CloudTrail calls it, such as `states:CreateStateMachine`. A part of a name is enough: `rds:` is everything that is changed in RDS. Reading is not recorded, except that of secrets.
 
 Each alert goes to the channels you choose for it, and **Send a test** tries them:
 
-- **In Joint Bob:** on open pages of the machine that reads the costs, when a project is open in them. Whatever you missed is in the **Alerts** tab.
+- **In Joint Bob:** on open pages of the machine that reads the costs, when a project is open in them. It stays until you close it, and whatever you missed is in the **Alerts** tab, with how long after it happened you were told.
 - **Push notification:** to your devices that get this project's notifications.
 - **ntfy:** a server saved in Settings → Notifications, and a topic.
 - **Telegram:** a group connected to an assistant team on this machine.
@@ -127,7 +160,7 @@ Make a report now, or let a schedule make and send it. Choose its period (yester
 
 ## The page
 
-**Arrange panels** on the overview chooses its panels, their order and their width; everyone who opens the project's costs sees the same. There are twelve: this month, cost a day, right now, services, regions, accounts, running resources, what looks unused, anomalies, latest changes, analysis and alerts. Every chart can be read with the keyboard and shown as a table. The period you choose is remembered in your browser. When the settings were changed somewhere else since the page read them, on your phone for example, it says so instead of undoing that change.
+**Arrange panels** on the overview chooses its panels, their order and their width; everyone who opens the project's costs sees the same. There are thirteen: this month, the AWS accounts, cost a day, right now, services, regions, accounts, running resources, what looks unused, anomalies, latest changes, analysis and alerts. Every chart can be read with the keyboard and shown as a table. The period you choose is remembered in your browser. When the settings were changed somewhere else since the page read them, on your phone for example, it says so instead of undoing that change.
 
 **Breakdown** shows a period by service, region, account or tag next to the same number of days before it, each with its parts. **Anomalies** shows unusual costs and what looks suspicious, together or apart. **Activity** shows what started, stopped and changed size, and what people and services did.
 
@@ -139,7 +172,14 @@ It analyses the costs every day at 08:00 and when something unusual starts, at m
 
 ## What reading costs
 
-AWS charges $0.01 for each Cost Explorer request. With the default pace that is about 13 requests a day, or $4 a month for each project. Each extra tag adds a request to every reading of the bill, and an organization with several accounts adds two. CloudWatch charges $0.01 for every 1,000 metrics, which usually adds $1 to $3 a month. In an account with hundreds of tables or load balancers use is measured less often, so that this stays under about $11. The use of the databases, asked for once an hour, adds a few cents for each of them. CloudTrail's event history, GuardDuty's findings, the price list and the lists of resources are free. **Tell me within seconds** adds about $1 to $2 a month, for asking the queues and for the files of its trail. If the account has a trail already that records only a part, AWS also charges $2 for every 100,000 events that both trails record. **Test access** costs about $0.03. The page's settings show what reading has cost this month.
+This is for each account:
+
+- **What runs, who did what, GuardDuty's findings and the price list** are free, however often they are read.
+- **What is used** costs $0.01 for every 1,000 metrics that CloudWatch is asked for. An account with 40 of them costs about $3.50 a month at the default 5 minutes, and five times that at 1 minute. In an account with hundreds of tables or load balancers use is measured less often, so that this stays under about $11. The use of the databases, asked for once an hour, adds a few cents for each of them.
+- **Tell me within seconds** costs about $1 to $2 a month, for asking the queues and for the files of its trail. If the account has a trail already that records only a part, AWS also charges $2 for every 100,000 events that both trails record.
+- **The bill** costs $0.01 for each request to Cost Explorer. Every 8 hours that is about 13 requests a day, or $4 a month. Each extra tag adds a request to every reading of it, and an organization with several accounts adds two.
+
+The page's settings show what reading has cost this month.
 
 ## Several machines
 
@@ -149,17 +189,18 @@ Settings and history stay on the machine that reads. Bills are kept for about tw
 
 ## Limits
 
-- The list of what runs has EC2 instances, EBS volumes, public IPv4 addresses, NAT gateways, VPC endpoints, load balancers, RDS databases, ElastiCache, OpenSearch, Redshift, EKS, Fargate and SageMaker.
-- Usage is measured for Bedrock tokens, Lambda, NAT gateway traffic, load balancer capacity, DynamoDB requests, log ingestion, API Gateway, Aurora Serverless and CloudFront. All other services count at their usual billed day.
-- What runs can only be listed in the account the credentials belong to. An organization's other accounts count at their usual billed day.
+- The list of what runs has EC2 instances, EBS volumes, public IPv4 addresses, NAT gateways, VPC endpoints, load balancers, RDS databases, ElastiCache, OpenSearch, Redshift, EKS, Fargate, SageMaker and Lightsail machines. Lightsail's databases, containers, disks and snapshots are not in it.
+- Usage is measured for Bedrock tokens, Bedrock AgentCore, Lambda, NAT gateway traffic, load balancer capacity, DynamoDB requests, log ingestion, API Gateway, Aurora Serverless and CloudFront. All other services count at their usual billed day where the bill is read, and are left out where it is not. So without the bill the costs are lower than what AWS will charge.
+- Prices without the bill are AWS's public ones for on-demand use. Savings plans, reservations, free tiers and discounts of your own are not in them. A Bedrock model that is not on AWS's price list is left out.
+- What runs can only be listed in the account the credentials belong to. On an organization's bill the other accounts count at their usual billed day; to follow them live, add each of them with a role.
 - A usual billed day is the middle one of the last seven complete days, so one expensive day does not change it. When two days in a row are both well above or below the week before them, the last one counts instead. What begins or ends there therefore shows after two complete days on the bill.
 - With a tag, usage counts as the project's usual share of the account's usage, and AWS Cost Anomaly Detection is left out because it looks at the whole account.
-- The first check goes back four months. The cost right now is compared with your own history after two days, and with a usual billed day until then.
+- With the bill, the first check goes back four months. The cost right now is compared with your own history after two days, and until then with a usual billed day where there is a bill. A day has busy hours, so up to twice its average hour is usual.
 - AWS GovCloud and the China regions are not supported.
 
 ## For developers
 
-`src/aws-costs/` reads AWS, stores and computes; it knows nothing about the web server. `src/server/aws-cost*.ts` has the schedule, access, alerts, AI, reports and other machines. `public/app/aws-cost*.js` is the page. Reports and pages draw their charts with the same `public/app/aws-cost-charts.js`. Requests to AWS are signed by hand (`src/s3-client.ts`), so there is no AWS SDK.
+`src/aws-costs/` reads AWS, stores and computes; it knows nothing about the web server. There `calculated.ts` adds up what was spent, and `ended.ts` finds what had ended before the first scan. `src/server/aws-cost*.ts` has the schedule, access, alerts, AI, reports and other machines. `public/app/aws-cost*.js` is the page. Reports and pages draw their charts with the same `public/app/aws-cost-charts.js`. Requests to AWS are signed by hand (`src/s3-client.ts`), so there is no AWS SDK.
 
 A new kind of resource is one more collector in `src/aws-costs/inventory.ts`, with the usage types it accounts for on the bill and the permissions it needs. A service measured by its use is one more driver in `src/aws-costs/usage.ts`. What looks suspicious starts in `src/aws-costs/watch.ts`; a rare thing worth a word is one more line in `src/aws-costs/deeds.ts`.
 

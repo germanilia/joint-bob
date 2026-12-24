@@ -1,6 +1,6 @@
 // Everything that happened in a project's AWS account: what started, stopped and changed size, and the changes CloudTrail
 // recorded, the newest first.
-import { el, nothing, refill } from "./aws-costs-format.js";
+import { accountName, el, nothing, refill } from "./aws-costs-format.js";
 import { changeItem, eventItem } from "./aws-costs-panels.js";
 import { segmented } from "./automation-trigger.js";
 import { makeButton } from "./relay-ui.js";
@@ -19,7 +19,7 @@ function byDay(items) {
   return days;
 }
 
-const recorded = ({ name, source, region, actor, from, resources, at }) => eventItem("info", `${actor}: ${name}`, [clock(at), source, region, from && `from ${from}`], resources.join(", "));
+const recorded = ({ account, name, source, region, actor, from, resources, at }) => eventItem("info", `${actor}: ${name}`, [clock(at), source, region, from && `from ${from}`, accountName(account)], resources.join(", "));
 
 export function createActivity(ctx) {
   let page = 0, asked = 0;
@@ -45,7 +45,7 @@ export function createActivity(ctx) {
   async function load() {
     const mine = ++asked;
     element.classList.add("aws-reading");
-    const answer = await ctx.ask("activity", { only: only.value() === "all" ? null : only.value(), page });
+    const answer = await ctx.ask("activity", { accounts: ctx.picked(), only: only.value() === "all" ? null : only.value(), page });
     if (mine !== asked) return;
     element.classList.remove("aws-reading");
     if (answer) draw(answer);

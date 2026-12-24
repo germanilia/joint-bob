@@ -116,21 +116,36 @@ export function channelsField(ctx, testid) {
   };
 }
 
+const boxesIn = (control) => [...control.querySelectorAll('input[type="checkbox"]')];
+/** Several of a few, each `[value, label]`. */
+export const checklist = (legend, testid, choices) => el("fieldset", { className: "aws-fieldset aws-sections" }, el("legend", {}, legend), choices.map(([value, label]) => el("label", {}, el("input", { type: "checkbox", value, testid: `${testid}-${value}` }), label)));
+export const ticked = (control) => boxesIn(control).filter((box) => box.checked).map((box) => box.value);
+export const tick = (control, values) => { for (const box of boxesIn(control)) box.checked = values.includes(box.value); };
+
+/** Which AWS accounts of the board something is about. With one account there is nothing to choose. */
+export function accountsField(ctx, testid, chosen) {
+  const { accounts } = ctx.costs().settings, element = checklist("About these AWS accounts (none chosen means all)", `${testid}-account`, accounts.map(({ id, name }) => [id, name]));
+  tick(element, chosen);
+  element.hidden = accounts.length < 2;
+  return { element, read: () => ticked(element) };
+}
+
 /** The same items, one of them with changes. */
 const changed = (items, id, changes) => items.map((item) => item.id === id ? { ...item, ...changes } : item);
 
 /**
- * Things a person set up, each a row with a switch and an editor in place. `describe(item)` answers `{ lines, problem }`,
- * `createEditor(item)` `{ element, read() }` whose `read` throws what is missing, `save(edit)` whether it was saved: `edit`
- * makes the new items from those there are by then, so that no other change is undone.
+ * Things a person set up, each a row with a switch and an editor in place. `adds` are the ways to begin a new one, each
+ * `[label, testid, make]`; `describe(item)` answers `{ lines, problem }`, `createEditor(item)` `{ element, read() }` whose
+ * `read` throws what is missing, `save(edit)` whether it was saved: `edit` makes the new items from those there are by then,
+ * so that no other change is undone. `fewest`: so many have to stay.
  */
-export function createEditList({ testid, addLabel, empty, make, describe, createEditor, save }) {
+export function createEditList({ testid, adds, empty, fewest = 0, describe, createEditor, save }) {
   let items = [], editing = null, mayChange = false, saving = 0;
-  const list = el("ul", { className: "aws-list", testid }), none = nothing(empty), add = makeButton(addLabel, `${testid}-add`, () => open(make()));
+  const list = el("ul", { className: "aws-list", testid }), none = nothing(empty), add = el("div", { className: "aws-actions" }, adds.map(([label, name, make]) => makeButton(label, name, () => open(make()))));
   const open = (item) => {
     editing = item;
     draw();
-    (list.querySelector(".aws-editor") ?? add).focus();
+    (list.querySelector(".aws-editor") ?? add.querySelector("button"))?.focus();
   };
   const isKnown = (among, item) => among.some(({ id }) => id === item.id);
   /** The rows stay as the person left them until everything they changed is saved. */
@@ -153,7 +168,7 @@ export function createEditList({ testid, addLabel, empty, make, describe, create
       if (await store((now) => isKnown(now, item) ? changed(now, item.id, changes) : [...now, { ...item, ...changes }])) open(null);
       keep.disabled = false;
     }, "primary compact");
-    const remove = isKnown(items, item) && makeTwoStepButton({ label: "Delete", armedLabel: "Delete it?", testid: `${testid}-delete`, onConfirm: async () => { if (await store((now) => now.filter(({ id }) => id !== item.id))) open(null); } });
+    const remove = isKnown(items, item) && items.length > fewest && makeTwoStepButton({ label: "Delete", armedLabel: "Delete it?", testid: `${testid}-delete`, onConfirm: async () => { if (await store((now) => now.filter(({ id }) => id !== item.id))) open(null); } });
     return el("li", { className: "aws-editor", tabIndex: -1, testid: `${testid}-editor` }, element, problem, el("div", { className: "aws-actions" }, keep, makeButton("Cancel", `${testid}-cancel`, () => open(null)), remove));
   }
 
@@ -173,6 +188,8 @@ export function createEditList({ testid, addLabel, empty, make, describe, create
   }
 
   function draw() {
+    // Whoever opens another view does not wait for a save. This one is drawn when it is opened again, from what there is then.
+    if (!list.isConnected) return;
     const shown = editing && !isKnown(items, editing) ? [...items, editing] : items;
     refill(list, shown.map((item) => item.id === editing?.id ? editorRow(editing) : row(item)));
     none.hidden = shown.length > 0;
@@ -186,5 +203,7 @@ export function createEditList({ testid, addLabel, empty, make, describe, create
       mayChange = may;
       if (!editing && !saving) draw();
     },
+    /** Opens the editor of one of them, unless another one is open. */
+    edit(id) { if (!editing) open(items.find((item) => item.id === id) ?? null); },
   };
 }

@@ -11,7 +11,7 @@ import { deleteSecretAccount } from "../secrets.js";
 import { setting, settingsDatabase } from "../settings-store.js";
 import { deletePersonalSettings, nodeSettings, personalSettings, PERSONAL_SETTING_KEYS, updatePersonalSettings } from "../settings.js";
 import { removeProject } from "../store.js";
-import { leaveAwsAccount } from "./aws-costs.js";
+import { leaveAwsAccounts } from "./aws-costs.js";
 
 function tableExists(db: DatabaseSync, name: string): boolean {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
@@ -24,7 +24,7 @@ export async function deleteAccountData(accountId: string): Promise<void> {
   ensureOwnershipSchema(db);
   const local = await getClusterNode();
   await asNode(async () => {
-    for (const projectId of ownedResourceIds("project", accountId, db)) { await leaveAwsAccount(projectId); await removeProject(projectId); revokeAgentCapabilities(projectId); }
+    for (const projectId of ownedResourceIds("project", accountId, db)) { await leaveAwsAccounts(projectId); await removeProject(projectId); revokeAgentCapabilities(projectId); }
     for (const secretId of ownedResourceIds("secret", accountId, db)) await deleteSecretAccount(secretId).catch(() => undefined);
     const routing = routingConfigDatabase();
     for (const configId of ownedResourceIds("routing_config", accountId, db)) { try { deleteRoutingConfig(routing, local.id, configId); } catch { /* already gone */ } }

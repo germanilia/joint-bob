@@ -21,12 +21,14 @@ function open(projectId, tab) {
 }
 
 const spending = ({ spent, forecast, budget }) => `${dollars(spent)} this month, heading for ${roughly(forecast)}${budget === null ? "" : ` with a budget of ${roughly(budget)}`}`;
+/** Which AWS account it is, or how many there are; nothing before the first reading. */
+const accountWords = ({ account, accounts }) => account !== null ? `Account ${account}` : accounts > 1 ? `${accounts} AWS accounts` : "";
 const reading = ({ enabled, checkedAt }) => `${enabled ? "" : "Paused. "}${checkedAt === null ? "Not read yet" : `Read ${ago(checkedAt)}`}`;
 
 function projectRow(project) {
   const row = makeNode("div", "relay-row"), main = makeNode("div", "relay-row-main"), buttons = makeNode("div", "relay-row-actions");
   row.dataset.testid = "aws-cost-project-row";
-  main.append(makeNode("strong", "relay-row-name", project.name), makeNode("p", "relay-row-meta", project.account === null ? reading(project) : `${spending(project)}. Account ${project.account}. ${reading(project)}.`));
+  main.append(makeNode("strong", "relay-row-name", project.name), makeNode("p", "relay-row-meta", project.checkedAt === null || !accountWords(project) ? reading(project) : `${spending(project)}. ${accountWords(project)}. ${reading(project)}.`));
   if (project.error) main.append(makeNode("p", "relay-row-meta aws-problem", `AWS could not be read: ${project.error}`));
   buttons.append(makeButton("Open", "aws-cost-project-open", () => open(project.projectId)));
   row.append(main, buttons);

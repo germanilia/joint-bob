@@ -28,7 +28,7 @@ const ATTEMPTS = 5;
 /** An address that does not answer is given up sooner, so that it does not hold up everything else. */
 const UNANSWERED_ATTEMPTS = 3;
 const THROTTLED = /Throttl|TooManyRequests|RequestLimitExceeded|LimitExceededException|SlowDown/;
-/** The code of a service that has no address in a region: it is not offered there. */
+/** The code of an address that is not found. A service has none in a region where it is not offered. But a name is also not found for a moment when many are looked up at once, or when the machine goes offline. */
 export const NO_SUCH_HOST = "ENOTFOUND";
 /** Services whose host is not simply their name. */
 const HOSTS: Record<string, string> = { pricing: "api.pricing", sagemaker: "api.sagemaker" };
@@ -72,7 +72,7 @@ async function exchange(service: string, url: URL, init: RequestInit): Promise<s
   return text;
 }
 
-const worthRetrying = ({ code, status }: AwsError): boolean => THROTTLED.test(code) || status === 429 || status >= 500 || status === 0 && code !== NO_SUCH_HOST;
+const worthRetrying = ({ code, status }: AwsError): boolean => THROTTLED.test(code) || status === 429 || status >= 500 || status === 0;
 
 /** A client that signs each request with the credentials valid at that moment. A throttled or failing service is asked again, waiting longer each time. */
 export function awsClient(credentials: () => Promise<AwsCredentials>): AwsClient {

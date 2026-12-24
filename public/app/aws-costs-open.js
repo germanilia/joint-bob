@@ -12,11 +12,17 @@ export async function openProjectCosts(projectId, tab = null) {
   } catch (error) { toast.error(error.message); }
 }
 
-const ALERT_MS = 15_000;
+/** The longest a timer can wait: the notice stays until the person closes it. */
+const UNTIL_CLOSED = 2 ** 31 - 1;
 const ALERT_LENGTH = 240;
+/** The notice of each project that nobody has closed yet, and the alerts it stands for, the last one first. */
+const notices = new Map();
 
-/** An alert that arrived while the app is open. It stays longer than a confirmation, and leads to the page it is about. */
+/** An alert that arrived while the app is open. It stays until it is seen, and leads to the page it is about. A project has one notice, with its last alert on it and the one before that: one deed often leads to two. */
 export function showCostAlert({ projectId, title, text, page }) {
-  const words = [title, text].filter(Boolean).join(". ").replaceAll("\n", " ");
-  toast(words.length > ALERT_LENGTH ? `${words.slice(0, ALERT_LENGTH)}…` : words, ALERT_MS, "warning", { key: `aws-costs-${projectId}`, label: "Show", run: () => void openProjectCosts(projectId, page) });
+  const open = notices.get(projectId), earlier = open?.node.isConnected ? open.titles : [], words = [title, text].filter(Boolean).join(". ").replaceAll("\n", " ");
+  if (earlier.length) open.node.remove();
+  const shown = words.length > ALERT_LENGTH ? `${words.slice(0, ALERT_LENGTH)}…` : words, before = earlier.length > 0 && `Before that: ${earlier[0]}${earlier.length > 1 ? ` (and ${earlier.length - 1} more)` : ""}`;
+  const node = toast([shown, before].filter(Boolean).join(" "), UNTIL_CLOSED, "warning", { key: `aws-costs-${projectId}`, label: "Show", run: () => void openProjectCosts(projectId, page) });
+  notices.set(projectId, { node, titles: [title, ...earlier] });
 }

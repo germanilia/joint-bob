@@ -1,12 +1,15 @@
 // The app with projects whose AWS costs can be followed, for the browser tests of that page. AWS and the AI are stand-ins
 // (../fake-aws.ts), and everything is on a disposable machine with made-up people.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { webkit, type Browser, type Page } from "playwright-core";
 import { openNodeDatabase } from "../../src/node-database.js";
-import { sampleAccount } from "../aws-costs-sample.js";
+import { buildAccount, sampleAccount } from "../aws-costs-sample.js";
 import { api, projectNamed, seedDevEnvironment, signIn, startDevNode, stopDevNode, type SignedIn } from "../dev-nodes.js";
 import { startFakeAws } from "../fake-aws.js";
 import { launchChrome } from "./launch-chrome.js";
@@ -19,7 +22,7 @@ export const READING = { timeout: 45_000 };
 export type CostsApp = Awaited<ReturnType<typeof startCostsApp>>;
 
 export async function startCostsApp() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-aws-costs-ui-")), [environment, fake] = await Promise.all([seedDevEnvironment(root, 1), startFakeAws(sampleAccount())]);
+  const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-aws-costs-ui-")), [environment, fake] = await Promise.all([seedDevEnvironment(root, 1), startFakeAws(sampleAccount(), buildAccount())]);
   const node = environment.nodes[0], project = projectNamed(node, "Internal Assistant");
   const server = await startDevNode(environment, node, { AWS_ENDPOINT_URL: fake.url, AWS_EC2_METADATA_SERVICE_ENDPOINT: fake.url, JOINT_BOB_AWS_COSTS_AGENT: path.resolve("test/fixtures/aws-costs-agent.mjs"), JOINT_BOB_TEST_MULTI_USER_READY: "1" });
   const session = await signIn(environment, node), executablePath = process.env.JOINT_BOB_TEST_WEBKIT_EXECUTABLE;
@@ -32,13 +35,14 @@ export async function startCostsApp() {
     assert.equal(answer.status, 200, JSON.stringify(answer.body));
     return answer.body;
   }
-  const saveKey = async (as: SignedIn, label: string): Promise<string> => (await api<any>(node, as, "POST", "/secrets/accounts", { label, provider: "aws", replicate: false,
-    variables: [{ name: "AWS_ACCESS_KEY_ID", kind: "value", value: "AKIASAMPLE" }, { name: "AWS_SECRET_ACCESS_KEY", kind: "value", value: "secret" }] })).body.account.id;
-  const costsOf = async (projectId = project.id) => (await ask({ action: "overview", projectId, period: "last-7-days", watching: false })).costs;
-  /** Saves some of a project's settings, as another page would. Without an account they are those of a project that is set up. */
-  async function save(changes: object, { projectId = project.id, account = "", as = session } = {}): Promise<void> {
-    const costs = account ? null : await costsOf(projectId);
-    const settings = costs?.settings ?? { ...(await ask({ action: "options", projectId, timezone: TIMEZONE }, as)).defaults, credentials: { kind: "account", accountId: account } };
+  /** Puts the access key of one of the two AWS accounts in Secrets. */
+  const saveKey = async (as: SignedIn, label: string, key = "AKIASAMPLE"): Promise<string> => (await api<any>(node, as, "POST", "/secrets/accounts", { label, provider: "aws", replicate: false,
+    variables: [{ name: "AWS_ACCESS_KEY_ID", kind: "value", value: key }, { name: "AWS_SECRET_ACCESS_KEY", kind: "value", value: "secret" }] })).body.account.id;
+  const costsOf = async (projectId = project.id) => (await ask({ action: "board", projectId, accounts: [], period: "last-7-days", watching: false })).costs;
+  /** Saves some of a project's settings, as another page would. Without a key they are those of a project that is set up. With one, its account is followed as the page would have it, but with its bill, more slowly, and without anything made in AWS. */
+  async function save(changes: object, { projectId = project.id, key = "", as = session } = {}): Promise<void> {
+    const costs = key ? null : await costsOf(projectId), { defaults, account } = key ? await ask({ action: "options", projectId, timezone: TIMEZONE }, as) : {} as Record<string, never>;
+    const settings = costs?.settings ?? { ...defaults, accounts: [{ id: randomUUID(), name: "Production", ...account, credentials: { kind: "account", accountId: key }, scanSeconds: 300, bill: { enabled: true, hours: 8 }, security: { ...account.security, instant: false } }] };
     await ask({ action: "save", projectId, settings: { ...settings, ...changes }, replaces: costs?.savedAt ?? null }, as);
   }
 
@@ -76,7 +80,7 @@ export async function startCostsApp() {
   function giveAway(projectId: string): void {
     const db = openNodeDatabase(path.join(node.dataDir, "node.db"));
     db.exec("PRAGMA busy_timeout = 10000");
-    db.prepare("UPDATE aws_cost_monitors SET owner_account_id=? WHERE project_id=?").run("11111111-1111-4111-8111-111111111111", projectId);
+    db.prepare("UPDATE aws_cost_boards SET owner_account_id=? WHERE project_id=?").run("11111111-1111-4111-8111-111111111111", projectId);
     db.close();
   }
 
@@ -87,6 +91,17 @@ export async function startCostsApp() {
     await rm(root, { recursive: true, force: true });
   }
   return { node, project, session, fake, errors, refusals, ask, save, costsOf, saveKey, enter, member, giveAway, close };
+}
+
+/** Waits until something is as it should be, and says what it is when that takes too long. */
+export async function becomes(read: () => Promise<unknown>, wanted: unknown, { timeout } = { timeout: 10_000 }): Promise<void> {
+  const end = Date.now() + timeout;
+  let found = await read();
+  while (!isDeepStrictEqual(found, wanted) && Date.now() < end) {
+    await pause(100);
+    found = await read();
+  }
+  assert.deepEqual(found, wanted);
 }
 
 /** A control takes no second press until the answer to the first was there for a moment (public/app/action-feedback.js). A person is never that fast. */

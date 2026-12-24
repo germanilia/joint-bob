@@ -7,9 +7,10 @@ import type { Anomaly } from "./anomalies.js";
 import { conditionSchema, SUSPICION_KINDS, type AlertRule, type AwsCostSettings } from "./config.js";
 import type { Breakdown, CostDay, MonthForecast } from "./costs.js";
 import { dayOf } from "./days.js";
-import { addedHourly, type LiveRate, type ResourceChange } from "./live.js";
-import type { MonitorState } from "./store.js";
+import { addedHourly, type ResourceChange } from "./live.js";
+import type { Monitor } from "./store.js";
 import type { Suspicion } from "./suspicions.js";
+import type { Of, SharedRate } from "./together.js";
 import type { TrailEvent } from "./trail.js";
 
 export const analysisAnswerSchema = z.object({
@@ -31,49 +32,61 @@ export interface FactsInput {
   now: number;
   project: string;
   settings: AwsCostSettings;
-  state: MonitorState;
+  /** The AWS accounts it is about. */
+  monitors: Array<Pick<Monitor, "id" | "settings" | "state">>;
   days: CostDay[];
   forecast: MonthForecast;
-  live: LiveRate | null;
+  live: SharedRate | null;
   usageBreakdown: Breakdown;
   regionBreakdown: Breakdown;
   /** Only where several accounts share the bill. */
   accountBreakdown: Breakdown | null;
-  anomalies: Anomaly[];
-  suspicions: Suspicion[];
-  changes: ResourceChange[];
-  events: TrailEvent[];
+  anomalies: Array<Of<Anomaly>>;
+  suspicions: Array<Of<Suspicion>>;
+  changes: Array<Of<ResourceChange>>;
+  events: Array<Of<TrailEvent>>;
 }
 
 const round = (value: number): number => Number(value.toFixed(Math.abs(value) < 1 ? 4 : 2));
 const priced = (hourly: number | null): number | string => hourly === null ? "price not known yet" : round(hourly);
 const time = (at: number): string => new Date(at).toISOString().slice(0, 16) + "Z";
 
+/** Things of two accounts can have the same id. */
+const sharedId = ({ account, id }: { account: string; id: string }): string => `${account}/${id}`;
+/** The account of the board and the id there of something the AI wrote about. */
+export const splitId = (shared: string): [account: string, id: string] => [shared.slice(0, shared.indexOf("/")), shared.slice(shared.indexOf("/") + 1)];
+
+/** What the AI has to know about one of the accounts. */
+const accountFacts = ({ settings, state }: FactsInput["monitors"][number]): object => ({
+  name: settings.name, awsAccount: state.account?.id ?? null, onlyTag: settings.tag, costs: settings.bill.enabled ? "billed" : `calculated since ${state.calculatedFrom ?? "today"}`,
+  // Without this the AI takes what was refused for what did not happen.
+  notRead: Object.entries(state.sources).flatMap(([source, { error }]) => error ? [`${source}: ${error.slice(0, 400)}`] : []),
+});
+
 const SUSPICIONS_TOLD = 30;
 
 /** Everything known about the project's AWS costs, small enough for one request. All money is in US dollars. */
 export function analysisFacts(input: FactsInput): object {
-  const { settings, state, forecast, live, now } = input, since = now - 7 * 86_400_000;
+  const { settings, monitors, forecast, live, now } = input, since = now - 7 * 86_400_000, names = Object.fromEntries(monitors.map((monitor) => [monitor.id, monitor.settings.name]));
+  const within = ({ account }: { account: string }): object => monitors.length > 1 ? { account: names[account] } : {};
   const compact = (breakdown: Breakdown, names: number, details: number) => breakdown.rows.slice(0, names).map((row) => ({ name: row.name, usd: round(row.usd), daysBefore: row.previous === null ? null : round(row.previous),
     details: row.details.slice(0, details).map((part) => ({ name: part.name, usd: round(part.usd), daysBefore: part.previous === null ? null : round(part.previous), quantity: round(part.quantity), unit: part.unit })) }));
   return {
-    now: time(now), project: input.project, awsAccount: state.account?.id ?? null, onlyTag: settings.tag, costBasis: settings.costBasis, creditsIncluded: settings.includeCredits,
-    note: "Days are UTC. The last one or two days are measured from running resources and usage because AWS has not billed them yet. Resources, usage and events are those of `awsAccount`; of other accounts on the same bill only the cost is known.",
-    // Without this the AI takes what was refused for what did not happen.
-    notRead: Object.entries(state.sources).flatMap(([source, { error }]) => error ? [`${source}: ${error.slice(0, 400)}`] : []),
+    now: time(now), project: input.project, awsAccounts: monitors.map(accountFacts), costBasis: settings.costBasis, creditsIncluded: settings.includeCredits,
+    note: "Days are UTC. Where the costs of an account are billed, the last one or two days are measured from running resources and usage because AWS has not billed them yet. Where they are calculated, all of it is from running resources and usage at list prices; what is stored in S3, snapshots, data transfer, support and tax are not in it. Resources, usage and events are those of `awsAccounts`; of other accounts on the same bill only the cost is known.",
     month: { ...forecast, days: undefined, spent: round(forecast.spent), estimated: round(forecast.estimated), total: round(forecast.total), low: round(forecast.low), high: round(forecast.high), atCurrentRate: round(forecast.atCurrentRate) },
     daily: input.days.slice(-35).map((day) => ({ day: day.day, usd: round(day.usd), state: day.state, services: Object.fromEntries(Object.entries(day.services).filter(([, cost]) => Math.abs(cost) >= 0.05).sort((left, right) => right[1] - left[1]).slice(0, 10).map(([name, cost]) => [name, round(cost)])) })),
     lastSevenDays: { from: input.usageBreakdown.from, to: input.usageBreakdown.to, comparedWith: "the same number of days before", services: compact(input.usageBreakdown, 15, 6), regions: compact(input.regionBreakdown, 8, 4),
       ...(input.accountBreakdown ? { accounts: compact(input.accountBreakdown, 10, 6) } : {}) },
     now_usd_per_hour: live && { at: time(live.at), total: round(live.hourly), parts: "running = listed resources, metered = CloudWatch usage in the last hour, steady = usual billed day / 24",
       services: live.services.slice(0, 20).map((rate) => ({ service: rate.service, hourly: round(rate.hourly), running: round(rate.running), metered: round(rate.metered), steady: round(rate.steady) })),
-      resources: [...live.resources].sort((left, right) => (right.hourly ?? 0) - (left.hourly ?? 0)).slice(0, 40).map(({ name, kind, region, detail, startedAt, hourly, idle }) => ({ name, kind, region, detail, startedAt, hourly: priced(hourly), ...(idle ? { idle } : {}) })),
-      idle: live.resources.filter((resource) => resource.idle).slice(0, 40).map(({ name, kind, region, detail, hourly, idle }) => ({ name, kind, region, detail, monthly: hourly === null ? null : round(hourly * 730), idle })) },
-    anomalies: input.anomalies.map(({ id, source, service, region, from, to, actual, expected, per, impact, first, causes }) => ({ id, foundBy: source, service, region, from: time(from), to: to === null ? "still going on" : time(to), actual: round(actual), expected: round(expected), per, impact: round(impact), firstTime: first, causes })),
-    suspicions: input.suspicions.slice(0, SUSPICIONS_TOLD).map(({ id, kind, severity, title, text, at, last, actor, from, region, service, events }) => ({ id, kind, severity, title, why: text, from: time(at), to: time(last), by: actor || null, address: from || null, region, service, events: events.slice(-8).map((event) => `${time(event.at)} ${event.text}`) })),
+      resources: [...live.resources].sort((left, right) => (right.hourly ?? 0) - (left.hourly ?? 0)).slice(0, 40).map(({ name, kind, region, detail, startedAt, hourly, idle, account }) => ({ name, kind, region, detail, startedAt, hourly: priced(hourly), ...(idle ? { idle } : {}), ...within({ account }) })),
+      idle: live.resources.filter((resource) => resource.idle).slice(0, 40).map(({ name, kind, region, detail, hourly, idle, account }) => ({ name, kind, region, detail, monthly: hourly === null ? null : round(hourly * 730), idle, ...within({ account }) })) },
+    anomalies: input.anomalies.map(({ account, id, source, service, region, from, to, actual, expected, per, impact, first, causes }) => ({ id: sharedId({ account, id }), ...within({ account }), foundBy: source, service, region, from: time(from), to: to === null ? "still going on" : time(to), actual: round(actual), expected: round(expected), per, impact: round(impact), firstTime: first, causes })),
+    suspicions: input.suspicions.slice(0, SUSPICIONS_TOLD).map(({ account, id, kind, severity, title, text, at, last, actor, from, region, service, events }) => ({ id: sharedId({ account, id }), ...within({ account }), kind, severity, title, why: text, from: time(at), to: time(last), by: actor || null, address: from || null, region, service, events: events.slice(-8).map((event) => `${time(event.at)} ${event.text}`) })),
     changes: input.changes.filter((change) => change.at >= since).sort((left, right) => Math.abs(addedHourly(right) ?? 0) - Math.abs(addedHourly(left) ?? 0)).slice(0, 60)
-      .map((change) => ({ at: time(change.at), what: change.what, name: change.resource.name, kind: change.resource.kind, region: change.resource.region, detail: change.resource.detail, hourlyBefore: priced(change.before), hourlyAfter: priced(change.after), by: change.actor ?? null })),
-    events: input.events.filter((event) => event.at >= since).slice(0, 120).map((event) => ({ at: time(event.at), action: `${event.source}:${event.name}`, region: event.region, by: event.actor, resources: event.resources.slice(0, 4) })),
+      .map((change) => ({ at: time(change.at), what: change.what, name: change.resource.name, kind: change.resource.kind, region: change.resource.region, detail: change.resource.detail, hourlyBefore: priced(change.before), hourlyAfter: priced(change.after), by: change.actor ?? null, ...within(change) })),
+    events: input.events.filter((event) => event.at >= since).slice(0, 120).map((event) => ({ at: time(event.at), action: `${event.source}:${event.name}`, region: event.region, by: event.actor, resources: event.resources.slice(0, 4), ...within(event) })),
   };
 }
 
@@ -85,9 +98,10 @@ const DATA_RULES = [
 
 /** Asks for the whole analysis. Rules that are questions are answered in the same request. */
 export function analysisPrompt(settings: AwsCostSettings, { anomalies, suspicions }: Pick<FactsInput, "anomalies" | "suspicions">): string {
-  const questions = settings.rules.filter((rule) => rule.enabled && rule.condition.kind === "question").map((rule) => ({ id: rule.id, question: (rule.condition as Extract<AlertRule["condition"], { kind: "question" }>).text }));
+  const questions = settings.rules.filter((rule) => rule.enabled && rule.condition.kind === "question").map((rule) => ({ id: rule.id, question: (rule.condition as Extract<AlertRule["condition"], { kind: "question" }>).text,
+    ...(rule.accounts.length ? { onlyAbout: settings.accounts.filter(({ id }) => rule.accounts.includes(id)).map(({ name }) => name) } : {}) }));
   return [
-    "You analyse the AWS costs of one project, and what looks suspicious in its AWS account.",
+    "You analyse the AWS costs of one project, and what looks suspicious in its AWS accounts.",
     ...DATA_RULES,
     "Explain what the money goes to, what changed in the last week and why, whether the month is on course, and what would save money. Tie a change in cost to the resource change or event behind it when the times and the service fit, and name who made it.",
     "Findings: at most 8, the most useful first. severity is \"good\" (going well), \"info\", \"warning\" (needs a look), \"serious\" (act now) or \"critical\" (somebody may be in the account). monthlyUsd is the saving or extra cost a month, or null. action is one concrete step, or null. Do not suggest what the data shows is already done.",
@@ -125,11 +139,12 @@ export function draftPrompt(what: keyof typeof draftSchemas, timezone: string, n
       '{"kind":"spend","period":"day|week|month","usd":100,"service":""} spending in a period is over an amount',
       '{"kind":"forecast","usd":1000,"percentOfBudget":null} or {"kind":"forecast","usd":null,"percentOfBudget":100} the month is heading over an amount or a share of the budget',
       '{"kind":"rate","usdPerHour":5,"service":""} the current cost an hour is over an amount',
+      '{"kind":"spike","usdPerHour":1,"percent":20,"minutes":15} the current cost an hour jumped by at least that amount and that percentage within some minutes',
       '{"kind":"increase","percent":30,"minUsd":10,"service":""} yesterday cost that much more than the week before it',
       '{"kind":"anomaly","minUsd":20} unusual spending found automatically',
-      `{"kind":"suspicion","kinds":[],"severity":"low|medium|high"} something in the account looks suspicious, from that severity on; kinds is empty for all of them, or some of ${JSON.stringify(SUSPICION_KINDS)}: new = a service or region used for the first time, usage = far more use than usual, address = an unknown IP address, identity = new users, keys and rights, refused = many refused requests, protection = logging or backups switched off, public = opened to the internet`,
+      `{"kind":"suspicion","kinds":[],"severity":"low|medium|high"} something in the account looks suspicious, from that severity on; kinds is empty for all of them, or some of ${JSON.stringify(SUSPICION_KINDS)}: new = a service or region used for the first time, gpu = a GPU machine is started while none runs, usage = far more use than usual, address = an unknown IP address, identity = new users, keys and rights, refused = many refused requests, protection = logging or backups switched off, public = opened to the internet`,
       '{"kind":"resource","text":"p5","minUsdPerHour":1} something new starts; text matches its name, kind, service, type or region',
-      '{"kind":"event","names":["RunInstances"],"actor":""} someone makes a change CloudTrail records; names are parts of AWS API action names',
+      '{"kind":"event","names":["RunInstances"],"actor":""} someone makes a change CloudTrail records; names are parts of a service and an action, as in "iam:CreateUser", and "bedrock:" is everything done in that service',
       '{"kind":"question","text":"a yes-or-no question"} anything else: an AI answers it from the cost data',
       `service matches part of a service name on the bill; empty means all. Services on this bill: ${JSON.stringify(services.slice(0, 60))}.`,
       "Prefer a precise kind over question. repeatHours is null unless they want to be reminded.",

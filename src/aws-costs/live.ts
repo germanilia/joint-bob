@@ -10,7 +10,7 @@ import { sum } from "./numbers.js";
 import { followedByUsage, type MeteredUsage } from "./usage.js";
 
 export interface PricedResource {
-  id: string; name: string; kind: string; service: string; region: string; detail: string; running: boolean; startedAt: string | null; idle: string | null;
+  id: string; name: string; kind: string; service: string; region: string; detail: string; running: boolean; startedAt: string | null; idle: string | null; attachedTo?: string; cpus?: Record<string, number>;
   /** Dollars an hour, or null while neither the bill nor the price list knows its price. */
   hourly: number | null;
   /** What it is made of in billing terms. Two readings with the same size are the same resource, whatever its price did. */
@@ -29,11 +29,13 @@ export interface LiveRate {
 }
 
 export const resourceKey = (resource: { kind: string; region: string; id: string }): string => `${resource.kind}|${resource.region}|${resource.id}`;
+/** The usage types it is billed under, without how much it has of each. */
+export const usageTypes = ({ size }: PricedResource): string => size.split(" + ").map((part) => part.slice(part.indexOf(" ") + 1)).join(" + ");
 
 /** Prices each resource from this account's own bill, and from the public price for what the bill has not seen. */
 export async function priceResources(resources: Resource[], billed: BilledUsage[], publicPriceOf: (region: string, meter: Meter) => Promise<number | null>): Promise<PricedResource[]> {
   const lines = new Map(billed.filter((line) => line.quantity > 0).map((line) => [`${line.region}|${lineKey(line)}`, line]));
-  return mapWithConcurrency(resources, 8, async ({ meters, tagId: _tagId, attachedTo: _attachedTo, ...resource }) => {
+  return mapWithConcurrency(resources, 8, async ({ meters, tagId: _tagId, ...resource }) => {
     const parts = await Promise.all(meters.map(async (meter) => {
       const line = lines.get(`${resource.region}|${lineKey({ service: resource.service, usage: meter.usage })}`), price = line ? line.usd / line.quantity : await publicPriceOf(resource.region, meter);
       return price === null ? null : price * meter.quantity / (meter.per === "month" ? HOURS_PER_MONTH : 1);

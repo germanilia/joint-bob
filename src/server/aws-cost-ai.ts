@@ -4,16 +4,16 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { z } from "zod";
 import type { Anomaly } from "../aws-costs/anomalies.js";
-import { analysisAnswerSchema, analysisFacts, analysisPrompt, draftPrompt, draftSchemas, parseAnswer, questionPrompt, type Analysis, type Answer, type Draft } from "../aws-costs/analysis.js";
-import { factsFor, rankedNames, snapshot } from "../aws-costs/snapshot.js";
-import { getMonitor, putEntry, readEntry, saveRun, type Monitor } from "../aws-costs/store.js";
+import { analysisAnswerSchema, analysisFacts, analysisPrompt, draftPrompt, draftSchemas, parseAnswer, questionPrompt, splitId, type Analysis, type Answer, type Draft } from "../aws-costs/analysis.js";
+import { factsFor, knownAccounts, pickedAccounts, rankedNames, snapshot } from "../aws-costs/snapshot.js";
+import { getBoard, monitorsOf, putEntry, readEntry, saveBoardRun, type Board, type Monitor } from "../aws-costs/store.js";
 import type { Suspicion } from "../aws-costs/suspicions.js";
 import { currentBackgroundAgent } from "../background-agent.js";
 import { getSettings } from "../settings.js";
 import { withSystemAiProfile } from "../system-ai.js";
 import type { HarnessId } from "../types.js";
 import { raiseAlerts } from "./aws-cost-alerts.js";
-import { asCostOwner, awsCostDatabase, awsCostsChanged } from "./aws-cost-database.js";
+import { asBoardOwner, awsCostDatabase, awsCostsChanged } from "./aws-cost-database.js";
 import { runGitReview } from "./git-review-run.js";
 
 export type CostAgent = (request: { instructions: string; material: object }) => Promise<string>;
@@ -46,21 +46,32 @@ const questions = new Map<string, string>();
 /** What the AI is busy with for a project, for its page. */
 export const costAiWork = (projectId: string): { analysis: Analysis["reason"] | null; question: string | null } => ({ analysis: analyses.get(projectId)?.reason ?? null, question: questions.get(projectId) ?? null });
 
-async function analyse(db: DatabaseSync, monitor: Monitor, project: string, reason: Analysis["reason"]): Promise<Analysis> {
-  const { projectId, settings } = monitor, now = Date.now(), facts = factsFor(db, monitor, project, now);
-  const { value: answer, model } = await askFor(projectId, analysisAnswerSchema, analysisPrompt(settings, facts), analysisFacts(facts));
-  const analysis: Analysis = { id: randomUUID(), at: now, reason, model, answer };
-  putEntry(db, projectId, "analysis", analysis.id, now, analysis);
-  for (const { id, explanation } of answer.anomalies) {
-    const anomaly = readEntry<Anomaly>(db, projectId, "anomaly", id);
-    if (anomaly) putEntry(db, projectId, "anomaly", id, anomaly.from, { ...anomaly, explanation });
+/** Has the AI look at some accounts of a board. */
+export async function writeAnalysis(db: DatabaseSync, board: Board, monitors: Monitor[], project: string, reason: Analysis["reason"]): Promise<Analysis> {
+  const now = Date.now(), facts = factsFor(db, board, monitors, project, now);
+  const { value: answer, model } = await askFor(board.projectId, analysisAnswerSchema, analysisPrompt(board.settings, facts), analysisFacts(facts));
+  return { id: randomUUID(), at: now, reason, model, answer };
+}
+
+/** Puts what the AI says about something beside it. Only what is on this board can be meant. */
+function explain(db: DatabaseSync, monitors: Monitor[], { answer }: Analysis): void {
+  const isHere = (account: string): boolean => monitors.some((monitor) => monitor.id === account);
+  for (const { id: shared, explanation } of answer.anomalies) {
+    const [account, id] = splitId(shared), anomaly = isHere(account) && readEntry<Anomaly>(db, account, "anomaly", id);
+    if (anomaly) putEntry(db, account, "anomaly", id, anomaly.from, { ...anomaly, explanation });
   }
-  for (const { id, explanation } of answer.suspicions) {
-    const suspicion = readEntry<Suspicion>(db, projectId, "suspicion", id);
-    if (suspicion) putEntry(db, projectId, "suspicion", id, suspicion.last, { ...suspicion, explanation });
+  for (const { id: shared, explanation } of answer.suspicions) {
+    const [account, id] = splitId(shared), suspicion = isHere(account) && readEntry<Suspicion>(db, account, "suspicion", id);
+    if (suspicion) putEntry(db, account, "suspicion", id, suspicion.last, { ...suspicion, explanation });
   }
-  const asked = settings.rules.filter((rule) => rule.condition.kind === "question"), { days, forecast, live } = snapshot(db, monitor, now);
-  if (asked.length && live) await raiseAlerts(db, monitor, project, asked, { days, before: [], forecast, live, anomalies: [], suspicions: [], changes: [], events: [], answers: Object.fromEntries(answer.rules.map((item) => [item.id, item])), now });
+}
+
+async function analyse(db: DatabaseSync, board: Board, project: string, reason: Analysis["reason"]): Promise<Analysis> {
+  const { projectId, settings } = board, monitors = knownAccounts(pickedAccounts(monitorsOf(db, board), [])), analysis = await writeAnalysis(db, board, monitors, project, reason);
+  putEntry(db, projectId, "analysis", analysis.id, analysis.at, analysis);
+  explain(db, monitors, analysis);
+  const asked = settings.rules.filter((rule) => rule.condition.kind === "question");
+  if (asked.length) await raiseAlerts(db, board, project, asked, { answers: Object.fromEntries(analysis.answer.rules.map((item) => [item.id, item])) });
   return analysis;
 }
 
@@ -71,10 +82,10 @@ export function analyseCosts(projectId: string, reason: Analysis["reason"]): Pro
   const done = (async () => {
     const at = Date.now();
     let error: string | null = null;
-    try { return await asCostOwner(projectId, (db, monitor, project) => analyse(db, monitor, project, reason)); }
+    try { return await asBoardOwner(projectId, (db, board, project) => analyse(db, board, project, reason)); }
     catch (failure) { error = (failure as Error).message; return undefined; }
     finally {
-      saveRun(await awsCostDatabase(), projectId, (runs) => { runs.analysis = { at, error }; });
+      saveBoardRun(await awsCostDatabase(), projectId, (runs) => { runs.analysis = { at, error }; });
       analyses.delete(projectId);
       await awsCostsChanged(projectId);
     }
@@ -86,13 +97,13 @@ export function analyseCosts(projectId: string, reason: Analysis["reason"]): Pro
 
 export const answeringQuestion = (projectId: string): boolean => questions.has(projectId);
 
-/** Answers a question about a project's costs. The answer, or why there is none, joins the analyses. */
-export async function answerCostQuestion(projectId: string, question: string): Promise<void> {
+/** Answers a question about the costs of some accounts of a board. The answer, or why there is none, joins the analyses. */
+export async function answerCostQuestion(projectId: string, question: string, picked: string[]): Promise<void> {
   questions.set(projectId, question);
   void awsCostsChanged(projectId);
   const answer: Answer = { id: randomUUID(), at: Date.now(), reason: "question", model: "", question, text: "", error: null };
   try {
-    const result = await asCostOwner(projectId, (db, monitor, project) => ask(projectId, questionPrompt(question), analysisFacts(factsFor(db, monitor, project, answer.at))));
+    const result = await asBoardOwner(projectId, (db, board, project) => ask(projectId, questionPrompt(question), analysisFacts(factsFor(db, board, knownAccounts(pickedAccounts(monitorsOf(db, board), picked)), project, answer.at))));
     if (result) Object.assign(answer, result);
   } catch (error) { answer.error = (error as Error).message; }
   putEntry(await awsCostDatabase(), projectId, "analysis", answer.id, answer.at, answer);
@@ -102,6 +113,6 @@ export async function answerCostQuestion(projectId: string, question: string): P
 
 /** A person's words as a schedule or an alert, for them to check and save. */
 export async function draftFromWords(projectId: string, what: keyof typeof draftSchemas, words: string, timezone: string): Promise<Draft> {
-  const db = await awsCostDatabase(), monitor = getMonitor(db, projectId), now = Date.now(), services = monitor ? rankedNames(db, monitor, snapshot(db, monitor, now).days, "usage", now) : [];
+  const db = await awsCostDatabase(), board = getBoard(db, projectId), now = Date.now(), services = board ? rankedNames(db, snapshot(db, knownAccounts(monitorsOf(db, board)), null, now), "usage") : [];
   return (await askFor(projectId, draftSchemas[what], draftPrompt(what, timezone, now, services), { words })).value as Draft;
 }
