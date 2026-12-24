@@ -191,6 +191,11 @@ test("automations API persists character & phase plan, preserves them on toggle,
       db.close();
     }
 
+    // The seeded node's agents are signed in to nothing, so no agent can run its model.
+    const draft = await api<{ error: string }>(node, session, "POST", "/automations/plan/draft", { name: "Error triage", instructions: "Read the logs, then open a pull request.", projectId });
+    assert.equal(draft.status, 422, JSON.stringify(draft.body));
+    assert.match(draft.body.error, /^The agent that splits instructions cannot run its model \(Model not found: .+\)\. Choose another agent in Settings → System AI\.$/);
+
     const cc = await api<{ rows: Array<{ id: string; character: string; activeRuns: number; latestPlanState: { currentPhaseId: string | null; verdicts: Record<string, { choice: string }> } | null }> }>(
       node, session, "GET", "/control-center/automations",
     );

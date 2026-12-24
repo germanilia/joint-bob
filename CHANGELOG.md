@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.412.5 — 2026-12-24
+
+- **Split into phases with AI** in an automation now says beside the button when the agent that does it has no model it can run, and that you can choose another agent in **Settings → System AI**. It used to show "Model not found" as an error message and send an error report.
+
 ## 2.412.4 — 2026-12-24
 
 - An open team chat refreshes by itself again. Since 2.374.5, when its live updates dropped, it showed no new messages until they came back or you opened the team again.

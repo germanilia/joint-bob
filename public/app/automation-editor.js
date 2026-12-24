@@ -231,13 +231,15 @@ function createSetupTab(ctx, { onPick, onPickMode, onProject }) {
           projectId: state.projectId,
           currentVersion: currentPlan?.version ?? 0,
         }),
+        // An agent without a model it can run is a matter of settings: the line beside the button says so.
+        quietStatuses: [422],
       });
       currentPlan = plan;
       renderPhases();
       ctx.markDirty();
       showStatus(planStatus, `Drafted ${plan.phases.length} phases (v${plan.version}). Save to keep.`, "ok");
     } catch (error) {
-      showStatus(planStatus, errorText(error), "error");
+      showStatus(planStatus, error.status === 422 ? error.cause.message : errorText(error), "error");
     } finally {
       draftBtn.disabled = false;
       draftBtn.textContent = "Split into phases with AI";

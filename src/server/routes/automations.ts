@@ -42,6 +42,7 @@ import { cronConversationReady } from "../cron.js";
 import { broadcastToProject } from "../realtime.js";
 import { exportWebhookTransfer, installWebhookTransfer, removeTransferredWebhook, webhookTransferSchema } from "../../webhook-transfer.js";
 import type { AutomationIssue, ExecutionSummary } from "../../control-center/automations.js";
+import { isStaleModelMessage } from "../../control-center/bob-models.js";
 import { hasAutomationAlertMonitor, isOpenWebhookRun, matchesAutomationFailure } from "../../automation-executions.js";
 import { ensureAutomationRunPlanSchema, listAutomationRunPlanStates, mapAutomationRunPlanStates, type AutomationRunPlanState } from "../../automation-plan-runs.js";
 import { draftAutomationPlan, evaluateAutomationExecution, fillMissingPlans } from "../automation-plan-ai.js";
@@ -395,7 +396,10 @@ async function manage(command: Command, scope?: AutomationPeerScope, guard?: Gua
       const plan = await draftAutomationPlan({ name: command.name, instructions: command.instructions, trigger: command.trigger, projectId: command.projectId, currentVersion: command.currentVersion });
       return { plan };
     } catch (error) {
-      throw new WebhookError(503, error instanceof Error ? error.message : "Could not draft phase plan");
+      const message = error instanceof Error ? error.message : "Could not draft phase plan";
+      // Nothing broke: the agent set for this work has no model it can run, and only the settings can change that.
+      if (isStaleModelMessage(message)) throw new WebhookError(422, `The agent that splits instructions cannot run its model (${message.replace(/\.$/, "")}). Choose another agent in Settings → System AI.`);
+      throw new WebhookError(503, message);
     }
   }
   if (command.action === "options") {

@@ -13,3 +13,10 @@ test("the editor's machine load handles an away machine in place", async () => {
   assert.match(source, /loadMessage = `Could not load automation settings: \$\{errorText\(error\)\}`;/);
   assert.match(source, /makeButton\("Retry", "automation-load-retry"/);
 });
+
+test("an agent that cannot run its model is told beside the split button, without a toast or an error report", async () => {
+  const source = await readFile("public/app/automation-editor.js", "utf8");
+  const split = source.slice(source.indexOf('ctx.endpoint("/plan/draft")'), source.indexOf("const addPhaseBtn"));
+  assert.match(split, /quietStatuses: \[422\]/);
+  assert.match(split, /showStatus\(planStatus, error\.status === 422 \? error\.cause\.message : errorText\(error\), "error"\)/);
+});
