@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.413.0 — 2026-12-25
+
+- Security: files of a project can no longer be opened without signing in. Since 19 December, someone who could reach the machine and knew a file's address could read it. Update every machine, first those that can be reached from the internet.
+- Pictures in conversations and files show again.
+- The left side is one flat bar: **New**, **Home**, **Inbox**, **Projects**, **Automations** and **More**, with your conversations or projects under them, one line each. **More** holds Dashboards, Assistants, Costs and what was behind **⋯**. Recent projects and teams are on Home.
+- The details of a conversation sit beside it and never cover it. When the window is too narrow for everything, the left bar folds by itself. `[` folds the bar and `]` shows or hides the details.
+- The details panel and the bar above a conversation are calmer: plain headings, one line of figures, and no frames around the buttons.
+- Message bubbles, the conversation list and the projects list have a cleaner layout, and a row's menu no longer moves its title.
+- On a phone, the Projects and Bob pages are laid out again so nothing is cut off or overlaps.
+
 ## 2.412.5 — 2026-12-24
 
 - **Split into phases with AI** in an automation now says beside the button when the agent that does it has no model it can run, and that you can choose another agent in **Settings → System AI**. It used to show "Model not found" as an error message and send an error report.
