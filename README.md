@@ -382,6 +382,12 @@ Choose **GitHub issues** in the project menu for that project's repositories. Th
 
 Issues use each local repository's GitHub `origin` and the project's existing GitHub credentials. Public repositories can be read without a token; private repositories need an attached account with Issues read permission. Issue browsing is read-only, and issue titles link to GitHub. Combined issue discovery uses the project folders on the node serving the request.
 
+### AWS costs
+
+Choose **AWS costs** in a project's row menu to follow what the project costs in AWS: the bill, the forecast for the month, the cost right now, a breakdown by service, region, account or tag, unusual spending, and who changed what. It also tells you what looks suspicious: a service nobody used before, an unknown IP address, secrets or databases used in an unusual way, new users and keys, and protection switched off. It reads Cost Explorer, CloudTrail, CloudWatch, GuardDuty and what runs in the account, every 5 minutes or at the times you describe. An AI explains the numbers.
+
+It works with an AWS access key from Secrets, the IAM role of the EC2 instance the machine runs on, or an AWS CLI profile. Alerts on what you choose go to Joint Bob, push notifications, ntfy or Telegram, and reports are made on request or by a schedule. AWS charges about $6 a month for each project at the default pace. See [docs/aws-costs.md](docs/aws-costs.md).
+
 ## Conversation settings
 
 Use a conversation's row menu to change its **Classification**, including after it starts. Choose a configured label, **Other** for custom text, or **Unclassified** to clear it. Labels sync between paired nodes. Configure the available labels in **Settings > Labels**.

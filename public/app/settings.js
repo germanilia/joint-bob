@@ -131,7 +131,7 @@ function renderClientLogs() {
 }
 
 // These panels guard their own loading and do not depend on Save settings.
-const ownLoading = (panel) => ["settingsPanel-cluster", "settingsPanel-relay", "settingsPanel-browser", "settingsPanel-node", "settingsPanel-users", "settingsPanel-file-sync", "settingsPanel-workspace-cleanup", "settingsPanel-automation-tags", "settingsPanel-story", "settingsPanel-voice", "settingsPanel-guardian", "settingsPanel-alerts","settingsPanel-system-ai"].includes(panel.id);
+const ownLoading = (panel) => ["settingsPanel-cluster", "settingsPanel-relay", "settingsPanel-browser", "settingsPanel-node", "settingsPanel-users", "settingsPanel-file-sync", "settingsPanel-workspace-cleanup", "settingsPanel-automation-tags", "settingsPanel-story", "settingsPanel-voice", "settingsPanel-guardian", "settingsPanel-alerts","settingsPanel-system-ai","settingsPanel-aws-costs"].includes(panel.id);
 
 /** Shows one settings panel and hides the rest, keeping the tablist's roving tabindex correct. */
 function selectSettingsTab(requested) {
@@ -157,6 +157,7 @@ function selectSettingsTab(requested) {
   if (name === "browser") void loadBrowserProfileDirectory();
   if (name === "relay") void loadRelayServing();
   if (name === "automation-tags") void loadAutomationTags();
+  if (name === "aws-costs") void import("./aws-costs-projects.js").then(({ loadCostProjects }) => loadCostProjects()).catch((error) => toast.error(error.message));
   if (name === "notifications") { void loadNtfyServicesPanel(); void loadErrorReportingSettings(); void loadErrorPublicationSettings(); }
   if (name === "learning") void loadLearning(() => selectSettingsTab("classifiers"));
   if (name === "classifiers") void loadRoutingConfigs().catch((error) => { elements.routingConfigStatus.textContent = error.message; });
@@ -211,7 +212,7 @@ export function syncSettingsAccess() {
   for (const node of document.querySelectorAll("[data-requires-settings]")) {
     node.hidden = !allowed;
   }
-  if (!allowed && elements.settingsForm.dataset.tab === "relay") selectSettingsTab("account");
+  if (!allowed && ["relay", "aws-costs"].includes(elements.settingsForm.dataset.tab)) selectSettingsTab("account");
 }
 
 let runtimeDefaults;

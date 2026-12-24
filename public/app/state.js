@@ -33,6 +33,8 @@ export const state = {
   /** The message the reader was looking at when they asked for earlier ones, to keep them on it: { id, offset }. */
   earlierAnchor: null,
   initialAction: bootParams.get("action"),
+  /** `/?projectId=…&awsCosts=alerts`: the view of a project's AWS costs a notification leads to. */
+  initialAwsCosts: bootParams.get("awsCosts"),
   masterDestination: masterDestination(),
   initialTeamId: bootParams.get("team") ?? (teamsPath?.[1] ? decodeURIComponent(teamsPath[1]) : null),
   teamsPage: Boolean(teamsPath),

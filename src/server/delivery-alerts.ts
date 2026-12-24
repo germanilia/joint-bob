@@ -15,9 +15,7 @@ import { nearestReasoning } from "./git-review-run.js";
 import { modelEngine } from "./ordered-pool.js";
 import { listNtfyServices } from "../ntfy.js";
 import { publishNtfyMessage, savedNtfyServer } from "../ntfy-publish.js";
-import { teamTelegramConnection, telegramDatabase } from "../assistant-teams/telegram-store.js";
-import { secretAccountVariable } from "../secrets.js";
-import { TELEGRAM_TOKEN_VARIABLE } from "../webhook-telegram.js";
+import { destinations, sendTelegram } from "./telegram-delivery.js";
 import {inspectDeliveries} from "./delivery-watchers.js";
 const options = z.object({
   inApp:z.boolean(), serviceId:z.string().uuid().optional(), topic:z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).optional(),
@@ -25,9 +23,6 @@ const options = z.object({
   cooldown:z.number().int().min(1).max(44640), probeMinutes:z.number().int().min(1).max(1440)
 }).strict().refine(v=>Boolean(v.teamId)===Boolean(v.chatId) && Boolean(v.serviceId)===Boolean(v.topic));
 
-async function destinations() {
-  return (await telegramDatabase()).prepare("SELECT g.team_id teamId,g.chat_id chatId,t.bot_username bot FROM assistant_team_telegram_groups g JOIN assistant_team_telegram t ON t.team_id=g.team_id").all();
-}
 app.get("/api/alerts/notifications",requireAdmin,(_req,res)=>{
   res.json(reliabilityDatabase().prepare("SELECT id,message,created FROM alert_outbox WHERE channel='app' ORDER BY id DESC LIMIT 20").all());
 });
@@ -53,16 +48,6 @@ app.put("/api/alerts",requireAdmin,async (req,res)=>{
   res.json(value);
 });
 
-async function sendTelegram(teamId:string,chatId:string,text:string) {
-  const connection=await teamTelegramConnection(teamId);
-  if(!connection || !(await destinations()).some(g=>g.teamId===teamId&&g.chatId===chatId)) return "blocked";
-  const token=secretAccountVariable([connection.token_account_id],TELEGRAM_TOKEN_VARIABLE);
-  if(!token) return "blocked";
-  const response=await fetch(`${process.env.JOINT_BOB_TELEGRAM_API||"https://api.telegram.org"}/bot${token}/sendMessage`,
-    {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId,text}),signal:AbortSignal.timeout(15000)});
-  const result=await response.json() as {ok:boolean;result?:{message_id:number}};
-  return result.ok && result.result?.message_id ? "sent" : result.ok===false ? "rejected" : "uncertain";
-}
 async function flush() {
   const db=reliabilityDatabase(), config=alertOptions();
   for(const item of db.prepare("SELECT * FROM alert_outbox WHERE status IN ('pending','rejected','blocked') ORDER BY id LIMIT 50").all()){

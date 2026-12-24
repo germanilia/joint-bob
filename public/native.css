@@ -529,7 +529,7 @@ html:has(body.focus-ui) { overflow-x: clip; }
 @keyframes page-list { from { opacity: 0; transform: translateX(-14px); } }
 html:is([data-motion="playful"], [data-motion="calm"]) {
   --page-ease: cubic-bezier(.22, .8, .24, 1);
-  body:not(.focus-ui) :is(#homePage .ws-home-in, #workspaceGroupPage, .control-view, #usageDialog, .settings-panel, #chatPanel) { animation: page-rise .38s var(--page-ease) backwards; }
+  body:not(.focus-ui) :is(#homePage .ws-home-in, #workspaceGroupPage, .control-view, #usageDialog, #awsCosts, .settings-panel, #chatPanel) { animation: page-rise .38s var(--page-ease) backwards; }
   body:not(.focus-ui).bob-chat-page #controlChat { animation: page-rise .38s var(--page-ease) backwards; }
   body:not(.focus-ui) :is(#workspaceInboxColumn, #projectsPanel, #chatsPanel) { animation: page-list .32s var(--page-ease) backwards; }
   /* Home's parts follow one another. */
@@ -537,7 +537,7 @@ html:is([data-motion="playful"], [data-motion="calm"]) {
   body:not(.focus-ui) .ws-home-sections > :nth-child(2) { animation-delay: .05s; }
   body:not(.focus-ui) .ws-home-sections > :nth-child(3) { animation-delay: .1s; }
   body:not(.focus-ui) .ws-home-sections > :nth-child(n + 4) { animation-delay: .15s; }
-  body.focus-ui :is(#homePage, #projectsPanel, #chatsPanel, #chatPanel, .control-view, #usageDialog, .settings-panel) { animation: page-push .34s var(--page-ease) backwards; }
+  body.focus-ui :is(#homePage, #projectsPanel, #chatsPanel, #chatPanel, .control-view, #usageDialog, #awsCosts, .settings-panel) { animation: page-push .34s var(--page-ease) backwards; }
   &[data-going="back"] body.focus-ui { --page-from: -48px; }
   /* What is chosen in a menu or a switch changes softly, and a press is felt. */
   :is(.ws-places > button, .ws-side button, .aflow-stat, .automations-view-switch > button, .settings-tab, .settings-segment) { transition: background-color .18s, color .18s, box-shadow .18s, transform .12s; }

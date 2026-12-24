@@ -733,15 +733,21 @@ export function reviewNotificationBody(messages: Array<{ role: string; text: str
 /** Reports whether at least one device was actually reached, so a caller that burned a
     one-shot notification claim can hand it back instead of recording a silent failure as sent. */
 export async function notifyConversationReview(userId: string, projectId: string, sessionPath: string, title: string, body: string = DEFAULT_REVIEW_BODY): Promise<boolean> {
-  const keys = vapidKeys();
-  const db = pushDatabase();
-  const rows = userProjectSubscriptions(db, userId, projectId, true)
+  const rows = userProjectSubscriptions(pushDatabase(), userId, projectId, true)
     .filter((row) => row.session_path === sessionPath || row.session_path === "*");
-  if (!rows.length) return false;
+  return sendToDevices(rows, `${title || "Conversation"} needs review`, body, `/?projectId=${encodeURIComponent(projectId)}&sessionId=${encodeURIComponent(sessionPath)}`);
+}
 
-  const notificationTitle = `${title || "Conversation"} needs review`;
-  const conversationUrl = `/?projectId=${encodeURIComponent(projectId)}&sessionId=${encodeURIComponent(sessionPath)}`;
-  const payload = JSON.stringify({ title: notificationTitle, body, url: conversationUrl });
+/** Tells a person's devices that follow the whole project, or every project, about something in it that is not a conversation. */
+export async function notifyProject(userId: string, projectId: string, title: string, body: string, url: string): Promise<boolean> {
+  return sendToDevices(userProjectSubscriptions(pushDatabase(), userId, projectId, true).filter((row) => row.session_path === "*"), title, body, url);
+}
+
+/** Whether at least one device was reached. `url` is the page's address without the machine's. */
+async function sendToDevices(rows: SubscriptionRow[], title: string, body: string, url: string): Promise<boolean> {
+  if (!rows.length) return false;
+  const keys = vapidKeys();
+  const payload = JSON.stringify({ title, body, url });
   // A replicated subscription was created against its origin node's VAPID identity; the push
   // service only accepts sends signed with that same key pair, so each row carries its own.
   const records = rows.map((row) => ({
@@ -761,7 +767,7 @@ export async function notifyConversationReview(userId: string, projectId: string
   const delivered = await Promise.all(records.map(async ({ subscription, vapidDetails }) => {
     if (subscription.endpoint.startsWith(NTFY_ENDPOINT_PREFIX)) {
       try {
-        return await sendNtfyNotification(subscription, notificationTitle, body, clusterUrl ? `${clusterUrl}${conversationUrl}` : "");
+        return await sendNtfyNotification(subscription, title, body, clusterUrl ? `${clusterUrl}${url}` : "");
       } catch (error) {
         console.warn("ntfy publish failed", error);
         return false;
