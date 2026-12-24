@@ -11,7 +11,7 @@ import { masterSettingsSchema, saveMasterSettings } from "../src/bob-master/core
 import { assertBobModelAllowed, BobModelError, bobModelSettingsSchema, isStaleModelMessage, resolveBobModels } from "../src/control-center/bob-models.js";
 import type { HarnessSession } from "../src/harnesses/runtime.js";
 import { runOrderedPool } from "../src/server/ordered-pool.js";
-import { ensureBobSchema, onBobAccountChanged, readBobModelSettings, writeBobModelSettings, writeBobSettings } from "../src/control-center/bob-store.js";
+import { appendBobMessage, clearBobMessages, ensureBobSchema, listBobMessages, onBobAccountChanged, readBobModelSettings, writeBobModelSettings, writeBobSettings } from "../src/control-center/bob-store.js";
 
 function sessionFor(role: "admin" | "member", accountId: string): AuthSession {
   return {
@@ -66,8 +66,10 @@ test("admin inherits Bob Master decision and planner models when Bob local model
     const memberEffective = resolveBobModels(db, sessionFor("member", "member-1"));
     assert.equal(memberEffective.decisionSource, "default");
     assert.equal(memberEffective.decisionModel, null);
-    assert.equal(memberEffective.uiSource, "default");
-    assert.equal(memberEffective.uiModel, null);
+    assert.equal(memberEffective.uiSource, "bob-auto");
+    assert.deepEqual(memberEffective.uiModel, { provider: "bob-auto" });
+    assert.equal(memberEffective.assistantSource, "bob-auto");
+    assert.deepEqual(memberEffective.assistantModel, { provider: "bob-auto" });
   } finally {
     saveMasterSettings(masterSettingsSchema.parse({}));
     db.close();
@@ -115,6 +117,7 @@ test("bobModelSettingsSchema validates all provider shapes and detects stale mod
   });
   assert.equal(parsed.uiModel?.model, "gemini-4-live");
   assert.equal(isStaleModelMessage("Model not found: openai-codex/gpt-6-astra"), true);
+  assert.equal(isStaleModelMessage("No signed-in models for this profile."), true);
   assert.equal(isStaleModelMessage("Network timeout"), false);
 });
 
@@ -134,6 +137,29 @@ test("a pool that cannot run Bob's model is a stale model, whatever stopped its 
   const messages = [await failure("pi", []), await failure("pi", ["glm-5.4"]), await failure("codex", ["gpt-6.3-astra"])];
   assert.deepEqual(messages, ["No signed-in models for this profile", "Model unavailable in this profile", "No eligible pool model"]);
   for (const message of messages) assert.equal(isStaleModelMessage(message), true, message);
+});
+
+test("clearBobMessages clears only the targeted project or non-background chat messages", () => {
+  const db = new DatabaseSync(":memory:");
+  ensureBobSchema(db);
+  try {
+    appendBobMessage(db, "acc-1", { role: "user", text: "In project A", projectId: "proj-a", projectName: "Project A", importance: "fyi" });
+    appendBobMessage(db, "acc-1", { role: "bob", text: "Reply A", projectId: "proj-a", projectName: "Project A", importance: "report" });
+    appendBobMessage(db, "acc-1", { role: "user", text: "In project B", projectId: "proj-b", projectName: "Project B", importance: "fyi" });
+    appendBobMessage(db, "acc-1", { role: "bob", text: "Guardian alert", projectId: null, projectName: null, importance: "needs-ok", via: "Guardian · rule" });
+
+    assert.equal(clearBobMessages(db, "acc-1", "proj-a"), 2);
+    assert.equal(listBobMessages(db, "acc-1", { project: "proj-a" }).length, 0);
+    assert.equal(listBobMessages(db, "acc-1", { project: "proj-b" }).length, 1);
+
+    // Clearing without a project removes chat messages across projects while keeping Guardian/Review check updates.
+    assert.equal(clearBobMessages(db, "acc-1", null), 1);
+    const remaining = listBobMessages(db, "acc-1");
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0]?.via, "Guardian · rule");
+  } finally {
+    db.close();
+  }
 });
 
 async function listen(app: Express) {
@@ -165,8 +191,9 @@ test("Bob model-settings, sources, flows, and test-model HTTP routes work end-to
 
     const sources = await fetch(`${node.baseUrl}/api/control-center/bob/sources`, { headers: { Cookie: cookie } });
     assert.equal(sources.status, 200);
-    const sourcesBody = await sources.json() as { isAdmin: boolean; googleRealtimeModels: string[]; openaiRealtimeModels: string[] };
+    const sourcesBody = await sources.json() as { isAdmin: boolean; pools: unknown[]; googleRealtimeModels: string[]; openaiRealtimeModels: string[] };
     assert.equal(sourcesBody.isAdmin, true);
+    assert.ok(Array.isArray(sourcesBody.pools));
     assert.ok(sourcesBody.googleRealtimeModels.includes("gemini-4-live"));
     assert.ok(sourcesBody.openaiRealtimeModels.includes("gpt-realtime-2.1"));
 
@@ -192,6 +219,14 @@ test("Bob model-settings, sources, flows, and test-model HTTP routes work end-to
     assert.equal(flows.status, 200);
     const flowsBody = await flows.json() as { flows: Array<{ id: string; source: string }> };
     assert.ok(flowsBody.flows.some((flow) => flow.id === "ui.control-center" && flow.source === "built-in"));
+
+    const cleared = await fetch(`${node.baseUrl}/api/control-center/bob/clear`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ projectId: null }),
+    });
+    assert.equal(cleared.status, 200);
+    assert.equal(typeof ((await cleared.json()) as { cleared: number }).cleared, "number");
   } finally {
     await node?.close();
     process.env.PI_WEB_DATA_DIR = previous.dataDir;

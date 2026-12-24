@@ -366,8 +366,9 @@
             <div class="control-chat-resize" id="controlChatResize" title="Drag to resize" data-testid="control-chat-resize"></div>
             <header class="control-chat-head">
               <div><b>Bob</b><small id="controlChatState">Acts as you in every project</small></div>
+              <button class="ghost compact bob-clear-button" id="controlChatClear" type="button" aria-label="Clear chat" title="Clear this chat" data-testid="control-chat-clear"><svg class="bob-head-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v6M14 11v6"/></svg><span class="bob-head-btn-label">Clear</span></button>
               <button class="ghost compact" id="controlChatMonitor" type="button" title="Pause or restore everything Bob does on its own" data-testid="control-chat-monitor">Monitoring</button>
-              <button class="ghost compact" id="controlChatSettingsButton" type="button" title="Bob's agent, model and threshold" data-testid="control-chat-settings-button">Bob's settings</button>
+              <button class="ghost compact" id="controlChatSettingsButton" type="button" aria-label="Bob's settings" title="Bob's models, behavior and memory" data-testid="control-chat-settings-button"><svg class="bob-head-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="bob-head-btn-label">Bob's settings</span></button>
               <button class="ghost compact" id="controlChatSide" type="button" title="Move the chat to the other side" data-testid="control-chat-side">⇄</button>
             </header>
             <div class="control-chat-paused" id="controlChatPaused" hidden data-testid="control-chat-paused">
@@ -382,12 +383,14 @@
               </div>
               <div class="bob-settings-pane" data-bob-pane="models" data-testid="bob-settings-pane-models">
                 <div id="bobModelsMount" class="bob-models-mount" data-testid="bob-models-mount"></div>
-                <div class="bob-model-card bob-coding-card">
-                  <b>Coding agent (started tasks &amp; background checks)</b>
-                  <label>Agent <select id="controlBobHarness" data-testid="control-bob-harness"></select></label>
-                  <label>Model <select id="controlBobModel" data-testid="control-bob-model"></select></label>
-                  <label>Effort <select id="controlBobThinking" data-testid="control-bob-thinking"></select></label>
-                </div>
+                <details class="bob-advanced-coding">
+                  <summary>Advanced: coding agent for started tasks</summary>
+                  <div class="bob-model-card bob-coding-card">
+                    <label>Agent <select id="controlBobHarness" data-testid="control-bob-harness"></select></label>
+                    <label>Model <select id="controlBobModel" data-testid="control-bob-model"></select></label>
+                    <label>Effort <select id="controlBobThinking" data-testid="control-bob-thinking"></select></label>
+                  </div>
+                </details>
               </div>
               <div class="bob-settings-pane" data-bob-pane="behavior" data-testid="bob-settings-pane-behavior" hidden>
                 <label>Legacy decision fallback <select id="controlBobClassifier" data-testid="control-bob-classifier"><option value="typesafe">TypeSafe</option><option value="laya">Laya</option></select></label>

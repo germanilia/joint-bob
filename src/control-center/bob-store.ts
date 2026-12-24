@@ -5,12 +5,14 @@ import { clusterV2Database } from "../cluster-v2-store.js";
 import type { ProviderConfig } from "../bob-master/providers.js";
 import { DEFAULT_BOB_CONFIDENCE } from "./decisions.js";
 
+export type BobProviderConfig = ProviderConfig | { provider: "bob-auto"; poolId?: string };
+
 /** Machine-local model choices for Bob's floating assistant. Stored outside `control.bob` cluster replication. */
 export interface BobModelSettings {
   decisionModel?: ProviderConfig | null;
-  uiModel?: ProviderConfig | null;
-  assistantModel?: ProviderConfig | null;
-  memoryModel?: "assistant" | "off" | ProviderConfig | null;
+  uiModel?: BobProviderConfig | null;
+  assistantModel?: BobProviderConfig | null;
+  memoryModel?: "assistant" | "off" | BobProviderConfig | null;
 }
 
 /** How Bob works for one person. Kept on the node where Bob runs, with the person's account. */
@@ -185,6 +187,15 @@ export function writeBobModelSettings(db: DatabaseSync, accountId: string, chang
   db.prepare("INSERT INTO control_center_bob_local_models (account_id, models, updated_at) VALUES (?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET models = excluded.models, updated_at = excluded.updated_at")
     .run(accountId, JSON.stringify(next), new Date().toISOString());
   return next;
+}
+
+/** Clears Bob's chat history for one account, scoped to a specific project when provided (or all chat entries when omitted). */
+export function clearBobMessages(db: DatabaseSync, accountId: string, projectId?: string | null): number {
+  const result = projectId
+    ? db.prepare("DELETE FROM control_center_bob_messages WHERE account_id = ? AND project_id = ?").run(accountId, projectId)
+    : db.prepare("DELETE FROM control_center_bob_messages WHERE account_id = ? AND (via IS NULL OR (via NOT LIKE 'Review check%' AND via NOT LIKE 'Guardian%' AND via NOT LIKE 'Auto respond%'))").run(accountId);
+  for (const listener of changeTimelineListeners) listener(accountId);
+  return Number(result.changes ?? 0);
 }
 
 const appendListeners = new Set<(accountId: string, message: BobMessage) => void>();

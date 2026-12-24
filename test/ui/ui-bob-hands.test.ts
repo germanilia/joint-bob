@@ -170,11 +170,12 @@ test("floating Bob window exposes in-window model settings, memory, and learned 
   await page.locator("body.costs-page").waitFor();
   await page.locator("body.bob-floating").waitFor();
 
-  // Both Settings and Memory buttons are visible directly in the floating Bob header.
+  // Header action buttons (Clear, Memory, Settings) are visible and aligned in the floating Bob header.
+  await page.getByTestId("control-chat-clear").waitFor({ state: "visible" });
   await page.getByTestId("control-chat-settings-button").waitFor({ state: "visible" });
   await page.getByTestId("bob-memory-button").waitFor({ state: "visible" });
 
-  // Open in-window Settings and verify all four model role cards render.
+  // Open in-window Settings and verify all four simplified model cards render.
   await page.getByTestId("control-chat-settings-button").click();
   await page.getByTestId("control-chat-settings").waitFor({ state: "visible" });
   for (const role of ["decision", "ui", "assistant", "memory"]) {
@@ -199,4 +200,9 @@ test("floating Bob window exposes in-window model settings, memory, and learned 
   assert.equal(await page.locator("body.costs-page").count(), 1, "clicking Memory in floating mode stays on current page");
   await page.getByTestId("bob-inline-memory-add").waitFor({ state: "visible" });
   await page.getByText(/UI Flows \(\d+ learned · \d+ built-in\)/).waitFor({ state: "visible" });
+
+  // Close settings, verify Clear button clears the chat.
+  await page.getByTestId("control-chat-settings-button").click();
+  await page.getByTestId("control-chat-clear").click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="control-chat-entry"]').length === 0);
 });

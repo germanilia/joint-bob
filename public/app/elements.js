@@ -443,6 +443,7 @@ export const elements = {
   controlChatFiles: document.querySelector("#controlChatFiles"),
   controlChatAttach: document.querySelector("#controlChatAttach"),
   controlChatMonitor: document.querySelector("#controlChatMonitor"),
+  controlChatClear: document.querySelector("#controlChatClear"),
   controlChatState: document.querySelector("#controlChatState"),
   controlChatSettingsButton: document.querySelector("#controlChatSettingsButton"),
   controlChatSettings: document.querySelector("#controlChatSettings"),

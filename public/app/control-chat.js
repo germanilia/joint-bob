@@ -46,7 +46,7 @@ function applyLayout() {
 const DECIDED_BY_BOB = /^(Decision model|No decision model|The decision model)/;
 
 /** The parts of Joint Bob that answer what the person typed (or pressed): their lines belong to the chat, not to the background updates. */
-const ANSWERING_SOURCES = new Set(["Organize", "UI operator", "Display", "Display agent", "Automations", "Dashboards", "Team", "Move jobs"]);
+const ANSWERING_SOURCES = new Set(["Organize", "Display", "Display agent", "Automations", "Dashboards", "Team", "Move jobs", "UI operator"]);
 
 /** Who wrote a message: you, Bob answering you, or the part of Joint Bob its line names first (Review check, Guardian, Auto respond…). */
 function sourceOf(message) {
@@ -841,6 +841,30 @@ elements.controlChatFilterProject.addEventListener("change", () => {
   elements.controlChatProject.value = project;
   focusProject(project || null);
   void loadMessages().catch((error) => toast.error(error.message));
+});
+// Switching the project dropdown in Bob's composer clears the current view and loads that project's chat history.
+elements.controlChatProject.addEventListener("change", () => {
+  const project = elements.controlChatProject.value;
+  filter.project = project;
+  boardFocus = project;
+  elements.controlChatFilterProject.value = project;
+  if (document.body.classList.contains("view-control")) focusProject(project || null);
+  messages = [];
+  sendError = null;
+  drawnMessages = "";
+  renderMessages();
+  void loadMessages().catch((error) => toast.error(error.message));
+});
+elements.controlChatClear?.addEventListener("click", () => {
+  void (async () => {
+    const projectId = elements.controlChatProject.value || null;
+    await api("/api/control-center/bob/clear", { method: "POST", body: JSON.stringify({ projectId }) });
+    messages = [];
+    sendError = null;
+    drawnMessages = "";
+    renderMessages();
+    toast(projectId ? "Cleared chat for this project" : "Cleared chat");
+  })().catch((error) => toast.error(error.message));
 });
 for (const chip of elements.controlChatFilters.querySelectorAll("[data-importance]")) {
   chip.addEventListener("click", () => {

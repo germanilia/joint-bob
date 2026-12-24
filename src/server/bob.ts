@@ -301,8 +301,8 @@ async function answerBobMessage(session: AuthSession, input: BobMessageInput): P
     const matchedFlow = await matchUiFlow({ db, session, message: input.message, recentChat: aware, threshold: settings.threshold });
     if (matchedFlow) {
       const via = `Decision model ${Math.round(matchedFlow.confidence * 100)}% · UI flow · ${matchedFlow.flow.name}`;
-      const reply = appendBobMessage(db, session.accountId, { role: "bob", text: `Running "${matchedFlow.flow.name}"…`, via, importance: "fyi", projectId: null, projectName: null });
-      return { action: "answer", user, reply, projectId: null, screen: { goal: input.message, flowSteps: matchedFlow.flow.steps, flowName: matchedFlow.flow.name } };
+      const reply = appendBobMessage(db, session.accountId, { role: "bob", text: `Running "${matchedFlow.flow.name}"…`, via, importance: "fyi", projectId: project?.id ?? null, projectName: project?.name ?? null });
+      return { action: "answer", user, reply, projectId: project?.id ?? null, screen: { goal: input.message, flowSteps: matchedFlow.flow.steps, flowName: matchedFlow.flow.name } };
     }
   }
 
@@ -349,8 +349,8 @@ async function answerBobMessage(session: AuthSession, input: BobMessageInput): P
   if (!input.answerOnly && input.screen && !attachedNames.length && (!sure || sure.kind === "organize" || sure.kind === "other")) {
     const wantsUi = await isUiOperationRequest({ db, session, message: input.message, recentChat: aware, screen: input.screen, threshold: settings.threshold });
     if (wantsUi) {
-      const reply = appendBobMessage(db, session.accountId, { role: "bob", text: "On it. Watch your screen.", via: "UI operator · on your screen", importance: "fyi", projectId: null, projectName: null });
-      return { action: "answer", user, reply, projectId: null, screen: { goal: input.message } };
+      const reply = appendBobMessage(db, session.accountId, { role: "bob", text: "On it. Watch your screen.", via: "UI operator · on your screen", importance: "fyi", projectId: project?.id ?? null, projectName: project?.name ?? null });
+      return { action: "answer", user, reply, projectId: project?.id ?? null, screen: { goal: input.message } };
     }
   }
 
@@ -375,12 +375,20 @@ async function answerBobMessage(session: AuthSession, input: BobMessageInput): P
         text: `Bob's ${role} model is unavailable (${rawMessage}). Open Bob's settings to pick an available model.`,
         importance: "needs-you",
         via: "Bob · model unavailable",
-        projectId: null,
-        projectName: null,
+        projectId: project?.id ?? null,
+        projectName: project?.name ?? null,
         actions: [{ id: "bob.open-settings", label: "Open Bob settings", style: "primary", data: { role } }],
       });
-      return { action: "answer", user, reply, projectId: null };
+      return { action: "answer", user, reply, projectId: project?.id ?? null };
     }
-    throw error;
+    const reply = appendBobMessage(db, session.accountId, {
+      role: "bob",
+      text: `Could not answer right now: ${rawMessage.slice(0, 240)}`,
+      importance: "fyi",
+      via: "Bob · error",
+      projectId: project?.id ?? null,
+      projectName: project?.name ?? null,
+    });
+    return { action: "answer", user, reply, projectId: project?.id ?? null };
   }
 }

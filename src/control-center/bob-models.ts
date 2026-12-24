@@ -10,12 +10,21 @@ import { GOOGLE_REALTIME_MODELS } from "../bob-master/google-realtime.js";
 import { askJev, askPlanner, askPlannerText, warmPlanner, type ProviderConfig, type ProviderExecutionContext } from "../bob-master/providers.js";
 import type { PlannerSchema } from "../bob-master/schemas.js";
 import { askSystemOneChoices, type SystemOneChoice, type SystemOneQuestion } from "../classifiers/typesafe.js";
+import { getClusterNode } from "../cluster.js";
+import { clusterV2Database } from "../cluster-v2-store.js";
+import { keepCodexCatalogue } from "../harnesses/codex/models.js";
+import { LEARNING_AGENT_SCOPE } from "../internal-sessions.js";
+import { withAutomationProfile } from "../provider-profiles/context.js";
+import { resolveClusterSubscriptionPools } from "../provider-profiles/pool-sharing.js";
+import { getSubscriptionPool, listSubscriptionPools, type SubscriptionPool } from "../provider-profiles/pools.js";
+import { accessibleProviderProfile, listSubscriptionSelections } from "../provider-profiles/store.js";
 import { bobDecisionSecretAccounts, bobGoogleRealtimeAccounts, bobRealtimeAccounts, googleRealtimeAccounts, realtimeAccounts } from "../secrets.js";
 import { isNodeAdmin } from "../server/admin.js";
 import { runGitReview } from "../server/git-review-run.js";
 import { getSettings } from "../settings.js";
-import { LEARNING_AGENT_SCOPE } from "../internal-sessions.js";
-import { readBobModelSettings, type BobModelSettings, type BobSettings } from "./bob-store.js";
+import { getProject } from "../store.js";
+import type { HarnessId } from "../types.js";
+import { readBobModelSettings, type BobProviderConfig, type BobSettings } from "./bob-store.js";
 
 export type BobModelRole = "decision" | "ui" | "assistant" | "memory";
 
@@ -36,7 +45,7 @@ const REALTIME_PROVIDERS = new Set<ProviderConfig["provider"]>(["openai-realtime
 const label = z.string().trim().min(1).max(160);
 const keyNames = z.enum(["OPENAI_API_KEY", "TYPESAFE_API_KEY", "TYPESAFE_AI_API_KEY", "BOB_MASTER_API_KEY", "BOB_MASTER_DECISION_API_KEY"]);
 
-export const bobProviderSchema: z.ZodType<ProviderConfig> = z.strictObject({
+const directProviderSchema: z.ZodType<ProviderConfig> = z.strictObject({
   provider: z.enum(["joint-bob", "openai-realtime", "google-realtime", "local", "ollama", "openai-compatible", "bedrock", "sagemaker", "jev", "laya", "openai-decisions"]),
   source: z.strictObject({ type: z.enum(["connection", "pool"]), id: z.uuid() }).optional(),
   harnessId: z.enum(["pi", "claude", "codex", "kiro", "antigravity"]).optional(),
@@ -79,8 +88,15 @@ export const bobProviderSchema: z.ZodType<ProviderConfig> = z.strictObject({
   }
 });
 
+const bobAutoSchema = z.strictObject({
+  provider: z.literal("bob-auto"),
+  poolId: z.uuid().optional(),
+});
+
+export const bobProviderSchema: z.ZodType<BobProviderConfig> = z.union([bobAutoSchema, directProviderSchema]);
+
 export const bobModelSettingsSchema = z.strictObject({
-  decisionModel: bobProviderSchema.nullable().optional(),
+  decisionModel: directProviderSchema.nullable().optional(),
   uiModel: bobProviderSchema.nullable().optional(),
   assistantModel: bobProviderSchema.nullable().optional(),
   memoryModel: z.union([z.literal("assistant"), z.literal("off"), bobProviderSchema]).nullable().optional(),
@@ -99,7 +115,7 @@ export class BobModelError extends Error {
 }
 
 export function isStaleModelMessage(message: string): boolean {
-  return /model not found|unavailable on this connection|not available|choose a connection or pool|choose another|configure a|no signed-in models|model unavailable in this profile|no eligible pool model/i.test(message);
+  return /model not found|unavailable on this connection|not available|no signed-in models|model unavailable in this profile|no eligible pool model|choose a connection or pool|choose another|configure a/i.test(message);
 }
 
 export function bobExecutionContext(session: AuthSession): ProviderExecutionContext {
@@ -111,16 +127,17 @@ export function bobExecutionContext(session: AuthSession): ProviderExecutionCont
 }
 
 /** Validates role compatibility and enforces non-admin boundaries before saving or invoking a provider config. */
-export function assertBobModelAllowed(session: AuthSession, role: BobModelRole, config: ProviderConfig | "assistant" | "off" | null | undefined): void {
+export function assertBobModelAllowed(session: AuthSession, role: BobModelRole, config: BobProviderConfig | "assistant" | "off" | null | undefined): void {
   if (!config || config === "assistant" || config === "off") return;
+  if (config.provider === "bob-auto") {
+    if (role === "decision") throw new BobModelError(400, role, "Bob Auto is for UI and assistant models, not the decision model.");
+    return;
+  }
   if (role === "decision" && REALTIME_PROVIDERS.has(config.provider)) {
     throw new BobModelError(400, role, "Realtime models operate the UI; pick a decision or LLM provider for the decision model.");
   }
   if (role !== "decision" && DECISION_ONLY_PROVIDERS.has(config.provider)) {
     throw new BobModelError(400, role, "Decision-only providers cannot generate text or UI steps.");
-  }
-  if (role === "assistant" && REALTIME_PROVIDERS.has(config.provider)) {
-    // Allowed too: user asked to be able to use all models. No artificial block.
   }
   if (!isNodeAdmin(session)) {
     if (ADMIN_ONLY_PROVIDERS.has(config.provider) || config.keyEnv) {
@@ -135,11 +152,11 @@ export function assertBobModelAllowed(session: AuthSession, role: BobModelRole, 
 export interface EffectiveBobModels {
   decisionModel: ProviderConfig | null;
   decisionSource: "saved" | "bob-master" | "default";
-  uiModel: ProviderConfig | null;
-  uiSource: "saved" | "bob-master" | "assistant" | "default";
-  assistantModel: ProviderConfig | null;
-  assistantSource: "saved" | "legacy-agent";
-  memoryModel: "assistant" | "off" | ProviderConfig;
+  uiModel: BobProviderConfig | null;
+  uiSource: "saved" | "bob-master" | "bob-auto" | "assistant" | "default";
+  assistantModel: BobProviderConfig | null;
+  assistantSource: "saved" | "bob-auto";
+  memoryModel: "assistant" | "off" | BobProviderConfig;
   memorySource: "saved" | "default";
 }
 
@@ -147,14 +164,18 @@ function safeMasterSettings(): ReturnType<typeof masterSettings> | null {
   try { return masterSettings(); } catch { return null; }
 }
 
-/** Resolves effective models for this account on this node, inheriting Bob Master defaults for admins when unset. */
+/**
+ * Resolves effective models for this account on this node:
+ * - Decision model inherits Bob Master for admins when unset (else default TypeSafe/Laya).
+ * - Non-decision models (Assistant, UI when Bob Master has no realtime planner, Memory) default to Bob Auto with the project's pool.
+ */
 export function resolveBobModels(db: DatabaseSync, session: AuthSession): EffectiveBobModels {
   const local = readBobModelSettings(db, session.accountId);
   const admin = isNodeAdmin(session);
   const master = admin ? safeMasterSettings() : null;
 
-  const assistantModel = local.assistantModel ?? null;
-  const assistantSource: EffectiveBobModels["assistantSource"] = assistantModel ? "saved" : "legacy-agent";
+  const assistantModel: BobProviderConfig = local.assistantModel ?? { provider: "bob-auto" };
+  const assistantSource: EffectiveBobModels["assistantSource"] = local.assistantModel ? "saved" : "bob-auto";
 
   let decisionModel: ProviderConfig | null = null;
   let decisionSource: EffectiveBobModels["decisionSource"] = "default";
@@ -166,16 +187,16 @@ export function resolveBobModels(db: DatabaseSync, session: AuthSession): Effect
     decisionSource = "bob-master";
   }
 
-  let uiModel: ProviderConfig | null = null;
-  let uiSource: EffectiveBobModels["uiSource"] = "default";
+  let uiModel: BobProviderConfig = { provider: "bob-auto" };
+  let uiSource: EffectiveBobModels["uiSource"] = "bob-auto";
   if (local.uiModel) {
     uiModel = local.uiModel;
     uiSource = "saved";
   } else if (master && master.planner.provider !== "local") {
     uiModel = master.planner;
     uiSource = "bob-master";
-  } else if (assistantModel) {
-    uiModel = assistantModel;
+  } else if (local.assistantModel) {
+    uiModel = local.assistantModel;
     uiSource = "assistant";
   }
 
@@ -185,11 +206,12 @@ export function resolveBobModels(db: DatabaseSync, session: AuthSession): Effect
   return { decisionModel, decisionSource, uiModel, uiSource, assistantModel, assistantSource, memoryModel, memorySource };
 }
 
-/** Catalog of connections, pools, and secret accounts visible to this signed-in user for Bob's settings drawer. */
+/** Catalog of pools, connections, and secret accounts visible to this signed-in user for Bob's settings drawer. */
 export function bobSourcesCatalog(session: AuthSession) {
   const admin = isNodeAdmin(session);
   const acting = actingAccountFromSession(session);
   const sources = masterSources(session.accountId);
+  const pools = listSubscriptionPools(session.accountId).map((pool) => ({ id: pool.id, label: pool.name }));
   const jevAccounts = bobDecisionSecretAccounts(acting)
     .filter(item => item.hasTypesafe)
     .map(({ id, label }) => ({ id, label }));
@@ -197,6 +219,7 @@ export function bobSourcesCatalog(session: AuthSession) {
   const googleRealtime = admin ? googleRealtimeAccounts() : bobGoogleRealtimeAccounts(acting);
   return {
     isAdmin: admin,
+    pools,
     sources,
     jevAccounts,
     realtimeAccounts: realtime,
@@ -210,7 +233,131 @@ export async function bobSourceModels(session: AuthSession, source: { type: "con
   return masterSourceModels(source, session.accountId);
 }
 
-/** Runs Bob's configured Assistant LLM (or falls back to the legacy coding agent if unset) for plain text/markdown answers. */
+function harnessForPoolProvider(provider: string): HarnessId {
+  if (provider === "claude" || provider === "anthropic") return "claude";
+  if (provider === "codex") return "codex";
+  if (provider === "kiro") return "kiro";
+  if (provider === "antigravity") return "antigravity";
+  return "pi";
+}
+
+/** Picks the subscription pool for Bob Auto: explicit poolId > project selection > workspace > account > cluster > first accessible pool. */
+async function resolveProjectPool(accountId: string, projectId?: string, explicitPoolId?: string): Promise<SubscriptionPool | null> {
+  try {
+    if (explicitPoolId) return getSubscriptionPool(accountId, explicitPoolId);
+    const selections = listSubscriptionSelections(accountId).filter((entry) => Boolean(entry.poolId));
+    const project = projectId ? await getProject(projectId).catch(() => undefined) : undefined;
+    const pickedId = (projectId && selections.find((entry) => entry.scope === "project" && entry.scopeId === projectId)?.poolId)
+      ?? (project?.type && selections.find((entry) => entry.scope === "workspace" && entry.scopeId === project.type)?.poolId)
+      ?? selections.find((entry) => entry.scope === "default")?.poolId
+      ?? null;
+    if (pickedId) {
+      try { return getSubscriptionPool(accountId, pickedId); } catch { /* fall through */ }
+    }
+    if (projectId) {
+      const [local, db] = await Promise.all([getClusterNode(), clusterV2Database()]);
+      const clusterPools = resolveClusterSubscriptionPools(db, local.id, projectId);
+      const localPool = clusterPools.find((entry) => entry.poolOwnerNodeId === local.id);
+      if (localPool) {
+        try { return getSubscriptionPool(accountId, localPool.poolId); } catch { /* fall through */ }
+      }
+    }
+    const ownPools = listSubscriptionPools(accountId);
+    return ownPools[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Runs Bob Auto on the project's subscription pool (with automatic failover across pool members), or healthy default agent when no pool exists. */
+async function runBobAuto(args: {
+  session: AuthSession;
+  settings: BobSettings;
+  poolId?: string;
+  instructions: string;
+  material: string;
+  question?: string;
+  cwd?: string;
+  projectId?: string;
+  readOnlyTools?: boolean;
+  images?: Array<{ type: "image"; mimeType: string; data: string }>;
+  signal?: AbortSignal;
+}): Promise<string> {
+  const pool = await resolveProjectPool(args.session.accountId, args.projectId, args.poolId);
+  const cwd = args.cwd ?? getSettings().projects.homePath;
+  const projectId = args.projectId ?? LEARNING_AGENT_SCOPE;
+
+  if (pool) {
+    const preferred = pool.preferredModels?.[0];
+    let harnessId: HarnessId = preferred ? harnessForPoolProvider(preferred.provider) : "pi";
+    let provider = preferred?.provider ?? "";
+    let modelId = preferred?.modelId ?? "";
+    if (!preferred && pool.members.length) {
+      try {
+        const firstProfile = accessibleProviderProfile(args.session.accountId, pool.members[0].profileId, "interactive");
+        harnessId = harnessForPoolProvider(firstProfile.provider);
+        provider = firstProfile.provider === "openai-codex" ? "openai-codex" : "";
+      } catch { /* keep default */ }
+    }
+    const result = await keepCodexCatalogue(() => withAutomationProfile({
+      usage: "interactive",
+      accountId: args.session.accountId,
+      profileId: null,
+      poolId: pool.id,
+      ...(pool.preferredModels?.length ? { preferredModels: pool.preferredModels } : {}),
+    }, () => runGitReview({
+      projectId,
+      cwd,
+      harnessId,
+      provider,
+      modelId,
+      thinkingLevel: "",
+      selection: { scope: "context", label: "Bob" },
+      diff: args.material,
+      question: args.question ?? "",
+      instructions: args.instructions,
+      images: args.images,
+      readOnlyTools: args.readOnlyTools,
+      signal: args.signal,
+      switchPoolHarness: true,
+    })));
+    return result.answer;
+  }
+
+  // No pool configured on this machine: run the node's background agent, retrying with its default model if the saved one is stale.
+  const agent = agentFor(args.settings);
+  try {
+    const result = await runGitReview({
+      projectId, cwd, ...agent,
+      selection: { scope: "context", label: "Bob" },
+      question: args.question ?? "",
+      diff: args.material,
+      instructions: args.instructions,
+      images: args.images,
+      readOnlyTools: args.readOnlyTools,
+      signal: args.signal,
+    });
+    return result.answer;
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if ((agent.provider || agent.modelId) && isStaleModelMessage(msg)) {
+      const retry = await runGitReview({
+        projectId, cwd, harnessId: agent.harnessId, provider: "", modelId: "", thinkingLevel: "",
+        selection: { scope: "context", label: "Bob" },
+        question: args.question ?? "",
+        diff: args.material,
+        instructions: args.instructions,
+        images: args.images,
+        readOnlyTools: args.readOnlyTools,
+        signal: args.signal,
+      });
+      return retry.answer;
+    }
+    throw error;
+  }
+}
+
+/** Runs Bob's configured Assistant LLM (defaulting to Bob Auto with the project's pool) for plain text/markdown answers. */
 export async function askBobAssistant(args: {
   db: DatabaseSync;
   session: AuthSession;
@@ -227,9 +374,11 @@ export async function askBobAssistant(args: {
   const effective = resolveBobModels(args.db, args.session);
   const config = effective.assistantModel;
   try {
-    if (config && config.provider !== "local") {
-      assertBobModelAllowed(args.session, "assistant", config);
-      return await askPlannerText(config, {
+    if (!config || config.provider === "bob-auto" || config.provider === "local") {
+      return await runBobAuto({
+        session: args.session,
+        settings: args.settings,
+        poolId: config?.provider === "bob-auto" ? config.poolId : undefined,
         instructions: args.instructions,
         material: args.material,
         question: args.question,
@@ -237,22 +386,19 @@ export async function askBobAssistant(args: {
         projectId: args.projectId,
         readOnlyTools: args.readOnlyTools,
         images: args.images,
-      }, args.signal, bobExecutionContext(args.session));
+        signal: args.signal,
+      });
     }
-    const agent = agentFor(args.settings);
-    const result = await runGitReview({
-      projectId: args.projectId ?? LEARNING_AGENT_SCOPE,
-      cwd: args.cwd ?? getSettings().projects.homePath,
-      ...agent,
-      selection: { scope: "context", label: "Bob" },
-      question: args.question ?? "",
-      diff: args.material,
+    assertBobModelAllowed(args.session, "assistant", config);
+    return await askPlannerText(config, {
       instructions: args.instructions,
-      images: args.images,
+      material: args.material,
+      question: args.question,
+      cwd: args.cwd,
+      projectId: args.projectId,
       readOnlyTools: args.readOnlyTools,
-      signal: args.signal,
-    });
-    return result.answer;
+      images: args.images,
+    }, args.signal, bobExecutionContext(args.session));
   } catch (error) {
     if (error instanceof BobModelError) throw error;
     const message = error instanceof Error ? error.message : String(error);
@@ -263,7 +409,7 @@ export async function askBobAssistant(args: {
   }
 }
 
-/** Runs Bob's configured UI operator model (Gemini Live, OpenAI Realtime, or any LLM) for structured UI steps. */
+/** Runs Bob's configured UI operator model (Gemini Live, OpenAI Realtime, Bob Auto with project pool, or any LLM) for structured UI steps. */
 export async function askBobUiOperator(args: {
   db: DatabaseSync;
   session: AuthSession;
@@ -278,26 +424,25 @@ export async function askBobUiOperator(args: {
   const config = effective.uiModel;
   const ctx = bobExecutionContext(args.session);
   try {
-    if (config && config.provider !== "local") {
-      assertBobModelAllowed(args.session, "ui", config);
-      warmPlanner(config, ctx);
-      return await askPlanner(config, args.prompt, args.signal, false, undefined, undefined, args.schema ?? "appStep", ctx);
+    if (!config || config.provider === "bob-auto" || config.provider === "local") {
+      const answer = await runBobAuto({
+        session: args.session,
+        settings: args.settings,
+        poolId: config?.provider === "bob-auto" ? config.poolId : undefined,
+        instructions: "Return one valid JSON object and nothing else.",
+        material: args.prompt,
+        projectId: args.projectId,
+        cwd: args.cwd,
+        signal: args.signal,
+      });
+      const start = answer.indexOf("{");
+      const end = answer.lastIndexOf("}");
+      if (start < 0 || end <= start) throw new Error("The UI model did not return a JSON object.");
+      return JSON.parse(answer.slice(start, end + 1));
     }
-    const agent = agentFor(args.settings);
-    const result = await runGitReview({
-      projectId: args.projectId ?? LEARNING_AGENT_SCOPE,
-      cwd: args.cwd ?? getSettings().projects.homePath,
-      ...agent,
-      selection: { scope: "context", label: "Bob on your screen" },
-      question: "",
-      diff: args.prompt,
-      instructions: "Return one valid JSON object and nothing else.",
-      signal: args.signal,
-    });
-    const start = result.answer.indexOf("{");
-    const end = result.answer.lastIndexOf("}");
-    if (start < 0 || end <= start) throw new Error("The UI model did not return a JSON object.");
-    return JSON.parse(result.answer.slice(start, end + 1));
+    assertBobModelAllowed(args.session, "ui", config);
+    warmPlanner(config, ctx);
+    return await askPlanner(config, args.prompt, args.signal, false, undefined, undefined, args.schema ?? "appStep", ctx);
   } catch (error) {
     if (error instanceof BobModelError) throw error;
     const message = error instanceof Error ? error.message : String(error);
@@ -339,10 +484,9 @@ export async function askBobDecisionChoices(args: {
       const apiKey = process.env.LAYA_API_KEY ?? "";
       return await askSystemOneChoices({ endpoint, model: config.model ?? "multilingual", stateCharacters: 3_500, timeoutMs: 10_000 }, args.state, args.questions, apiKey);
     }
-    // Any general LLM configured as the decision model answers the same Choice schema via JSON.
     const prompt = [
       "Answer each question by picking one criterion key and a calibrated confidence between 0 and 1.",
-      "Return ONLY JSON: {\"answers\":{\"<questionKey>\":{\"choice\":\"<criterionKey>\",\"confidence\":0.9}}}",
+      'Return ONLY JSON: {"answers":{"<questionKey>":{"choice":"<criterionKey>","confidence":0.9}}}',
       `State:\n${args.state}`,
       `Questions:\n${JSON.stringify(args.questions)}`,
     ].join("\n\n");
@@ -388,6 +532,17 @@ export async function askBobMemoryAgent(args: {
   }
   assertBobModelAllowed(args.session, "memory", effective.memoryModel);
   if (effective.memoryModel.provider === "local") return null;
+  if (effective.memoryModel.provider === "bob-auto") {
+    return runBobAuto({
+      session: args.session,
+      settings: args.settings,
+      poolId: effective.memoryModel.poolId,
+      instructions: args.instructions,
+      material: args.material,
+      cwd: args.cwd,
+      projectId: args.projectId,
+    });
+  }
   return askPlannerText(effective.memoryModel, {
     instructions: args.instructions,
     material: args.material,
@@ -414,7 +569,10 @@ export async function testBobModel(db: DatabaseSync, session: AuthSession, setti
   }
   if (role === "ui") {
     const config = effective.uiModel;
-    if (!config || config.provider === "local") return "UI operator follows the default agent.";
+    if (!config || config.provider === "bob-auto" || config.provider === "local") {
+      await runBobAuto({ session, settings, poolId: config?.provider === "bob-auto" ? config.poolId : undefined, instructions: 'Reply with "ok".', material: "Connection check." });
+      return "UI operator (Bob Auto) responded.";
+    }
     assertBobModelAllowed(session, "ui", config);
     await askPlanner(config, 'Return {"reply":"ok"}', undefined, false, undefined, undefined, "reply", ctx);
     return `UI operator (${config.provider}${config.model ? ` · ${config.model}` : ""}) responded.`;

@@ -576,20 +576,37 @@ body:not(.focus-ui) #controlChatMessages:empty::before { content: "Ask about wha
     position: fixed; z-index: 45; display: flex; flex: none; min-width: 340px; min-height: 380px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); resize: both; overflow: hidden;
     border: 1px solid var(--line-strong); border-radius: 20px; background: var(--panel); box-shadow: 0 24px 60px rgba(0, 0, 0, .28); transform-origin: 100% 100%;
   }
-  body.bob-floating #controlChat .control-chat-head { cursor: grab; touch-action: none; user-select: none; border: 0; }
+  body.bob-floating #controlChat .control-chat-head { cursor: grab; touch-action: none; user-select: none; border: 0; gap: 2px; padding: 10px 12px; align-items: center; }
+  body.bob-floating #controlChat .control-chat-head > div { margin-right: auto; }
   body.bob-floating #controlChat .control-chat-form { border: 0; }
   body.bob-desk #controlChatSide { display: none; }
   body.bob-floating #controlChat .control-chat-resize { display: none; }
-  body.bob-floating #controlChat .bob-whole-page,
-  body.bob-floating #controlChat #controlChatSettingsButton,
-  body.bob-floating #controlChat .bob-memory-button { display: inline-flex; }
-  body.bob-floating #controlChat .control-chat-head { gap: 4px; padding: 10px 12px; }
-  body.bob-floating #controlChat .control-chat-head button { padding: 4px 8px; font-size: 12.5px; }
+  body.bob-floating #controlChat .control-chat-head > button {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 30px; min-width: 30px; height: 30px; min-height: 30px;
+    padding: 0; border-radius: 8px; color: var(--muted);
+  }
+  body.bob-floating #controlChat .control-chat-head > button:hover { background: var(--field); color: var(--text); }
+  body.bob-floating #controlChat .control-chat-head > button svg { width: 16px; height: 16px; display: block; flex: none; }
+  body.bob-floating #controlChat .control-chat-head .bob-head-btn-label { display: none; }
+  body.bob-floating #controlChat #controlChatMonitor,
+  body.bob-floating #controlChat #controlChatSide { display: none; }
   body.bob-floating #controlChat .control-chat-settings { max-height: 62vh; overflow-y: auto; padding: 10px 12px; }
   /* The last line of a page can be scrolled clear of his button. */
   body.bob-desk :is(.control-view, #homePage) { padding-bottom: 96px; }
   html:is([data-motion="playful"], [data-motion="calm"]) body.bob-floating #controlChat { animation: bob-opens .26s cubic-bezier(.22, .8, .24, 1); }
 }
+
+.bob-head-btn-icon { width: 15px; height: 15px; flex: none; display: block; }
+#controlChat .control-chat-head > :is(.bob-clear-button, .bob-memory-button, #controlChatSettingsButton) { display: inline-flex; align-items: center; gap: 5px; }
+.bob-advanced-coding { border: 1px solid var(--line); border-radius: 10px; background: var(--field); padding: 7px 10px; }
+.bob-advanced-coding > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--muted); list-style: none; }
+.bob-advanced-coding > summary::-webkit-details-marker { display: none; }
+.bob-advanced-coding[open] > summary { margin-bottom: 8px; color: var(--text); }
+.bob-advanced-coding .bob-coding-card { padding: 0; border: 0; background: none; }
+.bob-model-row { display: flex; align-items: center; gap: 6px; }
+.bob-model-row select { flex: 1; min-width: 0; }
+.bob-model-test { flex: none; }
 
 .bob-settings-tabs { display: flex; gap: 4px; margin-bottom: 10px; padding: 3px; border-radius: 10px; background: var(--field); }
 .bob-settings-tab { flex: 1; min-height: 0; padding: 5px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer; }

@@ -3,7 +3,7 @@ import { api } from "./api.js";
 import { toast } from "./shell.js";
 
 const PROVIDER_LABELS = {
-  "joint-bob": "Connection or pool",
+  "joint-bob": "Specific connection / pool model",
   "google-realtime": "Google Realtime (Gemini Live)",
   "openai-realtime": "OpenAI Realtime (API)",
   jev: "TypeSafe Jev",
@@ -13,7 +13,6 @@ const PROVIDER_LABELS = {
   "openai-compatible": "OpenAI or compatible API",
   bedrock: "Amazon Bedrock",
   sagemaker: "Amazon SageMaker",
-  local: "Built-in matching only",
 };
 
 const ADMIN_PROVIDERS = new Set(["ollama", "openai-compatible", "bedrock", "sagemaker", "laya", "openai-decisions"]);
@@ -21,10 +20,10 @@ const REALTIME_PROVIDERS = new Set(["google-realtime", "openai-realtime"]);
 const DECISION_PROVIDERS = new Set(["jev", "laya", "openai-decisions"]);
 
 const ROLES = [
-  { id: "decision", key: "decisionModel", title: "Decision model", hint: "Picks UI flows and routes requests", defaultLabel: "Inherit (Bob Master / default)" },
-  { id: "ui", key: "uiModel", title: "UI operator model", hint: "Clicks, types, scrolls, and operates the app", defaultLabel: "Inherit (Bob Master / Assistant)" },
-  { id: "assistant", key: "assistantModel", title: "Assistant LLM", hint: "Answers questions, live status, and reads conversations", defaultLabel: "Use coding agent below" },
-  { id: "memory", key: "memoryModel", title: "Memory model", hint: "Remembers preferences and facts", defaultLabel: "Follow Assistant LLM" },
+  { id: "assistant", key: "assistantModel", title: "Assistant", hint: "Answers questions, status, and conversations", defaultLabel: "Bob Auto (project pool)" },
+  { id: "ui", key: "uiModel", title: "UI operator", hint: "Clicks, types, scrolls, and operates the app", defaultLabel: "Auto (Bob Master / project pool)" },
+  { id: "decision", key: "decisionModel", title: "Decision", hint: "Picks UI flows and routes requests", defaultLabel: "Auto (Bob Master / default)" },
+  { id: "memory", key: "memoryModel", title: "Memory", hint: "Remembers preferences and facts", defaultLabel: "Follow Assistant (Bob Auto)" },
 ];
 
 function el(tag, className = "", text) {
@@ -45,7 +44,17 @@ export function initBobSettingsUi({ container, memoryMount }) {
 
   async function ensureCatalog() {
     if (catalog) return catalog;
-    catalog = await api("/api/control-center/bob/sources");
+    const raw = await api("/api/control-center/bob/sources");
+    catalog = {
+      isAdmin: Boolean(raw.isAdmin),
+      pools: raw.pools ?? [],
+      sources: raw.sources ?? [],
+      jevAccounts: raw.jevAccounts ?? [],
+      realtimeAccounts: raw.realtimeAccounts ?? [],
+      googleRealtimeAccounts: raw.googleRealtimeAccounts ?? [],
+      openaiRealtimeModels: raw.openaiRealtimeModels ?? [],
+      googleRealtimeModels: raw.googleRealtimeModels ?? [],
+    };
     return catalog;
   }
 
@@ -62,10 +71,9 @@ export function initBobSettingsUi({ container, memoryMount }) {
     return models;
   }
 
-  function allowedProviders(roleId, isAdmin) {
+  function advancedProviders(roleId, isAdmin) {
     const list = [];
-    if (roleId === "memory") list.push(["off", "Off"]);
-    if (roleId === "decision") list.push(["local", PROVIDER_LABELS.local], ["jev", PROVIDER_LABELS.jev]);
+    if (roleId === "decision") list.push(["jev", PROVIDER_LABELS.jev]);
     if (roleId !== "decision") list.push(["google-realtime", PROVIDER_LABELS["google-realtime"]], ["openai-realtime", PROVIDER_LABELS["openai-realtime"]]);
     list.push(["joint-bob", PROVIDER_LABELS["joint-bob"]]);
     if (isAdmin) {
@@ -78,18 +86,41 @@ export function initBobSettingsUi({ container, memoryMount }) {
   function effectiveBadge(roleId, effective) {
     if (!effective) return "";
     if (roleId === "decision") {
-      if (effective.decisionSource === "bob-master") return `Using Bob Master (${effective.decisionModel?.provider ?? ""})`;
+      if (effective.decisionSource === "bob-master") return `Bob Master (${effective.decisionModel?.provider ?? ""})`;
       if (effective.decisionSource === "saved") return "Custom";
       return "Default";
     }
     if (roleId === "ui") {
-      if (effective.uiSource === "bob-master") return `Using Bob Master (${effective.uiModel?.model ?? effective.uiModel?.provider ?? ""})`;
+      if (effective.uiSource === "bob-master") return `Bob Master (${effective.uiModel?.model ?? effective.uiModel?.provider ?? ""})`;
       if (effective.uiSource === "assistant") return "Follows Assistant";
       if (effective.uiSource === "saved") return "Custom";
-      return "Default";
+      return "Bob Auto";
     }
-    if (roleId === "assistant") return effective.assistantSource === "saved" ? "Custom" : "Coding agent";
+    if (roleId === "assistant") return effective.assistantSource === "saved" ? "Custom" : "Bob Auto";
     return effective.memorySource === "saved" ? "Custom" : "Follows Assistant";
+  }
+
+  function quickValueFor(roleId, savedCfg, cat) {
+    if (!savedCfg) return "";
+    if (roleId === "memory") {
+      if (savedCfg === "assistant") return "";
+      if (savedCfg === "off") return "off";
+    }
+    if (typeof savedCfg !== "object") return "";
+    if (savedCfg.provider === "local" && roleId === "decision") return "local";
+    if (savedCfg.provider === "jev" && roleId === "decision" && (!savedCfg.secretAccountId || savedCfg.secretAccountId === cat.jevAccounts[0]?.id)) return "jev";
+    if (savedCfg.provider === "bob-auto") {
+      if (!savedCfg.poolId) return "";
+      if ((cat.pools ?? []).some((p) => p.id === savedCfg.poolId)) return `pool:${savedCfg.poolId}`;
+      return "more";
+    }
+    if (savedCfg.provider === "google-realtime" && roleId !== "decision" && cat.googleRealtimeAccounts.length && savedCfg.secretAccountId === cat.googleRealtimeAccounts[0]?.id && cat.googleRealtimeModels.includes(savedCfg.model)) {
+      return `google-realtime:${savedCfg.model}`;
+    }
+    if (savedCfg.provider === "openai-realtime" && roleId !== "decision" && cat.realtimeAccounts.length && savedCfg.secretAccountId === cat.realtimeAccounts[0]?.id && cat.openaiRealtimeModels.includes(savedCfg.model)) {
+      return `openai-realtime:${savedCfg.model}`;
+    }
+    return "more";
   }
 
   function renderRoleCard(role, cat) {
@@ -100,29 +131,42 @@ export function initBobSettingsUi({ container, memoryMount }) {
     const top = el("div", "bob-model-card-head");
     const titleWrap = el("div");
     titleWrap.append(el("strong", "", role.title), el("span", "bob-model-badge", ""));
+    top.append(titleWrap);
+
+    const hint = el("p", "bob-model-hint", role.hint);
+
+    const quickSelect = el("select");
+    quickSelect.dataset.testid = `bob-model-provider-${role.id}`;
+    quickSelect.add(new Option(role.defaultLabel, ""));
+    if (role.id === "memory") quickSelect.add(new Option("Off", "off"));
+    if (role.id === "decision") {
+      quickSelect.add(new Option("Built-in matching only", "local"));
+      if (cat.isAdmin || cat.jevAccounts.length) quickSelect.add(new Option("TypeSafe Jev", "jev"));
+    } else {
+      for (const pool of cat.pools ?? []) quickSelect.add(new Option(`Bob Auto · ${pool.label}`, `pool:${pool.id}`));
+      if (role.id !== "memory") {
+        if (cat.googleRealtimeAccounts.length) {
+          for (const model of cat.googleRealtimeModels) quickSelect.add(new Option(`Gemini Live · ${model}`, `google-realtime:${model}`));
+        }
+        if (cat.realtimeAccounts.length) {
+          for (const model of cat.openaiRealtimeModels) quickSelect.add(new Option(`OpenAI Realtime · ${model}`, `openai-realtime:${model}`));
+        }
+      }
+    }
+    quickSelect.add(new Option("More providers…", "more"));
+
     const testBtn = el("button", "ghost compact bob-model-test", "Test");
     testBtn.type = "button";
     testBtn.dataset.testid = `bob-model-test-${role.id}`;
-    top.append(titleWrap, testBtn);
 
-    const hint = el("p", "bob-model-hint", role.hint);
-    const providerSelect = el("select");
-    providerSelect.dataset.testid = `bob-model-provider-${role.id}`;
-    providerSelect.add(new Option(role.defaultLabel, ""));
-    for (const [id, name] of allowedProviders(role.id, cat.isAdmin)) {
-      if (!cat.isAdmin && ADMIN_PROVIDERS.has(id)) continue;
-      if (role.id === "decision" && REALTIME_PROVIDERS.has(id)) continue;
-      if (role.id !== "decision" && DECISION_PROVIDERS.has(id)) continue;
-      providerSelect.add(new Option(name, id));
-    }
+    const row = el("div", "bob-model-row");
+    row.append(quickSelect, testBtn);
 
     const extra = el("div", "bob-model-extra");
     const status = el("p", "bob-model-status", "");
     status.hidden = true;
 
-    const providerLabel = el("label", "", "Provider");
-    providerLabel.append(providerSelect);
-    card.append(top, hint, providerLabel, extra, status);
+    card.append(top, hint, row, extra, status);
 
     let draft = null;
 
@@ -137,9 +181,9 @@ export function initBobSettingsUi({ container, memoryMount }) {
       }
     }
 
-    async function drawExtra(provider, current) {
-      extra.replaceChildren();
-      if (!provider || provider === "local" || provider === "off") return;
+    async function drawProviderFields(target, provider, current) {
+      target.replaceChildren();
+      if (!provider) return;
 
       if (provider === "joint-bob") {
         const srcSelect = el("select");
@@ -154,7 +198,7 @@ export function initBobSettingsUi({ container, memoryMount }) {
         const modWrap = el("label", "", "Model"); modWrap.append(modelSelect);
         const effWrap = el("label", "", "Effort"); effWrap.append(effortSelect);
         effWrap.hidden = true;
-        extra.append(srcWrap, modWrap, effWrap);
+        target.append(srcWrap, modWrap, effWrap);
 
         let loadedModels = [];
         const populateEfforts = (chosenModel, savedLevel = "") => {
@@ -189,15 +233,14 @@ export function initBobSettingsUi({ container, memoryMount }) {
           const [type, id] = srcSelect.value.split(":");
           if (!type || !id || !modelSelect.value) return;
           const [harnessId, modelProvider, model] = JSON.parse(modelSelect.value);
-          const cfg = {
+          void persist({
             provider: "joint-bob",
             source: { type, id },
             harnessId,
             modelProvider,
             model,
             ...(effortSelect.value ? { thinkingLevel: effortSelect.value } : {}),
-          };
-          void persist(cfg);
+          });
         };
 
         srcSelect.addEventListener("change", () => {
@@ -206,8 +249,7 @@ export function initBobSettingsUi({ container, memoryMount }) {
           else { modelSelect.replaceChildren(); effWrap.hidden = true; }
         });
         modelSelect.addEventListener("change", () => {
-          const chosen = loadedModels.find((m) => modelKey(m) === modelSelect.value);
-          populateEfforts(chosen, "");
+          populateEfforts(loadedModels.find((m) => modelKey(m) === modelSelect.value), "");
           emitJointBob();
         });
         effortSelect.addEventListener("change", emitJointBob);
@@ -231,11 +273,10 @@ export function initBobSettingsUi({ container, memoryMount }) {
         for (const m of models) modSelect.add(new Option(m, m));
         const accWrap = el("label", "", "API secret"); accWrap.append(accSelect);
         const modWrap = el("label", "", "Realtime model"); modWrap.append(modSelect);
-        extra.append(accWrap, modWrap);
+        target.append(accWrap, modWrap);
 
         accSelect.value = current?.secretAccountId ?? accounts[0]?.id ?? "";
         modSelect.value = current?.model && models.includes(current.model) ? current.model : models[0];
-
         const emitRt = () => {
           if (!accSelect.value || !modSelect.value) return;
           void persist({ provider, secretAccountId: accSelect.value, model: modSelect.value });
@@ -253,7 +294,7 @@ export function initBobSettingsUi({ container, memoryMount }) {
         else accSelect.add(new Option("Choose your TypeSafe secret", ""));
         for (const acc of cat.jevAccounts) accSelect.add(new Option(acc.label, acc.id));
         const accWrap = el("label", "", "TypeSafe secret"); accWrap.append(accSelect);
-        extra.append(accWrap);
+        target.append(accWrap);
         accSelect.value = current?.secretAccountId ?? (cat.isAdmin ? "" : cat.jevAccounts[0]?.id ?? "");
         const emitJev = () => {
           if (!cat.isAdmin && !accSelect.value) return;
@@ -264,7 +305,6 @@ export function initBobSettingsUi({ container, memoryMount }) {
         return;
       }
 
-      // Admin-only direct providers (ollama, openai-compatible, laya, openai-decisions, bedrock, sagemaker)
       const endpointInput = el("input");
       endpointInput.type = "url";
       endpointInput.placeholder = provider === "ollama" ? "http://127.0.0.1:11434" : "https://…";
@@ -281,10 +321,9 @@ export function initBobSettingsUi({ container, memoryMount }) {
       const needsEndpoint = ["ollama", "openai-compatible", "laya"].includes(provider);
       const needsModel = ["ollama", "openai-compatible", "bedrock", "sagemaker", "openai-decisions", "laya"].includes(provider);
       const needsRegion = ["bedrock", "sagemaker"].includes(provider);
-
-      if (needsEndpoint) { const w = el("label", "", "Endpoint URL"); w.append(endpointInput); extra.append(w); }
-      if (needsModel) { const w = el("label", "", "Model"); w.append(modelInput); extra.append(w); }
-      if (needsRegion) { const w = el("label", "", "AWS Region"); w.append(regionInput); extra.append(w); }
+      if (needsEndpoint) { const w = el("label", "", "Endpoint URL"); w.append(endpointInput); target.append(w); }
+      if (needsModel) { const w = el("label", "", "Model"); w.append(modelInput); target.append(w); }
+      if (needsRegion) { const w = el("label", "", "AWS Region"); w.append(regionInput); target.append(w); }
 
       const emitDirect = () => {
         const cfg = {
@@ -301,12 +340,58 @@ export function initBobSettingsUi({ container, memoryMount }) {
       for (const input of [endpointInput, modelInput, regionInput]) input.addEventListener("change", emitDirect);
     }
 
-    providerSelect.addEventListener("change", () => {
-      const next = providerSelect.value;
-      if (!next) { void persist(role.id === "memory" ? "assistant" : null); extra.replaceChildren(); return; }
-      if (next === "off") { void persist("off"); extra.replaceChildren(); return; }
-      if (next === "local") { void persist({ provider: "local" }); extra.replaceChildren(); return; }
-      void drawExtra(next, draft?.provider === next ? draft : null);
+    function drawMore(current) {
+      extra.replaceChildren();
+      const advSelect = el("select");
+      advSelect.add(new Option("Choose provider…", ""));
+      for (const [id, name] of advancedProviders(role.id, cat.isAdmin)) {
+        if (!cat.isAdmin && ADMIN_PROVIDERS.has(id)) continue;
+        if (role.id === "decision" && REALTIME_PROVIDERS.has(id)) continue;
+        if (role.id !== "decision" && DECISION_PROVIDERS.has(id)) continue;
+        advSelect.add(new Option(name, id));
+      }
+      const advWrap = el("label", "", "Provider");
+      advWrap.append(advSelect);
+      const fields = el("div", "bob-model-extra");
+      extra.append(advWrap, fields);
+      advSelect.addEventListener("change", () => {
+        void drawProviderFields(fields, advSelect.value, current?.provider === advSelect.value ? current : null);
+      });
+      if (current?.provider && [...advSelect.options].some((o) => o.value === current.provider)) {
+        advSelect.value = current.provider;
+        void drawProviderFields(fields, current.provider, current);
+      }
+    }
+
+    quickSelect.addEventListener("change", () => {
+      const val = quickSelect.value;
+      if (!val) { extra.replaceChildren(); void persist(role.id === "memory" ? "assistant" : null); return; }
+      if (val === "off") { extra.replaceChildren(); void persist("off"); return; }
+      if (val === "local") { extra.replaceChildren(); void persist({ provider: "local" }); return; }
+      if (val === "jev") {
+        extra.replaceChildren();
+        const secretAccountId = cat.isAdmin ? undefined : cat.jevAccounts[0]?.id;
+        void persist({ provider: "jev", ...(secretAccountId ? { secretAccountId } : {}) });
+        return;
+      }
+      if (val.startsWith("pool:")) {
+        extra.replaceChildren();
+        void persist({ provider: "bob-auto", poolId: val.slice(5) });
+        return;
+      }
+      if (val.startsWith("google-realtime:")) {
+        extra.replaceChildren();
+        const secretAccountId = cat.googleRealtimeAccounts[0]?.id;
+        if (secretAccountId) void persist({ provider: "google-realtime", secretAccountId, model: val.slice("google-realtime:".length) });
+        return;
+      }
+      if (val.startsWith("openai-realtime:")) {
+        extra.replaceChildren();
+        const secretAccountId = cat.realtimeAccounts[0]?.id;
+        if (secretAccountId) void persist({ provider: "openai-realtime", secretAccountId, model: val.slice("openai-realtime:".length) });
+        return;
+      }
+      if (val === "more") drawMore(draft);
     });
 
     testBtn.addEventListener("click", async () => {
@@ -329,15 +414,11 @@ export function initBobSettingsUi({ container, memoryMount }) {
 
     const sync = (savedCfg, effective) => {
       draft = savedCfg && typeof savedCfg === "object" ? savedCfg : null;
-      const badge = card.querySelector(".bob-model-badge");
-      badge.textContent = effectiveBadge(role.id, effective);
-      if (role.id === "memory" && (savedCfg === "off" || savedCfg === "assistant" || !savedCfg)) {
-        providerSelect.value = savedCfg === "off" ? "off" : "";
-        extra.replaceChildren();
-        return;
-      }
-      providerSelect.value = draft?.provider ?? "";
-      void drawExtra(providerSelect.value, draft);
+      card.querySelector(".bob-model-badge").textContent = effectiveBadge(role.id, effective);
+      const qv = quickValueFor(role.id, savedCfg, cat);
+      quickSelect.value = qv;
+      if (qv === "more") drawMore(draft);
+      else extra.replaceChildren();
     };
 
     cards.set(role.id, { card, sync, status });
@@ -373,7 +454,6 @@ export function initBobSettingsUi({ container, memoryMount }) {
       ]);
       const wrap = el("div", "bob-mem-flows");
 
-      // Memory section
       const memHead = el("div", "bob-subhead");
       memHead.append(el("strong", "", `Memory (${memRes.topics.length})`));
       const addMemBtn = el("button", "ghost compact", "+ Remember");
@@ -427,7 +507,6 @@ export function initBobSettingsUi({ container, memoryMount }) {
         wrap.append(list);
       }
 
-      // Learned UI flows section
       const learned = (flowRes.flows ?? []).filter((f) => f.source === "learned");
       const builtInCount = (flowRes.flows ?? []).filter((f) => f.source === "built-in").length;
       const flowHead = el("div", "bob-subhead");

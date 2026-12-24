@@ -6,6 +6,7 @@ import { isTwinOrigin } from "../account-keys.js";
 import { actingAccountFromSession, runAsAccount, type ActingAccount } from "../account-context.js";
 import type { AuthSession } from "../auth.js";
 import { BobActionError, bobSays, registerBobAction } from "../control-center/bob-actions.js";
+import { askBobAssistant } from "../control-center/bob-models.js";
 import type { UiFlowStep } from "../control-center/bob-ui-flows.js";
 import { notifyBobExchange, type BobTurn } from "../control-center/bob-hooks.js";
 import { appendBobMessage, bobDatabase, readBobSettings, type BobAction, type BobMessage, type BobSettings } from "../control-center/bob-store.js";
@@ -154,14 +155,18 @@ function context(world: OrganizeWorld, message: string, recentChat: string[]): s
   ].join("\n");
 }
 
-export type OrganizeInterpret = (input: { message: string; recentChat: string[]; world: OrganizeWorld; settings: BobSettings; cwd: { id: string; path: string } }) => Promise<string>;
+export type OrganizeInterpret = (input: { session: AuthSession; message: string; recentChat: string[]; world: OrganizeWorld; settings: BobSettings; cwd: { id: string; path: string } }) => Promise<string>;
 
 const interpretWithAgent: OrganizeInterpret = async (input) => {
-  const result = await runGitReview({
-    projectId: input.cwd.id, cwd: input.cwd.path, ...agentFor(input.settings),
-    selection: { scope: "context", label: "Bob organizing" }, question: "", diff: context(input.world, input.message, input.recentChat), instructions: INSTRUCTIONS,
+  return askBobAssistant({
+    db: await bobDatabase(),
+    session: input.session,
+    settings: input.settings,
+    projectId: input.cwd.id,
+    cwd: input.cwd.path,
+    instructions: INSTRUCTIONS,
+    material: context(input.world, input.message, input.recentChat),
   });
-  return result.answer;
 };
 
 const deps = { interpret: interpretWithAgent };
@@ -527,9 +532,9 @@ async function organize(turn: BobTurn, decision: BobDecision | null, attachments
   if (!cwd) return say(turn, "I need one project to work from before I can arrange anything. Create your first project from the Projects list.", { via: "Organize · no project yet" });
   let answer: string;
   try {
-    answer = await deps.interpret({ message: turn.message, recentChat: turn.recentChat, world, settings: turn.settings, cwd: { id: cwd.id, path: cwd.path } });
+    answer = await deps.interpret({ session: turn.session, message: turn.message, recentChat: turn.recentChat, world, settings: turn.settings, cwd: { id: cwd.id, path: cwd.path } });
   } catch (error) {
-    return say(turn, `I could not work out what to change: ${error instanceof Error ? error.message.slice(0, 160) : "my agent did not answer"}.`, { via: "Organize · not understood" });
+    return say(turn, `I could not work out what to change: ${error instanceof Error ? error.message.slice(0, 160) : "my agent did not answer"}.`, { via: "Organize · not understood", project: turn.project });
   }
   const intent = parseOrganizeIntent(answer);
   if (!intent) return say(turn, "I could not tell what you want changed. Say, for example, \"create a project called Billing in Work\", \"rename the slice 10 conversation to Admin overview\", \"ask the slice 10 conversation how to review it\" or \"write the summary of the slice 10 conversation\".", { via: "Organize · not understood" });

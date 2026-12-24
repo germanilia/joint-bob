@@ -65,12 +65,20 @@ pause.addEventListener("click", () => elements.controlChatMonitor.click());
 const HEAD_ICONS = {
   refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
   exit: "M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 8l-4 4 4 4M6 12h10",
+  memory: "M5 4.5h10.5a3 3 0 0 1 3 3v12H8a3 3 0 0 1-3-3zM5 16.5a3 3 0 0 1 3-3h10.5",
+  expand: "M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6",
+  minimize: "M5 12h14",
 };
-function headIcon(name) {
+function headIcon(name, className = "bob-head-icon") {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.8");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
   svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", "bob-head-icon");
+  svg.setAttribute("class", className);
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   path.setAttribute("d", HEAD_ICONS[name]);
   svg.append(path);
@@ -90,8 +98,10 @@ heading.after(tag, watching, pause);
 
 /* ---------- folding: hide Bob's floating chat ---------- */
 
-const chatFold = button("ghost compact bob-fold", "control-chat-fold", "–");
+const chatFold = button("ghost compact bob-fold", "control-chat-fold");
 chatFold.title = "Close Bob's chat window";
+chatFold.setAttribute("aria-label", chatFold.title);
+chatFold.append(headIcon("minimize", "bob-head-btn-icon"));
 elements.controlChatSide.after(chatFold);
 
 /** An open dialog covers the page and takes every press, so Bob moves into it: he stays in reach in Settings too. */
@@ -130,9 +140,10 @@ elements.controlChat.addEventListener("keydown", (event) => {
 });
 
 // The whole page for Bob: his chat with what he raised on his own beside it, his memory and his settings.
-const wholePage = button("ghost compact bob-whole-page", "bob-open-page", "⤢");
+const wholePage = button("ghost compact bob-whole-page", "bob-open-page");
 wholePage.title = "Open Bob on the whole page";
 wholePage.setAttribute("aria-label", wholePage.title);
+wholePage.append(headIcon("expand", "bob-head-btn-icon"));
 wholePage.addEventListener("click", () => {
   chatOpen = false; // the window became the page, so leaving the page does not bring it back
   if (isControlCenterOpen()) { showControlView("live"); return; }
@@ -274,10 +285,12 @@ function restore() {
 }
 
 // Bob's memory is opened from his chat (it is his, not a place of the app); pressing Bob in the column comes back to the chat.
-const memoryButton = element("button", "ghost compact bob-memory-button", "Memory");
+const memoryButton = element("button", "ghost compact bob-memory-button");
 memoryButton.type = "button";
-memoryButton.title = "What Bob remembers: topics, and what he changed";
+memoryButton.title = "What Bob remembers: topics, and learned UI flows";
+memoryButton.setAttribute("aria-label", "Bob's memory");
 memoryButton.dataset.testid = "bob-memory-button";
+memoryButton.append(headIcon("memory", "bob-head-btn-icon"), element("span", "bob-head-btn-label", "Memory"));
 memoryButton.addEventListener("click", () => {
   if (body.classList.contains("bob-floating")) {
     window.dispatchEvent(new CustomEvent("bob-open-settings", { detail: { tab: "memory" } }));
