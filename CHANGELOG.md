@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.412.4 — 2026-12-24
+
+- An open team chat refreshes by itself again. Since 2.374.5, when its live updates dropped, it showed no new messages until they came back or you opened the team again.
+
 ## 2.412.3 — 2026-12-24
 
 - When the model that works on your screen for Bob does not answer in time, Bob now says so in the chat and you can ask again. The request used to fail with "Internal Server Error".
