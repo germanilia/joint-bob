@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.409.0 — 2026-12-24
+
+- Added full in-window Settings, Memory, and Learned UI Flows directly inside Bob's floating chat window.
+- Split Bob's models into configurable Decision, UI Operator (supporting Google Realtime, OpenAI Realtime, and any configured LLM), Assistant LLM, and Memory roles, inheriting Bob Master defaults for admins and enforcing account permissions for non-admins.
+- Expanded Bob's UI operator to click, type, choose, scroll, read, and submit across Joint Bob with built-in and automatically learned flows, pausing only for dangerous or uncertain actions.
+- Expanded Bob's live status awareness to cover running conversations, background tasks, cluster nodes, browser sessions, automations, worktrees, assistants, teams, and system alerts, with inline recovery when a saved model is unavailable.
+
 ## 2.408.0 — 2026-12-24
 
 - **AWS costs** follows several AWS accounts of a project on one page. Tick the access keys, AWS CLI profiles and the machine's own role you want, or paste IAM roles to take, and add them all at once. The buttons above the page choose which accounts it is about, and an alert or a report can be about some of them.
