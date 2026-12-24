@@ -15,8 +15,9 @@ import { clusterV2Database } from "../cluster-v2-store.js";
 import { keepCodexCatalogue } from "../harnesses/codex/models.js";
 import { LEARNING_AGENT_SCOPE } from "../internal-sessions.js";
 import { withAutomationProfile } from "../provider-profiles/context.js";
-import { resolveClusterSubscriptionPools } from "../provider-profiles/pool-sharing.js";
+import { poolMemberCompatible, resolveClusterSubscriptionPools, type ClusterSubscriptionPoolAssignment } from "../provider-profiles/pool-sharing.js";
 import { getSubscriptionPool, listSubscriptionPools, type SubscriptionPool } from "../provider-profiles/pools.js";
+import type { PreferredModel } from "../provider-profiles/preferred-models.js";
 import { accessibleProviderProfile, listSubscriptionSelections } from "../provider-profiles/store.js";
 import { bobDecisionSecretAccounts, bobGoogleRealtimeAccounts, bobRealtimeAccounts, googleRealtimeAccounts, realtimeAccounts } from "../secrets.js";
 import { isNodeAdmin } from "../server/admin.js";
@@ -241,10 +242,70 @@ function harnessForPoolProvider(provider: string): HarnessId {
   return "pi";
 }
 
-/** Picks the subscription pool for Bob Auto: explicit poolId > project selection > workspace > account > cluster > first accessible pool. */
-async function resolveProjectPool(accountId: string, projectId?: string, explicitPoolId?: string): Promise<SubscriptionPool | null> {
+export type ResolvedBobAutoTarget = {
+  /** Null when using a project's mandatory cluster subscription pool so harness-chat resolves it directly (local or remote). */
+  poolId: string | null;
+  projectId: string;
+  preferredModels?: PreferredModel[];
+  harnessId: HarnessId;
+  provider: string;
+  modelId: string;
+};
+
+async function mandatoryClusterPool(projectId?: string): Promise<{ assignment: ClusterSubscriptionPoolAssignment; ownedHere: boolean } | null> {
+  if (!projectId) return null;
   try {
-    if (explicitPoolId) return getSubscriptionPool(accountId, explicitPoolId);
+    const [local, db] = await Promise.all([getClusterNode(), clusterV2Database()]);
+    const assignments = resolveClusterSubscriptionPools(db, local.id, projectId);
+    if (assignments.length === 1 && assignments[0].manifest) {
+      return { assignment: assignments[0], ownedHere: assignments[0].poolOwnerNodeId === local.id };
+    }
+  } catch { /* fall through */ }
+  return null;
+}
+
+export function targetFromClusterAssignment(projectId: string, assignment: ClusterSubscriptionPoolAssignment, ownedHere: boolean): ResolvedBobAutoTarget {
+  const manifest = assignment.manifest!;
+  const ordered = Boolean(manifest.preferredModels?.length);
+  const preferred = manifest.preferredModels?.find((entry) => ownedHere || !["kiro", "antigravity", "codex"].includes(entry.provider));
+  const member = manifest.members.find((entry) => poolMemberCompatible(harnessForPoolProvider(entry.provider), entry.provider, ownedHere, ordered));
+  const harnessId: HarnessId = preferred ? harnessForPoolProvider(preferred.provider) : member ? harnessForPoolProvider(member.provider) : "pi";
+  const provider = preferred?.provider ?? (member?.provider === "openai-codex" ? "openai-codex" : "");
+  const modelId = preferred?.modelId ?? "";
+  return { poolId: null, projectId, preferredModels: manifest.preferredModels, harnessId, provider, modelId };
+}
+
+function targetFromLocalPool(accountId: string, pool: SubscriptionPool, projectId: string): ResolvedBobAutoTarget {
+  const preferred = pool.preferredModels?.[0];
+  let harnessId: HarnessId = preferred ? harnessForPoolProvider(preferred.provider) : "pi";
+  let provider = preferred?.provider ?? "";
+  let modelId = preferred?.modelId ?? "";
+  if (!preferred && pool.members.length) {
+    try {
+      const firstProfile = accessibleProviderProfile(accountId, pool.members[0].profileId, "interactive");
+      harnessId = harnessForPoolProvider(firstProfile.provider);
+      provider = firstProfile.provider === "openai-codex" ? "openai-codex" : "";
+    } catch { /* keep default */ }
+  }
+  return { poolId: pool.id, projectId, preferredModels: pool.preferredModels, harnessId, provider, modelId };
+}
+
+/**
+ * Picks the subscription pool for Bob Auto:
+ * - Default (no explicitPoolId): mandatory cluster pool (local or remote) > project > workspace > default > first accessible pool.
+ * - Explicit poolId: uses that pool, switching execution scope to LEARNING_AGENT_SCOPE when the active project enforces a different cluster pool.
+ */
+async function resolveBobAutoTarget(accountId: string, projectId?: string, explicitPoolId?: string): Promise<ResolvedBobAutoTarget | null> {
+  try {
+    const cluster = await mandatoryClusterPool(projectId);
+    if (explicitPoolId) {
+      const pool = getSubscriptionPool(accountId, explicitPoolId);
+      const effectiveProjectId = cluster && cluster.assignment.poolId !== pool.id ? LEARNING_AGENT_SCOPE : (projectId ?? LEARNING_AGENT_SCOPE);
+      return targetFromLocalPool(accountId, pool, effectiveProjectId);
+    }
+    if (cluster && projectId) {
+      return targetFromClusterAssignment(projectId, cluster.assignment, cluster.ownedHere);
+    }
     const selections = listSubscriptionSelections(accountId).filter((entry) => Boolean(entry.poolId));
     const project = projectId ? await getProject(projectId).catch(() => undefined) : undefined;
     const pickedId = (projectId && selections.find((entry) => entry.scope === "project" && entry.scopeId === projectId)?.poolId)
@@ -252,24 +313,16 @@ async function resolveProjectPool(accountId: string, projectId?: string, explici
       ?? selections.find((entry) => entry.scope === "default")?.poolId
       ?? null;
     if (pickedId) {
-      try { return getSubscriptionPool(accountId, pickedId); } catch { /* fall through */ }
-    }
-    if (projectId) {
-      const [local, db] = await Promise.all([getClusterNode(), clusterV2Database()]);
-      const clusterPools = resolveClusterSubscriptionPools(db, local.id, projectId);
-      const localPool = clusterPools.find((entry) => entry.poolOwnerNodeId === local.id);
-      if (localPool) {
-        try { return getSubscriptionPool(accountId, localPool.poolId); } catch { /* fall through */ }
-      }
+      try { return targetFromLocalPool(accountId, getSubscriptionPool(accountId, pickedId), projectId ?? LEARNING_AGENT_SCOPE); } catch { /* fall through */ }
     }
     const ownPools = listSubscriptionPools(accountId);
-    return ownPools[0] ?? null;
+    return ownPools[0] ? targetFromLocalPool(accountId, ownPools[0], projectId ?? LEARNING_AGENT_SCOPE) : null;
   } catch {
     return null;
   }
 }
 
-/** Runs Bob Auto on the project's subscription pool (with automatic failover across pool members), or healthy default agent when no pool exists. */
+/** Runs Bob Auto on the project's subscription pool (including mandatory cluster pools, local or remote), or healthy default agent when no pool exists. */
 async function runBobAuto(args: {
   session: AuthSession;
   settings: BobSettings;
@@ -283,34 +336,22 @@ async function runBobAuto(args: {
   images?: Array<{ type: "image"; mimeType: string; data: string }>;
   signal?: AbortSignal;
 }): Promise<string> {
-  const pool = await resolveProjectPool(args.session.accountId, args.projectId, args.poolId);
+  const target = await resolveBobAutoTarget(args.session.accountId, args.projectId, args.poolId);
   const cwd = args.cwd ?? getSettings().projects.homePath;
-  const projectId = args.projectId ?? LEARNING_AGENT_SCOPE;
 
-  if (pool) {
-    const preferred = pool.preferredModels?.[0];
-    let harnessId: HarnessId = preferred ? harnessForPoolProvider(preferred.provider) : "pi";
-    let provider = preferred?.provider ?? "";
-    let modelId = preferred?.modelId ?? "";
-    if (!preferred && pool.members.length) {
-      try {
-        const firstProfile = accessibleProviderProfile(args.session.accountId, pool.members[0].profileId, "interactive");
-        harnessId = harnessForPoolProvider(firstProfile.provider);
-        provider = firstProfile.provider === "openai-codex" ? "openai-codex" : "";
-      } catch { /* keep default */ }
-    }
+  if (target) {
     const result = await keepCodexCatalogue(() => withAutomationProfile({
       usage: "interactive",
       accountId: args.session.accountId,
       profileId: null,
-      poolId: pool.id,
-      ...(pool.preferredModels?.length ? { preferredModels: pool.preferredModels } : {}),
+      poolId: target.poolId,
+      ...(target.preferredModels?.length ? { preferredModels: target.preferredModels } : {}),
     }, () => runGitReview({
-      projectId,
+      projectId: target.projectId,
       cwd,
-      harnessId,
-      provider,
-      modelId,
+      harnessId: target.harnessId,
+      provider: target.provider,
+      modelId: target.modelId,
       thinkingLevel: "",
       selection: { scope: "context", label: "Bob" },
       diff: args.material,
@@ -325,6 +366,7 @@ async function runBobAuto(args: {
   }
 
   // No pool configured on this machine: run the node's background agent, retrying with its default model if the saved one is stale.
+  const projectId = args.projectId ?? LEARNING_AGENT_SCOPE;
   const agent = agentFor(args.settings);
   try {
     const result = await runGitReview({
@@ -390,12 +432,14 @@ export async function askBobAssistant(args: {
       });
     }
     assertBobModelAllowed(args.session, "assistant", config);
+    const cluster = config.provider === "joint-bob" && config.source?.type === "pool" ? await mandatoryClusterPool(args.projectId) : null;
+    const effectiveProjectId = cluster && cluster.assignment.poolId !== config.source?.id ? LEARNING_AGENT_SCOPE : args.projectId;
     return await askPlannerText(config, {
       instructions: args.instructions,
       material: args.material,
       question: args.question,
       cwd: args.cwd,
-      projectId: args.projectId,
+      projectId: effectiveProjectId,
       readOnlyTools: args.readOnlyTools,
       images: args.images,
     }, args.signal, bobExecutionContext(args.session));
@@ -543,11 +587,13 @@ export async function askBobMemoryAgent(args: {
       projectId: args.projectId,
     });
   }
+  const cluster = effective.memoryModel.provider === "joint-bob" && effective.memoryModel.source?.type === "pool" ? await mandatoryClusterPool(args.projectId) : null;
+  const effectiveProjectId = cluster && cluster.assignment.poolId !== effective.memoryModel.source?.id ? LEARNING_AGENT_SCOPE : args.projectId;
   return askPlannerText(effective.memoryModel, {
     instructions: args.instructions,
     material: args.material,
     cwd: args.cwd,
-    projectId: args.projectId,
+    projectId: effectiveProjectId,
   }, undefined, bobExecutionContext(args.session));
 }
 

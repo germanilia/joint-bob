@@ -330,6 +330,7 @@ export async function openAwsCosts(project, tab = null) {
   if (known) view.project = project;
   else view = viewOf(project, [], null, "overview");
   if (tab && tabs.has(tab)) view.tab = tab;
+  window.dispatchEvent(new CustomEvent("bob-project-context", { detail: { projectId: project.id } }));
   showPage();
   if (known) { draw(); await refresh(view); return; }
   const mine = view;

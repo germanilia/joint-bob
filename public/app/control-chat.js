@@ -834,27 +834,46 @@ elements.controlChatRestore.addEventListener("click", () => { void saveSettings(
 
 // Choosing a project here focuses the whole control center on it: the board shows only its cards, and new messages go to it.
 let boardFocus = "";
+function switchChatProject(projectId, { syncBoard = false } = {}) {
+  const project = projectId || "";
+  if (filter.project === project && elements.controlChatProject.value === project) return;
+  filter.project = project;
+  elements.controlChatProject.value = project;
+  elements.controlChatFilterProject.value = project;
+  if (syncBoard) {
+    boardFocus = project;
+    focusProject(project || null);
+  }
+  messages = [];
+  sendError = null;
+  drawnMessages = "";
+  renderMessages();
+  void loadMessages().catch((error) => toast.error(error.message));
+}
+
 elements.controlChatFilterProject.addEventListener("change", () => {
   filter.project = elements.controlChatFilterProject.value;
   const project = filter.project === "general" ? "" : filter.project;
   boardFocus = project;
   elements.controlChatProject.value = project;
   focusProject(project || null);
-  void loadMessages().catch((error) => toast.error(error.message));
-});
-// Switching the project dropdown in Bob's composer clears the current view and loads that project's chat history.
-elements.controlChatProject.addEventListener("change", () => {
-  const project = elements.controlChatProject.value;
-  filter.project = project;
-  boardFocus = project;
-  elements.controlChatFilterProject.value = project;
-  if (document.body.classList.contains("view-control")) focusProject(project || null);
   messages = [];
   sendError = null;
   drawnMessages = "";
   renderMessages();
   void loadMessages().catch((error) => toast.error(error.message));
 });
+// Switching the project dropdown in Bob's composer clears the current view and loads that project's chat history.
+elements.controlChatProject.addEventListener("change", () => {
+  switchChatProject(elements.controlChatProject.value, { syncBoard: document.body.classList.contains("view-control") });
+});
+// Moving between projects in the app switches Bob's floating chat to that project's own conversation history.
+for (const eventName of ["project-selected", "bob-project-context"]) {
+  window.addEventListener(eventName, (event) => {
+    if (document.body.classList.contains("view-control")) return;
+    switchChatProject(event.detail?.projectId || "");
+  });
+}
 elements.controlChatClear?.addEventListener("click", () => {
   void (async () => {
     const projectId = elements.controlChatProject.value || null;
@@ -926,23 +945,24 @@ elements.controlChatInput.addEventListener("keydown", (event) => {
 let listedProjects = "";
 window.addEventListener("control-center-rendered", (event) => {
   boardNow = new Map(event.detail.cards.map((card) => [`${card.projectId}:${card.conversationId}`, card.column]));
-  const choose = (select, first) => {
-    const chosen = select.value;
+  const choose = (select, first, wanted) => {
+    const chosen = wanted ?? select.value;
     select.replaceChildren(...first, ...event.detail.projects.map((project) => new Option(project.name, project.id)));
     select.value = chosen;
   };
   const projects = JSON.stringify(event.detail.projects.map((project) => [project.id, project.name, project.color]));
   if (projects !== listedProjects) {
     listedProjects = projects;
-    choose(elements.controlChatProject, [new Option("Auto", "")]);
-    choose(elements.controlChatFilterProject, [new Option("All projects", ""), new Option("General", "general")]);
+    choose(elements.controlChatProject, [new Option("Auto", "")], filter.project === "general" ? "" : filter.project);
+    choose(elements.controlChatFilterProject, [new Option("All projects", ""), new Option("General", "general")], filter.project);
     // A project's color is known once the board has its projects, or changed in its settings: the messages take it.
     drawnMessages = "";
     renderMessages();
   }
   updateNow();
   applyLayout();
-  // The board's own project chips focus the chat too: one project chosen there filters it here.
+  // Only sync from the Control Center board's project chips when actually on the Control Center page.
+  if (!document.body.classList.contains("view-control")) return;
   const focus = event.detail.focus.length === 1 ? event.detail.focus[0] : "";
   if (focus === boardFocus) return;
   boardFocus = focus;
@@ -950,6 +970,9 @@ window.addEventListener("control-center-rendered", (event) => {
   filter.project = focus;
   elements.controlChatFilterProject.value = focus;
   elements.controlChatProject.value = focus;
+  messages = [];
+  drawnMessages = "";
+  renderMessages();
   void loadMessages().catch((error) => toast.error(error.message));
 });
 
@@ -960,6 +983,14 @@ window.addEventListener("control-center-changed", () => {
 
 for (const opened of ["control-center-activated", "bob-chat-opened"]) window.addEventListener(opened, () => {
   void (async () => {
+    if (opened === "bob-chat-opened" && !document.body.classList.contains("view-control") && state.activeProjectId && filter.project !== state.activeProjectId) {
+      filter.project = state.activeProjectId;
+      elements.controlChatProject.value = state.activeProjectId;
+      elements.controlChatFilterProject.value = state.activeProjectId;
+      messages = [];
+      drawnMessages = "";
+      renderMessages();
+    }
     settings = await api("/api/control-center/bob/settings");
     renderMonitoring();
     await loadMessages();

@@ -266,7 +266,10 @@ async function answerBobMessage(session: AuthSession, input: BobMessageInput): P
   // Talking to Bob, from the chat or from Telegram, is also how he learns who to tell about things that happen later.
   rememberBobAccount(db, actingAccountFromSession(session));
   const settings = readBobSettings(db, session.accountId);
-  const recent = listBobMessages(db, session.accountId, { limit: 20 }).filter((entry) => entry.role !== "system").slice(-RECENT_CHAT_LINES).map((entry) => entry.text);
+  const recent = listBobMessages(db, session.accountId, { ...(input.projectId ? { project: input.projectId } : {}), limit: 20 })
+    .filter((entry) => entry.role !== "system")
+    .slice(-RECENT_CHAT_LINES)
+    .map((entry) => entry.text);
   const projects = await projectsWithSharedNames({ includeSyncStatus: false, includeUsage: false });
   // The screen goes with the recent chat, not into the message: the checks of what kind of request it is read the message's own words.
   const aware = input.screen ? [...recent, `On the user's screen now ("this" and "here" mean it): ${input.screen}`] : recent;

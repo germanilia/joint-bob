@@ -8,7 +8,7 @@ import test from "node:test";
 import type { Express } from "express";
 import type { AuthSession } from "../src/auth.js";
 import { masterSettingsSchema, saveMasterSettings } from "../src/bob-master/core.js";
-import { assertBobModelAllowed, BobModelError, bobModelSettingsSchema, isStaleModelMessage, resolveBobModels } from "../src/control-center/bob-models.js";
+import { assertBobModelAllowed, BobModelError, bobModelSettingsSchema, isStaleModelMessage, resolveBobModels, targetFromClusterAssignment } from "../src/control-center/bob-models.js";
 import type { HarnessSession } from "../src/harnesses/runtime.js";
 import { runOrderedPool } from "../src/server/ordered-pool.js";
 import { appendBobMessage, clearBobMessages, ensureBobSchema, listBobMessages, onBobAccountChanged, readBobModelSettings, writeBobModelSettings, writeBobSettings } from "../src/control-center/bob-store.js";
@@ -137,6 +137,42 @@ test("a pool that cannot run Bob's model is a stale model, whatever stopped its 
   const messages = [await failure("pi", []), await failure("pi", ["glm-5.4"]), await failure("codex", ["gpt-6.3-astra"])];
   assert.deepEqual(messages, ["No signed-in models for this profile", "Model unavailable in this profile", "No eligible pool model"]);
   for (const message of messages) assert.equal(isStaleModelMessage(message), true, message);
+});
+
+test("targetFromClusterAssignment uses null poolId for mandatory cluster pools and picks remote-compatible models", () => {
+  const assignment = {
+    clusterId: "11111111-1111-4111-8111-111111111111",
+    poolOwnerNodeId: "22222222-2222-4222-8222-222222222222",
+    poolId: "33333333-3333-4333-8333-333333333333",
+    manifest: {
+      poolId: "33333333-3333-4333-8333-333333333333",
+      name: "Cluster Claude Pool",
+      preferredModels: [
+        { provider: "codex" as const, modelId: "gpt-6" },
+        { provider: "claude" as const, modelId: "claude-opus-5-5" },
+      ],
+      fallbackModels: {},
+      members: [
+        { profileId: "44444444-4444-4444-8444-444444444444", provider: "codex" as const, label: "Codex", position: 0 },
+        { profileId: "55555555-5555-4555-8555-555555555555", provider: "claude" as const, label: "Claude", position: 1 },
+      ],
+    },
+    managerEpoch: 1,
+    revision: 1,
+    updatedAt: new Date().toISOString(),
+    deleted: false,
+    originNodeId: "22222222-2222-4222-8222-222222222222",
+  };
+  const remoteTarget = targetFromClusterAssignment("proj-contigos", assignment, false);
+  assert.equal(remoteTarget.poolId, null);
+  assert.equal(remoteTarget.projectId, "proj-contigos");
+  assert.equal(remoteTarget.harnessId, "claude");
+  assert.equal(remoteTarget.modelId, "claude-opus-5-5");
+
+  const localTarget = targetFromClusterAssignment("proj-contigos", assignment, true);
+  assert.equal(localTarget.poolId, null);
+  assert.equal(localTarget.harnessId, "codex");
+  assert.equal(localTarget.modelId, "gpt-6");
 });
 
 test("clearBobMessages clears only the targeted project or non-background chat messages", () => {
