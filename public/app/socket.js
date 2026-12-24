@@ -4,6 +4,7 @@ import { isTranscriptConflict, reconcileTranscriptConflict } from "./transcript-
 import { loadWorktrees, refreshWorktreesSoon } from "./worktrees.js";
 import { harnessIdFromPath, harnessLabel } from "../harness-metadata.js";
 import { api, loadPins, savePreferencesInBackground } from "./api.js";
+import { showCostAlert } from "./aws-costs-open.js";
 import { clearAttachments } from "./attachments.js";
 import { syncBackgroundTasks } from "./background-tasks.js";
 import { loadHarnesses, renderChatSessionControls, renderConversationLock, sendSocket, setComposerEnabled, setModels, syncEngineUI, syncTurnBusy, updateRoutingMode, updateStatus } from "./chat-controls.js";
@@ -947,6 +948,8 @@ const INVALIDATION_HANDLERS = {
     else deferredOnInactive.pins = true;
   },
   controlCenterChanged: () => window.dispatchEvent(new CustomEvent("control-center-changed")),
+  awsCostsChanged: (payload) => window.dispatchEvent(new CustomEvent("aws-costs-changed", { detail: payload.projectId })),
+  awsCostAlert: (payload) => { if (!state.isRemoteLogin) showCostAlert(payload); },
   recentsChanged: () => {
     if (pageActive()) loadRecentSessions().catch((error) => console.warn(error));
     else deferredOnInactive.recents = true;

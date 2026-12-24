@@ -1,0 +1,47 @@
+/* Charts of AWS costs (app/aws-cost-charts.js). The reports the server writes carry this same file, so it stands on its
+   own: the colours of the series, then the marks. The colours were checked for colour blindness and contrast on the
+   app's light and dark surfaces; the light ones rely on the labels and the table that come with every chart. */
+:root {
+  --cost-1: #257de0; --cost-2: #f47230; --cost-3: #00b894; --cost-4: #f2a600; --cost-5: #ee7fac; --cost-6: #008a17; --cost-7: #6a4ce2; --cost-other: #a39d94;
+  --cost-grid: rgba(43, 36, 28, 0.1); --cost-axis: rgba(43, 36, 28, 0.28);
+}
+:root[data-theme="dark"] {
+  --cost-1: #338ced; --cost-2: #e76624; --cost-3: #00a888; --cost-4: #d28e05; --cost-5: #e24d8b; --cost-6: #0aac23; --cost-7: #9887ef; --cost-other: #8b857d;
+  --cost-grid: rgba(255, 250, 240, 0.09); --cost-axis: rgba(255, 250, 240, 0.28);
+}
+.cost-chart { display: block; max-width: 100%; height: auto; font-family: inherit; overflow: visible; }
+.cost-chart [data-series="1"] { fill: var(--cost-1); }
+.cost-chart [data-series="2"] { fill: var(--cost-2); }
+.cost-chart [data-series="3"] { fill: var(--cost-3); }
+.cost-chart [data-series="4"] { fill: var(--cost-4); }
+.cost-chart [data-series="5"] { fill: var(--cost-5); }
+.cost-chart [data-series="6"] { fill: var(--cost-6); }
+.cost-chart [data-series="7"] { fill: var(--cost-7); }
+.cost-chart [data-series="other"] { fill: var(--cost-other); }
+.cost-grid, .cost-base { stroke: var(--cost-grid); stroke-width: 1; shape-rendering: crispEdges; }
+.cost-base { stroke: var(--cost-axis); }
+.cost-tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.cost-column.open path { opacity: 0.5; }
+.cost-hit { fill: transparent; }
+.cost-column.shown .cost-hit { fill: var(--cost-grid); }
+.cost-line, .cost-ahead { fill: none; stroke: var(--cost-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.cost-ahead { stroke-dasharray: 2 6; }
+.cost-spent-area { fill: var(--cost-1); opacity: 0.1; }
+.cost-range { fill: var(--cost-1); opacity: 0.14; }
+.cost-dot { fill: var(--cost-1); stroke: var(--surface); stroke-width: 2; }
+.cost-limit { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.cost-limit-label { fill: var(--text); font-size: 12px; font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.cost-cross { stroke: var(--cost-axis); stroke-width: 1; visibility: hidden; }
+.cost-spark { display: block; }
+.cost-spark path { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.cost-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 12px; }
+.cost-legend li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cost-legend i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--cost-other); }
+.cost-legend [data-series="1"] { background: var(--cost-1); }
+.cost-legend [data-series="2"] { background: var(--cost-2); }
+.cost-legend [data-series="3"] { background: var(--cost-3); }
+.cost-legend [data-series="4"] { background: var(--cost-4); }
+.cost-legend [data-series="5"] { background: var(--cost-5); }
+.cost-legend [data-series="6"] { background: var(--cost-6); }
+.cost-legend [data-series="7"] { background: var(--cost-7); }
+.cost-legend .open { opacity: 0.5; }

@@ -1,0 +1,266 @@
+/* A project's AWS costs (app/aws-costs*.js): the page, its panels, lists and forms. The charts have their own file. */
+#awsCosts {
+  width: min(1320px, calc(100vw - 24px)); height: calc(100dvh - 24px); max-width: none; max-height: none; margin: auto; padding: 0; border: 0; overflow: hidden; border-radius: 24px; background: var(--bg); color: var(--text);
+  /* States, never used for a series. Each comes with its sign and its words. */
+  --aws-good: #0aac23; --aws-warning: #fbb315; --aws-serious: #f18a59; --aws-critical: #d63435;
+}
+#awsCosts::backdrop { background: rgba(10, 12, 14, 0.55); }
+#awsCosts [hidden] { display: none !important; }
+
+/* Beside the left column: a flat page like Costs (native.css). */
+@media (min-width: 701px) {
+  body.aws-costs-page:not(.focus-ui) #awsCosts[open] {
+    --aws-in: max(32px, calc((100% - 1240px) / 2));
+    position: fixed; inset: 0 0 0 var(--aws-left, 252px); z-index: 30; width: auto; height: auto; margin: 0; border-radius: 0;
+  }
+  /* There is no message box under it, so Bob's button sits in the corner, whatever view is behind. */
+  body.aws-costs-page.aws-costs-page:not(.focus-ui) { --bob-fab-bottom: 24px; }
+  .aws-costs-page .aws-card { padding-top: 44px; }
+  .aws-costs-page .aws-card > .usage-heading { padding-inline: var(--aws-in); border-bottom: 0; }
+  .aws-costs-page .aws-card .usage-title h2 { font: 650 32px/1.15 var(--sans); letter-spacing: -0.028em; }
+  .aws-costs-page .aws-body { padding-inline: var(--aws-in); }
+}
+
+.aws-card { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 100%; padding-top: 14px; }
+.aws-card > .usage-heading { padding: 0 18px; }
+.aws-card .usage-title h2 { overflow: hidden; max-width: 28ch; text-overflow: ellipsis; white-space: nowrap; }
+.aws-card .usage-head-actions select { width: auto; max-width: 220px; min-height: 30px; padding-block: 3px; font-size: 12.5px; }
+.aws-body { container: aws / inline-size; overflow-y: auto; padding: 14px 18px 22px; overscroll-behavior: contain; }
+/* The last line can be scrolled clear of Bob's button, which on a phone is in this page and not over a tab bar. */
+#awsCosts { --bob-fab-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+.aws-body:not(:has(.aws-save)) { padding-bottom: 96px; }
+/* Buttons on the page's own surface need their outline. */
+.aws-body .ghost { border-color: var(--line-strong); }
+.aws-notices { display: grid; gap: 8px; }
+.aws-notices:empty { display: none; }
+.aws-notice { display: flex; align-items: flex-start; gap: 9px; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-ctl); background: var(--field); font-size: 13px; }
+.aws-notice ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
+.aws-notice summary { cursor: pointer; }
+.aws-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.aws-toolbar > select { width: auto; min-height: 36px; padding-block: 5px; font-size: 13px; }
+.aws-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+.aws-content, .aws-view { min-width: 0; }
+.aws-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
+.aws-reading { opacity: 0.55; transition: opacity 0.15s 0.25s; }
+
+/* ---------- panels ---------- */
+.aws-grid, .aws-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.aws-grid { display: grid; gap: 14px; }
+.aws-columns { align-items: start; }
+.aws-panel { display: flex; flex-direction: column; min-width: 0; padding: 15px 18px 17px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
+.aws-panel.full { grid-column: 1 / -1; }
+.aws-panel > header { display: flex; align-items: center; gap: 10px; min-height: 30px; margin-bottom: 8px; }
+.aws-panel h3 { margin: 0; color: var(--heading, var(--text)); font: 600 16px/1.25 var(--serif); }
+.aws-panel-tools { display: flex; gap: 6px; margin-left: auto; }
+.aws-panel-tools .compact { min-height: 28px; padding: 0 10px; font-size: 12px; }
+.aws-panel-tools [aria-pressed="true"] { background: var(--field); }
+.aws-panel p { margin: 0; }
+.aws-note, .aws-none { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.aws-none { padding: 6px 0; }
+.aws-note + .aws-events { margin-top: 10px; }
+.aws-link { align-self: flex-start; padding: 4px 0; border: 0; background: none; color: var(--accent); font-size: 13px; font-weight: 600; text-align: left; }
+.aws-link:hover { text-decoration: underline; }
+.aws-arrange { display: grid; gap: 10px; padding: 14px 16px; border: 1px dashed var(--line-strong); border-radius: var(--radius-card); font-size: 13px; }
+.aws-arrange p { margin: 0; color: var(--muted); }
+.aws-chips, .aws-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.aws-actions small { color: var(--muted); font-size: 12.5px; }
+.aws-grid.arranging .aws-panel { border-style: dashed; border-color: var(--line-strong); }
+/* Only the headings while they are arranged, so that the whole page is in sight. */
+.aws-grid.arranging .aws-panel > :not(header) { display: none; }
+.aws-grid.arranging .aws-panel > header { margin-bottom: 0; }
+
+/* ---------- amounts ---------- */
+.aws-month { display: grid; grid-template-columns: minmax(250px, 330px) minmax(0, 1fr); gap: 14px 30px; align-items: center; }
+.aws-panel .aws-hero { margin: 0 0 6px; font: 600 54px/1 var(--sans); letter-spacing: -0.025em; }
+.aws-panel .aws-big { font: 600 26px/1.15 var(--sans); letter-spacing: -0.01em; }
+.aws-figures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; margin: 16px 0 0; }
+.aws-figures dt { color: var(--muted); font-size: 12.5px; }
+.aws-figures dd { margin: 1px 0 0; font-size: 16px; font-weight: 600; }
+.aws-figures small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.aws-budget { margin-top: 12px; }
+.aws-meter { height: 8px; overflow: hidden; border-radius: 4px; background: color-mix(in srgb, var(--meter) 22%, var(--surface)); --meter: var(--cost-1); }
+.aws-meter[data-state="warning"] { --meter: var(--aws-warning); }
+.aws-meter[data-state="critical"] { --meter: var(--aws-critical); }
+.aws-meter span { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--meter); }
+.aws-body .aws-state { display: flex; align-items: flex-start; gap: 8px; margin: 9px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.aws-state-icon { display: inline-grid; flex: none; place-items: center; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; background: var(--muted); color: var(--surface); font: 700 10.5px/1 var(--sans); }
+.aws-state-icon[data-state="good"] { background: var(--aws-good); color: #10240f; }
+.aws-state-icon[data-state="warning"] { background: var(--aws-warning); color: #2b1d00; }
+.aws-state-icon[data-state="serious"] { background: var(--aws-serious); color: #2f1200; }
+.aws-state-icon[data-state="critical"] { background: var(--aws-critical); color: #ffffff; }
+
+/* ---------- charts ---------- */
+.aws-chart { position: relative; min-width: 0; margin: 6px 0; }
+.aws-plot { touch-action: pan-y; border-radius: 6px; }
+.aws-tip { position: absolute; z-index: 2; top: 6px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; width: max-content; max-width: min(340px, 80%); padding: 8px 11px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow-soft); font-size: 12.5px; pointer-events: none; }
+.aws-tip strong { font-size: 12.5px; }
+.aws-tip small { color: var(--muted); }
+.aws-tip-row { display: flex; align-items: baseline; gap: 7px; }
+.aws-tip-row b { font-variant-numeric: tabular-nums; }
+.aws-tip-row span { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+#awsCosts [data-series="1"] { --series: var(--cost-1); }
+#awsCosts [data-series="2"] { --series: var(--cost-2); }
+#awsCosts [data-series="3"] { --series: var(--cost-3); }
+#awsCosts [data-series="4"] { --series: var(--cost-4); }
+#awsCosts [data-series="5"] { --series: var(--cost-5); }
+#awsCosts [data-series="6"] { --series: var(--cost-6); }
+#awsCosts [data-series="7"] { --series: var(--cost-7); }
+#awsCosts [data-series="other"] { --series: var(--cost-other); }
+:is(.aws-tip, .aws-breakdown) i[data-series] { display: inline-block; flex: none; align-self: center; width: 10px; height: 10px; border-radius: 3px; background: var(--series); }
+.aws-chart-table { max-height: 260px; overflow: auto; }
+.aws-rate-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 14px; }
+.aws-rate-head .atab-seg button { padding: 4px 10px; font-size: 12px; }
+
+/* ---------- tables and lists ---------- */
+.aws-scroll { overflow-x: auto; }
+.aws-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.aws-table :is(th, td) { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.aws-table :is(th, td):last-child { padding-right: 0; }
+.aws-table th { color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.aws-table tbody tr:last-child td { border-bottom: 0; }
+.aws-table .number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.aws-chart-table thead th { position: sticky; top: 0; background: var(--surface); }
+.aws-table :is(strong, small) { display: block; overflow-wrap: anywhere; }
+.aws-table strong { font-weight: 600; }
+.aws-table small { color: var(--muted); font-size: 12px; }
+.aws-table .aws-idle { display: flex; align-items: flex-start; gap: 6px; margin-top: 3px; color: var(--text); }
+.aws-idle .aws-state-icon { width: 14px; height: 14px; margin-top: 1px; font-size: 9.5px; }
+.aws-breakdown td { vertical-align: middle; }
+.aws-open { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--text); font-weight: 600; text-align: left; }
+.aws-open::before { content: "›"; flex: none; width: 8px; color: var(--muted); font-size: 15px; line-height: 1; transition: transform 0.12s; }
+.aws-open[aria-expanded="true"]::before { transform: rotate(90deg); }
+.aws-open:hover { text-decoration: underline; }
+.aws-table .aws-part td { padding-block: 5px; border-bottom-color: transparent; color: var(--muted); font-size: 12.5px; }
+.aws-table .aws-part td:first-child { padding-left: 34px; overflow-wrap: anywhere; }
+.aws-pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.aws-ranked, .aws-events, .aws-rates, .aws-list, .aws-answers, .aws-checks { margin: 0; padding: 0; list-style: none; }
+.aws-ranked button { display: grid; grid-template-columns: minmax(0, 1fr) auto 48px; gap: 4px 10px; align-items: baseline; width: 100%; padding: 7px 6px; border: 0; border-radius: 8px; background: none; color: var(--text); font-size: 13px; text-align: left; }
+.aws-ranked button:hover { background: var(--field); }
+.aws-ranked-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aws-ranked b { font-variant-numeric: tabular-nums; }
+.aws-ranked small { color: var(--muted); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.aws-ranked .aws-bar { grid-column: 1 / -1; height: 6px; border-radius: 0 3px 3px 0; background: var(--series, var(--cost-1)); }
+.aws-ranked + .aws-link { margin: 6px 6px 0; }
+.aws-rates { margin-top: 6px; }
+.aws-rates li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.aws-rates small { display: block; color: var(--muted); font-size: 12px; }
+.aws-rates b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.aws-event { display: flex; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.aws-events > .aws-event:first-child { border-top: 0; padding-top: 2px; }
+.aws-event > div { min-width: 0; }
+.aws-event :is(strong, small) { display: block; overflow-wrap: anywhere; }
+.aws-event strong { font-weight: 600; }
+.aws-event small { color: var(--muted); font-size: 12px; }
+.aws-event p { margin-top: 3px; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
+.aws-event details { margin-top: 5px; }
+.aws-event summary, .aws-looked summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.aws-event details ul { display: grid; gap: 3px; margin: 6px 0 0; padding: 0 0 0 10px; border-left: 2px solid var(--line-strong); list-style: none; overflow-wrap: anywhere; }
+.aws-event details time { color: var(--muted); }
+.aws-looked { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.5; }
+.aws-looked p { margin-top: 6px; color: var(--muted); }
+.aws-event .aws-action { padding-left: 10px; border-left: 2px solid var(--line-strong); color: var(--muted); }
+.aws-panel .aws-day { margin: 14px 0 6px; font: 600 13px var(--sans); }
+.aws-panel .aws-day:first-child { margin-top: 0; }
+
+/* ---------- the AI ---------- */
+.aws-analysis { display: grid; gap: 8px; font-size: 13.5px; line-height: 1.55; }
+.aws-panel .aws-headline { font: 600 16px/1.35 var(--sans); }
+.aws-ask { display: flex; gap: 8px; margin-top: 14px; }
+.aws-ask input { flex: 1; min-width: 0; }
+.aws-ask .compact { min-height: 0; }
+.aws-answers li { display: grid; gap: 3px; margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-ctl); background: var(--field); font-size: 13px; }
+.aws-answers p { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
+.aws-answers small { color: var(--muted); font-size: 12px; }
+.aws-busy { opacity: 0.7; }
+
+/* ---------- alerts, reports and their editors ---------- */
+.aws-list > li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); }
+.aws-list > li:first-child:not(.aws-editor) { border-top: 0; padding-top: 2px; }
+.aws-list-text { display: grid; gap: 3px; min-width: 0; font-size: 13.5px; }
+.aws-list-text :is(strong, small) { overflow-wrap: anywhere; }
+.aws-list-text strong { font-weight: 600; }
+.aws-list-text small { color: var(--muted); font-size: 12.5px; }
+.aws-list-text > .atab-toggle ~ small { padding-left: 48px; }
+.aws-list-text .aws-problem { color: var(--text); }
+.aws-problem::before { content: "!"; display: inline-grid; place-items: center; width: 14px; height: 14px; margin-right: 6px; border-radius: 50%; background: var(--aws-warning); color: #2b1d00; font: 700 9.5px/1 var(--sans); }
+.aws-edit-list > .ghost { align-self: flex-start; }
+.aws-list > .aws-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 6px 0; padding: 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-ctl); outline: 0; }
+.aws-list > .aws-editor + li { border-top: 0; }
+.aws-reports > li { flex-direction: column; gap: 9px; }
+.aws-error { margin: 0; color: var(--danger); font-size: 13px; }
+.aws-error:empty { display: none; }
+.aws-button { display: inline-flex; align-items: center; text-decoration: none; }
+.aws-words { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: end; align-self: stretch; padding: 11px 13px; border-radius: var(--radius-ctl); background: var(--field); }
+.aws-words .compact { min-height: 38px; }
+.aws-words small { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; }
+.aws-words small:empty { display: none; }
+.aws-fieldset { display: grid; gap: 12px; align-self: stretch; min-width: 0; margin: 0; padding: 12px 14px 14px; border: 1px solid var(--line); border-radius: var(--radius-ctl); }
+.aws-fieldset legend { padding: 0 5px; font-size: 13px; font-weight: 600; }
+.aws-sections { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 7px 14px; }
+.aws-sections label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.aws-sections input { width: 16px; height: 16px; min-width: 0; margin: 0; accent-color: var(--accent); }
+.aws-channels, .aws-schedule-field, .aws-schedule { display: grid; gap: 12px; min-width: 0; align-self: stretch; }
+.aws-schedule-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 14px; }
+/* A channel that cannot be chosen says why; only its switch fades. */
+.aws-channels .atab-toggle:has(:disabled) { opacity: 1; }
+.aws-channels .atab-toggle:has(:disabled) b { color: var(--muted); }
+.aws-channels .atab-switch:disabled { opacity: 0.5; }
+/* The editor names the next run itself; here the page says it, from what is saved. */
+.aws-schedule .atab-card > .atab-hint { display: none; }
+
+/* ---------- settings ---------- */
+.aws-settings { width: 100%; max-width: 940px; }
+.aws-settings h3 { margin: 0; }
+.aws-short { width: min(100%, 420px); }
+.aws-intro h3 { font: 600 19px var(--serif); }
+.aws-policy { min-width: 0; }
+.aws-policy summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.aws-policy pre { max-height: 240px; overflow: auto; margin: 10px 0; padding: 10px 12px; border-radius: var(--radius-ctl); background: var(--field); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.aws-policy .atab-hint { margin-top: 6px; }
+.aws-access:empty { display: none; }
+.aws-checks { display: grid; gap: 7px; margin-block: 10px; font-size: 13px; }
+.aws-checks li { display: flex; gap: 8px; }
+.aws-checks small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.aws-save { position: sticky; bottom: -22px; z-index: 1; display: flex; flex-direction: row-reverse; align-items: center; justify-content: flex-end; gap: 14px; margin: 0 -18px -22px; padding: 12px 18px; background: var(--bg); }
+.aws-save .primary { min-width: 110px; min-height: 40px; }
+
+/* ---------- Settings → AWS costs ---------- */
+.aws-cost-start { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.aws-cost-start .searchable-select { flex: 1 1 240px; max-width: 420px; }
+
+/* ---------- narrow ---------- */
+@container aws (max-width: 860px) {
+  .aws-grid, .aws-columns { grid-template-columns: minmax(0, 1fr); }
+  .aws-month { grid-template-columns: minmax(0, 1fr); }
+}
+/* What a small screen can spare: since when a resource runs, a name's trend line and its share. */
+@container aws (max-width: 520px) {
+  .aws-table .aws-since, .aws-breakdown :is(th, td):is(:nth-child(2), :nth-child(4)) { display: none; }
+}
+@media (max-width: 700px) {
+  /* A page that fills the screen; phone.css makes the other dialogs sheets from the bottom edge. A phone that was turned upright has it over the tab bar (z-index 50). */
+  dialog#awsCosts[open] { inset: 0; z-index: 51; width: 100%; height: 100dvh; margin: 0; border-radius: 0; }
+  .aws-card { padding-top: max(10px, env(safe-area-inset-top)); }
+  .aws-card > .usage-heading { padding: 0 12px; }
+  .aws-card .usage-tabs { order: 3; flex-wrap: nowrap; width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .aws-card .usage-tabs button { flex: none; }
+  .aws-card .usage-icon-button { width: 44px; height: 44px; }
+  .aws-card .usage-head-actions { margin-left: auto; padding-bottom: 0; }
+  .aws-card .usage-updated { display: none; }
+  .aws-body { padding: 12px 12px calc(20px + env(safe-area-inset-bottom)); }
+  .aws-panel { padding: 13px 14px 15px; }
+  .aws-panel .aws-hero { font-size: 48px; }
+  .aws-list > .aws-editor { padding: 12px; }
+  /* Save ends before Bob's button. */
+  .aws-save { bottom: calc(-20px - env(safe-area-inset-bottom)); margin: 0 -12px calc(-20px - env(safe-area-inset-bottom)); padding: 10px 84px calc(10px + env(safe-area-inset-bottom)) 12px; }
+  .aws-save .primary { flex: 1; }
+  /* The phone's floor, as in phone.css: text of at least 13 px and controls of at least 44 px; fields have 16 px, or the
+     phone zooms in when one is tapped. */
+  #awsCosts :is(small, dt, th, pre, .compact, .cost-legend, .aws-part td, .aws-tip, .aws-tip strong, .aws-pager, .atab-seg button, .atab-hint, .field-hint) { font-size: 13px; }
+  #awsCosts :is(select, textarea, input:not([type="checkbox"], [type="radio"])) { font-size: 16px; }
+  #awsCosts :is(button, .aws-button, .aws-sections label, summary, select, input:not([type="checkbox"], [type="radio"])) { min-height: 44px; }
+  .aws-pager .compact { min-width: 44px; }
+  .aws-sections { gap: 0 14px; }
+  /* A switch stays small; its touch area is 44 px. */
+  #awsCosts .atab-switch::before { content: ""; position: absolute; inset: -12px -5px; }
+}

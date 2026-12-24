@@ -1,5 +1,6 @@
 import { api, savePreferencesInBackground } from "./api.js";
 import { openAidlcWizard } from "./aidlc.js";
+import { openProjectCosts } from "./aws-costs-open.js";
 import { openAutomationsFor } from "./control-automations.js";
 import { teamNameForProject } from "./control-team.js";
 import { elements } from "./elements.js";
@@ -363,6 +364,7 @@ function projectMenuItems(project) {
     { label: "GitHub issues", icon: "github", testid: "project-issues-button", onSelect: () => openProjectIssues(project.id) },
     { label: "Automations", icon: "refresh", testid: "project-automations-button", onSelect: () => openAutomationsFor(project.id) },
     ...(project.locallyOwned !== false ? [{ label: "AI-DLC", icon: "sliders", testid: "project-aidlc-button", onSelect: () => openAidlcWizard(project).catch((error) => toast.error(error.message)) }] : []),
+    ...(state.isRemoteLogin ? [] : [{ label: "AWS costs", icon: "chart", testid: "project-aws-costs-button", onSelect: () => void openProjectCosts(project.id) }]),
     { label: "Project knowledge", icon: "file", testid: "project-knowledge-button", onSelect: () => openProjectKnowledge(project.id) },
     { label: "Skills & tools", icon: "sliders", testid: "project-resources-button", onSelect: () => openResources({ scope: "project", projectId: project.id }) },
     ...(project.locallyOwned !== false ? [{

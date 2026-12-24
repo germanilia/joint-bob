@@ -141,6 +141,8 @@ import "./server/routes/agent-instructions.js";
 import "./server/routes/search.js";
 import "./server/routes/usage.js";
 import "./server/routes/dashboards.js";
+import "./server/routes/aws-costs.js";
+import { startAwsCosts } from "./server/aws-costs.js";
 import { refreshSharedDashboards } from "./server/dashboard-sharing.js";
 import "./server/routes/relay.js";
 import "./server/routes/guardian.js";
@@ -208,6 +210,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     void browserRuntime().ready().catch(error => console.warn("Browser profile recovery failed", error));
     reconcileUpdateJobs();
     startDeliveryAlerts();
+    startAwsCosts();
     startUpdateScheduler();
     startHarnessUpdateScheduler();
     startKnowledgePruneScheduler();
