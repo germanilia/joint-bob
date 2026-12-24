@@ -10,9 +10,9 @@ Evidence: user said "we need to have confirtmaotn form the user before any send/
 
 ## r-bmPerm
 
-A request must never raise a macOS permission prompt, and Bob Master must not ask again for access it already has. Show what is missing when Bob Master opens and grant it from Bob → Permissions. Grants must survive a reinstall: keep the pinned signing identity (`~/Applications/.joint-bob-master-signing-identity`) and do not re-sign the app on server-only updates.
+A request must never raise a macOS permission prompt, and Bob Master must not ask again for access it already has. Show what is missing when Bob Master opens and grant it from Bob → Permissions. Grants must survive a reinstall: keep the pinned signing identity (`~/Applications/.joint-bob-master-signing-identity`) and do not re-sign the app on server-only updates. macOS asks when an app itself opens Downloads, Documents or the Desktop, so Bob Master has Finder go there through Finder's own Go menu (`openFolder` in `scripts/bob-master/MacControls.swift`).
 
-Evidence: user reported it "keeps asking permisosins mid turn", "im not hjere to approve popups" and "preferably we don't ask them after each reinstall" · Added 2026-12-18
+Evidence: user reported it "keeps asking permisosins mid turn", "im not hjere to approve popups" and "preferably we don't ask them after each reinstall". On 2026-12-24 a request to open Downloads raised "would like to access files in your Downloads folder" · Added 2026-12-18 · Changed 2026-12-24
 
 ## r-bmFirst
 
