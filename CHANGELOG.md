@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.405.0 — 2026-12-24
+
+- **Bob Master acts while you speak.** It opens the app or the page as soon as you have named it, works out the rest while you finish the sentence, and goes on without a pause after your last word. What sends, deletes, buys or replaces something still waits for the whole request.
+- Bob Master works in your browser again when another program on your Mac runs a hidden copy of that browser, such as an automated test. Every request for a web page ended with “Several copies are running” or “Open exactly one instance” until that program was gone.
+- Answers of Gemini Live no longer get lost. One with an apostrophe in it never reached Bob Master, and some right plans were refused because they came in a slightly different form.
+- What you can look up opens at once, without thinking: **How tall is the Eiffel Tower**, **Show me videos about dolphins**, **Open YouTube and find guitar lessons**. A new search gets a tab of its own, so the page you were reading stays open.
+- **Find the ten top videos and put them in Excel** keeps to what you searched for just before. The topic used to get lost.
+- **Write a short summary of this article in TextEdit** reads the page in front of you and then writes, in the app you name. Bob Master used to ask what to search for and how many links should go in the spreadsheet.
+- A letter, a poem or a list gets a new document or note when the one in front already holds a text. Bob Master could write into that text, or over it.
+- Bob Master understands words the way they are heard: “text edit” is TextEdit, “um” and “uh” count for nothing, and two requests without a full stop between them are still two.
+- You do not have to name the app: **Start a timer for ten minutes** goes to Clock, **Make a note about the garden** to Notes, whichever app is in front. **Show me the stopwatch** works from anywhere.
+- **Open Downloads**, **Open Documents** and **Open Desktop** no longer make your Mac ask whether Bob Master may read those folders.
+
 ## 2.404.0 — 2026-12-24
 
 - Follow what a project costs in AWS. **AWS costs** in a project's menu shows the bill, the forecast for the month, the cost right now, a breakdown by service, region, account or tag, and who changed what.
