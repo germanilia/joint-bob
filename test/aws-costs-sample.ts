@@ -71,10 +71,13 @@ const METRICS: Record<string, [region: string, units: number]> = {
   "AWS/ApplicationELB|ConsumedLCUs": [HOME, 3.48], "AWS/DynamoDB|ConsumedWriteCapacityUnits": [HOME, 58_000], "AWS/Logs|IncomingBytes": [HOME, 1.1e8], "AWS/CloudFront|BytesDownloaded": [US, 1.1e9],
 };
 
-const events = (now: number): FakeEvent[] => ([
-  [GPU_STARTED_MS, "RunInstances", "ec2", "dana", "engineer", ["i-0f3e9a77c1d2b4e60"]], [5 * HOUR_MS, "ModifyDBInstance", "rds", "ci-deploy", "terraform", ["orders"]], [7 * HOUR_MS, "UpdateService", "ecs", "ci-deploy", "terraform", ["checkout"]],
-  [9 * HOUR_MS, "CreateFunction20150331", "lambda", "ci-deploy", "terraform", ["resize-images"]], [19 * HOUR_MS, "AllocateAddress", "ec2", "dana", "engineer", ["eipalloc-0a11"]], [21 * HOUR_MS, "StopInstances", "ec2", "noam", "engineer", ["i-0b7d5e2f9a1c3d480"]],
-] as const).map(([ago, name, source, user, role, resources], index) => ({ id: `event-${index + 1}`, at: now - ago, name, source, region: HOME, user, role, resources: [...resources] }));
+const GPU_MACHINE = { instanceId: "i-0f3e9a77c1d2b4e60", instanceType: "g5.2xlarge" };
+const EVENTS: Array<[ago: number, name: string, source: string, user: string, role: string, resource: string, more?: Partial<FakeEvent>]> = [
+  [GPU_STARTED_MS, "RunInstances", "ec2", "dana", "engineer", GPU_MACHINE.instanceId, { request: { instanceType: GPU_MACHINE.instanceType }, response: { instancesSet: { items: [GPU_MACHINE] } } }],
+  [5 * HOUR_MS, "ModifyDBInstance", "rds", "ci-deploy", "terraform", "orders"], [7 * HOUR_MS, "UpdateService", "ecs", "ci-deploy", "terraform", "checkout"],
+  [9 * HOUR_MS, "CreateFunction20150331", "lambda", "ci-deploy", "terraform", "resize-images"], [19 * HOUR_MS, "AllocateAddress", "ec2", "dana", "engineer", "eipalloc-0a11"], [21 * HOUR_MS, "StopInstances", "ec2", "noam", "engineer", "i-0b7d5e2f9a1c3d480"],
+];
+const events = (now: number): FakeEvent[] => EVENTS.map(([ago, name, source, user, role, resource, more], index) => ({ id: `event-${index + 1}`, at: now - ago, name, source, region: HOME, user, role, resources: [resource], ...more }));
 
 /** What everyone has done for weeks, and what somebody did an hour ago with Noam's session. */
 function habitsAndTheft(now: number): FakeEvent[] {
@@ -94,7 +97,8 @@ function habitsAndTheft(now: number): FakeEvent[] {
 }
 /** What looks suspicious in this account, the way a check says it. */
 export const SUSPICIOUS = [
-  "address: engineer / noam acts from an unknown address, 185.220.101.4", "database: The database orders is used far more than ever: 160 connections at once", "guardduty: The API GetSecretValue was called from a Tor exit node.",
+  "address: engineer / noam acts from an unknown address, 185.220.101.4", "database: The database orders is used far more than ever: 160 connections at once",
+  "gpu: engineer / dana started a GPU machine, g5.2xlarge: $1.52 an hour", "guardduty: The API GetSecretValue was called from a Tor exit node.",
   "identity: engineer / noam created 3 users, keys or passwords within an hour", "new: First use of rekognition: CreateCollection by engineer / dana", "public: engineer / noam opened SSH (22) to the whole internet in sg-0bastion", "secrets: engineer / noam read 5 secrets for the first time",
 ];
 const guardDutyFinding = (at: string) => ({ id: "3ac5b1f0e2d4", type: "UnauthorizedAccess:IAMUser/TorIPCaller", title: "The API GetSecretValue was called from a Tor exit node.", description: "The API GetSecretValue was called from the IP address 185.220.101.4, which is a Tor exit node.", severity: 5, region: HOME, createdAt: at, updatedAt: at, resource: { accessKeyDetails: { userName: "noam" } },
@@ -126,18 +130,34 @@ export function sampleAccount(now = Date.now()): FakeAccount {
   };
 }
 
-/** A week of readings before the first real one, at the level that one found, and what changed in that week. */
-export function addHistory(db: DatabaseSync, projectId: string, now: number): void {
-  db.prepare("DELETE FROM aws_cost_samples WHERE project_id=? AND assumed=1").run(projectId);
-  const live = readLive(db, projectId)!, hourly = Array.from({ length: 5 * 24 }, (_, index) => now - 7 * DAY_MS + index * HOUR_MS), recent = Array.from({ length: 2 * 24 * 6 - 1 }, (_, index) => now - 2 * DAY_MS + index * 10 * 60_000);
+/** The key somebody has who took the role in the second account. */
+const TAKEN = { accessKeyId: "ASIABUILD", token: "build-token" };
+
+/** A second account, for boards with several: the company builds its software there, on two machines with one disk. */
+export function buildAccount(now = Date.now()): FakeAccount {
+  const today = dayOf(now), lines = (part: number): BillLine[] => [
+    { service: EC2, usage: "EUC1-BoxUsage:c7g.xlarge", region: HOME, usd: 48 * 0.1661 * part, quantity: 48 * part },
+    { service: EC2_OTHER, usage: "EUC1-EBS:VolumeUsage.gp3", region: HOME, usd: 300 / 30 * 0.0952 * part, quantity: 300 / 30 * part, unit: "GB-Mo" },
+  ];
+  return {
+    ...emptyAccount(), id: "777788889999", arn: "arn:aws:iam::777788889999:user/joint-bob-costs", keys: { AKIABUILD: {}, [TAKEN.accessKeyId]: { token: TAKEN.token } }, roles: [{ arn: "arn:aws:iam::777788889999:role/joint-bob", externalId: "costs-of-build", ...TAKEN }],
+    regions: [US, HOME], accountNames: { "777788889999": "Build" }, instances: ["a", "b"].map((zone) => ({ region: HOME, id: `i-0b1a2c3d4e5f6070${zone}`, name: `build-${zone}`, type: "c7g.xlarge" })), volumes: [{ region: HOME, id: "vol-0cache", type: "gp3", size: 300, name: "build-cache", instance: "i-0b1a2c3d4e5f6070a" }],
+    bill: (day) => { const ago = (dayStart(today) - dayStart(day)) / DAY_MS; return ago <= 0 || ago > 125 ? [] : lines(ago > 1 ? 1 : 0.4); }, prices: { "EUC1-BoxUsage:c7g.xlarge": 0.1661, "EUC1-EBS:VolumeUsage.gp3": 0.0952 },
+  };
+}
+
+/** A week of readings of one account of a board before the first real one, at the level that one found, and what changed in that week. */
+export function addHistory(db: DatabaseSync, id: string, now: number): void {
+  db.prepare("DELETE FROM aws_cost_rates WHERE account_id=? AND assumed=1").run(id);
+  const live = readLive(db, id)!, hourly = Array.from({ length: 5 * 24 }, (_, index) => now - 7 * DAY_MS + index * HOUR_MS), recent = Array.from({ length: 2 * 24 * 6 - 1 }, (_, index) => now - 2 * DAY_MS + index * 10 * 60_000);
   for (const at of [...hourly, ...recent]) {
     const services = Object.fromEntries(live.services.map((rate) => [rate.service, rate.steady + rate.running + rate.metered * pace(at) / pace(now) - (rate.service === EC2 && at < now - GPU_STARTED_MS ? GPU_USD_PER_HOUR : 0)]));
-    saveSample(db, projectId, { at, hourly: Object.values(services).reduce((total, cost) => total + cost, 0), services });
+    saveSample(db, id, { at, hourly: Object.values(services).reduce((total, cost) => total + cost, 0), services });
   }
   const changes = [
     { ago: GPU_STARTED_MS, what: "started", name: "training-gpu", kind: "instance", service: EC2, detail: "g5.2xlarge, Linux/UNIX", before: 0, after: GPU_USD_PER_HOUR, actor: "engineer / dana" },
     { ago: 21 * HOUR_MS, what: "stopped", name: "old-build", kind: "instance", service: EC2, detail: "c5.xlarge, Linux/UNIX, stopped", before: 0.194, after: 0, actor: "engineer / noam" },
     { ago: 3 * DAY_MS, what: "changed", name: "checkout", kind: "fargate", service: ECS, detail: "3 tasks in shop, 3 vCPU, 6 GB", before: 0.1138, after: 0.1703, actor: "terraform / ci-deploy" },
   ];
-  for (const { ago, what, before, after, actor, ...resource } of changes) putEntry(db, projectId, "change", `sample|${resource.name}`, now - ago, { id: `sample|${resource.name}`, at: now - ago, what, before, after, actor, resource: { ...resource, id: resource.name, region: HOME } });
+  for (const { ago, what, before, after, actor, ...resource } of changes) putEntry(db, id, "change", `sample|${resource.name}`, now - ago, { id: `sample|${resource.name}`, at: now - ago, what, before, after, actor, resource: { ...resource, id: resource.name, region: HOME } });
 }

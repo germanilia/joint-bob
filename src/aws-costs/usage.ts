@@ -1,8 +1,12 @@
 // Services billed by use (tokens, requests, bytes) have nothing running to list, so CloudWatch says how much they were
 // used in the last hour. What a unit costs is what this account paid: the bill of the last days divided by the same
-// metric over the same days. Until a service is on the bill, a typical public price stands in.
+// metric over the same days. Where that is not known, tokens have the price of their model (bedrock.ts), and everything else
+// has a typical public price.
 import type { AwsClient } from "./aws-client.js";
-import { DAY_MS, dayStart, HOUR_MS } from "./days.js";
+import { readTokens, TOKENS, tokenPrice, type TokenPrices, type TokenUse } from "./bedrock.js";
+import type { Spent } from "./calculated.js";
+import { DAY_MS, dayOf, dayStart, HOUR_MS } from "./days.js";
+import { readSeries } from "./metrics.js";
 import { sum } from "./numbers.js";
 import { lineKey, type BilledUsage } from "./prices.js";
 
@@ -22,13 +26,16 @@ export interface Driver {
   typicalUsd: number;
   /** Its metrics and its bill are not per region. */
   global?: boolean;
+  /** Read with every reading, not only where it is known to cost something: it can cost a lot from one minute to the next. */
+  always?: boolean;
 }
 
 export const DRIVERS: Driver[] = [
-  { id: "bedrock", label: "Bedrock tokens", service: "Amazon Bedrock", covers: /^(?!.*AgentCore).*Bedrock.*\|(?!.*(provisioned|reserved)).*token/i, prepaid: /Bedrock.*\|.*(provisioned|reserved)/i, typicalUsd: 3e-6, metrics: [
-    // In input-token equivalents: how the prices of the four kinds of token relate for most models.
-    { namespace: "AWS/Bedrock", name: "InputTokenCount", weight: 1 }, { namespace: "AWS/Bedrock", name: "OutputTokenCount", weight: 5 },
-    { namespace: "AWS/Bedrock", name: "CacheReadInputTokenCount", weight: 0.1 }, { namespace: "AWS/Bedrock", name: "CacheWriteInputTokenCount", weight: 1.25 }] },
+  { id: "bedrock", label: "Bedrock tokens", service: "Amazon Bedrock", covers: /^(?!.*AgentCore).*Bedrock.*\|(?!.*(provisioned|reserved)).*token/i, prepaid: /Bedrock.*\|.*(provisioned|reserved)/i, typicalUsd: 3e-6, always: true,
+    // In input-token equivalents.
+    metrics: Object.entries(TOKENS).map(([name, weight]) => ({ namespace: "AWS/Bedrock", name, weight })) },
+  { id: "agentcore", label: "AgentCore run time", service: "Amazon Bedrock AgentCore", covers: /AgentCore\|\w+:Consumption-based:(vCPU|Memory)/, typicalUsd: 0.1276, metrics: [
+    { namespace: "AWS/Bedrock-AgentCore", name: "CPUUsed-vCPUHours", by: "Service", weight: 1 }, { namespace: "AWS/Bedrock-AgentCore", name: "MemoryUsed-GBHours", by: "Service", weight: 0.1324 }] },
   { id: "lambda", label: "Lambda run time", service: "AWS Lambda", covers: /^AWS Lambda\|(Lambda-(Provisioned-)?GB-Second|Request)(-ARM)?$/, typicalUsd: 8.3e-9, metrics: [
     { namespace: "AWS/Lambda", name: "Duration", weight: 1 }] },
   { id: "nat-bytes", label: "NAT gateway traffic", service: "EC2 - Other", covers: /\|NatGateway-Bytes$/, typicalUsd: 4.5e-11, metrics: [
@@ -55,12 +62,13 @@ export interface UnitCost {
   /** Whether it costs enough, on the bill or when it was last looked at, for its use to be read all the time. */
   followed: boolean;
 }
-export interface MeteredUsage { driver: string; region: string; hourly: number; source: UnitCost["source"]; shares: Record<string, number> }
+/** `what` is used: the driver, or the model whose tokens they are. `source` says where its price is from. */
+export interface MeteredUsage { driver: string; what: string; region: string; hourly: number; source: UnitCost["source"] | "listed"; shares: Record<string, number> }
 
 /** Use that costs less than this an hour is not worth its own CloudWatch requests; its usual billed day counts. */
 export const WORTH_FOLLOWING_USD = 0.02;
-export const CLOUDWATCH_METRIC_USD = 0.01 / 1000;
-const LIVE_PERIOD_S = 300;
+/** CloudWatch counts most things by the minute. */
+const MINUTE_S = 60, HOUR_S = 3600;
 
 function query(metric: Metric, Id: string, Period: number): object {
   const { namespace: Namespace, name: MetricName, by, stat = "Sum" } = metric;
@@ -68,28 +76,24 @@ function query(metric: Metric, Id: string, Period: number): object {
   return { Id, MetricStat: { Metric: { Namespace, MetricName }, Period, Stat: stat } };
 }
 
-interface MetricPage { NextToken?: string; MetricDataResults: Array<{ Id: string; Values: number[] }> }
+/** How many units a driver used in one period, and when that began. */
+interface Used { driver: Driver; at: number; units: number }
 
-/** How many units each driver used in a region between two times, and how many metrics CloudWatch charges for. */
-export async function readUnits(aws: AwsClient, region: string, drivers: Driver[], from: number, to: number, periodSeconds: number): Promise<{ units: Map<string, number>; metrics: number }> {
+/** How much each driver was used in a region between two times, period by period, and how many metrics CloudWatch charges for. */
+export async function readUsed(aws: AwsClient, region: string, drivers: Driver[], from: number, to: number, periodSeconds: number): Promise<{ used: Used[]; metrics: number }> {
   const metrics = drivers.flatMap((driver) => driver.metrics.map((metric) => ({ driver, metric })));
-  const units = new Map(drivers.map((driver) => [driver.id, 0]));
-  let charged = metrics.filter(({ metric }) => !metric.by).length;
-  let NextToken: string | undefined;
-  do {
-    const answer: MetricPage = await aws.json("monitoring", region, "GraniteServiceVersion20100801.GetMetricData", {
-      StartTime: from / 1000, EndTime: to / 1000, NextToken, MetricDataQueries: metrics.map(({ metric }, index) => query(metric, `m${index}`, periodSeconds)) });
-    for (const { Id, Values } of answer.MetricDataResults) {
-      const { driver, metric } = metrics[Number(Id.slice(1))];
+  if (!metrics.length) return { used: [], metrics: 0 };
+  const series = await readSeries(aws, region, metrics.map(({ metric }, index) => query(metric, `m${index}`, periodSeconds)), from, to), asked = (Id: string) => metrics[Number(Id.slice(1))];
+  return {
+    metrics: metrics.filter(({ metric }) => !metric.by).length + series.filter(({ Id }) => asked(Id).metric.by).length,
+    used: series.flatMap(({ Id, Timestamps, Values }) => {
+      const { driver, metric } = asked(Id);
       // An average (capacity in use) counts for the hours it lasted; a sum is a count already.
-      const hours = metric.stat === "Average" ? periodSeconds / 3600 : 1;
-      units.set(driver.id, units.get(driver.id)! + sum(Values) * metric.weight * hours);
-      if (metric.by) charged += 1;
-    }
-    NextToken = answer.NextToken;
-  } while (NextToken);
-  return { units, metrics: charged };
+      return Values.map((value, index) => ({ driver, at: Timestamps[index] * 1000, units: value * metric.weight * (metric.stat === "Average" ? periodSeconds / 3600 : 1) }));
+    }),
+  };
 }
+const unitsOf = (used: Used[], driver: string): number => sum(used.filter((item) => item.driver.id === driver).map(({ units }) => units));
 
 const linesOf = (driver: Driver, region: string, billed: BilledUsage[], names = driver.covers): BilledUsage[] =>
   billed.filter((line) => (driver.global || line.region === region) && names.test(lineKey(line)));
@@ -105,12 +109,12 @@ export const driversIn = (region: string): Driver[] => DRIVERS.filter((driver) =
 export async function calibrateUnits(aws: AwsClient, region: string, billed: BilledUsage[], days: string[]): Promise<{ costs: UnitCost[]; metrics: number }> {
   const drivers = driversIn(region).filter((driver) => onBill(driver, region, billed));
   if (!drivers.length) return { costs: [], metrics: 0 };
-  const { units, metrics } = await readUnits(aws, region, drivers, dayStart(days[0]), dayStart(days[days.length - 1]) + DAY_MS, DAY_MS / 1000);
-  const costs = drivers.filter((driver) => units.get(driver.id)! > 0).map((driver): UnitCost => {
+  const { used, metrics } = await readUsed(aws, region, drivers, dayStart(days[0]), dayStart(days[days.length - 1]) + DAY_MS, DAY_MS / 1000);
+  const costs = drivers.filter((driver) => unitsOf(used, driver.id) > 0).map((driver): UnitCost => {
     const lines = linesOf(driver, region, billed), total = sum(lines.map((line) => line.usd)), billedHourly = total / days.length / 24;
     const shares: Record<string, number> = total ? {} : { [driver.service]: 1 };
     if (total) for (const line of lines) shares[line.service] = (shares[line.service] ?? 0) + line.usd / total;
-    return { driver: driver.id, region, usd: total / units.get(driver.id)!, source: "billed", shares, billedHourly, followed: billedHourly >= WORTH_FOLLOWING_USD };
+    return { driver: driver.id, region, usd: total / unitsOf(used, driver.id), source: "billed", shares, billedHourly, followed: billedHourly >= WORTH_FOLLOWING_USD };
   });
   return { costs, metrics };
 }
@@ -118,12 +122,37 @@ export async function calibrateUnits(aws: AwsClient, region: string, billed: Bil
 /** A unit cost for a driver the bill has not seen yet. */
 export const typicalCost = (driver: Driver, region: string): UnitCost => ({ driver: driver.id, region, usd: driver.typicalUsd, source: "typical", shares: { [driver.service]: 1 }, billedHourly: 0, followed: false });
 
+/** Finds the token prices of a region, once somebody asks for one. */
+export type TokenPriceOf = (region: string) => Promise<TokenPrices>;
+
+const BEDROCK = DRIVERS.find((driver) => driver.id === "bedrock")!;
+
+/** What tokens cost by the price of their model. One that is not on the list has a typical price. */
+const listedUsd = (prices: TokenPrices, { model, kind, tokens }: TokenUse): number => tokens * (tokenPrice(prices, model, kind) ?? BEDROCK.typicalUsd * TOKENS[kind]);
+
+/** What each model's tokens cost in the last hour: at what this account paid for them, or by the list. */
+async function readModels(aws: AwsClient, region: string, cost: UnitCost, to: number, priceOf: TokenPriceOf): Promise<{ usage: MeteredUsage[]; metrics: number }> {
+  const { uses, metrics } = await readTokens(aws, region, to - HOUR_MS, to, MINUTE_S), listed = cost.source === "typical", prices = listed && uses.length ? await priceOf(region) : {};
+  const base = { driver: BEDROCK.id, region, source: listed ? "listed" as const : cost.source, shares: cost.shares };
+  const usage = [...new Set(uses.map(({ model }) => model))].map((model) => ({ ...base, what: model, hourly: sum(uses.filter((use) => use.model === model).map((use) => listed ? listedUsd(prices, use) : use.tokens * TOKENS[use.kind] * cost.usd)) }));
+  return { metrics, usage: usage.length ? usage : [{ ...base, what: BEDROCK.label, hourly: 0 }] };
+}
+
 /** What the drivers cost in a region at the pace of the last full hour. */
-export async function readMeteredUsage(aws: AwsClient, region: string, costs: UnitCost[], now: number): Promise<{ usage: MeteredUsage[]; metrics: number }> {
-  const drivers = DRIVERS.filter((driver) => costs.some((cost) => cost.driver === driver.id));
-  const to = Math.floor(now / (LIVE_PERIOD_S * 1000)) * LIVE_PERIOD_S * 1000;
-  const { units, metrics } = await readUnits(aws, region, drivers, to - HOUR_MS, to, LIVE_PERIOD_S);
-  return { metrics, usage: costs.map((cost) => ({ driver: cost.driver, region, hourly: units.get(cost.driver)! * cost.usd, source: cost.source, shares: cost.shares })) };
+export async function readMeteredUsage(aws: AwsClient, region: string, costs: UnitCost[], now: number, priceOf: TokenPriceOf): Promise<{ usage: MeteredUsage[]; metrics: number }> {
+  const to = Math.floor(now / (MINUTE_S * 1000)) * MINUTE_S * 1000, tokens = costs.find((cost) => cost.driver === BEDROCK.id), others = costs.filter((cost) => cost !== tokens), driverOf = (cost: UnitCost): Driver => DRIVERS.find((driver) => driver.id === cost.driver)!;
+  const [{ used, metrics }, models] = await Promise.all([readUsed(aws, region, others.map(driverOf), to - HOUR_MS, to, MINUTE_S), tokens ? readModels(aws, region, tokens, to, priceOf) : { usage: [], metrics: 0 }]);
+  return { metrics: metrics + models.metrics, usage: [...models.usage, ...others.map((cost) => ({ driver: cost.driver, what: driverOf(cost).label, region, hourly: unitsOf(used, cost.driver) * cost.usd, source: cost.source, shares: cost.shares }))] };
+}
+
+/** What was used in a region between two times, hour by hour, at public prices. */
+export async function readUsedHours(aws: AwsClient, region: string, from: number, to: number, priceOf: TokenPriceOf): Promise<{ spent: Spent[]; metrics: number }> {
+  if (to <= from) return { spent: [], metrics: 0 };
+  const [{ used, metrics }, tokens] = await Promise.all([readUsed(aws, region, driversIn(region).filter((driver) => driver !== BEDROCK), from, to, HOUR_S), readTokens(aws, region, from, to, HOUR_S)]), prices = tokens.uses.length ? await priceOf(region) : {};
+  return { metrics: metrics + tokens.metrics, spent: [
+    ...used.map(({ driver, at, units }) => ({ day: dayOf(at), service: driver.service, region, what: driver.label, usd: units * driver.typicalUsd, hours: 0 })),
+    ...tokens.uses.map((use) => ({ day: dayOf(use.at), service: BEDROCK.service, region, what: use.model, usd: listedUsd(prices, use), hours: 0 })),
+  ].filter(({ usd }) => usd > 0) };
 }
 
 /** Whether a line of the bill is one that this usage already accounts for. */

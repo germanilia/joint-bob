@@ -12,6 +12,8 @@ export interface BillingScope {
   tag: { key: string; values: string[] } | null;
   /** Only these member accounts of an organization; all when empty. */
   accounts: string[];
+  /** Without these, which are counted by themselves. */
+  without: string[];
 }
 
 /** Cost Explorer answers in us-east-1 for every region. */
@@ -30,6 +32,7 @@ function filterFor(scope: BillingScope): { Filter?: object } {
     ...(scope.includeCredits ? [] : [{ Not: { Dimensions: { Key: "RECORD_TYPE", Values: ["Credit", "Refund"] } } }]),
     ...(scope.tag ? [{ Tags: { Key: scope.tag.key, Values: scope.tag.values } }] : []),
     ...(scope.accounts.length ? [{ Dimensions: { Key: "LINKED_ACCOUNT", Values: scope.accounts } }] : []),
+    ...(scope.without.length ? [{ Not: { Dimensions: { Key: "LINKED_ACCOUNT", Values: scope.without } } }] : []),
   ];
   if (!parts.length) return {};
   return { Filter: parts.length > 1 ? { And: parts } : parts[0] };

@@ -102,17 +102,19 @@ const LIVE_HISTORY_MS = 2 * DAY_MS;
 
 /**
  * Services that cost much more an hour now than in the last week, or than their typical billed day while there is no
- * week of readings yet. One reading is not enough: the one before it must have been as high.
+ * week of readings yet; without a bill nothing is unusual until then. A billed day does not say how it goes up and down, so
+ * twice its average hour is still usual. One reading is not enough: the one before it must have been as high.
  */
-export function liveAnomalies(live: LiveRate, samples: Sample[], usualDay: Record<string, number>, open: Anomaly[], changes: ResourceChange[], limits: Limits): Anomaly[] {
+export function liveAnomalies(live: LiveRate, samples: Sample[], usualDay: Record<string, number> | null, open: Anomaly[], changes: ResourceChange[], limits: Limits): Anomaly[] {
   const earlier = samples.filter((sample) => sample.at < live.at - 3 * HOUR_MS), previous = samples.filter((sample) => sample.at < live.at).at(-1);
   const known = earlier.length > 0 && live.at - earlier[0].at >= LIVE_HISTORY_MS;
+  if (!known && !usualDay) return [];
   const services = new Set([...live.services.map((rate) => rate.service), ...open.map((item) => item.service)]);
   const found: Anomaly[] = [];
   for (const service of services) {
     const hourly = live.services.find((rate) => rate.service === service)?.hourly ?? 0, history = earlier.map((sample) => sample.services[service] ?? 0);
-    const expected = known ? median(history) : (usualDay[service] ?? 0) / 24;
-    const limit = limitFor(expected, known ? spread(history) : 0, limits.minUsdPerDay / 24, limits.minPercent), going = open.find((item) => item.service === service);
+    const expected = known ? median(history) : (usualDay![service] ?? 0) / 24;
+    const limit = limitFor(expected, known ? spread(history) : expected / 3, limits.minUsdPerDay / 24, limits.minPercent), going = open.find((item) => item.service === service);
     if (hourly <= limit) { if (going) found.push({ ...going, to: live.at }); continue; }
     if (going) { found.push({ ...going, actual: Math.max(going.actual, hourly), impact: (Math.max(going.actual, hourly) - going.expected) * 24 }); continue; }
     if (!previous || (previous.services[service] ?? 0) <= limit) continue;

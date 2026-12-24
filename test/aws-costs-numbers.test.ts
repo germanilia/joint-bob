@@ -173,7 +173,7 @@ test("each line of the bill counts once: as running, as metered or as a steady c
   const usage = (service: string, name: string, usualDay: number) => ({ service, region: "eu-central-1", usage: name, usd: usualDay * 7, quantity: 1, usualDay });
   const EC2 = "Amazon Elastic Compute Cloud - Compute", billed = [usage(EC2, "BoxUsage:m6i.large", 24), usage("Amazon Bedrock", "Claude-input-tokens", 48), usage("Amazon Simple Storage Service", "TimedStorage-ByteHrs", 12)];
   const priced: PricedResource = { ...resource("i-1"), hourly: 0.5, size: "1" };
-  const input = { at: 1, resources: [priced], regions: ["eu-central-1"], failures: [], billed, elsewhere: [], usage: [{ driver: "bedrock", region: "eu-central-1", hourly: 3, source: "billed" as const, shares: { "Amazon Bedrock": 1 } }] };
+  const input = { at: 1, resources: [priced], regions: ["eu-central-1"], failures: [], billed, elsewhere: [], usage: [{ driver: "bedrock", what: "anthropic.claude-sonnet-5-6", region: "eu-central-1", hourly: 3, source: "billed" as const, shares: { "Amazon Bedrock": 1 } }] };
   const live = liveRate(input);
   near(live.hourly, 0.5 + 3 + 0.5);
   assert.deepEqual(live.services.map((rate) => [rate.service, rate.running, rate.metered, rate.steady]), [["Amazon Bedrock", 0, 3, 0], [EC2, 0.5, 0, 0], ["Amazon Simple Storage Service", 0, 0, 0.5]]);
@@ -233,7 +233,9 @@ test("the live rate must be high twice before it is an anomaly, and ends when it
   const [ended] = liveAnomalies(live(1), second, {}, [found], [], LIMITS);
   assert.equal(ended.to, now);
   // A new account is compared with its typical billed day until there is history.
-  assert.equal(liveAnomalies(live(5), [{ at: now - 60_000, hourly: 5, services: { EC2: 5 } }], { EC2: 24 }, [], [], LIMITS)[0].expected, 1);
+  const firstDay = (hourly: number) => liveAnomalies(live(hourly), [{ at: now - 60_000, hourly, services: { EC2: hourly } }], { EC2: 24 }, [], [], LIMITS);
+  assert.equal(firstDay(5)[0].expected, 1);
+  assert.deepEqual(firstDay(1.9), [], "a busy hour of a usual day");
 });
 
 test("an incident longer than what is looked at stays one entry, and one that is over is not found again", () => {

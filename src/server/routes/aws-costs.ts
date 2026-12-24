@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { AuthSession } from "../../auth.js";
 import { reportCsv, reportHtml } from "../../aws-costs/report-page.js";
 import type { Report } from "../../aws-costs/report.js";
-import { listMonitors } from "../../aws-costs/store.js";
+import { listBoards } from "../../aws-costs/store.js";
 import { newResourceOwner } from "../../ownership.js";
 import { getProject } from "../../store.js";
 import { isNodeAdmin } from "../admin.js";
@@ -26,7 +26,7 @@ app.use("/api/aws-costs", requireFeature(Feature.SETTINGS));
 app.post("/api/aws-costs", dashboardRoute(async (request, _response, session) =>
   await dispatchCostCommand(node.parse(request.query).nodeId, costCommandSchema.parse(request.body), callerOf(session)) ?? null));
 
-const PAGE_READS = new Set<CostCommand["action"]>(["overview", "breakdown", "activity", "options"]);
+const PAGE_READS = new Set<CostCommand["action"]>(["board", "breakdown", "activity", "options"]);
 const inQuery = z.string().transform((text, context): unknown => {
   try { return JSON.parse(text); } catch { context.addIssue({ code: "custom", message: "The command is not JSON" }); return z.NEVER; }
 }).pipe(costCommandSchema).refine(({ action }) => PAGE_READS.has(action), "This changes something, so it cannot be asked with GET");
@@ -42,9 +42,9 @@ app.get("/api/aws-costs/machines", dashboardRoute(async (request, _response, ses
 /** The projects whose costs this machine follows, for Settings. */
 app.get("/api/aws-costs/projects", dashboardRoute(async () => {
   const db = await awsCostDatabase();
-  const projects = await Promise.all(listMonitors(db).map(async (monitor) => {
-    const project = await getProject(monitor.projectId);
-    return project && { projectId: project.id, name: project.name, ...costStatus(db, monitor) };
+  const projects = await Promise.all(listBoards(db).map(async (board) => {
+    const project = await getProject(board.projectId);
+    return project && { projectId: project.id, name: project.name, ...costStatus(db, board) };
   }));
   return { projects: projects.filter(Boolean) };
 }));

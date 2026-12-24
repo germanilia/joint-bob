@@ -17,7 +17,7 @@ export interface FakeAccount {
   role: { name: string; accessKeyId: string; token: string } | null;
   regions: string[];
   accountNames: Record<string, string>;
-  instances: Array<{ region: string; id: string; type: string; name?: string; state?: string; spot?: boolean; launched?: string }>;
+  instances: Array<{ region: string; id: string; type: string; name?: string; state?: string; spot?: boolean; launched?: string; cpus?: number }>;
   volumes: Array<{ region: string; id: string; type: string; size: number; name?: string; instance?: string; iops?: number; throughput?: number }>;
   addresses: Array<{ region: string; ip: string; instance?: string; allocation?: string }>;
   natGateways: Array<{ region: string; id: string; name?: string }>;
@@ -27,6 +27,9 @@ export interface FakeAccount {
   loadBalancers: Array<{ region: string; name: string; type: string }>;
   kubernetes: Array<{ region: string; name: string; version: string }>;
   fargate: Array<{ region: string; cluster: string; service: string; tasks: number; /** How many of them are on spot capacity. */ spot?: number; cpu: number; memory: number }>;
+  lightsail: Array<{ region: string; name: string; bundle: string; memory: number; state?: string; created?: string }>;
+  /** How many vCPUs were in use in an hour, as AWS counts them for a quota ("EC2 G/OnDemand"). */
+  cpusInUse(region: string, quota: string, hour: number): number;
   bill(day: string): BillLine[];
   /** What AWS expects a day to cost; null while it has too little history. */
   forecast: ((day: string) => number) | null;
@@ -44,24 +47,30 @@ export interface FakeAccount {
   prices: Record<string, number>;
   /** The ARNs that carry the tag the project follows. */
   tagged: string[];
+  /** Roles that others may take, each with the temporary key they get, which is one of `keys`. */
+  roles: Array<{ arn: string; accessKeyId: string; token: string; externalId?: string }>;
+  /** Which models Bedrock's tokens went to, each with its part of what `metrics` counts. */
+  models: Record<string, number>;
+  /** What the price lists of Bedrock have. */
+  tokenPrices: Array<{ list: "AmazonBedrock" | "AmazonBedrockFoundationModels"; region: string; model: string; type: string; usage: string; usd: number; unit: string }>;
 }
 
 export const emptyAccount = (): FakeAccount => ({
   id: "111122223333", arn: "arn:aws:iam::111122223333:user/costs", keys: { AKIATEST: {} }, role: null, regions: ["us-east-1", "eu-central-1"], accountNames: {}, instances: [], volumes: [], addresses: [], natGateways: [], databases: [], searchDomains: [], endpoints: [],
-  loadBalancers: [], kubernetes: [], fargate: [], bill: () => [], forecast: null, anomalies: [], events: [], metrics: () => 0, series: 1, databaseUse: [], guardDuty: {}, prices: {}, tagged: [],
+  loadBalancers: [], kubernetes: [], fargate: [], lightsail: [], cpusInUse: () => 0, bill: () => [], forecast: null, anomalies: [], events: [], metrics: () => 0, series: 1, databaseUse: [], guardDuty: {}, prices: {}, tagged: [], roles: [], models: { "anthropic.claude-sonnet-5-6": 1 }, tokenPrices: [],
 });
 
 export interface FakeRequest { service: string; region: string; action: string; key: string; body: any }
 export interface FakeAws {
-  url: string; account: FakeAccount; requests: FakeRequest[];
+  url: string; account: FakeAccount; /** More accounts, each found by its own keys. */ others: FakeAccount[]; requests: FakeRequest[];
   /** What the credentials may not do: "cloudtrail:LookupEvents", one of its lookups "cloudtrail:LookupEvents of ConsoleLogin", a whole service "ce:*", or any of these in one region: "rds:* in us-west-2". */
   refused: Set<string>;
   /** Regions the company's organization keeps closed with a service control policy, as AWS Control Tower does. */
   closed: Set<string>;
-  /** What was made in the account for instant events. */
+  /** What was made in `account` for instant events. */
   made: FakeEvents;
-  /** Something is done: the event history has it, and so has every queue that waits for it. */
-  happen(event: FakeEvent): void;
+  /** Something is done, in `account` or in another one: its event history has it, and so has every queue there that waits for it. */
+  happen(event: FakeEvent, owner?: FakeAccount): void;
   close(): Promise<void>;
 }
 /** What such a policy leaves out, since it is not about one region. */
@@ -80,12 +89,12 @@ const XML = new Map(Object.entries<(account: FakeAccount, region: string, form: 
   "ec2:DescribeRegions": ({ regions }) => items("regionInfo", regions.map((region) => tag("regionName", region))),
   "ec2:DescribeInstances": ({ instances }, region) => items("reservationSet", instances.filter((item) => item.region === region).map((item) => items("instancesSet", [
     tag("instanceId", item.id) + tag("instanceType", item.type) + box("instanceState", tag("name", item.state ?? "running")) + tag("launchTime", item.launched ?? "2026-01-01T00:00:00Z") + box("placement", tag("tenancy", "default"))
-      + tag("platformDetails", "Linux/UNIX") + tag("usageOperation", "RunInstances") + (item.spot ? tag("instanceLifecycle", "spot") : "") + named(item.name)]))),
+      + tag("platformDetails", "Linux/UNIX") + tag("usageOperation", "RunInstances") + (item.spot ? tag("instanceLifecycle", "spot") : "") + box("cpuOptions", tag("coreCount", (item.cpus ?? 2) / 2), tag("threadsPerCore", 2)) + named(item.name)]))),
   "ec2:DescribeVolumes": ({ volumes }, region) => items("volumeSet", volumes.filter((item) => item.region === region).map((item) =>
     tag("volumeId", item.id) + tag("size", item.size) + tag("volumeType", item.type) + tag("status", item.instance ? "in-use" : "available") + tag("iops", item.iops ?? 3000) + tag("throughput", item.throughput ?? 125) + tag("createTime", "2026-01-01T00:00:00Z")
       + items("attachmentSet", item.instance ? [tag("instanceId", item.instance)] : []) + named(item.name))),
-  "ec2:DescribeNetworkInterfaces": ({ addresses }, region) => items("networkInterfaceSet", addresses.filter((item) => item.region === region && item.instance).map((item) =>
-    tag("networkInterfaceId", `eni-${item.ip}`) + box("attachment", tag("instanceId", item.instance)) + items("privateIpAddressesSet", [box("association", tag("publicIp", item.ip))]))),
+  "ec2:DescribeNetworkInterfaces": ({ addresses, instances }, region) => items("networkInterfaceSet", addresses.filter((item) => item.region === region && item.instance).map((item) =>
+    tag("networkInterfaceId", `eni-${item.ip}`) + box("attachment", tag("instanceId", item.instance), tag("attachTime", instances.find(({ id }) => id === item.instance)?.launched)) + items("privateIpAddressesSet", [box("association", tag("publicIp", item.ip))]))),
   "ec2:DescribeAddresses": ({ addresses }, region) => items("addressesSet", addresses.filter((item) => item.region === region && !item.instance).map((item) => tag("publicIp", item.ip) + tag("allocationId", item.allocation ?? "eipalloc-1"))),
   "ec2:DescribeNatGateways": ({ natGateways }, region) => items("natGatewaySet", natGateways.filter((item) => item.region === region).map((item) => tag("natGatewayId", item.id) + tag("state", "available") + tag("createTime", "2026-01-01T00:00:00Z") + named(item.name))),
   "ec2:DescribeVpcEndpoints": () => items("vpcEndpointSet", []),
@@ -139,18 +148,25 @@ function costAndUsage(account: FakeAccount, { TimePeriod, GroupBy, Filter }: any
 /** Adds up each period hour by hour, as CloudWatch does: use is not the same at noon and at night. */
 function metricData(account: FakeAccount, region: string, { StartTime, EndTime, MetricDataQueries }: any): object {
   return { MetricDataResults: MetricDataQueries.flatMap((query: any) => {
-    const [, namespace, name, seconds] = query.Expression ? /\{([^,]+),[^}]*\} MetricName="(\w+)"', '\w+', (\d+)\)/.exec(query.Expression)! : [, query.MetricStat.Metric.Namespace, query.MetricStat.Metric.MetricName, query.MetricStat.Period];
+    if (query.MetricStat?.Metric.Namespace === "AWS/Usage") {
+      const { Service, Class } = Object.fromEntries(query.MetricStat.Metric.Dimensions.map(({ Name, Value }: { Name: string; Value: string }) => [Name, Value])), Timestamps = Array.from({ length: Math.ceil((EndTime - StartTime) / 3600) }, (_, index) => StartTime + index * 3600);
+      return { Id: query.Id, Timestamps, Values: Timestamps.map((at) => account.cpusInUse(region, `${Service} ${Class}`, at * 1000)) };
+    }
+    const [, namespace, name, seconds] = query.Expression ? /\{([^,]+),[^}]*\} MetricName="([\w-]+)"', '\w+', (\d+)\)/.exec(query.Expression)! : [, query.MetricStat.Metric.Namespace, query.MetricStat.Metric.MetricName, query.MetricStat.Period];
     const period = Number(seconds), step = Math.min(period, 3600), values: number[] = [];
     for (let from = StartTime; from < EndTime; from += period) {
       let used = 0;
       for (let at = from; at < from + period; at += step) used += account.metrics(`${namespace}|${name}`, region, at * 1000) * step / 3600;
       values.push(used);
     }
-    if (query.Label) return account.databaseUse.filter((item) => item.region === region && item.metric === `${namespace}|${name}`).map((item) => {
-      const Timestamps = values.map((_, index) => StartTime + index * period);
-      return { Id: query.Id, Label: item.name, Timestamps, Values: Timestamps.map((at) => item.at(at * 1000)) };
-    });
-    return Array.from({ length: query.Expression ? account.series : 1 }, () => ({ Id: query.Id, Values: values.map((value) => query.Expression ? value / account.series : value) }));
+    const Timestamps = values.map((_, index) => StartTime + index * period), series = (Label: string | undefined, Values: number[]) => ({ Id: query.Id, Label, Timestamps, Values });
+    // A minute in which nobody asks a model has no value, and a model that nobody asks at all is not found.
+    if (query.Expression && namespace === "AWS/Bedrock") {
+      const used = Timestamps.flatMap((at, index) => values[index] > 0 ? [{ at, tokens: values[index] }] : []);
+      return used.length ? Object.entries(account.models).map(([Label, part]) => ({ Id: query.Id, Label, Timestamps: used.map(({ at }) => at), Values: used.map(({ tokens }) => tokens * part) })) : [];
+    }
+    if (query.Label) return account.databaseUse.filter((item) => item.region === region && item.metric === `${namespace}|${name}`).map((item) => series(item.name, Timestamps.map((at) => item.at(at * 1000))));
+    return Array.from({ length: query.Expression ? account.series : 1 }, () => series(undefined, values.map((value) => query.Expression ? value / account.series : value)));
   }) };
 }
 
@@ -160,7 +176,7 @@ const ASKED = new Map(Object.entries<(event: FakeEvent) => string | undefined>({
 }));
 
 /** An event as CloudTrail records it. */
-const recorded = (account: FakeAccount, event: FakeEvent): object => ({
+export const recorded = (account: FakeAccount, event: FakeEvent): object => ({
   eventID: event.id, eventName: event.name, eventTime: new Date(event.at).toISOString().replace(/\.\d+Z$/, "Z"), eventSource: `${event.source}.amazonaws.com`, awsRegion: event.region, errorCode: event.error, sourceIPAddress: event.from ?? "198.51.100.7",
   requestParameters: event.request ?? null, responseElements: event.response ?? null, additionalEventData: event.extra,
   userIdentity: event.role ? { type: "AssumedRole", arn: `arn:aws:sts::${account.id}:assumed-role/${event.role}/${event.user}`, sessionContext: { sessionIssuer: { userName: event.role } } } : event.identity === "" ? { accountId: account.id, invokedBy: event.user } : { type: event.identity ?? "IAMUser", userName: event.user },
@@ -180,9 +196,11 @@ const JSONS = new Map(Object.entries<(account: FakeAccount, region: string, body
   "ce:GetAnomalies": ({ anomalies }) => ({ Anomalies: anomalies }),
   "monitoring:GetMetricData": metricData,
   "cloudtrail:LookupEvents": lookupEvents,
-  "pricing:GetProducts": ({ prices }, _region, { Filters }) => {
-    const usd = prices[Filters.find((filter: any) => filter.Field === "usagetype").Value];
-    return { PriceList: usd === undefined ? [] : [JSON.stringify({ terms: { OnDemand: { a: { priceDimensions: { b: { beginRange: "0", pricePerUnit: { USD: String(usd) } } } } } } })] };
+  "pricing:GetProducts": ({ prices, tokenPrices }, _region, { ServiceCode, Filters }) => {
+    const asked = Object.fromEntries(Filters.map(({ Field, Value }: { Field: string; Value: string }) => [Field, Value])), usd = prices[asked.usagetype];
+    const product = (attributes: object, price: number, unit: string): string => JSON.stringify({ product: { attributes }, terms: { OnDemand: { a: { priceDimensions: { b: { beginRange: "0", unit, pricePerUnit: { USD: String(price) } } } } } } });
+    if (asked.feature) return { PriceList: tokenPrices.filter((item) => item.list === ServiceCode && item.region === asked.regionCode).map(({ model, type, usage, unit, ...item }) => product({ model, inferenceType: type, usagetype: usage }, item.usd, unit)) };
+    return { PriceList: usd === undefined ? [] : [product({ usagetype: asked.usagetype }, usd, "Hrs")] };
   },
   "tagging:GetResources": ({ tagged }, region) => ({ PaginationToken: "", ResourceTagMappingList: tagged.filter((arn) => arn.split(":")[3] === region).map((ResourceARN) => ({ ResourceARN })) }),
   "ecs:ListClusters": ({ fargate }, region) => ({ clusterArns: [...new Set(fargate.filter((item) => item.region === region).map((item) => `arn:aws:ecs:${region}:111122223333:cluster/${item.cluster}`))] }),
@@ -191,6 +209,8 @@ const JSONS = new Map(Object.entries<(account: FakeAccount, region: string, body
     const [service, index] = taskArn.split("#"), item = fargate.find((entry) => entry.service === service)!;
     return { taskArn, capacityProviderName: Number(index) < (item.spot ?? 0) ? "FARGATE_SPOT" : "FARGATE", group: `service:${item.service}`, cpu: String(item.cpu * 1024), memory: String(item.memory * 1024), startedAt: 1_767_225_600 };
   }) }),
+  "lightsail:GetInstances": ({ lightsail }, region) => ({ instances: lightsail.filter((item) => item.region === region).map(({ name, bundle, memory, state = "running", created = "2026-01-01T00:00:00Z" }) => ({
+    name, arn: `arn:aws:lightsail:${region}:111122223333:Instance/${name}`, bundleId: bundle, createdAt: Date.parse(created) / 1000, state: { name: state }, hardware: { ramSizeInGb: memory } })) }),
   "sagemaker:ListEndpoints": ({ endpoints }, region, { StatusEquals }) => ({ Endpoints: endpoints.filter((item) => item.region === region && (!StatusEquals || StatusEquals === (item.status ?? "InService"))).map((item) => ({ EndpointName: item.name, EndpointStatus: item.status ?? "InService", CreationTime: 1_767_225_600 })) }),
   "sagemaker:DescribeEndpoint": ({ endpoints }, _region, { EndpointName }) => ({ EndpointConfigName: EndpointName, ProductionVariants: [{ VariantName: "main", CurrentInstanceCount: endpoints.find((item) => item.name === EndpointName)!.count }] }),
   "sagemaker:DescribeEndpointConfig": ({ endpoints }, _region, { EndpointConfigName }) => ({ ProductionVariants: [{ VariantName: "main", InstanceType: endpoints.find((item) => item.name === EndpointConfigName)!.type }] }),
@@ -232,14 +252,26 @@ function refuse(response: ServerResponse, inXml: boolean, code: string, message:
   else response.writeHead(status, { "Content-Type": "application/x-amz-json-1.1" }).end(JSON.stringify({ __type: code, Message: message }));
 }
 
-export async function startFakeAws(account: FakeAccount): Promise<FakeAws> {
+/** The temporary key somebody gets for a role, whichever account it is in. */
+function takenRole(accounts: FakeAccount[], arn: string, form: URLSearchParams): Xml {
+  const RoleArn = form.get("RoleArn"), role = accounts.flatMap(({ roles }) => roles).find((item) => item.arn === RoleArn && (item.externalId ?? null) === form.get("ExternalId"));
+  if (!role) throw new FakeRefusal("AccessDenied", `User: ${arn} is not authorized to perform: sts:AssumeRole on resource: ${RoleArn}`, 403);
+  return box("AssumeRoleResult", box("Credentials", tag("AccessKeyId", role.accessKeyId), tag("SecretAccessKey", "secret"), tag("SessionToken", role.token), tag("Expiration", new Date(Date.now() + Number(form.get("DurationSeconds")) * 1000).toISOString())));
+}
+
+export async function startFakeAws(account: FakeAccount, ...others: FakeAccount[]): Promise<FakeAws> {
   const requests: FakeRequest[] = [], refused = new Set<string>(), closed = new Set<string>();
   let done = 0;
-  const made = fakeEvents(() => fake.account.id);
-  const happen = (event: FakeEvent): void => { fake.account.events.push(event); made.deliver(event.region, event.name === "ConsoleLogin" ? "AWS Console Sign In via CloudTrail" : "AWS API Call via CloudTrail", recorded(fake.account, event)); };
+  const made = fakeEvents(() => fake.account.id), madeElsewhere = new Map<FakeAccount, FakeEvents>();
+  const madeIn = (owner: FakeAccount): FakeEvents => {
+    if (owner === fake.account) return made;
+    if (!madeElsewhere.has(owner)) madeElsewhere.set(owner, fakeEvents(() => owner.id));
+    return madeElsewhere.get(owner)!;
+  };
+  const happen = (event: FakeEvent, owner = fake.account): void => { owner.events.push(event); madeIn(owner).deliver(event.region, event.name === "ConsoleLogin" ? "AWS Console Sign In via CloudTrail" : "AWS API Call via CloudTrail", recorded(owner, event)); };
   /** What the credentials changed is an event itself, by the user they belong to. */
-  const byItself = (source: string, name: string, region: string, request: object): void => { done += 1; happen({ id: `own-${done}`, at: Date.now(), name, source, region, user: fake.account.arn.split("/").at(-1), request }); };
-  const fake: FakeAws = { url: "", account, requests, refused, closed, made, happen, close: () => new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }) };
+  const byItself = (owner: FakeAccount, source: string, name: string, region: string, request: object): void => { done += 1; happen({ id: `own-${done}`, at: Date.now(), name, source, region, user: owner.arn.split("/").at(-1), request }, owner); };
+  const fake: FakeAws = { url: "", account, others, requests, refused, closed, made, happen, close: () => new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }) };
   const server = createServer(async (request, response) => {
     if (request.url!.startsWith("/latest/")) { metadata(fake.account, request, response); return; }
     if (request.url === "/ip-ranges.json") { response.end(JSON.stringify(AWS_ADDRESSES)); return; }
@@ -249,20 +281,21 @@ export async function startFakeAws(account: FakeAccount): Promise<FakeAws> {
     const target = request.headers["x-amz-target"] as string | undefined, inS3 = service === "s3", inXml = inS3 || Boolean(request.headers["content-type"]?.includes("form-urlencoded")), form = new URLSearchParams(text);
     const action = target?.split(".").at(-1) ?? (inXml && !inS3 ? form.get("Action")! : request.url!), body = inS3 ? text : inXml ? Object.fromEntries(form) : text ? JSON.parse(text) : null, name = `${service}:${action}`;
     requests.push({ service, region, action, key, body });
-    const known = fake.account.keys[key];
+    const everyone = [fake.account, ...fake.others], owner = everyone.find((item) => item.keys[key]) ?? fake.account, known = owner.keys[key];
     if (!known || (known.token ?? "") !== (request.headers["x-amz-security-token"] ?? "")) { refuse(response, inXml, inXml ? "InvalidClientTokenId" : "UnrecognizedClientException", "The security token included in the request is invalid."); return; }
     const byOrganization = closed.has(region) && !EVERYWHERE.test(name), lookup = `${name} of ${body?.LookupAttributes?.[0].AttributeValue}`;
     if (byOrganization || [name, lookup, `${service}:*`].some((what) => refused.has(what) || refused.has(`${what} in ${region}`))) {
-      refuse(response, inXml, "AccessDeniedException", `User: ${fake.account.arn} is not authorized to perform: ${name}${byOrganization ? " with an explicit deny in a service control policy" : ""}`);
+      refuse(response, inXml, "AccessDeniedException", `User: ${owner.arn} is not authorized to perform: ${name}${byOrganization ? " with an explicit deny in a service control policy" : ""}`);
       return;
     }
-    if (name === "ce:GetCostForecast" && !fake.account.forecast) { refuse(response, false, "DataUnavailableException", "Insufficient amount of historical data to generate forecast."); return; }
-    const xml = XML.get(name), json = JSONS.get(name), making = made.json.get(name);
+    if (name === "ce:GetCostForecast" && !owner.forecast) { refuse(response, false, "DataUnavailableException", "Insufficient amount of historical data to generate forecast."); return; }
+    const xml = XML.get(name), json = JSONS.get(name), events = madeIn(owner), making = events.json.get(name);
     try {
-      if (inS3) { response.end(made.s3(request.method!, request.url!, text)); return; }
+      if (inS3) { response.end(events.s3(request.method!, request.url!, text)); return; }
+      if (name === "sts:AssumeRole") { const taken = box("AssumeRoleResponse", takenRole(everyone, owner.arn, form)); response.writeHead(200, { "Content-Type": "text/xml" }).end(taken); return; }
       if (typeof making === "function") {
         const answer = await making(region, body);
-        if (!/^(Describe|Get|Receive|DeleteMessage)/.test(action)) byItself(service, action, region, small(body));
+        if (!/^(Describe|Get|Receive|DeleteMessage)/.test(action)) byItself(owner, service, action, region, small(body));
         response.end(JSON.stringify(answer));
         return;
       }
@@ -271,10 +304,10 @@ export async function startFakeAws(account: FakeAccount): Promise<FakeAws> {
       refuse(response, inXml, error.code, error.message, error.status);
       return;
     }
-    if (typeof xml === "function") { response.writeHead(200, { "Content-Type": "text/xml" }).end(box(`${action}Response`, xml(fake.account, region, form))); return; }
-    if (typeof json === "function") { response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(json(fake.account, region, body))); return; }
+    if (typeof xml === "function") { response.writeHead(200, { "Content-Type": "text/xml" }).end(box(`${action}Response`, xml(owner, region, form))); return; }
+    if (typeof json === "function") { response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(json(owner, region, body))); return; }
     if (inXml || target) { refuse(response, inXml, "UnknownOperationException", `The stand-in for AWS has no answer to ${name}.`); return; }
-    response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(rest(fake.account, service, region, request.url!, body)));
+    response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(rest(owner, service, region, request.url!, body)));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   fake.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

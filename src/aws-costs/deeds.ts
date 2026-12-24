@@ -23,8 +23,8 @@ export function textOf(value: unknown, ...names: string[]): string {
 }
 const has = (value: unknown, text: string): boolean => (JSON.stringify(value) ?? "").includes(text);
 
-/** What it is and how bad, and the words that follow the name of whoever did it. Null when there is nothing to say about it. */
-export type Deed = [kind: SuspicionKind, severity: Severity, words: string] | null;
+/** What it is and how bad, the words that follow the name of whoever did it, and what it means where that is not plain. Null when there is nothing to say about it. */
+export type Deed = [kind: SuspicionKind, severity: Severity, words: string, means?: string] | null;
 type Look = (request: unknown, own: string[]) => Deed;
 
 const did = (kind: SuspicionKind, severity: Severity, words: string, ...names: string[]): Look => (request) => [kind, severity, [words, textOf(request, ...names)].filter(Boolean).join(" ")];
@@ -50,6 +50,12 @@ const gaveRights: Look = (request) => ADMIN_POLICY.test(textOf(request, "policyA
   ? ["identity", "high", `gave administrator rights to ${textOf(request, "userName", "roleName", "groupName", "policyName", "policyArn")}`] : null;
 
 const accountsIn = (value: unknown, own: string[]): string[] => [...new Set([...(JSON.stringify(value) ?? "").matchAll(/\b\d{12}\b/g)].map(([id]) => id))].filter((id) => !own.includes(id));
+
+/** Credentials that let somebody in without a role: for the models of Bedrock, or for one of the few services that have a password of their own. */
+const serviceCredential: Look = (request) => {
+  const service = textOf(request, "serviceName").replace(".amazonaws.com", ""), user = textOf(request, "userName");
+  return service === "bedrock" ? ["identity", "high", `created a Bedrock API key for ${user}`, "Whoever has it can use the models of this account, at its cost."] : ["identity", "medium", `created credentials for ${service} for ${user}`];
+};
 
 /** Who may take a role. */
 const trust: Look = (request, own) => {
@@ -112,7 +118,8 @@ const LOOKS: Record<string, Look> = {
   "iam:CreateLoginProfile": did("identity", "medium", "gave a console password to", "userName"), "iam:UpdateLoginProfile": did("identity", "medium", "changed the console password of", "userName"),
   "iam:DeactivateMFADevice": did("identity", "medium", "removed the second sign-in factor of", "userName"), "iam:CreateSAMLProvider": did("identity", "medium", "let another sign-in service in:", "name"), "iam:CreateOpenIDConnectProvider": did("identity", "medium", "let another sign-in service in:", "url"),
   "iam:AttachUserPolicy": gaveRights, "iam:AttachRolePolicy": gaveRights, "iam:AttachGroupPolicy": gaveRights, "iam:PutUserPolicy": gaveRights, "iam:PutRolePolicy": gaveRights, "iam:PutGroupPolicy": gaveRights, "iam:CreatePolicyVersion": gaveRights,
-  "iam:CreateRole": trust, "iam:UpdateAssumeRolePolicy": trust,
+  "iam:CreateRole": (request, own) => trust(request, own) ?? did("identity", "medium", "created the role", "roleName")(request, own), "iam:UpdateAssumeRolePolicy": trust,
+  "iam:CreateServiceSpecificCredential": serviceCredential, "rolesanywhere:CreateTrustAnchor": did("identity", "medium", "let machines with a certificate take roles:", "name"),
 
   "rds:ModifyDBSnapshotAttribute": shared("database snapshot", "database", "dBSnapshotIdentifier", "valuesToAdd"), "rds:ModifyDBClusterSnapshotAttribute": shared("database snapshot", "database", "dBClusterSnapshotIdentifier", "valuesToAdd"),
   "rds:StartExportTask": did("database", "medium", "exports a database snapshot to a bucket:", "sourceArn"), "rds:CreateDBInstance": (request, own) => fieldOf(request, "publiclyAccessible") === true ? databaseSettings(request, own) : null, "rds:ModifyDBInstance": databaseSettings, "rds:ModifyDBCluster": databaseSettings,
@@ -135,4 +142,5 @@ export function deedOf(record: TrailRecord, own: string[]): Deed {
 }
 
 /** New users, keys and passwords: many at once are a sign, whoever makes them. */
-export const NEW_IDENTITY = new Set(["iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile", "sso-directory:CreateUser", "identitystore:CreateUser"]);
+export const NEW_IDENTITY = new Set(["iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:CreateServiceSpecificCredential", "sso-directory:CreateUser", "identitystore:CreateUser"]);
+export const NEW_ROLE = "iam:CreateRole";

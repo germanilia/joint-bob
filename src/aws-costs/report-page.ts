@@ -87,6 +87,9 @@ function summary({ analysis, analysisError }: Report): Markup {
   return markup`<p class="lead" dir="auto">${headline}</p><p dir="auto">${text}</p><ul class="findings">${findings.map((item) => markup`<li class="${item.severity}" dir="auto"><strong>${item.title}</strong>${typeof item.monthlyUsd === "number" && markup` <span class="quiet">${shortDollars(Math.abs(item.monthlyUsd))} a month</span>`}<br>${item.detail}${item.action && markup`<br><em>${item.action}</em>`}</li>`)}</ul>`;
 }
 
+/** In which account something is, for a report about several. */
+const accountOf = ({ names }: Report, { account }: { account?: string }): string | undefined => account && names?.[account];
+
 const SEVERITY_WORDS: Record<Severity, string> = { low: "minor", medium: "worth a look", high: "serious" };
 
 const SECTIONS: Record<Report["sections"][number], { title: string; body(report: Report): unknown }> = {
@@ -96,21 +99,21 @@ const SECTIONS: Record<Report["sections"][number], { title: string; body(report:
   services: { title: "Services", body: (report) => breakdownTable("Service", report.services) },
   regions: { title: "Regions", body: (report) => breakdownTable("Region", report.regions!) },
   accounts: { title: "Accounts", body: (report) => breakdownTable("Account", report.accounts!) },
-  anomalies: { title: "Anomalies", body: ({ anomalies, suspicions }) => [
-    suspicions.length > 0 && markup`<ul>${suspicions.map((item) => markup`<li><strong>${item.title}</strong> <span class="quiet">${[SEVERITY_WORDS[item.severity], item.day ? dayLabel(item.day) : time(item.at), item.region, item.from && `from ${item.from}`].filter(Boolean).join(", ")}</span><div dir="auto">${item.explanation ?? item.text}</div></li>`)}</ul>`,
-    anomalies.length > 0 && markup`<ul>${anomalies.map((item) => markup`<li><strong>${describeAnomaly(item)}</strong> <span class="quiet">${item.per === "day" ? daySpan(item.from, item.to) : item.to === null ? `since ${time(item.from)}` : `${time(item.from)} to ${time(item.to)}`}</span><div dir="auto">${item.explanation ?? item.causes.join("; ")}</div></li>`)}</ul>`,
-    !anomalies.length && !suspicions.length && none("Nothing unusual was found.")] },
-  changes: { title: "What changed", body: ({ changes }) => changes.length ? table(["Change", "Before", "After"], changes.map((item) => markup`<tr><td>${item.resource.name} ${item.what} <span class="quiet">${item.resource.detail}, ${item.resource.region}, ${time(item.at)}${item.actor && `, by ${item.actor}`}</span></td><td class="number">${rate(item.before)}</td><td class="number">${rate(item.after)}</td></tr>`)) : none("No resource started, stopped or changed size.") },
-  resources: { title: "Most expensive resources now", body: ({ resources }) => resourceTable(resources, "Nothing that costs by the hour runs.") },
-  idle: { title: "Looks unused", body: ({ idle }) => resourceTable(idle, "Nothing looks unused.") },
+  anomalies: { title: "Anomalies", body: (report) => { const { anomalies, suspicions } = report; return [
+    suspicions.length > 0 && markup`<ul>${suspicions.map((item) => markup`<li><strong>${item.title}</strong> <span class="quiet">${[SEVERITY_WORDS[item.severity], item.day ? dayLabel(item.day) : time(item.at), item.region, item.from && `from ${item.from}`, accountOf(report, item)].filter(Boolean).join(", ")}</span><div dir="auto">${item.explanation ?? item.text}</div></li>`)}</ul>`,
+    anomalies.length > 0 && markup`<ul>${anomalies.map((item) => markup`<li><strong>${describeAnomaly(item)}</strong> <span class="quiet">${item.per === "day" ? daySpan(item.from, item.to) : item.to === null ? `since ${time(item.from)}` : `${time(item.from)} to ${time(item.to)}`}${accountOf(report, item) && `, ${accountOf(report, item)}`}</span><div dir="auto">${item.explanation ?? item.causes.join("; ")}</div></li>`)}</ul>`,
+    !anomalies.length && !suspicions.length && none("Nothing unusual was found.")]; } },
+  changes: { title: "What changed", body: (report) => report.changes.length ? table(["Change", "Before", "After"], report.changes.map((item) => markup`<tr><td>${item.resource.name} ${item.what} <span class="quiet">${item.resource.detail}, ${item.resource.region}, ${time(item.at)}${item.actor && `, by ${item.actor}`}${accountOf(report, item) && `, ${accountOf(report, item)}`}</span></td><td class="number">${rate(item.before)}</td><td class="number">${rate(item.after)}</td></tr>`)) : none("No resource started, stopped or changed size.") },
+  resources: { title: "Most expensive resources now", body: (report) => resourceTable(report, report.resources, "Nothing that costs by the hour runs.") },
+  idle: { title: "Looks unused", body: (report) => resourceTable(report, report.idle, "Nothing looks unused.") },
   alerts: { title: "Alerts", body: ({ alerts }) => alerts.length ? markup`<ul>${alerts.map((item) => markup`<li dir="auto"><strong>${item.title}</strong> <span class="quiet">${time(item.at)}</span><br>${item.text}</li>`)}</ul>` : none("No alert was raised.") },
 };
 
 const rate = (hourly: number | null): string => hourly === null ? "not known" : `${dollars(hourly)}/h`;
 
-function resourceTable(resources: Report["resources"], empty: string): Markup {
+function resourceTable(report: Report, resources: Report["resources"], empty: string): Markup {
   if (!resources.length) return none(empty);
-  return table(["Resource", "An hour", "A month"], resources.map((item) => markup`<tr><td>${item.name} <span class="quiet">${[item.detail, item.region, item.idle].filter(Boolean).join(", ")}</span></td><td class="number">${item.hourly === null ? "not known" : dollars(item.hourly)}</td><td class="number">${item.hourly === null ? "" : dollars(item.hourly * HOURS_PER_MONTH)}</td></tr>`));
+  return table(["Resource", "An hour", "A month"], resources.map((item) => markup`<tr><td>${item.name} <span class="quiet">${[item.detail, item.region, item.idle, accountOf(report, item)].filter(Boolean).join(", ")}</span></td><td class="number">${item.hourly === null ? "not known" : dollars(item.hourly)}</td><td class="number">${item.hourly === null ? "" : dollars(item.hourly * HOURS_PER_MONTH)}</td></tr>`));
 }
 
 const STYLE = `
@@ -145,7 +148,7 @@ let chartStyle: string | undefined;
 export function reportHtml(report: Report): string {
   chartStyle ??= readFileSync(new URL("../../public/aws-cost-charts.css", import.meta.url), "utf8");
   const { name, project, account, at, total, open, forecast, sections } = report, against = compared(report), budget = budgetLine(report);
-  const page = markup`<body><main><h1 dir="auto">${name}</h1><p class="quiet">${project}${account && `, AWS account ${account}`}. ${days(report)}. Made ${time(at)}. Days are UTC, amounts are US dollars.</p>
+  const page = markup`<body><main><h1 dir="auto">${name}</h1><p class="quiet">${project}${account && `, AWS ${report.names ? "accounts" : "account"} ${account}`}. ${days(report)}. Made ${time(at)}. Days are UTC, amounts are US dollars${report.calculated && ", calculated from what ran and was used at list prices, not billed"}.</p>
 <dl class="figures"><div><dt>${days(report)}</dt><dd>${dollars(total)}<small>${against}</small></dd></div><div><dt>Forecast for this month</dt><dd>${dollars(forecast.total)}<small>${budget}</small></dd></div>${open > 0.005 && markup`<div><dt>Measured, not billed yet</dt><dd>${dollars(open)}</dd></div>`}</dl>
 ${sections.map((id) => section(SECTIONS[id].title, SECTIONS[id].body(report)))}</main></body>`;
   return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${markup`<title>${name}: ${project}</title>`}<style>${chartStyle}${STYLE}</style></head>${page}</html>\n`;
@@ -159,7 +162,7 @@ function cell(value: string | number): string {
 }
 
 /** What each service cost on each day. */
-export function reportCsv({ services }: Report): string {
-  const rows = services.rows.flatMap((row) => services.days.map((day, index) => [day, row.name, row.days[index], day >= services.incompleteFrom ? "measured" : "billed"]).filter(([, , usd]) => usd !== 0));
+export function reportCsv({ services, calculated }: Report): string {
+  const rows = services.rows.flatMap((row) => services.days.map((day, index) => [day, row.name, row.days[index], calculated ? "calculated" : day >= services.incompleteFrom ? "measured" : "billed"]).filter(([, , usd]) => usd !== 0));
   return [["Day", "Service", "Cost (USD)", "State"], ...rows].map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
 }

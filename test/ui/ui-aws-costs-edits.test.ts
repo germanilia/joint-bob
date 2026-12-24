@@ -3,10 +3,9 @@
 import assert from "node:assert/strict";
 import test, { after, afterEach, before } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
-import { isDeepStrictEqual } from "node:util";
 import type { Page, Request, Route } from "playwright-core";
 import { projectNamed } from "../dev-nodes.js";
-import { arrived, openTab, PHONE, READING, rested, startCostsApp, type CostsApp } from "./aws-costs-app.js";
+import { arrived, becomes, openTab, PHONE, READING, rested, startCostsApp, type CostsApp } from "./aws-costs-app.js";
 
 /** The costs of `first` and `second` are followed; `third` is not set up. */
 let app: CostsApp, page: Page, first: string, second: string, third: string;
@@ -17,9 +16,9 @@ const settingsOf = async (projectId = first) => (await app.costsOf(projectId)).s
 before(async () => {
   app = await startCostsApp();
   [first, second, third] = ["Internal Assistant", "Joint Bob", "Infra Scripts"].map((name) => projectNamed(app.node, name).id);
-  const account = await app.saveKey(app.session, "Production costs");
-  await app.save({ monthlyBudgetUsd: 1500 }, { account });
-  await app.save({ monthlyBudgetUsd: 900 }, { projectId: second, account });
+  const key = await app.saveKey(app.session, "Production costs");
+  await app.save({ monthlyBudgetUsd: 1500 }, { key });
+  await app.save({ monthlyBudgetUsd: 900 }, { projectId: second, key });
   page = await app.enter("/");
 });
 after(async () => { await app?.close(); });
@@ -57,26 +56,15 @@ const announce = (projectId = first) => page.evaluate((detail) => { dispatchEven
 
 /** Has the page read the costs again, and waits until it shows what it got: that AWS was read `minutes` ago, and what `change` did. */
 async function readAgain(minutes: number, change: (costs: any) => void = () => undefined): Promise<void> {
-  const stop = await answer({ action: "overview" }, async (route) => {
+  const stop = await answer({ action: "board" }, async (route) => {
     const response = await route.fetch(), body = await response.json();
-    body.costs.check.at = Date.now() - minutes * 60_000;
+    body.costs.accounts[0].check.at = Date.now() - minutes * 60_000;
     change(body.costs);
     await route.fulfill({ response, json: body });
   });
   await announce();
   await at("aws-status").filter({ hasText: `Read ${minutes} min ago` }).waitFor();
   stop();
-}
-
-/** Waits until something is as it should be, and says what it is when that takes too long. */
-async function becomes(read: () => Promise<unknown>, wanted: unknown): Promise<void> {
-  const end = Date.now() + 10_000;
-  let found = await read();
-  while (!isDeepStrictEqual(found, wanted) && Date.now() < end) {
-    await pause(100);
-    found = await read();
-  }
-  assert.deepEqual(found, wanted);
 }
 
 test("the costs of two machines are never mixed up, even when an answer comes late or not at all", async () => {
@@ -94,8 +82,8 @@ test("the costs of two machines are never mixed up, even when an answer comes la
   });
   await open(first, "overview");
   await budget.filter({ hasText: "$1,500" }).waitFor(READING);
-  const local = await machine.inputValue(), slow = Promise.withResolvers<void>(), stop = await answer({ action: "overview" }, late(slow.promise));
-  const [waiting] = await Promise.all([page.waitForRequest((request) => asked(request).action === "overview"), at("aws-period").selectOption("last-7-days")]);
+  const local = await machine.inputValue(), slow = Promise.withResolvers<void>(), stop = await answer({ action: "board" }, late(slow.promise));
+  const [waiting] = await Promise.all([page.waitForRequest((request) => asked(request).action === "board"), at("aws-period").selectOption("last-7-days")]);
   await machine.selectOption(other.id);
   await budget.filter({ hasText: "$900" }).waitFor(READING);
   slow.resolve();
@@ -113,24 +101,24 @@ test("the costs of two machines are never mixed up, even when an answer comes la
   await machine.selectOption(local);
   await openTab(page, "overview");
   await budget.filter({ hasText: "$1,500" }).waitFor();
-  await answer({ action: "overview", nodeId: other.id }, refuse);
+  await answer({ action: "board", nodeId: other.id }, refuse);
   await machine.selectOption(other.id);
   await unread().filter({ hasText: "It is off" }).waitFor();
   assert.deepEqual([await budget.count(), await page.locator(".toast", { hasText: "It is off" }).count()], [0, 0], "nothing of the first machine is left, and it is said once");
 });
 
-test("the form that sets the costs up stays, with what was typed, when a reading fails", async () => {
+test("the form that sets the costs up stays, with what was chosen, when a reading fails", async () => {
   await page.goto(`${app.node.url}/?projectId=${third}&awsCosts=overview`);
-  const budget = at("aws-budget");
-  await budget.fill("1800");
-  const stop = await answer({ action: "overview" }, refuse);
+  const key = page.getByRole("checkbox", { name: "Production costs" });
+  await key.check();
+  const stop = await answer({ action: "board" }, refuse);
   await announce(third);
   await unread().waitFor();
-  assert.deepEqual([await budget.inputValue(), await at("aws-settings-save").isVisible()], ["1800", true]);
+  assert.deepEqual([await key.isChecked(), await at("aws-choice-add").isVisible()], [true, true]);
   stop();
   await announce(third);
   await unread().waitFor({ state: "detached" });
-  assert.equal(await budget.inputValue(), "1800");
+  assert.equal(await key.isChecked(), true);
 });
 
 test("alerts switched right after each other are all saved, and a change made elsewhere is told and not undone", async () => {
@@ -141,29 +129,29 @@ test("alerts switched right after each other are all saved, and a change made el
   await switches.nth(1).click();
   slow.resolve();
   await page.waitForResponse((response) => asked(response.request()).action === "save" && !response.request().postDataJSON().settings.rules[1].enabled);
-  assert.deepEqual(await state(), [1500, false, false, true]);
+  assert.deepEqual(await state(), [1500, false, false, true, true]);
   stop();
   await readAgain(20);
 
   // The page does not know yet that the budget is another one.
-  const told = Promise.withResolvers<void>(), stopReading = await answer({ action: "overview" }, async (route) => { await told.promise; await route.fallback(); });
+  const told = Promise.withResolvers<void>(), stopReading = await answer({ action: "board" }, async (route) => { await told.promise; await route.fallback(); });
   await app.save({ monthlyBudgetUsd: 2000 });
   await switches.first().click();
   await page.locator(".toast", { hasText: "These settings were changed somewhere else in the meantime" }).waitFor();
   told.resolve();
   await becomes(() => switches.first().isChecked(), false);
-  assert.deepEqual(await state(), [2000, false, false, true]);
+  assert.deepEqual(await state(), [2000, false, false, true, true]);
   stopReading();
   await rested(page);
   await switches.first().click();
-  await becomes(state, [2000, true, false, true]);
+  await becomes(state, [2000, true, false, true, true]);
 });
 
 test("saved settings stay in the form when the costs cannot be read right after", async () => {
   await open(first, "settings");
   const budget = at("aws-budget"), save = at("aws-settings-save");
   await budget.fill("1700");
-  const stop = await answer({ action: "overview" }, refuse);
+  const stop = await answer({ action: "board" }, refuse);
   await save.click();
   await page.locator(".toast", { hasText: "Settings saved" }).waitFor();
   await unread().waitFor();
@@ -181,11 +169,10 @@ test("saved settings stay in the form when the costs cannot be read right after"
 test("a value that cannot be saved is said with the name of its field, and nothing is lost", async () => {
   const saved = await settingsOf(), problem = at("aws-settings-problem");
   await open(first, "settings");
-  await at("aws-schedule-change").click();
   const refused: Array<[field: string, typed: string, words: string]> = [
     ["aws-unusual-percent", "12.5", "“And this percent more” takes a whole number from 1 to 10,000"], ["aws-breakdown-tags", "env, team, owner, stage", "“Also break down by these tags” takes up to 3"],
     // A number that is not finished has no value, like an empty field, which means no budget.
-    ["aws-budget", "15e", "“Monthly budget (USD)” takes a number from 0.01 to 1,000,000,000"], ["automation-interval-minutes", "2000", "“Repeat every (minutes)” takes a whole number from 1 to 1,440"],
+    ["aws-budget", "15e", "“Monthly budget (USD)” takes a number from 0.01 to 1,000,000,000"],
   ];
   for (const [field, typed, words] of refused) {
     const control = at(field).first(), was = await control.inputValue();
@@ -196,6 +183,13 @@ test("a value that cannot be saved is said with the name of its field, and nothi
     await control.fill("");
     await control.fill(was);
   }
+  await at("aws-followed-edit").click();
+  await at("aws-often").selectOption({ label: "On a schedule…" });
+  await at("aws-schedule-change").click();
+  await at("aws-followed-editor").getByTestId("automation-interval-minutes").fill("2000");
+  await at("aws-followed-save").click();
+  await at("aws-followed-editor").getByText("“Repeat every (minutes)” takes a whole number from 1 to 1,440").waitFor();
+  await at("aws-followed-cancel").click();
   await openTab(page, "alerts");
   await at("aws-rules-add").click();
   await at("aws-rule-name").fill("Sizes");
@@ -211,7 +205,7 @@ test("a value that cannot be saved is said with the name of its field, and nothi
 });
 
 test("a reading leaves alone what the person is in the middle of", async () => {
-  await app.ask({ action: "create-report", content: { name: "The week", period: "last-7-days", sections: ["services"] } });
+  await app.ask({ action: "create-report", content: { name: "The week", accounts: [], period: "last-7-days", sections: ["services"] } });
   await open(first, "reports");
   const remove = at("aws-report-delete");
   await remove.focus();
@@ -227,9 +221,43 @@ test("a reading leaves alone what the person is in the middle of", async () => {
   assert.equal(await service.evaluate((button) => button === document.activeElement), true, "the keyboard is where it was");
 });
 
+test("a sentence that is not true any more is written anew", async () => {
+  assert.deepEqual(await page.evaluate(async () => {
+    const { refill } = await import("/app/aws-costs-format.js"), line = document.createElement("p");
+    return ["after some minutes", "within ten seconds"].map((words) => { refill(line, [words]); return line.textContent; });
+  }), ["after some minutes", "within ten seconds"]);
+});
+
+test("the page is refreshed as often as the person chose, and what they ask for is awaited at any pace", async () => {
+  let readings = 0;
+  page.on("request", (request) => { if (asked(request).action === "board") readings += 1; });
+  const within = async (ms: number) => { const before = readings; await pause(ms); return readings - before; }, pace = at("aws-refresh");
+  await open(first, "overview");
+  await at("aws-status").filter({ hasText: /Next in \d+ (s|min)|Next now/ }).waitFor(READING);
+  await pace.selectOption("by-hand");
+  await pause(500);
+  const [, still] = await Promise.all([announce(), within(4000)]);
+  assert.equal(still, 0, "nothing makes it read by itself");
+  await at("aws-check").click();
+  await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('[data-testid="aws-check"]')!.disabled);
+  await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('[data-testid="aws-check"]')!.disabled, undefined, READING);
+  await pace.selectOption("5");
+  await pause(500);
+  const often = await within(11_000);
+  assert.ok(often >= 2 && often <= 3, `every five seconds: ${often} readings in eleven`);
+  await page.reload();
+  await at("aws-refresh").waitFor();
+  assert.equal(await pace.inputValue(), "5", "the choice is remembered");
+  await pace.selectOption("at-once");
+  await pause(500);
+  const before = readings;
+  await announce();
+  await becomes(async () => readings > before, true);
+});
+
 test("a report that is gone leaves the app in its place", async () => {
   await open(first, "reports");
-  const { reports: [{ id }] } = await app.costsOf(), stop = await answer({ action: "overview" }, refuse), csv = at("aws-report-csv");
+  const { reports: [{ id }] } = await app.costsOf(), stop = await answer({ action: "board" }, refuse), csv = at("aws-report-csv");
   await app.ask({ action: "delete-report", id });
   const address = page.url();
   await csv.click();
@@ -277,7 +305,7 @@ test("a phone that is turned upright with the page open shows the page alone", a
 
 test("a link to the settings shows the costs to someone who may not change them, and to nobody those of the person before", async () => {
   const { as, own, person } = await app.member("bea");
-  await app.save({}, { projectId: own, account: await app.saveKey(as, "The shop's key"), as });
+  await app.save({}, { projectId: own, key: await app.saveKey(as, "The shop's key"), as });
   app.giveAway(own);
   const reader = await app.enter(`/?projectId=${own}&awsCosts=settings`, undefined, person), total = reader.getByTestId("aws-forecast-total");
   await total.filter({ hasText: "$" }).waitFor(READING);

@@ -1,5 +1,6 @@
 // Whole checks of an AWS account (a local stand-in, test/fake-aws.ts), with the role of the instance as credentials.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,18 +8,18 @@ import type { DatabaseSync } from "node:sqlite";
 import test, { after, beforeEach } from "node:test";
 import { analysisFacts } from "../src/aws-costs/analysis.js";
 import { keepEvents, readAwsCosts, type Reading } from "../src/aws-costs/check.js";
-import { defaultSettings, type AwsCostSettings } from "../src/aws-costs/config.js";
+import { defaultAccount, defaultSettings, type AlertRule, type AwsCostSettings, type Followed } from "../src/aws-costs/config.js";
 import { UNBILLED } from "../src/aws-costs/costs.js";
 import { forgetInstanceRole } from "../src/aws-costs/credentials.js";
 import { addDays, HOUR_MS } from "../src/aws-costs/days.js";
-import { breakdownOf, factsFor, snapshot } from "../src/aws-costs/snapshot.js";
-import { CLOUDWATCH_METRIC_USD } from "../src/aws-costs/usage.js";
-import { ensureAwsCostSchema, forgetHistory, getMonitor, readBilled, readEntries, readSamples, saveSettings, type Monitor } from "../src/aws-costs/store.js";
+import { CLOUDWATCH_METRIC_USD } from "../src/aws-costs/metrics.js";
+import { breakdownOf, factsFor, snapshot, type Snapshot } from "../src/aws-costs/snapshot.js";
+import { ensureAwsCostSchema, forgetHistory, getBoard, getMonitor, putEntry, readBilled, readEntries, readSamples, saveBoard, type Monitor } from "../src/aws-costs/store.js";
 import { openNodeDatabase } from "../src/node-database.js";
 import { addHistory, sampleAccount } from "./aws-costs-sample.js";
-import { emptyAccount, startFakeAws, type BillLine, type FakeAccount } from "./fake-aws.js";
+import { emptyAccount, startFakeAws, type BillLine, type FakeAccount, type FakeEvent } from "./fake-aws.js";
 
-const PROJECT = "shop", MINUTE = 60_000, NOW = Date.parse("2026-12-23T12:00:00Z");
+const PROJECT = "shop", ACCOUNT = "6d1f0a3e-5b7c-4d2a-9e8f-0c1b2a3d4e5f", MINUTE = 60_000, NOW = Date.parse("2026-12-23T12:00:00Z");
 const EC2 = "Amazon Elastic Compute Cloud - Compute", BEDROCK = "Claude Sonnet (Amazon Bedrock Edition)", S3 = "Amazon Simple Storage Service";
 const near = (actual: number, expected: number, what: string): void => assert.ok(Math.abs(actual - expected) < 1e-3, `${what}: ${actual} is not ${expected}`);
 
@@ -46,11 +47,14 @@ function shop(): FakeAccount {
     prices: { "EUC1-BoxUsage:p5.48xlarge": 60 } };
 }
 
-function setUp(changes: Partial<AwsCostSettings> = {}): void {
-  // Without the watch (aws-costs-watch.test.ts) a check reads itself what was done.
-  saveSettings(db, PROJECT, null, { ...defaultSettings("UTC"), credentials: { kind: "instance-role" }, security: { enabled: false, instant: false, expected: [] }, ...changes }, NOW);
+/** A board with this one account. Without the watch (aws-costs-watch.test.ts) a check reads itself what was done. */
+function setUp(account: Partial<Followed> = {}, board: Partial<AwsCostSettings> = {}): void {
+  const followed: Followed = { ...defaultAccount("UTC"), id: ACCOUNT, name: "Shop", credentials: { kind: "instance-role" }, bill: { enabled: true, hours: 8 }, security: { enabled: false, instant: false, expected: [] }, ...account };
+  saveBoard(db, PROJECT, null, { ...defaultSettings("UTC"), accounts: [followed], ...board }, NOW);
 }
-const monitor = (): Monitor => getMonitor(db, PROJECT)!;
+const monitor = (): Monitor => getMonitor(db, ACCOUNT)!;
+const known = (at = NOW): Snapshot => snapshot(db, [monitor()], getBoard(db, PROJECT)!.settings.monthlyBudgetUsd, at);
+const facts = (): object => analysisFacts(factsFor(db, getBoard(db, PROJECT)!, [monitor()], "Shop", NOW));
 const check = (at: number, billing = false): Promise<Reading> => readAwsCosts(db, monitor(), billing, at);
 const asked = (action: string, service?: string) => fake.requests.filter((request) => request.action === action && (!service || request.service === service));
 
@@ -81,19 +85,19 @@ test("a first check reads the bill, what runs and what is used, with the role of
   assert.deepEqual(state.paid, { month: "2026-12", costExplorer: 5, metrics: state.paid.metrics });
   assert.ok(asked("DescribeInstances").some((request) => request.region === "us-west-2"), "the first check looks at every region that is switched on");
 
-  const { days, forecast } = snapshot(db, monitor(), NOW);
+  const { days, forecast } = known();
   near(days.find((day) => day.day === "2026-12-21")!.usd, 19.2, "a billed day");
   assert.equal(days.at(-1)!.state, "estimated");
   near(days.at(-1)!.usd, 0.8 * 12, "today, measured up to noon");
   assert.equal(forecast.source, "rate");
-  const services = breakdownOf(db, monitor(), days, "usage", "2026-12-17", "2026-12-23"), regions = breakdownOf(db, monitor(), days, "region", "2026-12-17", "2026-12-23");
+  const services = breakdownOf(db, known(), "usage", "2026-12-17", "2026-12-23"), regions = breakdownOf(db, known(), "region", "2026-12-17", "2026-12-23");
   near(services.total, regions.total, "both views of the same days");
   assert.ok(regions.rows.some((row) => row.name === UNBILLED));
   near(services.previousTotal!, 7 * 19.2, "the week before");
 });
 
 test("a machine that started just before the first check, or was gone when this one was off, counts for the hours it ran", async () => {
-  const day = (name: string, at: number): number => snapshot(db, monitor(), at).days.find((item) => item.day === name)!.usd, big = { region: "eu-central-1", id: "i-0big", type: "p5.48xlarge", name: "training", launched: new Date(NOW - HOUR_MS).toISOString() };
+  const day = (name: string, at: number): number => known(at).days.find((item) => item.day === name)!.usd, big = { region: "eu-central-1", id: "i-0big", type: "p5.48xlarge", name: "training", launched: new Date(NOW - HOUR_MS).toISOString() };
   setUp();
   fake.account.instances.push(big);
   await check(NOW);
@@ -105,7 +109,7 @@ test("a machine that started just before the first check, or was gone when this 
   await check(back);
   near(day("2026-12-23", back), 0.8 * 24 + 2 * 60, "the day this machine went off");
   near(day("2026-12-24", back), 0.8 * 8, "the day it came back");
-  assert.deepEqual(readSamples(db, PROJECT, 0).map((sample) => sample.at), [NOW, back], "the chart has what was measured");
+  assert.deepEqual(readSamples(db, ACCOUNT, 0).map((sample) => sample.at), [NOW, back], "the chart has what was measured");
 });
 
 test("a cheap service is measured at what it costs on the bill, and not at a typical price", async () => {
@@ -183,7 +187,7 @@ test("unusual spending is over once its limits are raised", async () => {
   setUp();
   const { anomalies } = await check(NOW);
   assert.deepEqual(anomalies.map((item) => [item.service, item.to]), [["AWS Glue", null]]);
-  setUp({ anomalies: { minUsdPerDay: 100, minPercent: 40 } });
+  setUp({}, { anomalies: { minUsdPerDay: 100, minPercent: 40 } });
   assert.deepEqual((await check(NOW + HOUR_MS, true)).anomalies.map((item) => [item.id, item.to]), [[anomalies[0].id, NOW + HOUR_MS]]);
 });
 
@@ -205,12 +209,12 @@ test("an account with hundreds of tables is measured less often, so that CloudWa
 test("credits are left out unless the person wants them in", async () => {
   setUp();
   await check(NOW);
-  assert.deepEqual(readBilled(db, PROJECT, "usage", "2026-12-10", "2026-12-11").filter((row) => row.name === "Tax"), []);
+  assert.deepEqual(readBilled(db, ACCOUNT, "usage", "2026-12-10", "2026-12-11").filter((row) => row.name === "Tax"), []);
   // Saving that setting starts over, since it changes every day of the bill (src/server/aws-costs.ts).
-  setUp({ includeCredits: true });
-  forgetHistory(db, PROJECT);
+  setUp({}, { includeCredits: true });
+  forgetHistory(db, ACCOUNT);
   await check(NOW + MINUTE);
-  assert.equal(readBilled(db, PROJECT, "usage", "2026-12-10", "2026-12-11").find((row) => row.name === "Tax")!.unblended, -5);
+  assert.equal(readBilled(db, ACCOUNT, "usage", "2026-12-10", "2026-12-11").find((row) => row.name === "Tax")!.unblended, -5);
 });
 
 test("an instance that starts is in the next check, with its price and who started it, and becomes an anomaly", async () => {
@@ -247,7 +251,15 @@ test("an event that CloudTrail delivers late still names who did it", async () =
   assert.equal(second.changes[0].actor, undefined);
   fake.account.events.push({ id: "late", at: NOW + 20_000, name: "RunInstances", source: "ec2", region: "eu-central-1", user: "dana", resources: ["i-0big"] });
   await check(NOW + 6 * MINUTE);
-  assert.deepEqual(readEntries<{ actor?: string }>(db, PROJECT, "change").map((change) => change.actor), ["dana"]);
+  assert.deepEqual(readEntries<{ actor?: string }>(db, ACCOUNT, "change").map((change) => change.actor), ["dana"]);
+});
+
+test("an alert for an event brings it whatever service it is in, also one that costs nothing", async () => {
+  const did = (what: string, user: string, more: Partial<FakeEvent> = {}): FakeEvent => ({ id: `${what} by ${user}`, at: NOW - HOUR_MS, source: what.split(":")[0], name: what.split(":")[1], region: "us-east-1", user, ...more });
+  const [board] = defaultSettings("UTC").rules, asks = (names: string[], actor = "", enabled = true): AlertRule => ({ ...board, id: randomUUID(), enabled, condition: { kind: "event", names, actor } });
+  fake.account.events = [did("ec2:StopInstances", "omer"), did("iam:CreateUser", "dana"), did("iam:CreateUser", "mallory", { error: "AccessDenied" }), did("budgets:ModifyBudget", "dana"), did("budgets:ModifyBudget", "omer"), did("health:EnableHealthServiceAccess", "dana"), did("servicequotas:RequestIncrease", "dana")];
+  setUp({}, { rules: [asks(["iam:CreateUser", "servicequotas:"]), asks(["budgets:"], "omer"), asks(["health:"], "", false)] });
+  assert.deepEqual((await check(NOW)).events.map(({ id }) => id).sort(), ["budgets:ModifyBudget by omer", "ec2:StopInstances by omer", "iam:CreateUser by dana", "servicequotas:RequestIncrease by dana"]);
 });
 
 test("where the watch reads what was done, a check does not ask CloudTrail for it, and still names who did it", async () => {
@@ -274,7 +286,7 @@ test("what the credentials may not read is said, and everything else is still re
   assert.match(state.sources.resources!.error!, /The account's regions could not be listed: .* One list could not be read\. database in us-east-1/);
   assert.equal(state.check!.error, null);
   assert.equal(live.resources.length, 0, "without the bill and the regions only us-east-1 is known");
-  const { notRead } = analysisFacts(factsFor(db, monitor(), "Shop", NOW)) as { notRead: string[] };
+  const { awsAccounts: [{ notRead }] } = facts() as { awsAccounts: Array<{ notRead: string[] }> };
   assert.deepEqual(notRead.map((item) => item.split(":")[0]).sort(), ["activity", "billing", "resources"], "the AI knows it, too");
   // A refused bill is not asked for again a minute later, but is an hour later.
   fake.requests.length = 0;
@@ -286,8 +298,40 @@ test("what the credentials may not read is said, and everything else is still re
   assert.equal(monitor().state.sources.resources!.error, null);
 });
 
+test("without the bill, what cannot be read of the month so far is told about, and the rest of it counts", async () => {
+  setUp({ bill: { enabled: false, hours: 8 } });
+  Object.assign(fake.account.prices, { "EUC1-BoxUsage:m6i.large": 1 });
+  // Something ended there, and nobody may see what it was.
+  fake.account.cpusInUse = (region, quota) => region === "us-east-1" && quota === "EC2 Standard/OnDemand" ? 4 : 0;
+  fake.refused.add("monitoring:GetMetricData in eu-central-1").add("cloudtrail:LookupEvents in us-east-1");
+  await check(NOW);
+  const { state } = monitor(), hours = 22 * 24 + 12;
+  assert.equal(state.check!.error, null);
+  assert.match(state.sources.usage!.error!, /^2 regions could not be read\. eu-central-1: .* monitoring:GetMetricData/);
+  near(known().forecast.spent, 2 * hours + 3 * (hours - 1), "both machines, and the tokens in the other region at a typical price");
+});
+
+test("an address that is not found is looked up again, and what ran there is not taken to have stopped", async (context) => {
+  /** How many more times the address of a service is not found, by what it is asked for. */
+  const lost: Record<string, number> = { GetInstances: Infinity, DescribeInstances: 1 }, { fetch } = globalThis;
+  context.mock.method(globalThis, "fetch", (url: string, init: RequestInit) => {
+    const action = (init.headers as Record<string, string>)["x-amz-target"]?.split(".").at(-1) ?? new URLSearchParams(String(init.body)).get("Action") ?? "";
+    if (lost[action]-- > 0) return Promise.reject(Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } }));
+    return fetch(url, init);
+  });
+  setUp({ bill: { enabled: false, hours: 8 } });
+  Object.assign(fake.account.prices, { "EUC1-BoxUsage:m6i.large": 1 });
+  fake.account.metrics = () => 0;
+  const read = async (at: number) => { const { live, changes } = await check(at); return [live.hourly, changes.length, monitor().state.sources.resources!.error]; };
+  assert.deepEqual(await read(NOW), [2, 0, null], "Lightsail is not offered anywhere, and the machines were found at the second try");
+  lost.DescribeInstances = Infinity;
+  assert.deepEqual(await read(NOW + MINUTE), [2, 0, `One list could not be read. instance in eu-central-1: ${new URL(fake.url).host} did not answer (ENOTFOUND)`]);
+  lost.DescribeInstances = 0;
+  assert.deepEqual(await read(NOW + 2 * MINUTE), [2, 0, null]);
+});
+
 test("a bill that cannot be read is asked for less and less often: what was read before it failed costs money each time", async () => {
-  setUp({ billingHours: 8 });
+  setUp({ bill: { enabled: true, hours: 8 } });
   await check(NOW);
   fake.refused.add("ce:GetCostAndUsage");
   const at: number[] = [];
@@ -359,7 +403,7 @@ test("credentials AWS does not accept fail the whole check and keep what was kno
   const { state } = monitor();
   assert.match(state.check!.error!, /security token/);
   assert.deepEqual(state.failing, { since: NOW + MINUTE, told: false });
-  assert.ok(readBilled(db, PROJECT, "usage", "2026-12-01", "2026-12-23").length > 0);
+  assert.ok(readBilled(db, ACCOUNT, "usage", "2026-12-01", "2026-12-23").length > 0);
   await assert.rejects(check(NOW + 2 * MINUTE));
   assert.equal(monitor().state.failing!.since, NOW + MINUTE, "failing since the first time");
   fake.account.keys = shop().keys;
@@ -380,19 +424,19 @@ test("credentials of another account start a new history", async () => {
   fake.account.bill = () => [];
   await check(NOW + MINUTE);
   assert.equal(monitor().state.account!.id, "999988887777");
-  assert.deepEqual(readBilled(db, PROJECT, "usage", "2026-09-01", "2026-12-24"), []);
+  assert.deepEqual(readBilled(db, ACCOUNT, "usage", "2026-09-01", "2026-12-24"), []);
 });
 
 test("a tag narrows the bill, the resources and the activity to the project", async () => {
   fake.account.bill = (day) => day < "2026-12-22" ? [{ service: EC2, usage: "EUC1-BoxUsage:m6i.large", region: "eu-central-1", usd: 2.4, quantity: 24, tags: { app: "shop" } }, { service: EC2, usage: "EUC1-BoxUsage:m6i.large", region: "eu-central-1", usd: 7.2, quantity: 72, tags: { app: "other" } }] : [];
   fake.account.tagged = ["arn:aws:ec2:eu-central-1:111122223333:instance/i-0aaa"];
   fake.account.events = [{ id: "ours", at: NOW - HOUR_MS, name: "StopInstances", source: "ec2", region: "eu-central-1", user: "dana", resources: ["i-0aaa"] }, { id: "theirs", at: NOW - HOUR_MS, name: "StopInstances", source: "ec2", region: "eu-central-1", user: "dana", resources: ["i-0bbb"] }];
-  setUp({ tag: { key: "app", values: ["shop"] }, breakdownTags: ["app"] });
+  setUp({ tag: { key: "app", values: ["shop"] } }, { breakdownTags: ["app"] });
   const { live, events } = await check(NOW);
   assert.deepEqual(live.resources.map((resource) => resource.id), ["i-0aaa"]);
   assert.deepEqual(events.map((event) => event.id), ["ours"]);
-  assert.deepEqual([...new Set(readBilled(db, PROJECT, "usage", "2026-12-20", "2026-12-21").map((row) => row.unblended))], [2.4]);
-  assert.deepEqual(readBilled(db, PROJECT, "tag:app", "2026-12-20", "2026-12-21").map((row) => [row.name, row.unblended]), [["shop", 2.4]]);
+  assert.deepEqual([...new Set(readBilled(db, ACCOUNT, "usage", "2026-12-20", "2026-12-21").map((row) => row.unblended))], [2.4]);
+  assert.deepEqual(readBilled(db, ACCOUNT, "tag:app", "2026-12-20", "2026-12-21").map((row) => [row.name, row.unblended]), [["shop", 2.4]]);
   assert.equal(asked("GetAnomalies").length, 0, "AWS looks for anomalies in whole accounts only");
 });
 
@@ -405,11 +449,11 @@ test("in an organization the other accounts count at their usual day, and are na
   const { live } = await check(NOW);
   near(live.services.find((rate) => rate.service === EC2)!.steady, 3, "the other account's instances, which these credentials cannot list");
   near(live.services.find((rate) => rate.service === EC2)!.running, 0.2, "this account's instances");
-  assert.deepEqual(breakdownOf(db, monitor(), [], "account", "2026-12-15", "2026-12-21").rows.map((row) => row.name), ["Sandbox (444455556666)", "Production (111122223333)"]);
-  const { lastSevenDays } = analysisFacts(factsFor(db, monitor(), "Shop", NOW)) as { lastSevenDays: { accounts: { name: string; details: { name: string }[] }[] } };
-  assert.deepEqual(lastSevenDays.accounts.map((row) => [row.name, row.details[0].name]), [["Sandbox (444455556666)", EC2], ["Production (111122223333)", BEDROCK], ["Measured, not billed yet", EC2]], "the AI can tell whose cost it is");
+  assert.deepEqual(breakdownOf(db, known(), "account", "2026-12-15", "2026-12-21").rows.map((row) => row.name), ["Sandbox (444455556666)", "Shop (111122223333)"], "this one as it is called on the board");
+  const { lastSevenDays } = facts() as { lastSevenDays: { accounts: { name: string; details: { name: string }[] }[] } };
+  assert.deepEqual(lastSevenDays.accounts.map((row) => [row.name, row.details[0].name]), [["Sandbox (444455556666)", EC2], ["Shop (111122223333)", BEDROCK], ["Measured, not billed yet", EC2]], "the AI can tell whose cost it is");
   // Only the other account is followed: nothing of it can be listed, so all of it comes from the bill.
-  setUp({ accounts: ["444455556666"] });
+  setUp({ members: ["444455556666"] });
   assert.deepEqual((await check(NOW + MINUTE, true)).live.resources, []);
 });
 
@@ -417,8 +461,8 @@ test("a day that is measured comes out at what its bill will say, service by ser
   fake.account = sampleAccount(NOW);
   setUp();
   await check(NOW);
-  addHistory(db, PROJECT, NOW);
-  const measured = snapshot(db, monitor(), NOW).days.find((day) => day.day === "2026-12-22")!.services, bill: Record<string, number> = {};
+  addHistory(db, ACCOUNT, NOW);
+  const measured = known().days.find((day) => day.day === "2026-12-22")!.services, bill: Record<string, number> = {};
   // So far the bill has four tenths of that day.
   for (const { service, usd } of fake.account.bill("2026-12-22")) bill[service] = (bill[service] ?? 0) + usd / 0.4;
   assert.deepEqual(Object.keys(measured).sort(), Object.keys(bill).sort());
@@ -428,10 +472,10 @@ test("a day that is measured comes out at what its bill will say, service by ser
 test("AWS's own forecast and anomalies are used, and the bill is not read again before its time", async () => {
   fake.account.forecast = () => 20;
   fake.account.anomalies = [{ AnomalyId: "aws-1", AnomalyStartDate: "2026-12-18T00:00:00Z", AnomalyEndDate: "2026-12-19T00:00:00Z", DimensionValue: "AWS Glue", RootCauses: [{ Service: "AWS Glue", Region: "eu-central-1", UsageType: "EUC1-ETL-DPU-Hour" }], Impact: { TotalImpact: 44, TotalActualSpend: 50, TotalExpectedSpend: 6 } }];
-  setUp({ monthlyBudgetUsd: 500 });
+  setUp({}, { monthlyBudgetUsd: 500 });
   const { found } = await check(NOW);
   assert.deepEqual(found.map((item) => [item.source, item.service, item.impact, item.causes]), [["aws", "AWS Glue", 44, ["EUC1-ETL-DPU-Hour, eu-central-1"]]]);
-  const { forecast } = snapshot(db, monitor(), NOW);
+  const { forecast } = known();
   assert.equal(forecast.source, "aws");
   near(forecast.total, 21 * 19.2 + forecast.days.find((day) => day.day === "2026-12-22")!.usd + 9 * 20, "the month");
   fake.requests.length = 0;
@@ -444,12 +488,17 @@ test("AWS's own forecast and anomalies are used, and the bill is not read again 
   fake.refused.add("ce:GetCostForecast");
   await check(NOW + 16 * HOUR_MS);
   assert.match(monitor().state.sources.forecast!.error!, /not authorized to perform: ce:GetCostForecast/);
-  assert.equal(snapshot(db, monitor(), NOW + 16 * HOUR_MS).forecast.source, "aws");
+  assert.equal(known(NOW + 16 * HOUR_MS).forecast.source, "aws");
 });
 
 test("a project that is deleted takes everything kept about its costs with it", async () => {
   setUp();
   await check(NOW);
+  fake.account.instances.pop();
+  await check(NOW + MINUTE);
+  putEntry(db, PROJECT, "alert", "told", NOW, {});
+  const rows = (): number[] => ["aws_cost_boards", "aws_cost_accounts", "aws_cost_days", "aws_cost_rates", "aws_cost_account_entries", "aws_cost_board_entries"].map((table) => (db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count);
+  assert.ok(rows().every((count) => count > 0), "there was something in each table");
   db.prepare("DELETE FROM projects").run();
-  for (const table of ["aws_cost_monitors", "aws_cost_daily", "aws_cost_samples", "aws_cost_entries"]) assert.equal((db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count, 0, table);
+  assert.deepEqual(rows(), [0, 0, 0, 0, 0, 0]);
 });

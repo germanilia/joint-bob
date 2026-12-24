@@ -1,87 +1,111 @@
-// What a project's AWS costs page shows, put together from what the checks kept.
+// What a project's AWS costs page shows, put together from what the checks kept: of every AWS account on the board, or of
+// those the person picked.
 import type { DatabaseSync } from "node:sqlite";
+import { COLOURED } from "../../public/app/aws-cost-charts.js";
 import type { Analysis, Answer } from "../aws-costs/analysis.js";
 import { COST_EXPLORER_REQUEST_USD } from "../aws-costs/billing.js";
 import { periodDays, type AwsCostSettings, type Period } from "../aws-costs/config.js";
 import { DAY_MS, dayOf, HOUR_MS } from "../aws-costs/days.js";
-import type { LiveRate, ResourceChange } from "../aws-costs/live.js";
+import type { ResourceChange } from "../aws-costs/live.js";
+import { CLOUDWATCH_METRIC_USD } from "../aws-costs/metrics.js";
+import { sum } from "../aws-costs/numbers.js";
 import type { ReportInfo } from "../aws-costs/report.js";
 import type { Alert } from "../aws-costs/rules.js";
-import { breakdownOf, currentAnomalies, rankedNames, recentSuspicions, snapshot } from "../aws-costs/snapshot.js";
-import { readEntries, readSamples, type Monitor } from "../aws-costs/store.js";
+import { accountSnapshot, breakdownOf, currentAnomalies, joined, knownAccounts, ofAll, pickedAccounts, rankedNames, recentSuspicions, snapshot, type AccountSnapshot } from "../aws-costs/snapshot.js";
+import { monitorsOf, readEntries, readSamples, type Board, type Monitor, type Sample } from "../aws-costs/store.js";
+import { sumSamples, type Of, type SharedRate } from "../aws-costs/together.js";
 import type { TrailEvent } from "../aws-costs/trail.js";
-import { CLOUDWATCH_METRIC_USD } from "../aws-costs/usage.js";
 import { costAiWork } from "./aws-cost-ai.js";
 import { reportInWork } from "./aws-cost-reports.js";
 import { instantStatus } from "./aws-cost-watch.js";
-import { checkRunning, nextRun } from "./aws-costs.js";
+import { checkRunning, nextAnalysis, nextCheck, nextReport } from "./aws-costs.js";
 
-export interface CostStatus { enabled: boolean; account: string | null; checkedAt: number | null; error: string | null; spent: number; forecast: number; budget: number | null }
+export interface CostStatus { enabled: boolean; /** The number of the AWS account, where there is one and it is known. */ account: string | null; /** How many are on the board. */ accounts: number; checkedAt: number | null; error: string | null; spent: number; forecast: number; budget: number | null }
 
 /** A project's costs in one line, for lists. */
-export function costStatus(db: DatabaseSync, monitor: Monitor, now = Date.now()): CostStatus {
-  const { settings, state: { account, check } } = monitor, { forecast } = snapshot(db, monitor, now);
-  return { enabled: settings.enabled, account: account?.id ?? null, checkedAt: check?.at ?? null, error: check?.error ?? null, spent: forecast.spent, forecast: forecast.total, budget: forecast.budget };
+export function costStatus(db: DatabaseSync, board: Board, now = Date.now()): CostStatus {
+  const { settings } = board, all = monitorsOf(db, board), followed = pickedAccounts(all, []), { forecast } = snapshot(db, knownAccounts(followed), settings.monthlyBudgetUsd, now);
+  const checks = followed.flatMap(({ settings: { name }, state: { check } }) => check ? [{ ...check, name }] : []), failed = checks.find((check) => check.error);
+  return { enabled: settings.enabled, account: all.length === 1 ? all[0].state.account?.id ?? null : null, accounts: all.length, checkedAt: checks.length ? Math.max(...checks.map((check) => check.at)) : null,
+    error: failed ? `${all.length > 1 ? `${failed.name}: ` : ""}${failed.error}` : null, spent: forecast.spent, forecast: forecast.total, budget: forecast.budget };
 }
 
 /** Accounts can have thousands of resources; the page lists those that cost most. */
 const RESOURCES_SHOWN = 200;
 
-function liveView({ at, hourly, services, resources, usage }: LiveRate) {
+function liveView({ at, hourly, services, resources, usage }: SharedRate) {
   const ranked = [...resources].sort((left, right) => (right.hourly ?? 0) - (left.hourly ?? 0));
   return { at, hourly, services, usage, resourceCount: resources.length, resources: ranked.slice(0, RESOURCES_SHOWN), idle: ranked.filter((resource) => resource.idle).slice(0, RESOURCES_SHOWN) };
 }
 
-/** When everything that runs by itself runs next. */
-function nextRuns(monitor: Monitor, now: number) {
-  const { settings, state, runs } = monitor;
+/** The line of the cost an hour needs no more than one point for every few minutes. */
+const POINT_MS = 5 * 60_000;
+const points = (samples: Sample[]): Array<Pick<Sample, "at" | "hourly">> => [...new Map(samples.map(({ at, hourly }) => [Math.floor(at / POINT_MS), { at, hourly }])).values()];
+
+/** How one of the accounts is doing. */
+function accountView(monitor: Monitor, { live, forecast }: AccountSnapshot, canChange: boolean, now: number) {
+  const { id, settings: { name, enabled, bill, security }, state, runs: { watch } } = monitor, { paid } = state;
   return {
-    check: nextRun(monitor, "check", settings.schedule, state.check?.at ?? now), billing: (state.billedAt ?? now) + settings.billingHours * HOUR_MS,
-    analysis: nextRun(monitor, "analysis", settings.analysis.schedule, runs.analysis?.at ?? now),
-    reports: Object.fromEntries(settings.reports.map((plan) => [plan.id, nextRun(monitor, plan.id, plan.schedule, runs.reports[plan.id].at)])),
+    id, name, awsId: state.account?.id ?? null, enabled, working: checkRunning(id), check: state.check ?? null, sources: { ...state.sources, ...(security.enabled && watch ? { security: watch } : {}) }, instant: canChange ? instantStatus(monitor) : null,
+    billed: bill.enabled, billedAt: state.billedAt ?? null, calculatedFrom: state.calculatedFrom ?? null, next: { check: nextCheck(monitor, state.check?.at ?? now), billing: bill.enabled ? (state.billedAt ?? now) + bill.hours * HOUR_MS : null },
+    paid: { ...paid, usd: paid.costExplorer * COST_EXPLORER_REQUEST_USD + paid.metrics * CLOUDWATCH_METRIC_USD }, hourly: live?.hourly ?? null, spent: forecast.spent, forecast: forecast.total,
   };
 }
 
 /** For how long what looked suspicious stays on the page, and how many of its events. */
 const SUSPICION_DAYS = 30, EVENTS_SHOWN = 20;
 
-/** The settings for someone who may only look: without the credentials, who is expected in the account, where alerts and reports go, and what the AI is asked. */
-function forViewer({ credentials, security: { enabled, instant }, rules, reports, analysis: { instructions, ...analysis }, ...shown }: AwsCostSettings) {
-  return { ...shown, security: { enabled, instant }, analysis, rules: rules.map(({ channels, ...rule }) => rule), reports: reports.map(({ channels, ...plan }) => plan) };
+/** The settings for someone who may only look: without the credentials, who is expected in the accounts, where alerts and reports go, and what the AI is asked. */
+function forViewer({ accounts, rules, reports, analysis: { instructions, ...analysis }, ...shown }: AwsCostSettings) {
+  return { ...shown, analysis, accounts: accounts.map(({ credentials, security: { expected, ...security }, ...account }) => ({ ...account, security })), rules: rules.map(({ channels, ...rule }) => rule), reports: reports.map(({ channels, ...plan }) => plan) };
 }
 
-/** `canChange`: whether the person who asks may change the settings. */
-export function costOverview(db: DatabaseSync, monitor: Monitor, period: Period, canChange: boolean, now = Date.now()) {
-  const { projectId, settings, state, runs: { watch, instant, ...runs } } = monitor, { from, to } = periodDays(period, dayOf(now)), { days, live, forecast } = snapshot(db, monitor, now);
-  const by = (dimension: string) => breakdownOf(db, monitor, days, dimension, from, to, false), { paid } = state;
+/** The names in the order that gives them their colours. Every name keeps the one it has when all accounts are shown; what is only seen among some of them takes those that are free. */
+function coloured(all: string[], here: string[]): string[] {
+  const first = all.slice(0, COLOURED), others = here.filter((name) => !first.includes(name));
+  return [...first.map((name) => here.includes(name) ? name : others.shift() ?? name), ...others];
+}
+
+/** What the person wants to see. */
+interface Picked { accounts: string[]; period: Period }
+
+/** Everything the page shows at first. `canChange`: whether the person who asks may change the settings. */
+export function costBoard(db: DatabaseSync, board: Board, { accounts, period }: Picked, canChange: boolean, now = Date.now()) {
+  const { projectId, settings, runs } = board, monitors = monitorsOf(db, board), each = new Map(monitors.map((monitor) => [monitor, accountSnapshot(db, monitor, now)])), picked = pickedAccounts(monitors, accounts), shown = knownAccounts(picked);
+  // What the accounts may cost together says nothing about some of them.
+  const budget = monitors.every((monitor) => !monitor.settings.enabled || picked.includes(monitor)) ? settings.monthlyBudgetUsd : null, of = (some: Monitor[]) => joined(some.map((monitor) => each.get(monitor)!), budget, now), known = of(shown);
+  const { from, to } = periodDays(period, dayOf(now)), by = (dimension: string) => breakdownOf(db, known, dimension, from, to, false), views = monitors.map((monitor) => accountView(monitor, each.get(monitor)!, canChange, now));
+  const inPicked = ({ account }: { account?: string }): boolean => !account || picked.some(({ id }) => id === account);
   return {
-    settings: canChange ? settings : forViewer(settings), /** Named by whoever saves others in their place. */ savedAt: monitor.updatedAt, account: state.account ?? null, accountNames: state.accountNames, sources: { ...state.sources, ...(settings.security.enabled && watch ? { security: watch } : {}) }, instant: canChange ? instantStatus(monitor) : null, check: state.check ?? null, billedAt: state.billedAt ?? null, runs, next: nextRuns(monitor, now),
-    working: { check: checkRunning(projectId), ...costAiWork(projectId), report: reportInWork(projectId) },
-    paid: { ...paid, usd: paid.costExplorer * COST_EXPLORER_REQUEST_USD + paid.metrics * CLOUDWATCH_METRIC_USD },
-    period, services: by("usage"), regions: by("region"), accounts: by("account"), ranked: rankedNames(db, monitor, days, "usage", now),
-    forecast, live: live && liveView(live), samples: readSamples(db, projectId, now - 7 * DAY_MS).map(({ at, hourly }) => ({ at, hourly })),
-    anomalies: currentAnomalies(db, projectId, now), suspicions: recentSuspicions(db, projectId, now, SUSPICION_DAYS).map((item) => ({ ...item, count: item.events.length, events: item.events.slice(-EVENTS_SHOWN) })), changes: readEntries<ResourceChange>(db, projectId, "change", { since: now - 7 * DAY_MS, limit: 20 }),
-    alerts: readEntries<Alert>(db, projectId, "alert", { limit: 200 }).map((alert) => canChange ? alert : { ...alert, deliveries: [] }), analyses: readEntries<Analysis | Answer>(db, projectId, "analysis", { limit: 30 }), reports: readEntries<ReportInfo>(db, projectId, "report"),
+    settings: canChange ? settings : forViewer(settings), /** Named by whoever saves others in their place. */ savedAt: board.updatedAt, accounts: views, picked: picked.map(({ id }) => id),
+    runs, next: { analysis: nextAnalysis(board, runs.analysis?.at ?? now), reports: Object.fromEntries(settings.reports.map((plan) => [plan.id, nextReport(board, plan)])) },
+    working: { check: picked.some(({ id }) => checkRunning(id)), ...costAiWork(projectId), report: reportInWork(projectId) },
+    paid: { costExplorer: sum(views.map(({ paid }) => paid.costExplorer)), metrics: sum(views.map(({ paid }) => paid.metrics)), usd: sum(views.map(({ paid }) => paid.usd)) },
+    period, services: by("usage"), regions: by("region"), byAccount: by("account"), ranked: coloured(rankedNames(db, of(knownAccounts(monitors)), "usage"), rankedNames(db, known, "usage")),
+    forecast: known.forecast, live: known.live && liveView(known.live), samples: points(sumSamples(shown.map(({ id }) => readSamples(db, id, now - 7 * DAY_MS)))),
+    anomalies: ofAll(picked, (id) => currentAnomalies(db, id, now)), suspicions: ofAll(picked, (id) => recentSuspicions(db, id, now, SUSPICION_DAYS)).map((item) => ({ ...item, count: item.events.length, events: item.events.slice(-EVENTS_SHOWN) })),
+    changes: ofAll(picked, (id) => readEntries<ResourceChange>(db, id, "change", { since: now - 7 * DAY_MS, limit: 20 })).sort((left, right) => right.at - left.at).slice(0, 20),
+    alerts: readEntries<Alert>(db, projectId, "alert", { limit: 200 }).filter(inPicked).map((alert) => canChange ? alert : { ...alert, deliveries: [] }), analyses: readEntries<Analysis | Answer>(db, projectId, "analysis", { limit: 30 }), reports: readEntries<ReportInfo>(db, projectId, "report"),
   };
 }
 
-export type CostOverview = ReturnType<typeof costOverview>;
+export type CostBoard = ReturnType<typeof costBoard>;
 
-/** One dimension of the bill with everything below each of its names. */
-export function costBreakdown(db: DatabaseSync, monitor: Monitor, dimension: string, period: Period, now = Date.now()) {
-  const { from, to } = periodDays(period, dayOf(now)), { days } = snapshot(db, monitor, now);
-  return { ...breakdownOf(db, monitor, days, dimension, from, to), ranked: rankedNames(db, monitor, days, dimension, now) };
+/** One dimension of the costs with everything below each of its names. */
+export function costBreakdown(db: DatabaseSync, board: Board, { accounts, period }: Picked, dimension: string, now = Date.now()) {
+  const monitors = monitorsOf(db, board), { from, to } = periodDays(period, dayOf(now)), known = snapshot(db, knownAccounts(pickedAccounts(monitors, accounts)), null, now);
+  return { ...breakdownOf(db, known, dimension, from, to), ranked: coloured(rankedNames(db, snapshot(db, knownAccounts(monitors), null, now), dimension), rankedNames(db, known, dimension)) };
 }
 
 const ACTIVITY_PAGE = 50;
-export type ActivityItem = { type: "change"; at: number; change: ResourceChange } | { type: "event"; at: number; event: TrailEvent };
+export type ActivityItem = { type: "change"; at: number; change: Of<ResourceChange> } | { type: "event"; at: number; event: Of<TrailEvent> };
 
 /** What started, stopped and was changed, the newest first, one page at a time. */
-export function costActivity(db: DatabaseSync, { projectId }: Monitor, only: "change" | "event" | null, page: number): { items: ActivityItem[]; more: boolean } {
-  const limit = (page + 1) * ACTIVITY_PAGE + 1;
+export function costActivity(db: DatabaseSync, board: Board, accounts: string[], only: "change" | "event" | null, page: number): { items: ActivityItem[]; more: boolean } {
+  const limit = (page + 1) * ACTIVITY_PAGE + 1, picked = pickedAccounts(monitorsOf(db, board), accounts);
   const items: ActivityItem[] = [
-    ...(only === "event" ? [] : readEntries<ResourceChange>(db, projectId, "change", { limit }).map((change) => ({ type: "change" as const, at: change.at, change }))),
-    ...(only === "change" ? [] : readEntries<TrailEvent>(db, projectId, "event", { limit }).map((event) => ({ type: "event" as const, at: event.at, event }))),
+    ...(only === "event" ? [] : ofAll(picked, (id) => readEntries<ResourceChange>(db, id, "change", { limit })).map((change) => ({ type: "change" as const, at: change.at, change }))),
+    ...(only === "change" ? [] : ofAll(picked, (id) => readEntries<TrailEvent>(db, id, "event", { limit })).map((event) => ({ type: "event" as const, at: event.at, event }))),
   ];
   const ranked = items.sort((left, right) => right.at - left.at);
   return { items: ranked.slice(page * ACTIVITY_PAGE, limit - 1), more: ranked.length >= limit };

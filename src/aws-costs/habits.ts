@@ -42,6 +42,9 @@ export const onInstance = (actor: string): boolean => sessionOf(actor).startsWit
 /** Whether someone is a person for certain. A role with any other session can be a program, too. */
 export const isPerson = ({ identity, event }: TrailRecord): boolean => identity !== "AssumedRole" || sessionOf(event.actor).includes("@");
 
+/** Whether a person does it directly, and not through a service such as CloudFormation, which can do much at once. */
+export const byHand = (record: TrailRecord): boolean => isPerson(record) && isIP(record.event.from) > 0;
+
 /** What AWS does by itself is not judged. For some of it, such as the first network it makes in each region, it names no kind of user at all. */
 export const byAws = ({ identity, event }: TrailRecord): boolean => identity === "AWSService" || identity === "" || event.actor.startsWith("AWSServiceRoleFor");
 
