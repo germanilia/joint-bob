@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.410.1 — 2026-12-24
+
+- **Remember that I like window seats on planes** works again when Claude keeps Bob Master’s memory. With plugins that bring tool servers, Claude first started every one of them, and Bob Master stopped after 20 seconds with “The model took too long to answer”. Now it takes about five seconds.
+- macOS no longer reports “Support Ending for Intel-based Apps” for Bob Master. Bob Master itself runs on Apple silicon. The Intel programs were tool servers that Claude started for him and had no use for.
+- Everything else Joint Bob asks Claude without tools, such as a name for a conversation, no longer waits for tool servers either.
+- When Claude may only read files, as in Bob’s answers in the control center, it no longer gets the tools of your MCP servers.
+- A tool you switch off with **/tools** in a Claude conversation stays on the list, so you can switch it on again. It used to disappear after the next message.
+
 ## 2.410.0 — 2026-12-24
 
 - **Joint Bob opens again.** Version 2.409.0 stayed at its start screen, because the dialog that sets up AI-DLC for a whole workspace had been lost from the page. The dialog is back, and a check before every release now looks for this.
