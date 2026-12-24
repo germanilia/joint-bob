@@ -74,7 +74,7 @@ struct DesktopApp: Encodable {
         // The app the person works in. While they type to Bob, Bob is frontmost and that app still owns the menu bar.
         let front = workspace.menuBarOwningApplication?.bundleIdentifier
         let all = config?.allowAllApps ?? true
-        let mentioned = await installed.list().filter { mentioned($0.deletingPathExtension().lastPathComponent, in: text) }
+        let mentioned = await installed.list().filter { Self.mentioned($0.deletingPathExtension().lastPathComponent, in: text) }
         let running = workspace.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.bundleURL)
         var urls = (config?.allowedApps ?? []).compactMap { workspace.urlForApplication(withBundleIdentifier: $0) }
         if all {
