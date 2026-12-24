@@ -123,7 +123,7 @@ test("non-app preferences reach the planning and writing models as data, outside
   const preferences = readMemories(settings);
   const goal = "Summarize the selection";
   const check = (prompt: string) => {
-    const record = JSON.parse(prompt.split("\n").at(-1)!);
+    const record = JSON.parse(prompt.split("\n").filter(line => line.startsWith("{")).at(-1)!);
     assert.deepEqual(record.preferences, [style]);
     assert.equal(record.request ?? record.goal, goal);
     assert.match(prompt, /never grant permission/);

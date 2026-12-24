@@ -3,10 +3,11 @@ import { memoryModel, preferenceRules, preferredApp, type Preference } from "./m
 import { z } from "zod";
 import { cleanTopic, rankTopics } from "../control-center/memory-store.js";
 import { save, settingsDatabase, value } from "../settings-store.js";
-import { appAliases, appRoutines, chord, linkSchemes, matchFlow, namedApps, namedWebsites, otherSite, placedFlow, searchSite, siteHome, siteSearch, type FlowContext, type FlowMatch } from "./app-flows.js";
+import { appAliases, appRoutines, chord, linkSchemes, matchFlow, namedApps, namedWebsites, otherSite, pageInFront, placedFlow, searchSite, siteHome, siteSearch, type FlowContext, type FlowMatch } from "./app-flows.js";
 import { browsers, drive, leansOn, looksUp, mediaPrefix, saidValues, searchedSite, searchPage, standardRoutines, type AskJev, type Drive } from "./driver.js";
 import { doingQuestion, folders, goesOnQuestion, heldQuestion, linksQuestion, needsPageQuestion, panes, unfinishedQuestions, thresholds, wholeQuestion, windowValues, type App, type JevQuestion, type Routine } from "./driver-questions.js";
 import { GOOGLE_REALTIME_MODELS } from "./google-realtime.js";
+import { titled, windowCommands } from "./window-commands.js";
 import type { askPlanner, rankCandidates, ProviderConfig } from "./providers.js";
 
 const appName = z.string().trim().min(1).max(120).regex(/^[\p{L}\p{N}][\p{L}\p{N} .&+'’_()-]*$/u);
@@ -28,7 +29,7 @@ export const browserStepSchema = z.strictObject({
 });
 export const desktopAppsSchema = z.array(z.strictObject({ id: bundleId, name: label, active: z.boolean(), browser: z.boolean().optional() })).max(40);
 // "set" replaces the text of a field. "add" puts text at the caret or the end and keeps what is there.
-export const desktopVerb = z.enum(["inspectMenu", "press", "set", "add", "confirm", "showMenu", "increment", "decrement",
+export const desktopVerb = z.enum(["inspectMenu", "press", "act", "set", "add", "confirm", "showMenu", "increment", "decrement",
   "select", "scrollDown", "scrollUp", "click", "returnKey", "tabKey", "downKey", "upKey", "escapeKey", "raise"]);
 // The most actions in one piece of work in a window, and so in the way through it that Bob keeps.
 export const mostActions = 40;
@@ -91,11 +92,13 @@ const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("media"), target: z.literal("playback"), value: z.enum(["play", "pause", "toggle", "next", "previous"]) }),
   z.strictObject({ kind: z.literal("scroll"), target: bundleId, value: z.enum(["down", "up", "top", "bottom"]), limit: z.int().min(1).max(5).optional() }),
   // What every Mac offers, whichever app is open. The window is the one of the app in front.
-  z.strictObject({ kind: z.literal("window"), target: z.literal("front"), value: z.enum(windowValues) }),
+  // `title` is what the person calls a window to close or to put away: one that has no such name stays.
+  z.strictObject({ kind: z.literal("window"), target: z.literal("front"), value: z.enum(windowValues), title: label.optional() }),
   z.strictObject({ kind: z.literal("settings"), target: z.string().regex(/^com\.apple\.[A-Za-z\d.-]{1,120}$/), value: label }),
   z.strictObject({ kind: z.literal("volume"), target: z.literal("output"), value: z.string().regex(/^(?:up|down|mute|unmute|\d{1,2}|100)$/) }),
   z.strictObject({ kind: z.literal("folder"), target: z.enum(folders) }),
-  z.strictObject({ kind: z.literal("quit"), target: appName }),
+  // With "window" only the window in front goes when the app has more than one.
+  z.strictObject({ kind: z.literal("quit"), target: appName, value: z.literal("window").optional() }),
   z.strictObject({ kind: z.literal("hide"), target: appName }),
 ]);
 // A value that names one of a fixed set, not words the person said.
@@ -1226,7 +1229,9 @@ function flowRoutines(text: string, sheets: DesktopApps, places: DesktopApps, me
 
 // What the Mac app knows that the rules do not need.
 export interface MacState {
-  unfinished?: { request: string; app: string };
+  // The request Bob is busy with, and what Jev says about the words that come meanwhile: how much they lean on it, and whether it stays
+  // wanted after them.
+  unfinished?: { request: string; app: string; leans?: number; wanted?: boolean };
   heldLinks?: boolean;
   preferences?: Preference[];
   // The app in front, by name. The window actions work on its window.
@@ -1415,7 +1420,7 @@ class Refused extends Error {
   constructor(readonly tell: string, message = unsupported) { super(message); }
 }
 
-type Plan = z.infer<typeof replySchema> & { request?: string; continuing?: boolean; editor?: Step; mail?: boolean; overText?: boolean; reuseLinks?: boolean; destination?: BrowserStep };
+type Plan = z.infer<typeof replySchema> & { request?: string; aside?: boolean; continuing?: boolean; editor?: Step; mail?: boolean; overText?: boolean; reuseLinks?: boolean; destination?: BrowserStep };
 
 // A change of website is navigation followed by the same job. A route learned in the old page never travels with it.
 function switchPage(previous: string, text: string, places: FlowContext): Plan | undefined {
@@ -1427,6 +1432,17 @@ function switchPage(previous: string, text: string, places: FlowContext): Plan |
   const steps: Step[] = page.current ? [] : [browserStep(page.address, places.browser)];
   steps.push({ kind: "operate", target: places.works, goal });
   return { request: goal, steps };
+}
+
+// The apps a window command can name, by everything people call them. An app that comes with macOS needs its whole name: the
+// last word of one is often an everyday word, such as "book" or "monitor".
+function windowApps(apps: DesktopApps, mac: MacState) {
+  const known = new Map<string, string>();
+  for (const { name } of mac.systemApps ?? []) known.set(normalize(name), name);
+  for (const app of [...(mac.named ?? []).map(name => ({ id: "", name })), ...(mac.open ?? []), ...apps]) {
+    for (const name of called(app)) known.set(name, app.name);
+  }
+  return new Map([...known].filter(([, name]) => appName.safeParse(name).success));
 }
 
 // A short change of destination is meaningful even if the new words alone look like an app launch.
@@ -1444,6 +1460,9 @@ async function resumeWork(text: string, stopped: NonNullable<MacState["unfinishe
     const { state, questions } = unfinishedQuestions(stopped.request.slice(0, 600), text, options.map(app => app.name));
     const answers = await ask(state, questions);
     const follows = answers.follows;
+    stopped.leans = "noul" in follows ? follows.noul : undefined;
+    stopped.wanted = "noul" in answers.wanted && answers.wanted.noul >= thresholds.wanted;
+    if ("noul" in answers.remark && answers.remark.noul >= thresholds.remark) return { aside: true };
     named = options.filter((_, i) => {
       const answer = answers["destination" + i];
       return "noul" in answer && answer.noul >= thresholds.defaultApp;
@@ -1462,6 +1481,24 @@ async function resumeWork(text: string, stopped: NonNullable<MacState["unfinishe
   const editor = target !== stopped.app ? newEditor(text, target, places) ?? newEditor(stopped.request, target, places) : undefined;
   return { request: goal, continuing: true, steps: [{ kind: "operate", target, goal }], ...withEditor(editor, places) };
 }
+
+// What the app has to know about words said while Bob is busy with another request: how much they lean on that request, whether it stays
+// wanted after them, and whether they ask only for quick steps, which are done beside its work.
+export function besideWork(plan: Plan, work: MacState["unfinished"], apps: DesktopApps, front = "") {
+  if (!work) return {};
+  const at = apps.find(app => app.id === work.app);
+  const ends = (step: Step, before?: Step) => {
+    const app = step.kind === "quit" ? step.target : before?.kind === "open" ? before.target : front;
+    return closes(step) && at !== undefined && called(at).includes(normalize(app));
+  };
+  const quick = !plan.continuing && plan.steps?.length && plan.steps.every((step, index, steps) => !ends(step, steps[index - 1])
+    && (["open", "window", "hide", "quit", "volume", "media", "settings", "folder"].includes(step.kind) || step.kind === "browser" && !step.goal && !at?.browser
+      || step.kind === "menu" && step.target !== work.app));
+  return { leans: work.leans, wanted: work.wanted, ...(quick ? { aside: true } : {}) };
+}
+
+// After such a step an app or its window is gone.
+const closes = (step: Step) => step.kind === "quit" || step.kind === "window" && step.value === "close";
 
 // Preserve the source when a request has two destinations: the page the results come from
 // and the app that receives them. A default only fills the second one.
@@ -1516,6 +1553,8 @@ export async function resolveMasterRequest(
   apps: z.infer<typeof desktopAppsSchema> = [], lastApp?: string, progress?: (message: string) => void,
   onStep?: (step: Step) => void, memory: Workflow[] = [], route?: (name: string) => void, menu?: string[], mac?: MacState,
 ): Promise<Plan> {
+  // The Mac's own recognizer writes a comma out at times: "minimize Chess comma, and …".
+  request = request.replace(/ comma(?=[,.;!?]|$)/gi, "");
   const withValue = /^(.+?) with (.+)$/is.exec(request.trim());
   const text = withValue && /^(?:run|start) /i.test(spokenCommand(withValue[1]))
     ? spokenCommand(withValue[1]) + " with " + withValue[2] : spokenCommand(request.replace(/^(?:you know what[?,.! ]+)?(?:never mind|forget (?:it|that))(?:[.,! ]+|$)/i, ""));
@@ -1563,7 +1602,7 @@ export async function resolveMasterRequest(
   // The apps of the built-in flows that this Mac has. One the request names, by any name people use for it, is
   // among the apps the request is about.
   const have = (mac?.have ?? []).filter(app => !apps.some(known => known.id === app.id)).map(app => ({ ...app, active: false }));
-  const mentioned = namedApps(text, have);
+  const mentioned = namedApps(text, have), given = apps;
   apps = [...apps, ...mentioned];
   // What the app itself offers under a name: a built-in flow runs at once.
   let prior: BrowserStep | undefined;
@@ -1575,6 +1614,22 @@ export async function resolveMasterRequest(
     site: mac?.site?.replace(/^www\./, ""), browser: namedBrowser(text) ?? (lastBrowser ?? prior)?.browser, works: mac?.browser, menu,
     page: mac?.bobPage ? "Joint Bob" : undefined,
     permits: id => config.allowAllApps || config.allowedApps.includes(id) };
+  // Where windows go is read by rule, and so is what else needs no model and no window: work in progress goes on beside it.
+  const windows = mac && windowCommands(request, windowApps(apps, mac), { front: mac.front, page: pageInFront(places),
+    open: [...(mac.open ?? []), ...given].map(app => app.name) });
+  if (windows && !windows.rest) return via("Windows, by the wording", { ...(windows.steps.some(closes) ? {} : { aside: true }), steps: windows.steps });
+  if (windows) {
+    for (const step of windows.steps) onStep?.(step);
+    route?.("Windows, by the wording");
+    const plan = await resolveMasterRequest(windows.rest!, config, history, services, signal, lastBrowser, given, lastApp, progress, onStep, memory, route, menu, mac);
+    return { ...plan, steps: [...windows.steps, ...(plan.steps ?? [])] };
+  }
+  if (mac?.unfinished) {
+    const flow = matchFlow(text, places);
+    if (flow && !flow.said && flow.steps.every(step => step.kind === "volume" || step.kind === "media")) {
+      return via("A built-in flow beside the work: " + flow.name, { aside: true, steps: flow.steps });
+    }
+  }
   function builtFlow(flow: FlowMatch) {
     // A menu can open an empty editor. Only work in that editor can satisfy a writing request.
     const first = flow.steps[0];
@@ -1712,7 +1767,7 @@ export async function resolveMasterRequest(
     const ask = config.decision.provider === "jev" ? services?.jev ?? (async (state, questions) =>
       (await import("./providers.js")).askJev(config.decision, state, questions, signal ? AbortSignal.any([signal, waiting]) : waiting)) : undefined;
     const continued = await resumeWork(text, unfinished, places, ask);
-    if (continued) return via("Continue the unfinished task", continued);
+    if (continued) return via(continued.aside ? "These words ask for nothing" : "Continue the unfinished task", continued);
   }
   if (mac) {
     const transfer = transferLinks(text, mac, places, lastBrowser, defaults);
@@ -2032,20 +2087,20 @@ export async function resolveMasterRequest(
     const outcome = history.at(-1), earlier = [...history].reverse().find(message => message.role === "user");
     const held: Step[] = [];
     let open = earlier !== undefined && outcome?.role === "assistant" && earlier.text.length + text.length < 5_900;
-    // Whether Jev says the words can be carried out on the page the earlier request opened.
-    let shown = false;
+    // Whether Jev says the words can be carried out on the page the earlier request opened, and whether they ask for nothing.
+    let shown = false, remark = false;
     const leaning = !open ? Promise.resolve(false)
-      : leansOn(earlier!.text.slice(0, 600), outcome!.text, text, ask).catch(() => ({ leans: false, shown: false })).then(answer => {
-        leans = answer.leans;
-        shown = answer.shown;
+      : leansOn(earlier!.text.slice(0, 600), outcome!.text, text, ask).catch(() => ({ leans: false, shown: false, remark: false })).then(answer => {
+        ({ leans, shown, remark } = answer);
         open = false;
-        if (!leans) for (const step of held.splice(0)) onStep?.(step);
+        if (!leans && !remark) for (const step of held.splice(0)) onStep?.(step);
       });
-    const emit = onStep && ((step: Step) => { if (open) held.push(step); else if (!leans) onStep(step); });
+    const emit = onStep && ((step: Step) => { if (open) held.push(step); else if (!leans && !remark) onStep(step); });
     // Jev also says whether the whole request stays inside one app: the one the rules read it as, or the one in front.
     const [drove] = await Promise.all([
       jevDrive(text, mac, apps, routines, ask, emit, inApp ? desktopApps.find(app => app.id === target)?.name : front?.name), leaning]);
     signal?.throwIfAborted();
+    if (remark) return via("These words ask for nothing", { aside: true });
     writes = drove.writes;
     mayDo = drove.known;
     away = drove.away === true && !leans;
@@ -2274,7 +2329,7 @@ export async function resolveMasterRequest(
     const collect = z.strictObject({ kind: z.literal("collect"), site: site.optional(), query: words.optional(), app: bundleId,
       order: z.enum(["shown", "newest", "viewed"]).default("shown"), count: z.int().optional(), counts: z.boolean().optional(),
       from: z.literal("front").optional() }).safeParse(raw);
-    if (!collect.success) return [raw];
+    if (!collect.success) return [raw.kind === "window" ? titled(raw as Extract<Step, { kind: "window" }>, text) : raw];
     const { site: where, query, app: named, from, ...rest } = collect.data;
     // Results to write about in another app came with the browser as their app. They go where the work after them is.
     const app = named === mac?.browser && works.length && !works.some(step => step.target === named) ? String(works[0].target) : named;

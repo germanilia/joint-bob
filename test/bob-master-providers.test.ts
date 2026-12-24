@@ -539,10 +539,10 @@ test("Google Realtime asks again on the same socket after a turn without a tool 
 
 test("each answer of Gemini has a form of its own, and named values come as pairs", async () => {
   const { extractGeminiToolArgs, geminiLiveTools, geminiToolNameFor } = await import("../src/bob-master/schemas.js");
-  const forms = JSON.stringify(geminiLiveTools());
   for (const [schema, name] of [["plan", "submit_plan"], ["learn", "submit_flow"], ["export", "submit_export"], ["interact", "submit_interact"], ["table", "submit_table"], ["email", "submit_email"]] as const) {
     assert.equal(geminiToolNameFor(schema), name);
-    assert.ok(forms.includes(`"name":"${name}"`), name);
+    // Every form counts against the limit per minute, so a question comes with its own and no other.
+    assert.deepEqual(JSON.stringify(geminiLiveTools(schema)).match(/submit_[a-z]+/g), [name]);
   }
   // Written as JSON inside a string, an answer with an apostrophe was often lost on the way.
   const joke = { reply: "Why don't they? They'd rather not." };
@@ -613,6 +613,14 @@ test("an answer that Gemini wrote its thoughts into is none, and is asked for ag
     assert.deepEqual(await ask(), email);
     forms = [thought, thought];
     await assert.rejects(ask(), /wrote what it thinks into its answer/);
+    // Asked through all the models, the next one answers it.
+    const { withinLimits } = await import("../src/bob-master/google-realtime.js"), models: string[] = [];
+    forms = [thought, email];
+    assert.deepEqual(await withinLimits("gemini-4-live", "thinks", (model, over) => {
+      models.push(model);
+      return googleRealtimeAnswer(new WebSocket("ws://127.0.0.1:" + address.port), model, "Write it.", AbortSignal.any([over, AbortSignal.timeout(2000)]), undefined, undefined, undefined, "email");
+    }), email);
+    assert.deepEqual(models, ["gemini-4-live", "gemini-3.8-live"]);
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
 });
 
@@ -629,11 +637,18 @@ test("another Gemini Live model goes on when one reaches its limit per minute", 
   assert.equal(await withinLimits("gemini-3.8-live", "one", ask([])), "gemini-4-live");
   assert.equal(await withinLimits("gemini-3.8-live", "two", ask([])), "gemini-3.8-live");
   assert.deepEqual(asked.splice(0), ["gemini-3.8-live", "gemini-4-live", "gemini-4-live", "gemini-3.8-live"]);
-  // With every model at its limit the person is told, and the next request tries the chosen model again.
-  const all = ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview"];
-  await assert.rejects(withinLimits("gemini-4-live", "two", ask(all)), /quota or billing.*ask again in a minute/i);
-  await assert.rejects(withinLimits("gemini-4-live", "two", ask(all)), /quota or billing/i);
-  assert.deepEqual(asked.splice(0), [...all, "gemini-4-live"]);
+  // With every model at its limit Bob waits, tells the person so and asks the chosen model again, for about a minute.
+  const { onWait } = await import("../src/bob-master/output.js");
+  const all = ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview"], waits: number[] = [];
+  const unheard = onWait(ms => waits.push(ms));
+  try {
+    assert.equal(await withinLimits("gemini-4-live", "two", model => ask(asked.length < 4 ? all : [])(model), undefined, 10, 5_000), "gemini-4-live");
+    assert.deepEqual([asked.splice(0), waits.splice(0)], [[...all, "gemini-4-live", "gemini-4-live"], [10, 10]]);
+    await assert.rejects(withinLimits("gemini-4-live", "four", ask(all), undefined, 200, 300), /quota or billing.*ask again in a minute/i);
+    assert.deepEqual([asked.splice(0), waits.splice(0)], [[...all, "gemini-4-live"], [200]]);
+    // Words that take the request back end the wait too.
+    await assert.rejects(withinLimits("gemini-4-live", "four", ask(all), AbortSignal.timeout(20), 5_000, 9_000), { name: "AbortError" });
+  } finally { unheard(); }
   // Any other failure is none of its business.
   await assert.rejects(withinLimits("gemini-4-live", "three", () => Promise.reject(closeReason(1008, Buffer.from("")))), /rejected the key/);
 });

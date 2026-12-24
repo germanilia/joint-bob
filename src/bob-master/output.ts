@@ -4,6 +4,14 @@ import type { EventEmitter } from "node:events";
 // with it, so Bob may ask once more.
 export class Unanswered extends Error {}
 
+// A model can be at a limit that clears by itself. Whoever waits for its answer hears how long it is until Bob asks again.
+const waits = new Set<(ms: number) => void>();
+export const tellWait = (ms: number) => { for (const told of waits) told(ms); };
+export function onWait(told: (ms: number) => void) {
+  waits.add(told);
+  return () => { waits.delete(told); };
+}
+
 // Asks a second time, on a new connection, when the first gave no whole answer. The first is given up once it has been
 // silent for this long: the slowest answers measured took under eight seconds in all. The second gets the time that is left.
 export async function askTwice<Answer>(ask: (silence?: number) => Promise<Answer>, signal?: AbortSignal, silence = 8_000) {

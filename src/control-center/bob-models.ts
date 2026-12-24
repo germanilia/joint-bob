@@ -485,8 +485,9 @@ export async function askBobUiOperator(args: {
       return JSON.parse(answer.slice(start, end + 1));
     }
     assertBobModelAllowed(args.session, "ui", config);
-    warmPlanner(config, ctx);
-    return await askPlanner(config, args.prompt, args.signal, false, undefined, undefined, args.schema ?? "appStep", ctx);
+    const schema = args.schema ?? "appStep";
+    warmPlanner(config, ctx, schema);
+    return await askPlanner(config, args.prompt, args.signal, false, undefined, undefined, schema, ctx);
   } catch (error) {
     if (error instanceof BobModelError) throw error;
     const message = error instanceof Error ? error.message : String(error);

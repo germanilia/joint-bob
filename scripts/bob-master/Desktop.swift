@@ -45,6 +45,8 @@ struct Step: Codable, Equatable {
     var stay: Bool? = nil
     // A built-in flow presses Return after the text it typed into a search field.
     var submit: Bool? = nil
+    // What the person calls a window to close or to put away, when it is a name.
+    var title: String? = nil
     // What the text names: a “folder”, for a box that closes once the app has found it.
     var names: String? = nil
     var searchField: String? = nil
@@ -56,7 +58,7 @@ struct Step: Codable, Equatable {
     static let macActions = ["window", "settings", "volume", "folder", "quit", "hide"]
 
     // What Bob does to a control inside a window.
-    static let windowActions = ["press", "click", "set", "select", "confirm", "increment", "decrement", "returnKey", "tabKey", "downKey", "upKey"]
+    static let windowActions = ["press", "act", "click", "set", "select", "confirm", "increment", "decrement", "returnKey", "tabKey", "downKey", "upKey"]
 
     // Bob asks before what cannot be taken back: sending, deleting, buying, and replacing a text that is already there.
     // Reading mail and running an Apple shortcut ask too: one shows private mail, the other can do anything.
@@ -98,6 +100,8 @@ struct Step: Codable, Equatable {
         if paying == true, kind != "set" { return "money" }
         let (role, name) = controlParts
         if role == "Sight" { return nil }
+        // An action an app offers under a name of its own does what that name says: “Delete” on a chat.
+        if kind == "act" { return Self.commitFamily(value ?? "") }
         let field = ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"].contains(role)
         if kind == "returnKey" || (kind == "confirm" && field) {
             guard Self.sendsOnReturn(role: role, name: name) else { return nil }
@@ -279,6 +283,7 @@ struct Step: Codable, Equatable {
         case "tabKey": return "Press Tab in \(name) in \(app)?"
         case "downKey", "upKey": return "Press the \(kind == "downKey" ? "down" : "up") arrow in \(name) in \(app)?"
         case "select": return "Select \(name) in \(app)?"
+        case "act": return "Choose “\(value ?? "")” for \(name) in \(app)?"
         case "menu": return "Choose “\(commandName.prefix(120))” in \(app)?"
         case "increment", "decrement": return "\(kind == "increment" ? "Raise" : "Lower") \(name) in \(app)?"
         default: return "Press \(name) in \(app)?"
@@ -309,6 +314,19 @@ struct Step: Codable, Equatable {
     // Bob starts on it while the person is still saying the rest of the request. Nothing that closes or quits, and
     // nothing in Joint Bob, where a missing sign-in stops the microphone.
     var startsMidSpeech: Bool { startsEarly && !["quit", "bob"].contains(kind) && !(kind == "window" && value == "close") }
+
+    // Nothing after it needs it: a change to a window or the sound, and an app that goes.
+    var standsAlone: Bool { ["window", "volume", "media", "hide", "quit"].contains(kind) }
+
+    // Where a request goes on when a quick step of it failed. After an app that did not open its window steps are left out, and the next
+    // quick step follows. Work in a window or on a page cannot do without the step before it.
+    static func next(after index: Int, in steps: [Step]) -> Int? {
+        let opening = ["open", "folder", "settings"], rest = steps.indices.filter { $0 > index }
+        if steps[index].standsAlone { return rest.first }
+        guard opening.contains(steps[index].kind), let next = rest.first(where: { steps[$0].kind != "window" }),
+              steps[next].standsAlone || opening.contains(steps[next].kind) else { return nil }
+        return next
+    }
 
     // Whether the step works inside a window, where the person's mouse would get in its way.
     var usesWindow: Bool {
@@ -625,7 +643,7 @@ struct Part {
         try await checkpoint()
         switch step.kind {
         case "window":
-            return try await moveWindow(step.value ?? "", after: previous)
+            return try await moveWindow(step, after: previous, approve: approve)
         case "settings":
             return try openSettings(step)
         case "volume":
@@ -952,6 +970,12 @@ struct Part {
         })
         if let running {
             try await Self.activate(running)
+            // An app can run without a window. Opened once more it shows one, the way it does after a click on it in the Dock.
+            var windows: CFTypeRef?
+            if AXUIElementCopyAttributeValue(AXUIElementCreateApplication(running.processIdentifier), kAXWindowsAttribute as CFString, &windows) == .success,
+               (windows as? [AXUIElement])?.isEmpty == true, let url = running.bundleURL {
+                _ = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+            }
             return "Switched to \(name)."
         }
         _ = try await Self.bringForward(findApp(name))

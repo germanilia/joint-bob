@@ -35,6 +35,11 @@ struct MasterResponse: Decodable {
     let place: Sight.Place?
     // The whole request, when the words carry on the one before them: that request and the words said after it.
     var request: String? = nil
+    // The words have nothing to do with the work in progress: what they ask for, if anything, is done beside it.
+    var aside: Bool? = nil
+    // Words said during another request: how much they lean on it, from 0 to 1, and whether it stays wanted after them.
+    var leans: Double? = nil
+    var wanted: Bool? = nil
     var destination: Step? = nil
     var continuing: Bool? = nil
     var reuseLinks: Bool? = nil
@@ -459,6 +464,27 @@ struct MasterError: LocalizedError {
         return 10
     }
 
+    // Ends a wait that takes too long. News from the helper, such as that it waits at a limit of the model, starts it anew.
+    @MainActor private final class Deadline {
+        private let seconds: Int, over: () async -> Void
+        private var task: Task<Void, Never>?
+
+        init(seconds: Int, over: @escaping () async -> Void) {
+            (self.seconds, self.over) = (seconds, over)
+            restart()
+        }
+
+        func restart() {
+            cancel()
+            task = Task { [seconds, over] in
+                do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                await over()
+            }
+        }
+
+        func cancel() { task?.cancel() }
+    }
+
     private func handleFrame(_ frame: Data, value: MasterRequest,
                              onStep: (@MainActor (Step, MasterConfig) async throws -> Void)?,
                              onProgress: (String) -> Void) async throws -> MasterResponse? {
@@ -495,19 +521,12 @@ struct MasterError: LocalizedError {
         }
         let cancelEnvelope = Data("{\"req\":\"\(reqId)\",\"cancel\":true}\n".utf8)
         return try await withTaskCancellationHandler {
-            let timeoutSeconds = deadlineSeconds(for: value.op)
-            let deadline = Task { [weak self, weak active] in
-                do { try await Task.sleep(for: .seconds(timeoutSeconds)) }
-                catch { return }
+            let deadline = Deadline(seconds: deadlineSeconds(for: value.op)) { [weak self, weak active] in
                 guard let active else { return }
                 active.remove(reqId)
                 active.send(cancelEnvelope)
                 stream.continuation.finish(throwing: MasterError("Bob Master stopped waiting for Joint Bob. Try again."))
-                if value.op == "config" {
-                    await MainActor.run {
-                        if self?.daemon === active { self?.stopDaemon() }
-                    }
-                }
+                if value.op == "config", self?.daemon === active { self?.stopDaemon() }
             }
             defer {
                 deadline.cancel()
@@ -518,7 +537,7 @@ struct MasterError: LocalizedError {
             for try await frame in stream.stream {
                 try Task.checkCancellation()
                 do {
-                    if let response = try await handleFrame(frame, value: value, onStep: onStep, onProgress: onProgress) {
+                    if let response = try await handleFrame(frame, value: value, onStep: onStep, onProgress: { deadline.restart(); onProgress($0) }) {
                         return response
                     }
                 } catch {
@@ -558,11 +577,7 @@ struct MasterError: LocalizedError {
                 if chunk.isEmpty { stream.continuation.finish() }
                 else { stream.continuation.yield(chunk) }
             }
-            let timeoutSeconds = deadlineSeconds(for: value.op)
-            let deadline = Task {
-                // Saving a turn may ask the planning model what Bob learned from it.
-                do { try await Task.sleep(for: .seconds(timeoutSeconds)) }
-                catch { return }
+            let deadline = Deadline(seconds: deadlineSeconds(for: value.op)) {
                 stream.continuation.finish(throwing: MasterError("Bob Master stopped waiting for Joint Bob. Try again."))
                 await Self.stop(process)
             }
@@ -588,7 +603,7 @@ struct MasterError: LocalizedError {
                     guard line.hasPrefix(prefix) else { continue }
                     let frame = Data(line.dropFirst(prefix.count).utf8)
                     do {
-                        if let response = try await handleFrame(frame, value: value, onStep: onStep, onProgress: onProgress) {
+                        if let response = try await handleFrame(frame, value: value, onStep: onStep, onProgress: { deadline.restart(); onProgress($0) }) {
                             return response
                         }
                     } catch {

@@ -3,7 +3,7 @@ import { ModelOutput } from "./output.js";
 export type PlannerSchema = "interact" | "guide" | "plan" | "memory" | "learn" | "selectLinks" | "readPage" | "table" | "email" | "export" | "reply" | "appStep";
 
 const interactKinds = [
-  "press", "set", "add", "done", "blocked", "wait", "look", "collect", "find", "report",
+  "press", "act", "set", "add", "done", "blocked", "wait", "look", "collect", "find", "report",
   "select", "confirm", "showMenu", "inspectMenu", "increment", "decrement", "scrollDown",
   "scrollUp", "click", "returnKey", "tabKey", "downKey", "upKey", "escapeKey", "raise", "continue",
 ];
@@ -11,7 +11,7 @@ const interactKinds = [
 const interactOutcomes = ["observed", "pass", "fail", "inconclusive"];
 
 // What may follow an action in one answer, see `following` in interaction.ts.
-const followKinds = ["press", "set", "add", "select", "confirm", "increment", "decrement", "returnKey", "tabKey", "downKey", "upKey", "click"];
+const followKinds = ["press", "act", "set", "add", "select", "confirm", "increment", "decrement", "returnKey", "tabKey", "downKey", "upKey", "click"];
 
 function strictObject(properties: Record<string, unknown>, required = Object.keys(properties)) {
   return { type: "object", properties, required, additionalProperties: false };
@@ -189,6 +189,7 @@ const interactFieldsByKind: Record<string, Set<string>> = {
   find: new Set(["kind", "value"]),
   done: new Set(["kind", "reply"]),
   blocked: new Set(["kind", "reply"]),
+  act: new Set(["kind", "label", "index", "value", "irreversible", "then"]),
   set: new Set(["kind", "label", "index", "value", "irreversible", "then"]),
   add: new Set(["kind", "label", "index", "value", "irreversible", "then"]),
   scrollDown: new Set(["kind", "label", "index", "value"]),
@@ -396,8 +397,11 @@ const geminiDeclarations = [
   },
 ];
 
-export function geminiLiveTools() {
-  return [{ functionDeclarations: geminiDeclarations }];
+// A session gets the one form its answer needs: Google counts every form it is given towards the limit per minute, and with
+// all of them a request counted 2,400 tokens more.
+export function geminiLiveTools(schema?: PlannerSchema) {
+  const name = geminiToolNameFor(schema);
+  return [{ functionDeclarations: geminiDeclarations.filter(form => form.name === name) }];
 }
 
 export function geminiToolNameFor(schema?: PlannerSchema): string {

@@ -10,8 +10,9 @@ import { z } from "zod";
 import { resolveDataDirectory } from "../data-directory.js";
 import { configureNetworkDefaults } from "../network-defaults.js";
 import { decideInteraction, interactionSchema, plannerKey } from "./interaction.js";
-import { beginsInstruction, bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings, speechDestination } from "./core.js";
+import { beginsInstruction, besideWork, bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings, speechDestination } from "./core.js";
 import { goneOn, locate } from "./driver.js";
+import { onWait } from "./output.js";
 import { randomUUID } from "node:crypto";
 
 // Without this every model seems to be down on a slow network, and no request gets a plan.
@@ -59,6 +60,17 @@ function loadEnvironment() {
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
 }
 
+// The time a request may take. Bob's waits at a limit of the model come on top: the person reads that he waits.
+function patience(ms: number) {
+  const over = new AbortController(), late = () => over.abort(new DOMException("The model took too long.", "TimeoutError"));
+  let end = Date.now() + ms, timer = setTimeout(late, ms);
+  return { signal: over.signal, done: () => clearTimeout(timer), longer(by: number) {
+    clearTimeout(timer);
+    end += by;
+    timer = setTimeout(late, end - Date.now());
+  } };
+}
+
 function timeoutMsFor(op: string) {
   if (op === "plan") return 20_000;
   if (["interact", "readPage", "selectLinks", "locate", "record"].includes(op)) return 35_000;
@@ -76,10 +88,21 @@ function writeFrame(id: string | undefined, data: object, written?: () => void) 
   process.stdout.write(id ? `BOB_MASTER ${id} ${json}\n` : json, written);
 }
 
+async function warmLine(schema: "plan" | "interact") {
+  const { lineReady, warmPlanner } = await import("./providers.js");
+  // A decision in a window may be on its way while the person speaks. Its line stays.
+  if (schema === "plan" && lineReady()) return;
+  warmPlanner(masterSettings().planner, undefined, schema);
+}
+
 async function handleRequest(sent: unknown, frame: (data: object) => void, outerSignal: AbortSignal): Promise<object> {
   const input = inputSchema.parse(sent);
-  const timeout = AbortSignal.timeout(timeoutMsFor(input.op));
+  const time = patience(timeoutMsFor(input.op)), timeout = time.signal;
   const signal = AbortSignal.any([outerSignal, timeout]);
+  const unheard = onWait(ms => {
+    time.longer(ms);
+    frame({ progress: "The planning model is at its limit per minute. Going on in a few seconds…" });
+  });
   try {
     if (input.op === "navigate") {
       const { navigateWindow } = await import("./window.js");
@@ -167,7 +190,10 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
     let preferences;
     try { preferences = readMemories(settings); }
     catch (error) { route.push((error as Error).message); }
+    const known = [...(input.apps ?? []), ...(input.open ?? [])];
     const mac = { preferences, unfinished: input.unfinished, heldLinks: input.heldLinks, front: input.front, named: input.named, systemApps: input.systemApps, open: input.open, browser: input.browser, site: input.site, have: input.have, bobPage: input.bobPage, ahead: input.probe && input.ahead, early: !input.probe && input.ahead, rules: input.probe && !input.ahead };
+    // A line to the planning model takes half a second to open, and until it is asked something it costs nothing.
+    if (serveMode && input.probe) await warmLine("plan");
     // A probe asks while the person may still be speaking. The built-in rules answer it, and Jev when the probe is one
     // that can wait a moment, so it never waits for a language model. Once the voice rests, the Mac app asks the full
     // question ahead of the end.
@@ -198,19 +224,25 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
       const destination = !input.ahead && !input.menu && !input.rest
         ? speechDestination(input.text, input.apps ?? [], settings, input.site,
           [...(input.systemApps ?? []), ...(input.open ?? []), ...(input.have ?? [])].map(app => app.name).concat(input.named ?? [])) : undefined;
-      return { destination, ...(await plan), route, config };
+      const read = await plan;
+      return { destination, ...read, ...besideWork(read, mac.unfinished, known, input.front), route, config };
     }
     if (streamId || serveMode) frame({ progress: "Matching command…" });
     const plan = await resolveMasterRequest(input.text, settings, input.history, undefined, signal, input.lastBrowser, input.apps, input.lastApp,
       progress => { if (streamId || serveMode) frame({ progress }); },
       (streamId || serveMode) && emitSteps ? step => frame({ earlyStep: step, config }) : undefined, flowLibrary(settings),
       name => route.push(name), input.menu, mac);
-    return { ...plan, route, config };
+    // The line for the first decision in the window opens while the app comes forward.
+    if (serveMode && plan.steps?.some(step => step.kind === "operate")) await warmLine("interact");
+    return { ...plan, ...besideWork(plan, mac.unfinished, known, input.front), route, config };
   } catch (error) {
     if ((timeout.aborted || (error as Error).name === "TimeoutError") && !outerSignal.aborted) {
       return { error: "The model took too long to answer. Try again or choose a different model." };
     }
     return { error: error instanceof Error ? error.message : "Bob Master could not process the request." };
+  } finally {
+    unheard();
+    time.done();
   }
 }
 
@@ -257,7 +289,8 @@ async function serve() {
     }
     if (envelope.warm) {
       try {
-        warmPlanner(masterSettings().planner);
+        // The app asks for this when work in a window begins.
+        warmPlanner(masterSettings().planner, undefined, "interact");
         writeFrame(req, { warmed: true });
       } catch (error) {
         writeFrame(req, { error: error instanceof Error ? error.message : "Could not warm planner." });

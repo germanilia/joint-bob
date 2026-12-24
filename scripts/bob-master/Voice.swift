@@ -144,8 +144,17 @@ struct TurnText {
         return true
     }
 
+    // These words go on with an earlier request.
+    mutating func follow(_ earlier: String) { phrases.insert(earlier, at: 0) }
+
     // The recognizer did not close the phrase itself.
     mutating func close() { accept(open, final: true) }
+
+    // Words that can only finish the sentence before them: "for ten minutes", "in Chrome".
+    static func finishes(_ words: String) -> Bool {
+        let first = words.trimmingCharacters(in: .whitespacesAndNewlines).prefix { $0.isLetter }.lowercased()
+        return addsOn(words) || ["or", "of", "in", "on", "at", "to", "for", "with", "from", "into", "about", "by", "called", "named", "using", "inside"].contains(first)
+    }
 
     // "And …" or "then …" adds to the request before it.
     static func addsOn(_ words: String) -> Bool {

@@ -1,6 +1,7 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { googleRealtimeCredential } from "../secrets.js";
-import { ModelOutput, Unanswered, watchSilence } from "./output.js";
+import { ModelOutput, tellWait, Unanswered, watchSilence } from "./output.js";
 import { extractGeminiToolArgs, geminiLiveTools, geminiToolNameFor, normalizeStructuredArgs, type PlannerSchema } from "./schemas.js";
 
 export const GOOGLE_REALTIME_MODELS = [
@@ -23,15 +24,33 @@ const NUDGES = 3;
 const LIMIT_MS = 60_000;
 const atLimit = new Map<string, number>();
 class AtLimit extends Error {}
+// With every model at its limit Bob waits and asks again, and the person reads why. The limit clears within a minute.
+const AGAIN_MS = 10_000, WAIT_MS = 65_000;
+
+// Now and then Gemini writes what it thinks into a field of the form, behind a mark of its own: "<ctrl94>thought …" was to be the text of an email.
+const thinking = /<ctrl\d+>/;
+class Thoughts extends Unanswered {}
 
 function inReach(model: string, accountId: string) {
   return [model, ...GOOGLE_REALTIME_MODELS.filter(other => other !== model)]
     .filter(one => (atLimit.get(one + "\n" + accountId) ?? 0) < Date.now());
 }
 
-export async function withinLimits<T>(
-  model: string, accountId: string, ask: (model: string, over: AbortSignal, silent: () => void) => Promise<T>,
-): Promise<T> {
+type Ask<T> = (model: string, over: AbortSignal, silent: () => void) => Promise<T>;
+
+export async function withinLimits<T>(model: string, accountId: string, ask: Ask<T>, signal?: AbortSignal, again = AGAIN_MS, most = WAIT_MS): Promise<T> {
+  const end = Date.now() + most;
+  while (true) {
+    try { return await firstAnswer(model, accountId, ask); }
+    catch (error) {
+      if (!(error instanceof AtLimit) || Date.now() + again > end) throw error;
+      tellWait(again);
+      await sleep(again, undefined, { signal });
+    }
+  }
+}
+
+async function firstAnswer<T>(model: string, accountId: string, ask: Ask<T>): Promise<T> {
   const free = inReach(model, accountId), left = free.length ? free : [model], over = new AbortController();
   let asked = 0;
   try {
@@ -48,7 +67,7 @@ export async function withinLimits<T>(
           asked--;
           if (over.signal.aborted) return;
           if (error instanceof AtLimit) full();
-          if ((error instanceof AtLimit || asked) && next() || asked) return;
+          if ((error instanceof AtLimit || error instanceof Thoughts || asked) && next() || asked) return;
           reject(error);
         });
         return true;
@@ -57,9 +76,6 @@ export async function withinLimits<T>(
     });
   } finally { over.abort(); }
 }
-
-// Now and then Gemini writes what it thinks into a field of the form, behind a mark of its own: "<ctrl94>thought …" was to be the text of an email.
-const thinking = /<ctrl\d+>/;
 
 type Line = { key: string; socket: WebSocket; setup: Promise<void> };
 
@@ -95,7 +111,7 @@ export function closeReason(code: number, rawReason: Buffer): Error {
   return new Unanswered("Google Realtime disconnected before the plan was complete.");
 }
 
-function setupPayload(model: string) {
+function setupPayload(model: string, schema?: PlannerSchema) {
   return {
     setup: {
       // responseModalities must stay AUDIO (live models reject TEXT with close 1007), and thinkingBudget is unsupported.
@@ -104,15 +120,15 @@ function setupPayload(model: string) {
       systemInstruction: {
         parts: [{ text: "You are a structured JSON backend. For every user message, always call the single tool named in the user prompt with the requested structured answer. Never reply with speech or audio alone." }],
       },
-      tools: geminiLiveTools(),
+      tools: geminiLiveTools(schema),
     },
   };
 }
 
-function setupReady(socket: WebSocket, model: string) {
+function setupReady(socket: WebSocket, model: string, schema?: PlannerSchema) {
   const setup = new Promise<void>((resolve, reject) => {
     const sendSetup = () => {
-      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(setupPayload(model)));
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(setupPayload(model, schema)));
     };
     const receive = (data: Buffer) => {
       let msg: { setupComplete?: unknown };
@@ -131,28 +147,34 @@ function setupReady(socket: WebSocket, model: string) {
   return setup;
 }
 
-function connect(model: string, accountId: string, apiKey?: string, scopeKey = ""): Line {
+const lineKey = (model: string, accountId: string, scopeKey: string, schema?: PlannerSchema) => [model, accountId, scopeKey, geminiToolNameFor(schema)].join("\n");
+
+function connect(model: string, accountId: string, apiKey?: string, scopeKey = "", schema?: PlannerSchema): Line {
   const socket = new WebSocket(GEMINI_LIVE_URL, {
     headers: { "x-goog-api-key": apiKey ?? googleRealtimeCredential(accountId) },
     maxPayload: 4 * 1024 * 1024,
     handshakeTimeout: 8000,
   });
-  return { key: model + "\n" + accountId + "\n" + scopeKey, socket, setup: setupReady(socket, model) };
+  return { key: lineKey(model, accountId, scopeKey, schema), socket, setup: setupReady(socket, model, schema) };
 }
 
 // Only the chosen model gets a line in advance. Once Google has refused one, it refuses the second of two lines that open
 // together, and at times both: with a spare line each, the other models refused after five answers, and without one they
 // gave 34 in a row (measured).
-export function prepareGoogleRealtime(model: string, accountId: string, apiKey?: string, scopeKey = "") {
-  const key = model + "\n" + accountId + "\n" + scopeKey;
+export const googleRealtimeReady = () => prepared !== undefined && prepared.socket.readyState <= WebSocket.OPEN;
+
+export function prepareGoogleRealtime(model: string, accountId: string, apiKey?: string, scopeKey = "", schema?: PlannerSchema) {
+  const key = lineKey(model, accountId, scopeKey, schema);
   if (inReach(model, accountId)[0] !== model || prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN) return;
   closeGoogleRealtime();
-  prepared = connect(model, accountId, apiKey, scopeKey);
+  prepared = connect(model, accountId, apiKey, scopeKey, schema);
   idleTimer = setTimeout(() => {
     if (prepared?.key === key) closeGoogleRealtime();
   }, IDLE_MS);
   idleTimer.unref();
 }
+
+const inWindow: PlannerSchema[] = ["interact", "email", "readPage", "table"];
 
 export function askGoogleRealtime(
   chosen: string,
@@ -169,17 +191,18 @@ export function askGoogleRealtime(
 ) {
   return withinLimits(chosen, accountId, async (model, over, silent) => {
     signal?.throwIfAborted();
-    const key = model + "\n" + accountId + "\n" + scopeKey;
+    const key = lineKey(model, accountId, scopeKey, schema);
     clearIdleTimer();
-    const waiting = prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN ? prepared : undefined;
-    if (!waiting) prepared?.socket.terminate();
+    const open = prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN ? prepared : undefined;
+    if (!open) prepared?.socket.terminate();
     prepared = undefined;
-    const line = waiting ?? connect(model, accountId, apiKey, scopeKey);
-    // Pre-warm the next clean session immediately in persistent mode so back-to-back steps skip the handshake.
-    if (autoWarm && !signal?.aborted) prepareGoogleRealtime(chosen, accountId, apiKey, scopeKey);
+    const line = open ?? connect(model, accountId, apiKey, scopeKey, schema);
+    // Pre-warm the next clean session immediately in persistent mode so back-to-back steps skip the handshake. What is asked
+    // for in a window, such as a table, is followed by the next decision there.
+    if (autoWarm && !signal?.aborted) prepareGoogleRealtime(chosen, accountId, apiKey, scopeKey, schema && inWindow.includes(schema) ? "interact" : "plan");
     const active = AbortSignal.any([over, AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...(signal ? [signal] : [])]);
     return googleRealtimeAnswer(line.socket, model, prompt, active, output, image, line.setup, schema, silence, silent);
-  });
+  }, signal);
 }
 
 interface GeminiMessage {
@@ -198,12 +221,12 @@ export async function googleRealtimeAnswer(
   signal: AbortSignal,
   output = new ModelOutput(),
   image?: string,
-  setup = setupReady(socket, model),
+  given?: Promise<void>,
   schema?: PlannerSchema,
   silence?: number,
   silent: () => void = () => undefined,
 ) {
-  const toolName = geminiToolNameFor(schema);
+  const toolName = geminiToolNameFor(schema), setup = given ?? setupReady(socket, model, schema);
   const parts: object[] = [{ text: `Call ${toolName} once. ${prompt}` }];
   // Send screenshots inside clientContent inlineData; live models ignored frames sent via realtimeInput.video.
   if (image) parts.push({ inlineData: { mimeType: "image/jpeg", data: image } });
@@ -243,7 +266,7 @@ export async function googleRealtimeAnswer(
       }
       const call = msg.toolCall?.functionCalls?.[0];
       if (call) {
-        if (thinking.test(JSON.stringify(call.args))) return reject(new Unanswered("Google Realtime wrote what it thinks into its answer. Try again."));
+        if (thinking.test(JSON.stringify(call.args))) return reject(new Thoughts("Google Realtime wrote what it thinks into its answer. Try again."));
         try { resolve(extractGeminiToolArgs(call, schema, output)); }
         catch (error) { reject(error); }
         return;

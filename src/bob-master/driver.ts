@@ -3,6 +3,7 @@
 import type { Step } from "./core.js";
 import { actions, followQuestions, longestRun, lookUpQuestion, numbersIn, panes, partQuestions, placeQuestions, refusals, sightQuestions, sites, stepQuestions, thresholds, valueQuestions } from "./driver-questions.js";
 import type { Action, App, Box, Family, JevAnswer, JevQuestion, Options, Routine, RoutineSlot, SightQuestion, SlotValue } from "./driver-questions.js";
+import { titled } from "./window-commands.js";
 
 export type AskJev = (state: unknown, questions: Record<string, JevQuestion>) => Promise<Record<string, JevAnswer>>;
 
@@ -158,7 +159,7 @@ function actionSteps(action: Action, read: Reading, request: string, app: string
   const did = (values: Record<string, string>) => fill(action.did, { window: app, ...values });
   if (group === "window") {
     if (!app) return { why: "No app is in front, so there is no window to act on" };
-    return { steps: [{ kind: "window", target: "front", value: name as Extract<Step, { kind: "window" }>["value"] }], did: did({}), app };
+    return { steps: [titled({ kind: "window", target: "front", value: name as Extract<Step, { kind: "window" }>["value"] }, request)], did: did({}), app };
   }
   if (group === "volume") {
     if (name !== "set") return { steps: [{ kind: "volume", target: "output", value: name }], did: did({}), app };
@@ -339,13 +340,13 @@ export async function looksUp(request: string, app: string, ask: AskJev): Promis
   return (lookUp as { noul: number }).noul >= thresholds.lookUp;
 }
 
-// Whether what the person says now leans on the request before it in the same conversation, and whether it can be
-// carried out on the page that request opened.
-export async function leansOn(earlier: string, outcome: string, words: string, ask: AskJev): Promise<{ leans: boolean; shown: boolean }> {
+// Whether what the person says now leans on the request before it in the same conversation, whether it can be carried out on
+// the page that request opened, and whether it asks for nothing at all.
+export async function leansOn(earlier: string, outcome: string, words: string, ask: AskJev): Promise<{ leans: boolean; shown: boolean; remark: boolean }> {
   // What Bob did can be long, and what it asked at the end is what the words answer.
   const { state, questions } = followQuestions(earlier, outcome.length > 600 ? outcome.slice(0, 200) + "…" + outcome.slice(-500) : outcome, words);
-  const { follows, shown } = await ask(state, questions);
-  return { leans: (follows as { noul: number }).noul >= thresholds.follows, shown: (shown as { noul: number }).noul >= thresholds.shown };
+  const answers = await ask(state, questions) as Record<"follows" | "shown" | "remark", { noul: number }>;
+  return { leans: answers.follows.noul >= thresholds.follows, shown: answers.shown.noul >= thresholds.shown, remark: answers.remark.noul >= thresholds.remark };
 }
 
 // Jev's answers about a picture. `ask` gets the questions and the name the picture goes by in them.

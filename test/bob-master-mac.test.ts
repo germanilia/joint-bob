@@ -17,10 +17,24 @@ import { resolveDataDirectory } from "../src/data-directory.js";
 type Snapshot = {
   goal: string;
   site?: string;
-  controls: { index: number; role?: string; label: string; actions: string[]; state?: string; more?: string }[];
+  controls: { index: number; role?: string; label: string; actions: string[]; state?: string; more?: string; named?: string[] }[];
   completed: { kind: string; label?: string; changed?: boolean; newLabel?: string; problem?: string; offered?: string[] }[];
   before?: string[];
 };
+
+// What the planning model is told: JSON, and for a window its controls after that, one a line.
+function told(prompt: string) {
+  const lines = prompt.split("\n").slice(0, -1), start = lines.findIndex(line => line.startsWith("The controls of the window follow"));
+  if (start < 0) return JSON.parse(lines.at(-1)!);
+  let section = "";
+  const controls = lines.slice(start + 1).map(line => {
+    const [index, role, name, does, state, more] = line.split("|"), label = name!.startsWith("→ ") ? section + " " + name : name!;
+    section = label.slice(0, Math.max(0, label.lastIndexOf(" → ")));
+    const named = /act\((.*)\)/.exec(does ?? "")?.[1]!.split(", ");
+    return { index: Number(index), role: "AX" + role, label, actions: (does ?? "").replace(/act\(.*\)/, "act").split(" "), state: state || undefined, more, named };
+  });
+  return { ...JSON.parse(lines[start - 1]!), controls };
+}
 
 // Only the model is scripted. It must find each target in the latest real AX snapshot.
 function choose({ goal, site, controls, completed, before }: Snapshot) {
@@ -54,7 +68,7 @@ function choose({ goal, site, controls, completed, before }: Snapshot) {
     if (controls.some(c => c.label === "Three boats")) return { kind: "done", reply: "Verified" };
     const notes = controls.filter(c => c.role === "AXRow");
     assert.deepEqual(notes.map(c => [c.label, c.actions, c.state, c.more]),
-      [["Harbour plans", ["select"], "unselected", "1 · Monday"], ["Shopping", ["select"], "unselected", "2 · Friday"]]);
+      [["Harbour plans", ["select"], undefined, "1 · Monday"], ["Shopping", ["select"], undefined, "2 · Friday"]]);
     assert(!controls.some(c => c.label === "Monday"), "The rest of a row takes a line of its own");
     return named("select", "Harbour plans");
   }
@@ -231,6 +245,28 @@ function choose({ goal, site, controls, completed, before }: Snapshot) {
     const button = controls.find(c => c.label === "New draft" && c.actions.includes("press"));
     return button && !completed.length ? { kind: "press", index: button.index } : { kind: "blocked", reply: "No draft button or no draft" };
   }
+  if (goal.includes("the week after this one")) {
+    if (completed.length) return { kind: "done", reply: "Verified" };
+    // Two controls by one name are told apart by their places, however each is written. Of the days that are switched off a few say enough.
+    assert.deepEqual(controls.filter(c => /^next week/i.test(c.label)).map(c => c.label.split(" · ").length), [2, 2]);
+    assert(controls.filter(c => c.state === "disabled").length <= 8, "Every day that is switched off takes a line");
+    return named("press", controls.find(c => /^Next week · .*left/.test(c.label))!.label);
+  }
+  if (goal.includes("the meeting Crew lunch")) {
+    if (controls.some(c => c.label === "In Crew lunch, Harbour")) return { kind: "done", reply: "Verified" };
+    const meetings = controls.filter(c => c.named);
+    assert.deepEqual(meetings.map(c => [c.label, c.named]), ["Crew lunch, Harbour", "Sail repair"].map(name => [name, ["Open event", "Delete event"]]));
+    return { ...named("act", "Crew lunch, Harbour"), value: "Open event" };
+  }
+  if (goal.includes("accept the Sail repair")) {
+    if (controls.some(c => c.label === "Answered")) return { kind: "done", reply: "Verified" };
+    if (!completed.length) return named("showMenu", "Sail repair");
+    // With a menu open nothing else is listed, and an entry with a menu of its own gives way to what is in there.
+    assert.deepEqual(controls.map(c => [c.role, c.label]).slice(1), [["AXMenu", "The open menu"], ["AXMenuItem", "Print…"],
+      ["AXMenuItem", "Accept → With a Note…"], ["AXMenuItem", "Accept → Without a Note"], ["AXMenuItem", "Decline → Without a Note"]]);
+    return named("press", "Accept → Without a Note");
+  }
+  if (goal.includes("delete the Sail repair")) return { ...named("act", "Sail repair"), value: "Delete event" };
   if (goal.includes("start a report")) {
     if (controls.some(c => c.label === "Report ready")) return { kind: "done", reply: "Verified" };
     const button = controls.find(c => c.label === "New report" && c.actions.includes("press"));
@@ -240,7 +276,7 @@ function choose({ goal, site, controls, completed, before }: Snapshot) {
   if (goal.includes("fill in the remark")) {
     if (completed.length) return { kind: "done", reply: "Verified" };
     // The field lies behind more controls than the list holds. It is offered, and the list has not grown for it.
-    assert.equal(controls.length, 160);
+    assert.equal(controls.length, 200);
     const field = controls.find(c => c.label === "Unlabeled text area" && c.actions.includes("set"));
     return field ? { kind: "set", index: field.index, value: "Late" } : { kind: "blocked", reply: "No field to type in" };
   }
@@ -309,7 +345,7 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         return;
       }
       const prompt = body.messages[0].content;
-      const snapshot = JSON.parse(prompt.split("\n").at(-2));
+      const snapshot = told(prompt);
       if (prompt.includes("Describe the job.")) {
         assert.ok(snapshot.request.includes("Blue"));
         const learned = { say: "Save a draft", values: { draft: { said: "Blue", ask: "What text should be saved?" } } };
@@ -423,6 +459,7 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
       assert.deepEqual(decided("Oars in the sidebar"), [0, 1, 2, 3]);
       assert.deepEqual(decided("look into the menu Shapes"), [0, 1, 2]);
       assert.deepEqual(decided("stop the clock"), [0, 1]);
+      assert.deepEqual(decided("accept the Sail repair"), [0, 1, 2]);
     } finally {
       saveMasterSettings(original);
       server.close();

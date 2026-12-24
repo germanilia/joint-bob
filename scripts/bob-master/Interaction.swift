@@ -119,6 +119,8 @@ struct AppControl: Encodable, Equatable {
     let state: String?
     // What else the row of an entry shows, such as the size and the date of a file, or that an editor holds a text.
     var more: String?
+    // What its app does with this very part, under names of its own: "Open event" for a meeting, "Archive" for a chat.
+    var named: [String]?
 
     static let heldText = "holds text"
     // What a kept route compares: a text goes where it went before only when the editor is as it was then, empty or not.
@@ -126,7 +128,14 @@ struct AppControl: Encodable, Equatable {
 
     // The rest of a row can change every second, as in a list of processes. The entry stays the same.
     static func == (one: AppControl, other: AppControl) -> Bool {
-        one.role == other.role && one.label == other.label && one.actions == other.actions && one.state == other.state
+        one.role == other.role && one.label == other.label && one.actions == other.actions && one.state == other.state && one.named == other.named
+    }
+
+    // An app gives an action of its own a name in place of one of the Mac's: "Name:Archive", with two lines for itself after it.
+    static func ownName(_ action: String) -> String? {
+        guard action.hasPrefix("Name:"), let line = action.dropFirst(5).split(separator: "\n").first else { return nil }
+        let name = Desktop.plainTitle(String(line))
+        return name.isEmpty || name.utf16.count > 60 ? nil : name
     }
 
     // Native controls may advertise a search field only by its subrole, even under AXStaticText.
@@ -143,8 +152,8 @@ struct AppControl: Encodable, Equatable {
     // This text as the name of an entry of a list: the entry is chosen where its row allows that, and opened where the
     // text can do that.
     func entry(_ row: Desktop.Row, more: [String]) -> AppControl {
-        AppControl(role: "AXRow", label: label, actions: actions.filter { ["press", "showMenu"].contains($0) } + (row.selectable && !row.selected ? ["select"] : []),
-                   state: row.selected ? "selected" : "unselected", more: more.isEmpty ? nil : String(more.joined(separator: " · ").prefix(200)))
+        AppControl(role: "AXRow", label: label, actions: actions.filter { ["press", "showMenu", "act"].contains($0) } + (row.selectable && !row.selected ? ["select"] : []),
+                   state: row.selected ? "selected" : "unselected", more: more.isEmpty ? nil : String(more.joined(separator: " · ").prefix(200)), named: named)
     }
 
     // A name as far as the helper takes one. Outlook calls a message by its sender, its subject and its first lines.
@@ -164,7 +173,11 @@ struct AppControl: Encodable, Equatable {
 
     // The most controls of one window that go to the planner, and the most the helper takes with the other windows of the
     // app, the parts named by a text beside them and the text read off a picture.
-    static let most = 160, mostSent = 200
+    static let most = 200, mostSent = 240
+    // A page of a browser is read further down than its window shows, so its list ends sooner.
+    static let mostOfPage = 160
+    // The most switched off parts that are listed side by side. The days of a small month calendar would take the room of the rest.
+    static let mostOff = 8
     // A browser's own buttons and tabs take at most this many places. The page it shows gets the rest.
     static let browserOwn = 40
     // The controls at the top of a page stay listed wherever the page is scrolled to: a site keeps its search there.
@@ -174,6 +187,8 @@ struct AppControl: Encodable, Equatable {
     static let moreBelow = "More of this page, further down", moreAbove = "More of this page, further up"
     // How another window of the app is listed, before its title.
     static let otherWindow = "Another window → "
+    // How a menu that is open is listed, before its entries. It can be closed.
+    static let openMenu = "The open menu"
     // What a list or a pane goes by that scrolls and has no name of its own.
     static let scrollArea = "Scroll area"
     // A list is read as far as it is on the screen, and the planner is told so.
@@ -264,14 +279,17 @@ struct RouteAction: Codable, Equatable {
 
     func resolve(_ controls: [AppControl], value: String?) -> AppDecision? {
         // A route kept before the mark existed may hold a press that cannot be taken back. The planner decides it anew.
-        guard irreversible != nil || !["press", "confirm", "returnKey"].contains(kind) else { return nil }
+        guard irreversible != nil || !["press", "act", "confirm", "returnKey"].contains(kind) else { return nil }
         // A control named after words of the request is the one control of its role whose name holds them.
         let matches = controls.indices.filter {
             controls[$0].role == role && (named == true ? Self.holds(controls[$0].label, words: label) : controls[$0].label == label)
         }
-        let text = Self.typing.contains(kind) ? self.value ?? value : nil
-        guard matches.count == 1, let index = matches.first, controls[index].condition == state,
-              controls[index].actions.contains(kind), !Self.typing.contains(kind) || text != nil else { return nil }
+        // An action of the app's own is kept by its name.
+        let text = Self.typing.contains(kind) ? self.value ?? value : kind == "act" ? self.value : nil
+        // Not every part that is not selected says so, and routes kept by earlier versions name them all "unselected".
+        let told = { (state: String?) in state == "unselected" ? nil : state }
+        guard matches.count == 1, let index = matches.first, told(controls[index].condition) == told(state),
+              controls[index].actions.contains(kind), text != nil || !(Self.typing + ["act"]).contains(kind) else { return nil }
         return AppDecision(kind: kind, index: index, value: text, reply: nil, irreversible: irreversible, people: people)
     }
 
@@ -646,11 +664,15 @@ extension Desktop {
             // A search field can have a private internal identifier. Only its role and location are safe to show.
             return role == "AXSearchField" ? AppControl(role: role, label: "Search", actions: [], state: nil) : nil
         }
-        var actions: [String] = []
+        var actions: [String] = [], named: [String] = []
         var state: String?
         if try attribute(part, kAXEnabledAttribute) as? Bool != false {
             let names = offered(by: part.item)
             actions = AppControl.commands.keys.filter { names.contains(AppControl.commands[$0]!) }.sorted()
+            if !page {
+                named = Array(names.compactMap(AppControl.ownName).prefix(12))
+                if !named.isEmpty { actions.append("act") }
+            }
             // A file in Finder takes no press: it is opened.
             if !page, names.contains(AppControl.open), !actions.contains("press") { actions.append("press") }
             // A browser offers its own menu on every part of a page.
@@ -669,8 +691,9 @@ extension Desktop {
                try attribute(part, kAXFocusedAttribute) as? Bool == true {
                 actions += ["returnKey", "tabKey", "downKey", "upKey", "escapeKey"]
             }
-            // Every part of a page says that it is not selected, which tells nothing. A page's choices are pressed.
-            if let selected = try attribute(part, kAXSelectedAttribute) as? Bool, selected || !page {
+            // Every part of a page says that it is not selected, which tells nothing. A page's choices are pressed, and so
+            // are the entries of a menu.
+            if role != "AXMenuItem", let selected = try attribute(part, kAXSelectedAttribute) as? Bool, selected || !page {
                 state = selected ? "selected" : "unselected"
                 if !selected, writable(part.item, kAXSelectedAttribute) { actions.append("select") }
             }
@@ -691,7 +714,18 @@ extension Desktop {
         // An empty editor can hold the end of one line.
         let written = try role == "AXTextArea" && !Set(actions).isDisjoint(with: RouteAction.typing)
             && (attribute(part, kAXNumberOfCharactersAttribute) as? Int ?? 0) > 1
-        return AppControl(role: role, label: AppControl.short(label), actions: actions, state: state, more: written ? AppControl.heldText : nil)
+        return AppControl(role: role, label: AppControl.short(label), actions: actions, state: state, more: written ? AppControl.heldText : nil,
+                          named: named.isEmpty ? nil : named)
+    }
+
+    // The name of a button that has none, from a part of the same size around it that does nothing itself. Outlook builds the
+    // meetings of its calendar so.
+    private func nameAround(_ part: Part, role: String, _ outer: AXUIElement) throws -> String? {
+        guard try names(part, role: role).isEmpty, !offered(by: part.item).isEmpty, let around = try self.part(outer, Part.own),
+              let name = try [kAXTitleAttribute, kAXDescriptionAttribute].compactMap({ try attribute(around, $0) as? String })
+                .first(where: { !$0.allSatisfy(\.isWhitespace) }), !AppControl.sensitive([name]), offered(by: outer).isEmpty,
+              let own = frame(part.item), let whole = frame(outer) else { return nil }
+        return abs(own.minX - whole.minX) < 4 && abs(own.minY - whole.minY) < 4 && abs(own.maxX - whole.maxX) < 4 && abs(own.maxY - whole.maxY) < 4 ? name : nil
     }
 
     // What a text, a field or a cell in the row of a list says, or nothing for what Bob must not read.
@@ -783,7 +817,7 @@ extension Desktop {
     }
 
     private func sectionName(_ part: Part, role: String, parent: String?) throws -> String? {
-        guard ["AXGroup", "AXSheet", "AXDialog", "AXPopover", "AXToolbar", "AXRow"].contains(role) else { return parent }
+        guard ["AXGroup", "AXSheet", "AXDialog", "AXPopover", "AXToolbar", "AXRow", "AXMenuItem"].contains(role) else { return parent }
         for key in [kAXTitleAttribute, kAXDescriptionAttribute] {
             if let name = try attribute(part, key) as? String, !name.isEmpty,
                name.utf16.count <= 120, !AppControl.sensitive([name]) { return name }
@@ -826,7 +860,9 @@ extension Desktop {
         // The rows that have a text so far: each takes one line of the list.
         var entries = Set<Int>(), cutShort = false
         // Bob reads no part twice: the search field of Outlook holds itself.
-        var known: Set<AXUIElement> = [window], scrollAreas = Set<Int>()
+        var known: Set<AXUIElement> = [window], scrollAreas = Set<Int>(), menuOpen = false
+        // How many parts of each part are listed though they are switched off.
+        var off: [Int: Int] = [:]
         func row(of node: Int) -> Int? { Self.path(to: node, from: rows, above: { queue[$0].parent })?.row }
         // With its list full, Bob reads a little further, only for fields to type in: the text of a draft often lies
         // deeper in a window than the list reaches.
@@ -855,6 +891,22 @@ extension Desktop {
                 continue
             }
             if !browser, ["AXSheet", "AXPopover", "AXMenu"].contains(role) { result.dialog = item }
+            // With a menu open its app takes nothing else, so what the menu holds is all there is.
+            if role == "AXMenu", !menuOpen, menu == nil, try isOpen(menu: item) {
+                menuOpen = true
+                let own = result.controls.first { $0.role == "AXWindow" }
+                (result.controls, result.elements) = own.map { ([$0], [window]) } ?? ([], [])
+                result.controls.append(.init(role: role, label: AppControl.openMenu, actions: ["escapeKey"], state: nil))
+                result.elements.append(item)
+                (texts, unnamed, rows, entries, queue) = ([], [], [:], [], Array(queue[..<index]))
+            }
+            // An entry that holds a menu of its own gives way to what that one holds, as in `menus`.
+            let held = menuOpen && role == "AXMenuItem" ? try menuEntries(of: item) : []
+            if !held.isEmpty {
+                let name = try sectionName(part, role: role, parent: section)
+                queue.append(contentsOf: held.filter { known.insert($0).inserted }.prefix(1200 - queue.count).map { ($0, name, index - 1) })
+                continue
+            }
             if role == "AXSecureTextField" {
                 // Past the list Bob looks only for fields it may type in, and a password field is never one.
                 if full, !visual { continue }
@@ -872,8 +924,12 @@ extension Desktop {
             if room, let entry, ["AXStaticText", "AXCell"].contains(role), let text = try words(of: part, role: role) {
                 entries.insert(entry)
                 texts.append(.init(label: text, from: found))
-            } else if room || field, !browser || nativeButton, let control = try describe(part, role: role, section: section) {
-                if room {
+            } else if room || field, !browser || nativeButton,
+                      let control = try describe(part, role: role, section: section,
+                                                 beside: nativeButton && !browser ? nameAround(part, role: role, queue[parent].item) : nil) {
+                let dead = control.state == "disabled" && control.actions.isEmpty
+                if dead { off[parent, default: 0] += 1 }
+                if room, !dead || off[parent]! <= AppControl.mostOff {
                     if role == "AXStaticText", !control.label.allSatisfy(\.isWhitespace) { texts.append(.init(label: control.label, from: found)) }
                     result.controls.append(control)
                     result.elements.append(item)
@@ -926,10 +982,16 @@ extension Desktop {
             // A press can bring up another tab while Bob still reads the page it was in.
             guard try shows(area, in: window) else { throw AppUnreadable() }
         }
-        if !browser { try otherWindows(of: window, into: &result, at: menuItems) }
+        if !browser, !menuOpen { try otherWindows(of: window, into: &result, at: menuItems) }
         nameDuplicates(in: &result)
         if visual { try await addVisualText(to: &result, target: target) }
         return result
+    }
+
+    // Whether this is a menu of the Mac's own that the app shows right now. The menus of a web page are always there.
+    private func isOpen(menu: AXUIElement) throws -> Bool {
+        try offered(by: menu).contains(kAXCancelAction)
+            && (attribute(menu, kAXChildrenAttribute) as? [AXUIElement])?.first.map { offered(by: $0).contains(kAXPickAction) } == true
     }
 
     // `node` is a part's place in the walk, `at` the place in the list it takes once it has a name.
@@ -1257,7 +1319,7 @@ extension Desktop {
             }
         }
         result.own = result.controls.count
-        let items = found.items, room = AppControl.most - result.controls.count
+        let items = found.items, room = AppControl.mostOfPage - result.controls.count
         result.whole = items.map(\.control)
         result.dialog = found.dialog
         var keep = Array(items.indices), above: Int?, below: Int?
@@ -1313,7 +1375,10 @@ extension Desktop {
                 let now = AppControl(role: control.role, label: AppControl.short(text), actions: [], state: try attribute(part, kAXSelectedAttribute) as? Bool == true ? "selected" : "unselected")
                 return control.goes(by: now.steady) && control.state == now.state
             }
-            guard let now = try describe(part, role: control.role, page: page) else { return page && ownButton(element).map(control.goes) == true }
+            let outer = page ? nil : try attribute(element, kAXParentAttribute).map { $0 as! AXUIElement }
+            guard let now = try describe(part, role: control.role, page: page, beside: outer.flatMap { try nameAround(part, role: control.role, $0) }) else {
+                return page && ownButton(element).map(control.goes) == true
+            }
             return control.goes(by: now.steady) && control.state == now.state
         }
     }
@@ -1327,7 +1392,7 @@ extension Desktop {
             return (!control.actions.isEmpty || AppControl.fields.contains(control.role))
                 && !control.role.hasPrefix("AXMenu") && !control.label.hasSuffix(AppControl.unlabeledArea)
         }
-        for indices in Dictionary(grouping: named, by: { result.controls[$0].role + "\n" + Self.plainTitle(result.controls[$0].label) }).values where indices.count > 1 {
+        for indices in Dictionary(grouping: named, by: { result.controls[$0].role + "\n" + Self.oneName(result.controls[$0].label) }).values where indices.count > 1 {
             var used: [String: Int] = [:]
             for index in indices {
                 guard let place = try? bounds(result.elements[index]) else { continue }
@@ -1338,7 +1403,7 @@ extension Desktop {
                 if used[part]! > 1 { part += " \(used[part]!)" }
                 let control = result.controls[index], label = control.label + " · " + part
                 guard label.utf16.count <= 320 else { continue }
-                result.controls[index] = AppControl(role: control.role, label: label, actions: control.actions, state: control.state)
+                result.controls[index] = AppControl(role: control.role, label: label, actions: control.actions, state: control.state, named: control.named)
             }
         }
     }
@@ -1557,8 +1622,28 @@ extension Desktop {
         return field
     }
 
+    // What an app answered to an action, once it has.
+    private final class Answer: @unchecked Sendable {
+        var value: AXError?
+        init(_ value: AXError? = nil) { self.value = value }
+    }
+
+    // Asks for an action without waiting long for the answer: an app gives none before the menu or the dialog it opened is
+    // closed again, or for two seconds and more. What its window shows meanwhile says more.
+    private func send(_ command: String, to element: AXUIElement) async throws -> Answer {
+        let answer = Answer()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let value = AXUIElementPerformAction(element, command as CFString)
+            DispatchQueue.main.async { answer.value = value }
+        }
+        for _ in 0..<20 where answer.value == nil { try await Task.sleep(for: .milliseconds(10)) }
+        // A control that is gone took nothing.
+        guard answer.value != .invalidUIElement else { throw ObservationError.stale }
+        return answer
+    }
+
     // Carries out an action and gives the app's own answer to it.
-    private func perform(_ decision: AppDecision, on element: AXUIElement, page: Bool) async throws -> AXError {
+    private func perform(_ decision: AppDecision, on element: AXUIElement, page: Bool) async throws -> Answer {
         try Task.checkCancellation()
         switch decision.kind {
         case "set":
@@ -1636,7 +1721,10 @@ extension Desktop {
             guard try await settles(page: true, inserted) else { throw Self.notTyped(adding: true) }
         case "raise":
             // The window comes up in front of the app's other windows and takes the keyboard.
-            return AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+            return Answer(AXUIElementPerformAction(element, kAXRaiseAction as CFString))
+        case "act":
+            guard let name = decision.value, let own = offered(by: element).first(where: { AppControl.ownName($0) == name }) else { throw ObservationError.stale }
+            return try await send(own, to: element)
         case "select":
             guard AXUIElementSetAttributeValue(element, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success,
                   try attribute(element, kAXSelectedAttribute) as? Bool == true else {
@@ -1646,18 +1734,16 @@ extension Desktop {
             // A page shows another part of itself once a control of that part is brought into view. A browser
             // says yes to scrolling by pages and does nothing.
             if decision.kind.hasPrefix("scroll") {
-                return try await page ? AXUIElementPerformAction(element, "AXScrollToVisible" as CFString)
-                    : turnPage(in: element, down: decision.kind == "scrollDown") ? .success : .failure
+                return try await Answer(page ? AXUIElementPerformAction(element, "AXScrollToVisible" as CFString)
+                    : turnPage(in: element, down: decision.kind == "scrollDown") ? .success : .failure)
             }
             guard var command = AppControl.commands[decision.kind] else { throw MasterError("Invalid app action.") }
             if decision.kind == "press", !page, !offered(by: element).contains(command) { command = AppControl.open }
             // An app that takes long over a press, such as one that opens a window, answers late or with an error
-            // and still carries it out. What its window shows afterwards decides. A control that is gone took nothing.
-            let answer = AXUIElementPerformAction(element, command as CFString)
-            guard answer != .invalidUIElement else { throw ObservationError.stale }
-            return answer
+            // and still carries it out. What its window shows afterwards decides.
+            return try await send(command, to: element)
         }
-        return .success
+        return Answer(.success)
     }
 
     // What Bob asks about before it carries out an action on a control of a window.
@@ -1727,12 +1813,17 @@ extension Desktop {
         // The person may have done this by hand since the planner saw the window.
         try await checkpoint()
         guard takeovers() == takenOver else { throw ObservationError.stale }
-        var answer = AXError.success
-        if decision.kind == "click" || decision.kind.hasSuffix("Key") {
+        var answer = Answer(.success)
+        if control.role == "AXMenu" {
+            _ = AXUIElementPerformAction(element, kAXCancelAction as CFString)
+        } else if decision.kind == "click" || decision.kind.hasSuffix("Key") {
             try sendInput(decision.kind, window: current.window, element: element, visual: label)
         } else {
-            // The row of an entry takes the selection, and what names it everything else.
-            let part = decision.kind == "select" ? element : current.name(of: element) ?? element
+            // The row of an entry takes the selection, and what names it everything else. An action of the app's own can belong
+            // to either.
+            let name = current.name(of: element) ?? element
+            let own = decision.kind == "act" && !offered(by: name).contains { AppControl.ownName($0) == decision.value }
+            let part = decision.kind == "select" || own ? element : name
             do { answer = try await perform(decision, on: part, page: page) }
             // Nothing that is final is tried another way, or again when its button is gone with the press.
             catch let failed as MasterError where action.asksFirst { throw MasterError(failed.message) }
@@ -1768,7 +1859,7 @@ extension Desktop {
         var menuClosed = false
         // An entry of a list of suggestions, such as the one below Finder's search field, can refuse the press at once.
         // The list then stays open.
-        let confirmed = answer == .success, refused = fromOpenMenu && !confirmed && answer != .cannotComplete
+        let confirmed = { answer.value == .success }, refused = fromOpenMenu && ![nil, .success, .cannotComplete].contains(answer.value)
         var staysOpen = false
         // An app that is busy with the action may give no answer for a moment. Bob looks again, for six seconds at most.
         // An action the app did not confirm gets all of that time to show in the window.
@@ -1805,7 +1896,7 @@ extension Desktop {
         // A list with a scroll bar has moved by now, or stands at its end. Where the app looked while Bob typed, there is
         // hardly anything left to come of confirming the search.
         let found = snapshot.searched && control.role == "AXSearchField"
-        var (next, changed) = try await shown(until: stood != nil ? 170 : refused ? 350 : !confirmed ? 2500 : found || title != nil ? 350 : 900)
+        var (next, changed) = try await shown(until: stood != nil ? 170 : refused ? 350 : !confirmed() ? 2500 : found || title != nil ? 350 : 900)
         if let title {
             if !changed, let place = frame(title),
                (try? sendInput("click", window: current.window, element: element, visual: VisualLabel(text: control.label, frame: place))) != nil {
@@ -1823,7 +1914,7 @@ extension Desktop {
             // A click that does something shows it at once.
             (next, changed) = try await shown(until: 600)
         }
-        guard changed || confirmed else {
+        guard changed || confirmed() else {
             throw MasterError("The app did not confirm the action. Check its window before retrying.", recoverable: !action.asksFirst)
         }
         let others = { (window: AppWindow) in window.controls.filter { $0.role != "AXSearchField" } }
@@ -2164,7 +2255,7 @@ extension Desktop {
                 // The way Bob keeps for this work begins with that command, as when the planner chooses it.
                 if let command = editor.control, let menu = command.components(separatedBy: " → ").first {
                     route = [.init(kind: "inspectMenu", role: "AXMenuBarItem", label: menu, state: nil),
-                             .init(kind: "press", role: "AXMenuItem", label: command, state: "unselected", irreversible: false)]
+                             .init(kind: "press", role: "AXMenuItem", label: command, state: nil, irreversible: false)]
                 }
             } catch let missing as FlowUnavailable {
                 progress(missing.why)
@@ -2189,7 +2280,7 @@ extension Desktop {
         // opens no page. Bob closes it, unless opening it was what the person asked for.
         defer {
             if !guiding, !(answered && openedMenu), snapshot.menu == nil,
-               let entry = snapshot.controls.firstIndex(where: { $0.role == "AXMenuItem" }), browser == nil || entry < snapshot.own {
+               let entry = snapshot.controls.firstIndex(where: { ["AXMenu", "AXMenuItem"].contains($0.role) }), browser == nil || entry < snapshot.own {
                 _ = AXUIElementPerformAction(snapshot.elements[entry], kAXCancelAction as CFString)
             }
         }
@@ -2301,7 +2392,7 @@ extension Desktop {
                 // One longer than the helper takes stays as it is.
                 interaction.written = ownText(wrote, in: snapshot).flatMap { $0.text.utf16.count <= 12000 ? $0.text : nil }
                 interaction.asked = earlier.map { .init(question: $0.question, after: $0.completed.count, finished: $0.finished ? true : nil, words: words > 1 ? words : nil) }
-                let response = try await bridge.request(.init(op: "interact", interaction: interaction))
+                let response = try await bridge.request(.init(op: "interact", interaction: interaction), onProgress: progress)
                 if let choice = response.decision {
                     let what = [choice.kind, choice.index.flatMap { snapshot.controls.indices.contains($0) ? snapshot.controls[$0].label : nil },
                                 choice.value.map { "“" + $0.prefix(80) + "”" }, choice.then.map { "then \($0.count) more" }]
@@ -2502,10 +2593,11 @@ extension Desktop {
                 throw MasterError(attempt.problem ?? "No change after \(control.label). Check the app before retrying.")
             }
             // The helper counts in UTF-16 units, and a text it typed can be longer than a kept action may hold.
-            let typed = RouteAction.typing.contains(decision.kind) ? decision.value.map { String(decoding: $0.utf16.prefix(4000), as: UTF16.self) } : nil
+            let typed = (RouteAction.typing + ["act"]).contains(decision.kind) ? decision.value.map { String(decoding: $0.utf16.prefix(4000), as: UTF16.self) } : nil
             // A control that sends, deletes or pays by its own name is marked as one, whatever the planner said of it:
             // a kept route ends before such an action.
-            var pressed = Step(kind: decision.kind, target: target, control: "\(control.role) · \(control.label)", value: nil, ifMissing: nil)
+            var pressed = Step(kind: decision.kind, target: target, control: "\(control.role) · \(control.label)",
+                               value: decision.kind == "act" ? decision.value : nil, ifMissing: nil)
             if Step.pays(on: snapshot.page) { pressed.paying = true }
             if attempt.problem == nil {
                 route.append(kept ?? .init(kind: index < 0 ? "click" : decision.kind, role: control.role, label: control.label, state: control.condition,
@@ -2635,6 +2727,11 @@ extension Desktop {
         String(String.UnicodeScalarView(title.unicodeScalars.filter { $0.properties.generalCategory != .format }))
             .replacingOccurrences(of: #"\s*(?:…|\.\.\.)$"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: .whitespaces)
+    }
+
+    // A name as a person tells it from others: “Next week” and “Next Week, pressed” are one name.
+    nonisolated static func oneName(_ label: String) -> String {
+        plainTitle(label).lowercased().replacingOccurrences(of: #", (?:not )?(?:pressed|selected)$"#, with: "", options: .regularExpression)
     }
 
     // The command at a path, read at the moment of use: menus change with what is selected.

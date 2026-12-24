@@ -1,6 +1,6 @@
 import { askTwice, ModelOutput } from "./output.js";
 import { askRealtime, closeRealtime, prepareRealtime } from "./realtime.js";
-import { askGoogleRealtime, closeGoogleRealtime, prepareGoogleRealtime } from "./google-realtime.js";
+import { askGoogleRealtime, closeGoogleRealtime, googleRealtimeReady, prepareGoogleRealtime } from "./google-realtime.js";
 import type { PlannerSchema } from "./schemas.js";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -201,15 +201,17 @@ export function coolPlanner() {
   closeGoogleRealtime();
 }
 
+export const lineReady = () => googleRealtimeReady();
+
 // A planner that answers over a connection of its own has it opened while the process waits for its request.
-export function warmPlanner(config: ProviderConfig, ctx?: ProviderExecutionContext) {
+export function warmPlanner(config: ProviderConfig, ctx?: ProviderExecutionContext, schema: PlannerSchema = "plan") {
   if (config.provider === "openai-realtime" && config.model && config.secretAccountId) {
     const apiKey = ctx?.actingAccount ? bobRealtimeCredential(config.secretAccountId, ctx.actingAccount) : undefined;
     prepareRealtime(config.model, config.secretAccountId, apiKey, ctx?.accountId ?? "");
   }
   if (config.provider === "google-realtime" && config.model && config.secretAccountId) {
     const apiKey = ctx?.actingAccount ? bobGoogleRealtimeCredential(config.secretAccountId, ctx.actingAccount) : undefined;
-    prepareGoogleRealtime(config.model, config.secretAccountId, apiKey, ctx?.accountId ?? "");
+    prepareGoogleRealtime(config.model, config.secretAccountId, apiKey, ctx?.accountId ?? "", schema);
   }
 }
 
@@ -217,13 +219,14 @@ export function warmPlanner(config: ProviderConfig, ctx?: ProviderExecutionConte
 export async function askPlanner(config: ProviderConfig, prompt: string, signal?: AbortSignal, streamAction = false, onStep?: (step: unknown) => void,
   image?: string, schema?: PlannerSchema, ctx?: ProviderExecutionContext): Promise<unknown> {
   const output = new ModelOutput(onStep);
-  const text = onStep ? prompt : `${prompt}\nReturn one valid JSON value, without Markdown.`;
+  const realtime = config.provider === "openai-realtime" ? askRealtime : config.provider === "google-realtime" ? askGoogleRealtime : undefined;
+  // A realtime planner fills in a typed form. Asked for JSON as well, Gemini says its answer aloud first, which takes longer.
+  const text = onStep || realtime ? prompt : `${prompt}\nReturn one valid JSON value, without Markdown.`;
   if (config.provider === "joint-bob") {
     if (!config.source || !config.harnessId || !config.modelProvider || !config.model) throw new Error("Choose a connection or pool and a model.");
     const { runMasterModel } = await import("./connections.js");
     return runMasterModel(config.source, { harnessId: config.harnessId, provider: config.modelProvider, id: config.model }, text, signal, config.thinkingLevel, output, ctx?.accountId);
   }
-  const realtime = config.provider === "openai-realtime" ? askRealtime : config.provider === "google-realtime" ? askGoogleRealtime : undefined;
   if (realtime && config.model && config.secretAccountId) {
     const { model, secretAccountId } = config;
     const apiKey = ctx?.actingAccount

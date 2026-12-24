@@ -627,6 +627,13 @@ export function siteHome(name: string): string | undefined {
   }
 }
 
+// The website in front by the names people use for it, and how its tab is closed: "close YouTube" is about that tab alone.
+export function pageInFront(context: FlowContext) {
+  const names = library().filter(topic => topic.sites.length && placeOf(topic, context).site).flatMap(namesOf);
+  const close = names.length ? matchFlow("close this tab", context) : undefined;
+  return close && { names, close: close.steps };
+}
+
 // The search of a website whose topic has one: its name, and the page that shows the results for some words.
 export function siteSearch(name: string, context: FlowContext, request: string) {
   const topics = library().filter(topic => topic.sites.length && namesOf(topic).includes(name));

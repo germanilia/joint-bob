@@ -76,6 +76,10 @@ test("the values a step needs come from closed lists and from the words of the r
     [{ kind: "volume", target: "output", value: "40" }]);
   assert.deepEqual(await one("mute", { family: "sound", "pick.sound": "Mute the sound" }), [{ kind: "volume", target: "output", value: "mute" }]);
   assert.deepEqual(await one("quit notes", { family: "app", "pick.app": "Quit an app completely", app: "Notes" }), [{ kind: "quit", target: "Notes" }]);
+  // A window that goes away by a name carries that name, and the Mac looks whether the one in front has it.
+  const closing = { family: "window", "pick.window": "Close the current window" };
+  assert.deepEqual(await one("okay, close chest please", closing, "Notes"), [{ kind: "window", target: "front", value: "close", title: "chest" }]);
+  assert.deepEqual(await one("close the recipe", closing, "Notes"), [{ kind: "window", target: "front", value: "close" }]);
   // Two numbers: which one is the level is not Jev's call.
   assert.deepEqual(await one("set the volume to 40 or 50", { family: "sound", "pick.sound": "Set the sound volume to a given level" }), []);
   assert.deepEqual(await one("set the volume", { family: "sound", "pick.sound": "Set the sound volume to a given level" }), []);

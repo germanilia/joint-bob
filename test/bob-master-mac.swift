@@ -316,6 +316,55 @@ final class OddPart: NSView {
     }
 }
 
+// A menu an app has open over its window, and the entries in it. One of them can hold a menu of its own.
+final class OpenMenu: NSView {
+    final class Entry: NSView {
+        var title = "", inner: OpenMenu?, chosen = {}
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { .menuItem }
+        override func accessibilityTitle() -> String? { title }
+        override func accessibilityChildren() -> [Any]? { inner.map { [$0] } ?? [] }
+        override func accessibilityPerformPress() -> Bool { chosen(); return true }
+        override func accessibilityPerformPick() -> Bool { chosen(); return true }
+    }
+    var closed = {}
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .menu }
+    override func accessibilityChildren() -> [Any]? { subviews }
+    override func accessibilityPerformCancel() -> Bool { closed(); return true }
+
+    static func with(_ entries: [(String, OpenMenu?, () -> Void)]) -> OpenMenu {
+        let menu = OpenMenu()
+        for (title, inner, chosen) in entries {
+            let entry = Entry()
+            (entry.title, entry.inner, entry.chosen) = (title, inner, chosen)
+            if let inner { entry.addSubview(inner) }
+            menu.addSubview(entry)
+        }
+        return menu
+    }
+}
+
+// A meeting as Outlook has it in its calendar: a button that has the name and does nothing, around one that has no name,
+// with commands the app names itself and a menu.
+final class Meeting: NSView {
+    final class Face: NSView {
+        var opened = {}, removed = {}, asked = {}
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { .button }
+        override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+            [.init(name: "Open event") { self.opened(); return true }, .init(name: "\u{200E}Delete event") { self.removed(); return true }]
+        }
+        override func accessibilityPerformShowMenu() -> Bool { asked(); return true }
+    }
+    var name = ""
+    let face = Face()
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? { name }
+    override func accessibilityChildren() -> [Any]? { [face] }
+}
+
 @MainActor final class Fixture: NSObject {
     static let target = "org.fixture." + UUID().uuidString
     let appName = "Desk" + UUID().uuidString.prefix(6)
@@ -909,10 +958,71 @@ final class OddPart: NSView {
         busy.removeFromSuperview()
     }
 
+    // The week of a calendar beside a small month: a page of days that are switched off, two buttons with one name for two
+    // places, and meetings that go by a name around them.
+    func verifyWeek() async throws {
+        let content = window.contentView!, shown = NSTextField(labelWithString: "This week"), days = NSView(), side = NSView()
+        for day in 1...35 {
+            let button = NSButton(title: "\(day)", target: nil, action: nil)
+            button.isEnabled = false
+            days.addSubview(button)
+        }
+        var pressed: [String] = []
+        final class Turn: NSObject {
+            var done = {}
+            @objc func go() { done() }
+        }
+        let turns = [("Next week", NSRect(x: 0, y: 200, width: 70, height: 24)), ("Next Week, pressed", NSRect(x: 330, y: 200, width: 120, height: 24))].map { name, frame in
+            let turn = Turn(), button = NSButton(title: name, target: turn, action: #selector(Turn.go))
+            button.frame = frame
+            turn.done = { pressed.append(name); shown.stringValue = name.hasSuffix("pressed") ? "The small month" : "The next week" }
+            return (turn, button)
+        }
+        let meetings = ["Crew lunch, Harbour", "Sail repair"].enumerated().map { index, name in
+            let meeting = Meeting(frame: NSRect(x: 330, y: 60 + index * 40, width: 150, height: 30))
+            meeting.name = name
+            meeting.face.frame = meeting.bounds
+            meeting.addSubview(meeting.face)
+            meeting.face.opened = { pressed.append("Open " + name); shown.stringValue = "In " + name }
+            meeting.face.removed = { pressed.append("Delete " + name); meeting.removeFromSuperview() }
+            return meeting
+        }
+        (days.frame, side.frame) = (NSRect(x: 0, y: 0, width: 200, height: 100), NSRect(x: 330, y: 30, width: 150, height: 17))
+        shown.frame = side.frame
+        for view in [days, shown] + turns.map(\.1) + meetings { content.addSubview(view) }
+        _ = try await run("In \(appName), go to the week after this one")
+        precondition(pressed == ["Next week"], "Bob pressed \(pressed)")
+        _ = try await run("In \(appName), show the meeting Crew lunch")
+        precondition(pressed.last == "Open Crew lunch, Harbour", "Bob pressed \(pressed)")
+        // The menu of a meeting answers no question before it is closed again.
+        meetings[1].face.asked = {
+            var menu: OpenMenu!
+            let close = { menu.removeFromSuperview() }
+            func choose(_ name: String) -> () -> Void { { pressed.append(name); shown.stringValue = "Answered"; close() } }
+            let answer = OpenMenu.with([("With a Note…", nil, choose("With a Note")), ("Without a Note", nil, choose("Without a Note"))])
+            menu = OpenMenu.with([("Print…", nil, choose("Print")), ("Accept", answer, {}), ("Decline", OpenMenu.with([("Without a Note", nil, choose("Declined"))]), {})])
+            menu.closed = close
+            content.addSubview(menu)
+        }
+        _ = try await run("In \(appName), accept the Sail repair without a note")
+        precondition(pressed.last == "Without a Note", "Bob pressed \(pressed)")
+        // A command that deletes by its own name needs the person's word.
+        var asked: [String] = []
+        do {
+            _ = try await run("In \(appName), delete the Sail repair", approve: { step in
+                if step.asksFirst { asked.append(step.approvalQuestion) }
+                return !step.asksFirst
+            })
+            throw MasterError("Deleted without the person's word")
+        } catch is CancellationError {}
+        precondition(asked.count == 1 && asked[0].contains("Delete event") && asked[0].contains("Sail repair") && !pressed.contains("Delete Sail repair"), "Bob asked \(asked)")
+        for view in [days, shown] + turns.map(\.1) + meetings { view.removeFromSuperview() }
+    }
+
     // A window with more controls than Bob lists and a field to type in after them, as with the text of a mail draft.
     func verifyLateField() async throws {
         let crowd = NSView(frame: window.contentView!.bounds)
-        for index in 0..<170 {
+        for index in 0..<AppControl.most + 10 {
             let line = NSTextField(labelWithString: "Line \(index)")
             line.frame = NSRect(x: 0, y: 0, width: 60, height: 14)
             crowd.addSubview(line)
@@ -1614,6 +1724,7 @@ final class OddPart: NSView {
         try await verifySlowEditor()
         try await verifyLatePress()
         try await verifyBusyApp()
+        try await verifyWeek()
         try await verifyLateField()
         try await verifySections()
         try await verifyPage()

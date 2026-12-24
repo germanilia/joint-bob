@@ -36,6 +36,10 @@ export const thresholds = {
   follows: 0.7,   // the words lean on the request before them, or on the work they interrupt, so they are read with it and not as a new
                   // command: after finished work, after a question of Bob's and in the middle of it. Of 173 made-up words that lean 170 gave
                   // 0.72 or more ("another one for five" 0.59), and of 422 that stand alone 419 gave 0.69 or less
+  remark: 0.65,   // the words ask for nothing: "very cool", "one second, honey". Of 45 made-up remarks 39 gave more in the middle of work and 38
+                  // after it. Of 76 made-up requests, hints and answers two did: the greeting and the close of a letter, while Bob built a house
+  wanted: 0.7,    // a request stays wanted after another one was said in the middle of it: of 32 made-up pairs 15 of the 16 where it does gave
+                  // 0.72 or more, and the 16 others 0.62 or less
   shown: 0.5,     // words that lean on a request can be carried out on the page that request opened. Measured on 18
                   // follow-ups: the 9 for the page ("which one is the cheapest") gave 0.83 or more, the 9 that take
                   // something elsewhere or name another place ("put those links into a mail") 0.07 or less
@@ -497,6 +501,17 @@ export function partQuestions(said: string, next: string) {
 
 // The speaker has interrupted work in a window. Ask about the active task and the named
 // destinations together. An app mentioned in the content or ruled out cannot receive the result.
+// The line to Bob stays open, so he also hears what asks for nothing: "very cool", "look how fast it is", "one second, honey".
+const remark = (scene: string): JevQuestion => ({ type: "noul",
+  instructions: scene + " Are `words` only a remark, so that there is nothing in them for the assistant to do, to change, to stop or to answer?",
+  criteria: {
+    true: "They praise what happens or comment on it, say what can be seen or what the person is doing themselves, or are meant for somebody else, such as "
+      + "the viewers of a video, a colleague or a child.",
+    false: "The person wants something of the assistant, also when it is only a hint, a wish, a fault or a detail: \"that's too dark\", \"it should be bigger\", "
+      + "\"I meant Dana\", \"the second one\". Or they ask it something it can answer, answer what it asked, tell it a fact about themselves to keep, or "
+      + "give it words for a text: \"say with love from Tom\".",
+  } });
+
 export function unfinishedQuestions(task: string, words: string, apps: string[]) {
   const questions: Record<string, JevQuestion> = {
     follows: {
@@ -511,6 +526,16 @@ export function unfinishedQuestions(task: string, words: string, apps: string[])
           + "give `task` up.",
       },
     },
+    remark: remark("A Mac assistant is in the middle of `task`, and its microphone hears `words`."),
+    wanted: { type: "noul",
+      instructions: "A Mac assistant is in the middle of `task` when the person asks for something else with `words`. Once that is done, does "
+        + "the person still want `task` to be finished?",
+      criteria: {
+        true: "`task` makes, changes, collects or orders something the person is waiting for, such as a text, an email, a table, a drawing, a "
+          + "form or a comparison, and `words` do not take it back.",
+        false: "`task` only shows, opens, plays or looks up something, and the person has now turned to something else. Or `words` give it up "
+          + "or replace it.",
+      } },
   };
   if (apps.length) questions.transfer = {
     type: "noul",
@@ -558,6 +583,7 @@ export function followQuestions(earlier: string, outcome: string, words: string)
         false: "`words` take something from the page to another place, such as an email, a message, a note, a document or a "
           + "spreadsheet, name another website or another app, or ask for something that has nothing to do with that page",
       } },
+    remark: remark(scene),
   };
   return { state: { earlier, outcome, words }, questions };
 }

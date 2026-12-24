@@ -115,7 +115,19 @@ extension Desktop {
         return front
     }
 
-    func moveWindow(_ place: String, after previous: Step?) async throws -> String {
+    // Whether a window or an app goes by what the person calls it: one of their words is in its name.
+    nonisolated static func goes(by said: String, _ names: [String]) -> Bool {
+        let words = said.split { !$0.isLetter && !$0.isNumber }.map(String.init), long = words.filter { $0.count > 2 }
+        return (long.isEmpty ? words : long).contains { names.joined(separator: " ").localizedStandardContains($0) }
+    }
+
+    private static func press(_ button: String, of window: AXUIElement) -> Bool {
+        guard let item = value(window, button), CFGetTypeID(item) == AXUIElementGetTypeID() else { return false }
+        return AXUIElementPerformAction(unsafeBitCast(item, to: AXUIElement.self), kAXPressAction as CFString) == .success
+    }
+
+    func moveWindow(_ step: Step, after previous: Step?, approve: @MainActor (Step) async -> Bool) async throws -> String {
+        let place = step.value ?? ""
         guard AXIsProcessTrusted() else {
             throw MasterError("Enable Bob Master in System Settings → Privacy & Security → Accessibility to move windows.")
         }
@@ -141,21 +153,34 @@ extension Desktop {
         guard let window = found else {
             throw MasterError(place == "restore" ? "\(name) has no minimized window." : "\(name) has no window open.")
         }
-        func turn(_ attribute: String, _ on: Bool) -> Bool {
-            AXUIElementSetAttributeValue(window, attribute as CFString, on as CFBoolean) == .success
+        // "Close chest" was misheard, or is about something else than what is in front.
+        if let said = step.title, !Self.goes(by: said, [name, app.bundleURL?.deletingPathExtension().lastPathComponent ?? "", Self.value(window, kAXTitleAttribute) as? String ?? ""]) {
+            throw MasterError("The window in front is not “\(said)”, so it stays. Which one do you mean?")
+        }
+        // An app that draws the window on its way into the Dock answers too late, and has done it all the same.
+        func turn(_ attribute: String, _ on: Bool) async throws -> Bool {
+            if AXUIElementSetAttributeValue(window, attribute as CFString, on as CFBoolean) == .success { return true }
+            for _ in 0..<15 {
+                if Self.value(window, attribute) as? Bool == on { return true }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            return false
         }
         switch place {
         case "minimize", "restore":
-            guard turn(kAXMinimizedAttribute, place == "minimize") else { throw MasterError("\(name) did not accept that for its window.") }
+            guard try await turn(kAXMinimizedAttribute, place == "minimize") || place == "minimize" && Self.press(kAXMinimizeButtonAttribute, of: window) else {
+                throw MasterError("\(name) did not accept that for its window.")
+            }
             return place == "minimize" ? "Minimized the \(name) window." : "Brought the \(name) window back."
         case "fullscreen", "exit-fullscreen":
-            guard turn("AXFullScreen", place == "fullscreen") else { throw MasterError("\(name) has no full screen mode for this window.") }
+            guard try await turn("AXFullScreen", place == "fullscreen") else { throw MasterError("\(name) has no full screen mode for this window.") }
             return place == "fullscreen" ? "\(name) is in full screen." : "\(name) left full screen."
         case "close":
-            guard let button = try attribute(window, kAXCloseButtonAttribute), CFGetTypeID(button) == AXUIElementGetTypeID(),
-                  AXUIElementPerformAction(unsafeBitCast(button, to: AXUIElement.self), kAXPressAction as CFString) == .success else {
-                throw MasterError("Could not close the \(name) window.")
+            // A page the person calls by its name is one tab of the browser's window.
+            if let said = step.title, let id = app.bundleIdentifier, Step.Browser.supports(id), !Self.goes(by: said, [name]) {
+                return try await chooseMenu(Step(kind: "menu", target: id, control: "File → Close Tab", value: "cmd+w", ifMissing: nil), approve: approve)
             }
+            guard Self.press(kAXCloseButtonAttribute, of: window) else { throw MasterError("Could not close the \(name) window.") }
             return "Closed the \(name) window."
         default:
             return try arrange(window, place, name: name)
@@ -268,9 +293,24 @@ extension Desktop {
             return app.bundleIdentifier == name || Self.matches(name, app: url)
         })
         guard let app = running else { return "\(name) is not open." }
-        guard app.processIdentifier != getpid(), app.bundleIdentifier != "com.apple.finder" else {
-            throw MasterError("Bob does not \(step.kind) \(name).")
+        guard app.processIdentifier != getpid() else { throw MasterError("Bob does not \(step.kind) \(name).") }
+        let finder = app.bundleIdentifier == "com.apple.finder"
+        // "Close Safari" is about the window in front when there are more. With its last one the app goes.
+        if step.value == "window" {
+            guard AXIsProcessTrusted() else {
+                throw MasterError("Enable Bob Master in System Settings → Privacy & Security → Accessibility to close windows.")
+            }
+            let root = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(root, 0.5)
+            let windows = (Self.value(root, kAXWindowsAttribute) as? [AXUIElement] ?? []).filter { Self.value($0, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole }
+            if windows.count > 1 || finder {
+                guard let window = Self.window(of: root, minimized: false), Self.press(kAXCloseButtonAttribute, of: window) else {
+                    throw MasterError("\(name) has no window to close.")
+                }
+                return windows.count > 1 ? "Closed one \(name) window. \(windows.count - 1) more \(windows.count == 2 ? "is" : "are") open." : "Closed the \(name) window."
+            }
         }
+        guard !finder else { throw MasterError("Bob does not \(step.kind) \(name).") }
         // macOS can report a refusal for a request the app carries out, so Bob looks at the app itself.
         _ = quit ? app.terminate() : app.hide()
         for _ in 0..<15 where !(quit ? app.isTerminated : app.isHidden) { try await Task.sleep(for: .milliseconds(100)) }
