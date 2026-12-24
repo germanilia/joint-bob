@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.406.0 — 2026-12-24
+
+- **AWS costs** can tell you what is suspicious in the account within seconds. Switch on **Tell me within seconds** in its settings, under Security. Joint Bob then makes a rule and a queue in each region of your AWS account, and a CloudTrail trail if none records everything yet, for about $1 to $2 a month. When you switch it off, all of it is deleted again. Without it, you know after one to three minutes instead of four to five.
+- Each new thing has an alert of its own: a second port somebody opens, another user, another key. Until now only the first one of a day sent an alert, and the next ones showed on the page. Three of a kind within an hour are told together.
+- Every user, access key and password that a person makes is told, and so is the first use of a region, which was missed.
+- Reading the costs takes 5 to 10 seconds instead of up to 75, so what somebody starts shows with its price in about half a minute.
+- A machine that gets another address from AWS is no longer reported as an unknown address.
+
 ## 2.405.1 — 2026-12-24
 
 - **Bob Master acts while you speak.** It opens the app or the page as soon as you have named it, works out the rest while you finish the sentence, and goes on without a pause after your last word. What sends, deletes, buys or replaces something still waits for the whole request.
