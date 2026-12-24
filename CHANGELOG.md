@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.412.1 — 2026-12-24
+
+- Bob's floating settings submenus (Models, Behavior, Memory) now take the full floating window with a **Back to chat** bar and Esc-to-close, eliminating overlap with the chat composer underneath, keeping tabs on one line, and stacking Behavior controls cleanly.
+
 ## 2.412.0 — 2026-12-24
 
 - Added a **Clear pending** bar in Bob's chat window (and `POST /api/control-center/bob/dismiss-pending`) to clear all pending Bob notifications at once and reset the waiting badge while leaving active Guardian approvals untouched.
