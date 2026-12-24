@@ -73,7 +73,7 @@ const clip = (s, n) => (!s ? '' : s.length > n ? `${s.slice(0, n - 1)}…` : s);
  * One team's chat: messages oldest first with Chief's plans and access requests inline, the reply box
  * under them, and a side panel saying who is on the team and what is still not connected.
  */
-export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone, isLocal = true, hostName = 'Host', teamName = () => null, openConversation, onRequestsUpdated, onProposalDecided, onThreadChosen }) {
+export function createTeamWork(teamId, members, { isCurrent, isVisible, fail, noticeIfGone, isLocal = true, hostName = 'Host', teamName = () => null, openConversation, onRequestsUpdated, onProposalDecided, onThreadChosen }) {
   const node = makeNode('section', 'team-work');
   node.dataset.testid = 'team-work';
   const side = makeNode('details', 'team-side'); side.dataset.testid = 'team-side';
@@ -967,7 +967,6 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     return polling;
   };
   poll();
-  const isVisible = () => options.isVisible ? options.isVisible() : true;
   const wake = () => { if (isCurrent() && pageActive() && isVisible()) void poll(); };
   timer = setInterval(() => { if (pageActive() && isVisible()) void poll(); }, 4000);
   const stopWake = onPageWake(wake);
