@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -128,4 +128,20 @@ test("every module the page imports statically is preloaded by its fingerprint, 
   const editorFile = await fetch(`${base}/vendor/codemirror/lib/codemirror.js?v=${fingerprint("window.CodeMirror = {};\n")}`, { headers: { "Accept-Encoding": "gzip" } });
   assert.equal(editorFile.headers.get("content-encoding"), "gzip");
   assert.equal(editorFile.headers.get("cache-control"), "public, max-age=31536000, immutable");
+});
+
+// 2026-12-24: a release lost a dialog of the page that one script takes as it loads. That script stopped, and the app stayed at its start screen.
+test("every element a script takes from the page as it loads is in the page", async () => {
+  const html = await readFile("public/index.html", "utf8"), missing: string[] = [];
+  let taken = 0;
+  for (const name of await readdir("public/app")) {
+    if (!name.endsWith(".js")) continue;
+    // Only what stands at the start of a line runs as the script loads. The views of the control center are made by control-views.js.
+    for (const [, id] of (await readFile(path.join("public/app", name), "utf8")).matchAll(/^(?:(?:export )?const \w+ = )?document\.querySelector\("#(?!controlView-)([\w-]+)"\)/gm)) {
+      taken++;
+      if (!html.includes(`id="${id}"`)) missing.push(`${name} #${id}`);
+    }
+  }
+  assert.ok(taken > 100, `only ${taken} elements found in the scripts`);
+  assert.deepEqual(missing, []);
 });

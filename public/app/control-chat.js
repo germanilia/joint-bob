@@ -46,7 +46,7 @@ function applyLayout() {
 const DECIDED_BY_BOB = /^(Decision model|No decision model|The decision model)/;
 
 /** The parts of Joint Bob that answer what the person typed (or pressed): their lines belong to the chat, not to the background updates. */
-const ANSWERING_SOURCES = new Set(["Organize", "Display", "Display agent", "Automations", "Dashboards", "Team", "Move jobs"]);
+const ANSWERING_SOURCES = new Set(["Organize", "UI operator", "Display", "Display agent", "Automations", "Dashboards", "Team", "Move jobs"]);
 
 /** Who wrote a message: you, Bob answering you, or the part of Joint Bob its line names first (Review check, Guardian, Auto respond…). */
 function sourceOf(message) {
