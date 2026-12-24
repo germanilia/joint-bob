@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.410.2 — 2026-12-24
+
+- **Test** in Bob's model settings, and in Bob Master's, says that a model does not answer in its own line only. It also used to show an error message and send an error report.
+
 ## 2.410.1 — 2026-12-24
 
 - **Remember that I like window seats on planes** works again when Claude keeps Bob Master’s memory. With plugins that bring tool servers, Claude first started every one of them, and Bob Master stopped after 20 seconds with “The model took too long to answer”. Now it takes about five seconds.
