@@ -1044,9 +1044,15 @@ async function routePromptByDifficulty(connection: HarnessChatConnection, queued
     const models = await automaticModelPool(connection, queued, scope);
     const routed = await applyAutomaticModel(connection, rankPromptModels(connection, models, level, defaults!, Boolean(reason), Boolean(reason && !automationScope)));
     if (!routed) {
+      const agent = getHarness(connection.engine).label;
+      // An empty catalogue means no account answered: the project's sign-in, or this machine's own when it has none, is signed out.
+      // fix: "no candidate available" on a Claude prompt in a shared-workspace project with no sign-in chosen (Mac, 2026-12-24).
+      const signedOut = !models.length && scope !== "all"
+        ? `: no ${agent} account is signed in for this project. Choose a ${agent} sign-in or pool for the project or its workspace in Settings, or sign in to ${agent} on this machine`
+        : "";
       if (!promptQueuePaused(key)) routing.unavailable = queued.automationProfile?.poolId
         ? "The selected pool has no available model for Bob Auto"
-        : `No authorized model is available for Bob Auto ${scope === "all" ? "on this machine" : `with ${getHarness(connection.engine).label} on this machine`}`;
+        : `No authorized model is available for Bob Auto ${scope === "all" ? "on this machine" : `with ${agent} on this machine`}${signedOut}`;
       return skip("no candidate available", "unavailable", undefined, confidence ?? undefined, decided);
     }
     routing.pool = routed.pool;

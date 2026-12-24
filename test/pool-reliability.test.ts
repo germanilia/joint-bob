@@ -146,16 +146,39 @@ test("a turn on a pinned Claude model runs on a member whose CLI lists only the 
     preflight() {},
     prompt() { emit({type:"assistantFinal",text:"ok"}); },
   } as unknown as HarnessSession;
-  const listed = [["default","claude-opus-5-5"],["opus","claude-opus-5-5"],["sonnet","claude-sonnet-5-5"]]
+  const listed = [["default","claude-opus-5-6"],["opus","claude-opus-5-6"],["sonnet","claude-sonnet-5-6"]]
     .map(([id,resolvedModelId])=>({provider:"claude",id,resolvedModelId,thinkingLevels:["default","medium"]}));
   await runOrderedPool(session,{id:"sela",name:"sela-pool",candidates:[{provider:"claude",profileId:"sela",label:"claude - sela",poolId:"sela"}],
-    preferredModels:[{provider:"claude",modelId:"claude-opus-5-5"}],harnessId:"claude",fallbackModels:{},sameProviderOnly:false},
-    {provider:"claude",modelId:"claude-opus-5-5",reasoning:"medium"},{text:"hello"},{
+    preferredModels:[{provider:"claude",modelId:"claude-opus-5-6"}],harnessId:"claude",fallbackModels:{},sameProviderOnly:false},
+    {provider:"claude",modelId:"claude-opus-5-6",reasoning:"medium"},{text:"hello"},{
       request:"claude-pinned", continuation:"continue", announce:()=>{}, piModels:async()=>undefined,
       catalog:async()=>listed,
     });
-  assert.deepEqual(configured,["claude/claude-opus-5-5"]);
+  assert.deepEqual(configured,["claude/claude-opus-5-6"]);
   assert.deepEqual(turnAttempts("claude-pinned").map(r=>r.reason),["started","success"]);
+});
+
+// fix: sela-pool kept claude-opus-5-5 as its preferred and fallback model after Opus 5.6 shipped (Mac, 2026-12-24).
+test("a pool saved on a retired Claude release runs the family's current model, once", async () => {
+  const configured:string[] = [];
+  let emit:(event:HarnessEvent)=>void = ()=>{};
+  const session = {
+    messages:[], settings:()=>({}),
+    subscribe(fn:typeof emit) { emit=fn; return ()=>{}; },
+    configure(value:{provider:string;modelId:string}) { configured.push(value.provider+"/"+value.modelId); },
+    preflight() {},
+    prompt() { emit({type:"assistantFinal",text:"ok"}); },
+  } as unknown as HarnessSession;
+  const listed = [["default","claude-opus-5-6"],["opus","claude-opus-5-6"],["claude-opus-5-5","claude-opus-5-5"]]
+    .map(([id,resolvedModelId])=>({provider:"claude",id,resolvedModelId,thinkingLevels:["default","medium"]}));
+  await runOrderedPool(session,{id:"sela",name:"sela-pool",candidates:[{provider:"claude",profileId:"sela",label:"claude - sela",poolId:"sela"}],
+    preferredModels:[{provider:"claude",modelId:"claude-opus-5-5"},{provider:"claude",modelId:"opus"}],harnessId:"claude",fallbackModels:{},sameProviderOnly:false},
+    {provider:"claude",modelId:"opus",reasoning:"medium"},{text:"hello"},{
+      request:"claude-retired", continuation:"continue", announce:()=>{}, piModels:async()=>undefined,
+      catalog:async()=>listed,
+    });
+  assert.deepEqual(configured,["claude/opus"]);
+  assert.deepEqual(JSON.parse(String(turnAttempts("claude-retired")[0]?.preferences)).map((entry:{modelId:string})=>entry.modelId),["opus"]);
 });
 
 test("retry budgets survive a new dispatch of the same delivery",async()=>{

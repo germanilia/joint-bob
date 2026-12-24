@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.406.3 — 2026-12-24
+
+- Claude uses the same model everywhere. A default, pool choice, scheduled prompt or conversation saved on an old release, such as Opus 5.5 or Sonnet 5.5, now runs on that family's current release (Opus 5.6, Sonnet 5.6). Before, new conversations still opened on Opus 5.5 after Opus 5.6 came out.
+- The Claude model list shows version numbers in every project. A project whose Claude account was not signed in showed "Opus" and "Sonnet" without a version, so the list changed from one project to the next.
+- When Bob Auto cannot reach any signed-in Claude account for a project, the message now says so and where to choose a Claude sign-in or pool. It used to say only "no candidate available".
+
 ## 2.406.2 — 2026-12-24
 
 - Opening **Costs** no longer stops the rest of the app on a machine with a lot of saved usage. The page asked for all its parts at once and again every 15 seconds, and on a Mac each round froze the whole app for longer than the page waited, so it showed "The request timed out" and sent error reports for as long as it stayed open. The app now answers everything else between two parts, reads a month a day at a time, and skips what nobody waits for any more. The page leaves a longer pause after a slow round.

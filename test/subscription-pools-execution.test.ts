@@ -213,6 +213,7 @@ test("a Claude member tries its other models when one is rate-limited; other pro
   assert.deepEqual(memberModelLadder("claude", fable, catalog, "claude-gone-9", 2), ["claude-fable-5", "claude-fable-5-2"], "a fallback the catalog lacks is skipped");
   const aliases = ["default", "opus", "fable", "sonnet", "haiku"].map((id) => ({ provider: "claude", id, label: id, thinkingLevels: ["low"] })) as any;
   assert.deepEqual(memberModelLadder("claude", { provider: "claude", modelId: "fable" }, aliases, "sonnet"), ["fable", "sonnet", "opus", "default"], "the Claude harness's aliases");
+  assert.deepEqual(memberModelLadder("claude", { provider: "claude", modelId: "fable" }, aliases, "claude/claude-sonnet-5-5"), ["fable", "sonnet", "opus", "default"], "a fallback saved on a retired release is its family's alias");
 
   const rateLimited = Object.assign(new Error("429 rate_limit_error: This request would exceed your account's rate limit"), { status: 429 });
   const tried: string[] = []; let restores = 0;

@@ -1,6 +1,7 @@
 import type { HarnessModel, HarnessModelSettings } from "../harnesses/runtime.js";
 import type { HarnessId } from "../types.js";
 import type { ProfileProvider } from "./store.js";
+import { currentClaudeModel } from "../retired-models.js";
 
 export type PoolFailureReason = "quota" | "rate" | "empty" | "auth" | "model" | "unavailable" | "other";
 
@@ -181,7 +182,9 @@ export function memberModelLadder(candidate: ProfileProvider, first: { provider:
   fallbackModel?: string, limit = 4): string[] {
   if (candidate !== "claude") return [first.modelId];
   const claude = models.filter((model) => (model.provider === "anthropic" || model.provider === "claude") && model.id !== first.modelId);
-  const fallback = fallbackModel ? claude.find((model) => model.id === fallbackModel || `${model.provider}/${model.id}` === fallbackModel)?.id : undefined;
+  // A fallback saved on a retired release ("claude-opus-5-5") is the family's current model, which the list still has.
+  const saved = fallbackModel?.replace(/^(?:claude|anthropic)\//, "");
+  const fallback = saved ? (claude.find((model) => model.id === saved) ?? claude.find((model) => model.id === currentClaudeModel(saved)))?.id : undefined;
   const others = claude.map((model) => model.id).filter((id) => id !== fallback && !/haiku/i.test(id)).sort(claudeLadderOrder);
   return [first.modelId, ...(fallback ? [fallback] : []), ...others].slice(0, limit);
 }

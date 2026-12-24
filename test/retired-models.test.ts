@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isRetiredModel } from "../src/retired-models.js";
+import { currentClaudeModel, isRetiredModel } from "../src/retired-models.js";
 
  test("old model releases are retired across providers, but current tiers and aliases remain", () => {
   for (const [provider, id] of [
@@ -22,4 +22,13 @@ import { isRetiredModel } from "../src/retired-models.js";
     ["xai", "grok-4.7"], ["kimi-coding", "k3.1-pro"],
     ["minimax", "MiniMax-M3"], ["kiro", "default"],
   ]) assert.equal(isRetiredModel(provider, id), false, `${provider}/${id}`);
+});
+
+test("a retired Claude release runs as its family alias; current releases and other IDs are kept", () => {
+  for (const [saved, current] of [
+    ["claude-opus-5-5", "opus"], ["claude-sonnet-5-5", "sonnet"], ["claude-opus-5", "opus"], ["claude-fable-5-1", "fable"],
+    ["claude-opus-4-8", "opus"], ["claude-sonnet-5-5-20261201", "sonnet"],
+    ["claude-opus-5-6", "claude-opus-5-6"], ["claude-fable-5-2", "claude-fable-5-2"], ["claude-haiku-4-5-20251001", "claude-haiku-4-5-20251001"],
+    ["opus", "opus"], ["default", "default"], ["claude-opus-5.5", "claude-opus-5.5"], ["gpt-6.2-astra", "gpt-6.2-astra"],
+  ]) assert.equal(currentClaudeModel(saved), current, saved);
 });

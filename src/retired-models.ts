@@ -21,3 +21,16 @@ export function isRetiredModel(provider: string, modelId: string): boolean {
   if (provider !== "kiro" && /^gpt-6\.2-astra$/i.test(modelId)) return true;
   return retired.some((pattern) => pattern.test(modelId));
 }
+
+const CLAUDE_RELEASE = /^claude-(opus|sonnet|haiku|fable)-\d/i;
+
+/**
+ * The Claude model a saved choice runs on today. A retired release ("claude-opus-5-5") becomes its family's alias ("opus"),
+ * which the CLI resolves to the newest release the account has, so a stale default, pool choice, queued prompt or conversation
+ * runs and shows the same model as everything else. Any other ID, including a current pinned release, is kept.
+ * fix: new conversations opened on "Opus 5.5" from a saved default while the CLI offered Opus 5.6 (Mac, 2026-12-24).
+ */
+export function currentClaudeModel(modelId: string): string {
+  const family = CLAUDE_RELEASE.exec(modelId)?.[1];
+  return family && isRetiredModel("claude", modelId) ? family.toLowerCase() : modelId;
+}

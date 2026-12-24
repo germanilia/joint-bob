@@ -65,6 +65,35 @@ test("a fresh Claude session defaults to a real, selectable model from the CLI c
   }
 });
 
+// fix: a default saved as claude-opus-5-5 kept opening new conversations on "Opus 5.5" after Opus 5.6 shipped (Mac, 2026-12-24).
+test("a Claude default, conversation or queued choice saved on a retired release runs on the family's current model", async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "bob-claude-retired-"));
+  await useClaudeFixture(cwd, [
+    { value: "default", resolvedModel: "claude-opus-5-6", displayName: "Default (recommended)" },
+    { value: "opus", resolvedModel: "claude-opus-5-6", displayName: "Opus 5.6" },
+    { value: "claude-opus-5-5", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5" },
+  ]);
+  const previous = getSettings();
+  updateSettings({ ...previous, conversationDefaults: { ...previous.conversationDefaults, claude: { provider: "claude", modelId: "claude-opus-5-5", thinkingLevel: "medium" } } });
+  const runtime = await getHarnessRuntime("claude");
+  const session = await runtime.open({ cwd, projectId: "claude-retired-project", sessionId: "00000000-0000-4000-8000-000000000002" });
+  try {
+    assert.equal(getSettings().conversationDefaults.claude.modelId, "opus");
+    assert.equal(session.settings().modelId, "opus");
+    await listHarnessModels("claude");
+    assert.equal(session.status().model?.label, "Opus 5.6");
+    await session.configure({ provider: "claude", modelId: "claude-sonnet-5-5", reasoning: "default" });
+    assert.equal(session.settings().modelId, "sonnet");
+    await session.configure({ provider: "claude", modelId: "claude-fable-5-2", reasoning: "default" });
+    assert.equal(session.settings().modelId, "claude-fable-5-2", "a current pinned release is kept");
+    assert.equal(claudeModelLabel("claude-opus-5-5"), "Opus 5.6");
+  } finally {
+    session.dispose();
+    updateSettings({ ...getSettings(), conversationDefaults: previous.conversationDefaults });
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test("the Claude catalogue mirrors the CLI picker: same entries, order, and names", () => {
   const models = claudeModelsFromCatalogue(catalogue);
   assert.deepEqual(models.map((model) => [model.id, model.label]), [
@@ -77,4 +106,17 @@ test("the Claude catalogue mirrors the CLI picker: same entries, order, and name
   assert.deepEqual(models.find((model) => model.id === "haiku")?.thinkingLevels, ["default"]);
   assert.deepEqual(models.find((model) => model.id === "fable")?.thinkingLevels, ["default", "max"]);
   assert.throws(() => claudeModelsFromCatalogue([]), /no models/);
+});
+
+// A CLI without a working sign-in names its aliases without a version; the pinned model each one resolves to still says which.
+test("a Claude alias the CLI names without a version is labelled with the release it resolves to", () => {
+  const models = claudeModelsFromCatalogue([
+    { value: "default", resolvedModel: "claude-opus-5-6", displayName: "Default (recommended)" },
+    { value: "opus", resolvedModel: "claude-opus-5-6", displayName: "Opus" },
+    { value: "fable", resolvedModel: "claude-fable-5-2", displayName: "Fable" },
+    { value: "sonnet", resolvedModel: "claude-sonnet-5-6[1m]", displayName: "Sonnet" },
+    { value: "haiku", resolvedModel: "claude-haiku-4-5-20251001", displayName: "Haiku" },
+    { value: "custom", resolvedModel: "claude-opus-5-6", displayName: "My pick" },
+  ]);
+  assert.deepEqual(models.map((model) => model.label), ["Default (recommended)", "Opus 5.6", "Fable 5.2", "Sonnet 5.6", "Haiku 4.5", "My pick"]);
 });

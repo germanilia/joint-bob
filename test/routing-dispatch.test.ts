@@ -548,7 +548,7 @@ test("Bob Auto keeps an unrouteable Claude prompt queued and tries the next offe
   answer = { level: 10, confidence: 0.9 };
   chat.socket.send(JSON.stringify({ type: "prompt", message: "Handle the difficult task", requestId: randomUUID() }));
   await waitFor(chat.messages, () => chat.messages.some(message => message.type === "error"));
-  assert.match(String(chat.messages.find(message => message.type === "error")?.error), /No authorized model is available for Bob Auto/);
+  assert.match(String(chat.messages.find(message => message.type === "error")?.error), /No authorized model is available for Bob Auto with Claude on this machine: no Claude account is signed in for this project/);
   const queued = (chat.messages.filter(message => message.type === "queuedPrompts").at(-1)?.prompts as { id: string; revision: number }[])[0];
   assert.ok(queued, "the unsent prompt stays queued");
 

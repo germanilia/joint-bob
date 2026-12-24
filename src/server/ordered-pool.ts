@@ -8,6 +8,7 @@ import { withPoolProfile, type PoolProfileContext } from "../provider-profiles/c
 import { alertEpisode, limitUntil, modelResult, recordAttempt, reliabilityDatabase } from "../provider-profiles/pool-health.js";
 import { canTryAnotherModel, classifyPoolAttemptFailure, PoolAttemptFailure } from "../provider-profiles/pool-execution.js";
 import type { PreferredModel } from "../provider-profiles/preferred-models.js";
+import { currentClaudeModel } from "../retired-models.js";
 import type { RoutedPoolModel, TurnSubscriptionPool } from "./harness-chat.js";
 
 export const modelEngine = (provider: string) => provider === "anthropic" ? "claude"
@@ -139,7 +140,9 @@ async function findMemberModel(member: PoolProfileContext, entry: PreferredModel
 
 export async function runOrderedPool(session: HarnessSession, pool: TurnSubscriptionPool, initial: HarnessModelSettings, input: HarnessPrompt, options: Options) {
   const request = options.request ?? randomUUID();
-  const choices = pool.preferredModels ?? [];
+  // A pool saved on a retired Claude release ("claude-opus-5-5") tries the family's current model, once.
+  const choices = (pool.preferredModels ?? []).map(model => model.provider === "claude" ? { ...model, modelId: currentClaudeModel(model.modelId) } : model)
+    .filter((model, index, all) => all.findIndex(other => other.provider === model.provider && other.modelId === model.modelId) === index);
   const current = {provider:pool.harnessId==="codex"?"codex":initial.provider,modelId:initial.modelId};
   const startsWithCurrent = !choices.length || Object.keys(pool.fallbackModels).length > 0;
   const order: Array<PreferredModel | RoutedPoolModel> = pool.routedModels ?? (startsWithCurrent

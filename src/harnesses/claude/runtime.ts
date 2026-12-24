@@ -18,6 +18,7 @@ import { listRunningClaudeSessions, stopClaudeSession } from "../../claude-runti
 import { agentCredentialContext, agentEnvironment, persistConversationSecretAccounts } from "../../secrets.js";
 import { getSettings } from "../../settings.js";
 import { claudeConversationDefault } from "../claude.defaults.js";
+import { currentClaudeModel } from "../../retired-models.js";
 import { claudeModelLabel, effortIds } from "./models.js";
 import type { ChatMessage, ContextUsage, SessionStatus } from "../../types.js";
 import { stopProcessGroup } from "../process-lifecycle.js";
@@ -78,7 +79,7 @@ class ClaudeSession implements HarnessSession {
     const defaults = options.sessionPath ? claudeConversationDefault : getSettings().conversationDefaults.claude;
     this.config = {
       provider: "claude",
-      modelId: defaults.modelId,
+      modelId: currentClaudeModel(defaults.modelId),
       reasoning: options.sessionPath ? "default" : defaults.thinkingLevel,
     };
     this.nativeFile = options.sessionPath?.replace(/^claude:/, "");
@@ -332,7 +333,8 @@ class ClaudeSession implements HarnessSession {
       ? settings.enabledTools?.find((name) => !this.availableTools.includes(name))
       : undefined;
     if (unknown) throw new Error(`Unknown tool: ${unknown}`);
-    this.config = { provider: settings.provider, modelId: settings.modelId, reasoning: settings.reasoning };
+    // A conversation, queued prompt or pool saved on a retired release runs on its family's current model.
+    this.config = { provider: settings.provider, modelId: currentClaudeModel(settings.modelId), reasoning: settings.reasoning };
     this.enabledTools = settings.enabledTools === undefined ? undefined : [...settings.enabledTools];
   }
 

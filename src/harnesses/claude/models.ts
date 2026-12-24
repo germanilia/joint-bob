@@ -6,6 +6,7 @@ import { getSettings } from "../../settings.js";
 import { execFile } from "../../subprocess.js";
 import { selectedClaudeEnvironment } from "../../provider-profiles/execution.js";
 import type { HarnessModel } from "../runtime.js";
+import { currentClaudeModel } from "../../retired-models.js";
 
 export const effortIds = ["default", "low", "medium", "high", "xhigh", "max"];
 type ClaudeModel = HarnessModel & { provider: "claude" };
@@ -18,6 +19,18 @@ let modelCache: { executable: string; at: number; models: Promise<ClaudeModel[]>
 /** The last catalogue the CLI reported, with the pinned model each entry resolves to. */
 let reported: Array<ClaudeModel & { resolved: string }> = [];
 
+/**
+ * "Opus 5.6" for an entry the CLI names "Opus" that resolves to claude-opus-5-6. A CLI without a working sign-in names its
+ * aliases without a version, so the same model read "Opus" in one project and "Opus 5.6" in another.
+ * fix: the Claude picker switched to Default / Opus / Sonnet / Fable / Haiku after a turn in a signed-out project (Mac, 2026-12-24).
+ */
+function releaseLabel(displayName: string, resolved: string): string {
+  if (/\d/.test(displayName)) return displayName;
+  const release = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[1m\])?$/i.exec(resolved);
+  if (!release || release[1].toLowerCase() !== displayName.toLowerCase()) return displayName;
+  return `${displayName} ${release[2]}${release[3] ? `.${release[3]}` : ""}`;
+}
+
 function parseCatalogue(entries: unknown): Array<ClaudeModel & { resolved: string }> {
   if (!Array.isArray(entries)) throw new Error("Invalid Claude model catalogue");
   const models = new Map<string, ClaudeModel & { resolved: string }>();
@@ -28,12 +41,13 @@ function parseCatalogue(entries: unknown): Array<ClaudeModel & { resolved: strin
     const levels = supportsEffort === true && Array.isArray(supportedEffortLevels)
       ? ["default", ...supportedEffortLevels.filter((level): level is string => typeof level === "string" && effortIds.includes(level))]
       : ["default"];
+    const resolved = typeof resolvedModel === "string" && resolvedModel ? resolvedModel : value;
     models.set(value, {
       provider: "claude",
       id: value,
-      label: typeof displayName === "string" && displayName.trim() ? displayName.trim() : value,
+      label: typeof displayName === "string" && displayName.trim() ? releaseLabel(displayName.trim(), resolved) : value,
       thinkingLevels: levels,
-      resolved: typeof resolvedModel === "string" && resolvedModel ? resolvedModel : value,
+      resolved,
     });
   }
   if (!models.size) throw new Error("Claude reported no models");
@@ -46,7 +60,8 @@ export function claudeModelsFromCatalogue(entries: unknown): ClaudeModel[] {
 }
 
 /** The CLI's name for a model ID, including pinned IDs that an alias resolves to. */
-export function claudeModelLabel(id: string): string {
+export function claudeModelLabel(saved: string): string {
+  const id = currentClaudeModel(saved);
   const exact = reported.find((model) => model.id === id);
   if (exact) return exact.label;
   const pinned = reported.find((model) => model.resolved === id && model.id !== "default");
