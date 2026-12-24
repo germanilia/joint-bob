@@ -151,7 +151,8 @@ app.post("/api/cluster/v2/update/install", async (request, response, next) => {
   }
 });
 
-app.use((error: unknown, request: Request, response: Response, _next: NextFunction) => {
+/** The application's final error handler; server.ts installs it once every route is registered. */
+export function answerRouteError(error: unknown, request: Request, response: Response, _next: NextFunction): void {
   // body-parser's abort: the client went away mid-upload, so there is nobody to answer and nothing to fix.
   if ((error as { type?: unknown } | null)?.type === "request.aborted") {
     console.warn(`${request.method} ${request.path} aborted by the client`);
@@ -190,4 +191,4 @@ app.use((error: unknown, request: Request, response: Response, _next: NextFuncti
   const conflict = error instanceof ConversationTransferError || error instanceof TaskWorkspaceError || error instanceof ProjectDirectoryImportError || error instanceof ProjectLockedError;
   if (!conflict) console.error("Unhandled %s %s error", request.method, request.path, error);
   sendError(response, conflict ? 409 : 500, message);
-});
+}

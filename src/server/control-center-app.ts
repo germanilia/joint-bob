@@ -199,14 +199,17 @@ export async function nextAppSteps(session: AuthSession, input: AppStepInput): P
   try {
     raw = await deps.decide(input, session);
   } catch (error) {
-    if (error instanceof BobModelError && error.stale) {
+    const tookTooLong = error instanceof Error && error.name === "TimeoutError";
+    if (tookTooLong || (error instanceof BobModelError && error.stale)) {
       const db = await bobDatabase();
       const reply = appendBobMessage(db, session.accountId, {
         role: "bob",
-        text: `Bob's UI model is unavailable (${error.message}). Choose a working UI model in Bob's settings.`,
+        text: tookTooLong
+          ? "Bob's UI model took too long to answer. Try again, or choose another UI model in Bob's settings."
+          : `Bob's UI model is unavailable (${error.message}). Choose a working UI model in Bob's settings.`,
         importance: "needs-you",
-        via: "UI operator · model unavailable",
-        actions: [{ id: "bob.open-settings", label: "Open Bob settings", style: "primary", data: { role: error.role } }],
+        via: tookTooLong ? "UI operator · no answer in time" : "UI operator · model unavailable",
+        actions: [{ id: "bob.open-settings", label: "Open Bob settings", style: "primary", data: { role: "ui" } }],
       });
       return { steps: [], finished: true, reply };
     }

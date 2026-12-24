@@ -5,8 +5,7 @@ trustSystemAuthorities();
 import { registerStoredSecretsForLogging } from "./secrets.js";
 // Composition root. Route modules register on the shared Express app when they
 // load, so they are imported here in the original registration order: the /api
-// auth gate in routes/core must run before every protected route, and the error
-// handler in routes/updates must come last.
+// auth gate in routes/core must run before every protected route.
 import { failUnobservedConversationWorkAfterRestart, retireUnreachableConversationWorkAfterRestart } from "./conversation-work.js";
 import { openMergeTransactionCount, recoverMergeTransactions } from "./merge-journal.js";
 import { getProject } from "./store.js";
@@ -49,7 +48,7 @@ import { activateManagedHarnesses, loadHarnessVersions, startHarnessUpdateSchedu
 import { configurePiSdkSwitch } from "./pi-sdk-switch.js";
 import { prepareForUpdate } from "./server/realtime.js";
 import { harnessSessionBusy, harnessSessions } from "./server/harness-sessions.js";
-import { clusterWorkAllowed, flags, port, server } from "./server/state.js";
+import { app, clusterWorkAllowed, flags, port, server } from "./server/state.js";
 import { browserRuntime, closeBrowserRuntime } from "./server/browser.js";
 import { reconcileAssistantRecoveryReceipts, recoverPendingUpdateRuns } from "./server/update-recovery-runs.js";
 import { recoverInterruptedTurns } from "./update-recovery.js";
@@ -153,10 +152,14 @@ import "./file-sync/routes.js";
 import "./server/routes/webhooks.js";
 import "./server/routes/aidlc.js";
 import "./server/routes/aidlc-workspace.js";
-import "./server/routes/updates.js";
+import { answerRouteError } from "./server/routes/updates.js";
 import "./server/routes/not-found.js";
 import { closeManagedMcpClients } from "./server/routes/managed-mcp.js";
 export { app, createApp, server } from "./server/state.js";
+
+// Last, so that it covers every route. This cannot depend on the import order: a route module that waits for
+// a top-level await registers its routes after the modules that do not.
+app.use(answerRouteError);
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   installServiceLogging();
