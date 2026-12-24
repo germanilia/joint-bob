@@ -381,7 +381,7 @@ for (const kind of ["planner", "decision", "memory"]) {
     feedback.textContent = "Testing saved model…";
     try {
       const result = await api("/api/bob-master/test-model", {
-        method: "POST", body: JSON.stringify({ kind }), signal: AbortSignal.timeout(45000),
+        method: "POST", body: JSON.stringify({ kind }), quietStatuses: [502], signal: AbortSignal.timeout(45000),
       });
       if (!feedback.textContent) return;
       feedback.dataset.state = "passed";

@@ -315,7 +315,8 @@ export function initBobSettingsUi({ container, memoryMount }) {
       status.className = "bob-model-status";
       status.textContent = "Testing…";
       try {
-        const res = await api("/api/control-center/bob/test-model", { method: "POST", body: JSON.stringify({ role: role.id }) });
+        // A model that does not answer is what the test finds out: the card says so, and it is no fault of the app.
+        const res = await api("/api/control-center/bob/test-model", { method: "POST", body: JSON.stringify({ role: role.id }), quietStatuses: [400, 403, 422, 502] });
         status.textContent = res.message;
         status.classList.add("ok");
       } catch (error) {
