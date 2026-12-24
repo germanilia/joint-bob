@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { AuthSession } from "../src/auth.js";
 import { bobSpokenText } from "../src/server/bob-speech.js";
-import { checkedSteps, needsYes, parseAppAnswer, type AppControl } from "../src/server/control-center-app.js";
+import { checkedSteps, needsYes, nextAppSteps, parseAppAnswer, setAppDecider, type AppControl } from "../src/server/control-center-app.js";
 
 const control = (id: string, kind: AppControl["kind"], label: string, section = "", extra: Partial<AppControl> = {}): AppControl => ({ id, kind, label, section, ...extra });
 const controls = [
@@ -39,4 +40,14 @@ test("the agent's answer counts only when it has the asked shape", () => {
 
 test("Bob says his words without markdown, addresses or link tokens", () => {
   assert.equal(bobSpokenText("**Two** are running: [[conversation:3]]\n- `build`\n- [docs](https://example.com/a)"), "Two are running: \nbuild\ndocs");
+});
+
+test("a UI model that does not answer in time is told in the chat and ends the run", async () => {
+  setAppDecider(async () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); });
+  const session = { accountId: "acc-1", userId: "acc-1", username: "acc-1", role: "admin" } as AuthSession;
+  const answer = await nextAppSteps(session, { goal: "Open the costs", screen: "Home", text: "", places, controls, done: [], undoable: false });
+  assert.deepEqual(answer.steps, []);
+  assert.equal(answer.finished, true);
+  assert.match(answer.reply!.text, /took too long to answer\. Try again/);
+  assert.equal(answer.reply!.actions?.[0]?.id, "bob.open-settings");
 });
