@@ -381,7 +381,7 @@ export function createInboxSelection({ id, allCards, visibleCards, afterChange, 
   count.dataset.testid = `${id}-selected-count`;
   const chosen = () => allCards().filter((card) => selected.has(keyOf(card)));
   const allShown = button("inbox-bar-button", `${id}-select-all`, "All shown", () => {
-    for (const card of visibleCards()) selected.add(keyOf(card));
+    for (const card of visibleCards()) if (!card.teamAlert) selected.add(keyOf(card));
     emitView();
   });
   const markReadButton = button("inbox-bar-button", `${id}-mark-read`, "Mark reviewed", () => {

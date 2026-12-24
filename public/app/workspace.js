@@ -712,7 +712,9 @@ function cardRow(card, group, testid, selectable = false, nested = true) {
   copy.append(top, line, foot);
   row.append(agentTile(card.harnessId, group.dot, card.agentLabel), copy);
   // The row's own menu is one press away as well as on the right button (a menu as a mailbox's rows have).
-  if (!(selectable && isSelecting())) {
+  // A team's alert only opens its team: it has no menu, no folder and cannot be chosen (cardActionList says why).
+  const choosing = selectable && isSelecting() && !card.teamAlert;
+  if (!choosing && !card.teamAlert) {
     const more = document.createElement("span");
     more.className = "ws-row-more";
     more.setAttribute("role", "button");
@@ -735,7 +737,7 @@ function cardRow(card, group, testid, selectable = false, nested = true) {
       row.addEventListener("dragend", endDrag);
     }
   }
-  if (selectable && isSelecting()) {
+  if (choosing) {
     const box = document.createElement("i");
     box.className = "ws-check";
     box.setAttribute("aria-hidden", "true");
@@ -773,6 +775,7 @@ function markReadOnOpen(card) {
 
 /** A row's own menu (right click, or the context-menu key): put it aside or bring it back, star it, pin it, or open one of its tools. */
 function openCardMenu(card, anchor) {
+  if (card.teamAlert) return;
   const items = [];
   if (card.column === "needs-you") items.push({ label: "Snooze…", icon: "clock", testid: "inbox-row-snooze", title: "Put it aside for now: it leaves Needs you until the time you choose or something new happens", onSelect: () => chooseSnooze(card, anchor) });
   if (card.column === "snoozed") items.push({ label: "Wake", icon: "clock", testid: "inbox-row-wake", title: "Bring it back to Needs you now", onSelect: () => wakeCard(card).catch((error) => toast.error(error.message)) });
@@ -1487,7 +1490,7 @@ function renderGroupPage() {
 }
 
 function withPageActions(card, row) {
-  if (isSelecting()) return row;
+  if (isSelecting() || card.teamAlert) return row;
   const snooze = card.column === "needs-you";
   const wake = card.column === "snoozed";
   const canReply = !card.readOnly && !card.othersMachine && !card.pendingReviews?.length;

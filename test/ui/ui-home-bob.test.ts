@@ -556,3 +556,51 @@ test("Answer keeps its draft and asks before taking over an offline conversation
   assert.equal(await page.locator("body.view-chat").count(), 0, "answering stays in the inbox");
   await page.setViewportSize({ width: 1440, height: 900 });
 });
+
+test("a team's alert only opens its team: no card or row offers what a conversation can do", async () => {
+  const alert = card("team-alert:access:1", "needs-you", {
+    title: "Ninjas", harnessId: "team", agentId: "team", agentLabel: "Team", path: "", summary: "Key needed: Renew the mail key",
+    team: { id: "ninjas", name: "Ninjas" }, teamAlert: { teamId: "ninjas", kind: "access", alertId: "access:1" },
+  });
+  const waiting = card("plain", "needs-you", { title: "Plain question", reviewCheck: { needsYou: true, reason: "Which plan?" } });
+  await page.route("**/api/control-center/board*", (route) => route.fulfill({ json: { cards: [alert, waiting], projects: [{ id: "p1", name: "Joint Bob", color: null }] } }));
+  const details: string[] = [];
+  await page.route("**/api/control-center/cards/detail*", (route) => { details.push(route.request().url()); return route.fulfill({ status: 404, json: { error: "Conversation not found" } }); });
+  // The team's page is not under test: note which team is asked for, and stop there.
+  await page.evaluate(() => {
+    const opened: string[] = [];
+    Object.assign(window, { openedTeams: opened });
+    window.addEventListener("open-team-workspace", (event) => { event.stopImmediatePropagation(); opened.push((event as CustomEvent).detail.teamId); }, { capture: true });
+  });
+  const opened = () => page.evaluate(() => (window as unknown as { openedTeams: string[] }).openedTeams);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId("phone-tab-inbox").click();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("control-center-changed")));
+  const alertCard = page.getByTestId("needs-deck").getByTestId("home-card").filter({ hasText: "Ninjas" });
+  await alertCard.waitFor();
+  assert.deepEqual(await alertCard.locator("button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label"))), ["Open"]);
+  await alertCard.locator(".ws-wait-title").click();
+  assert.deepEqual(await opened(), ["ninjas"], "a tap on the card opens the team");
+  assert.equal(await page.getByTestId("need-sheet").count(), 0);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByTestId("workspace-inbox-button").click();
+  const row = (title: string) => page.getByTestId("workspace-group-needs-you").getByTestId("workspace-group-row").filter({ hasText: title });
+  await row("Plain question").getByTestId("inbox-row-menu").waitFor({ state: "attached" });
+  assert.equal(await row("Ninjas").getByTestId("inbox-row-menu").count(), 0, "the alert's row has no conversation menu");
+  // The full list has Reply and Snooze beside a conversation's row, and a box to choose it.
+  await page.getByTestId("workspace-show-all-needs-you").click();
+  const listed = (title: string) => page.getByTestId("workspace-group-page-row").filter({ hasText: title });
+  await listed("Ninjas").waitFor();
+  assert.equal(await page.getByTestId("workspace-group-page").locator(".ws-page-reply").count(), 1, "only the conversation has a quick reply");
+  await page.getByTestId("inboxPage-select").click();
+  await listed("Plain question").locator(".ws-check").waitFor();
+  assert.equal(await listed("Ninjas").locator(".ws-check").count(), 0, "an alert cannot be chosen");
+  await page.getByTestId("inboxPage-select-all").click();
+  assert.equal(await page.getByTestId("inboxPage-selected-count").innerText(), "1 selected");
+  await page.getByTestId("inboxPage-select").click();
+  await listed("Ninjas").click();
+  assert.deepEqual(await opened(), ["ninjas", "ninjas"], "a press on the row opens the team");
+  assert.deepEqual(details, [], "nothing asks for the conversation of an alert");
+});

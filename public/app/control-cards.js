@@ -29,7 +29,8 @@ export function registerBoardTool({ id, label, title = "", order = 100, run }) {
   window.dispatchEvent(new CustomEvent("control-board-tools-changed"));
 }
 
-export const cardActionList = (card) => actions.filter((action) => action.visible(card));
+/** A team's alert opens its team, where it is answered: it is no conversation, so no conversation's action suits it. */
+export const cardActionList = (card) => card.teamAlert ? [] : actions.filter((action) => action.visible(card));
 export const projectActionList = (project) => projectActions.filter((action) => action.visible(project));
 export const boardTools = () => tools;
 export function decorateCard(element, card) { for (const decorate of decorators) decorate(element, card); }

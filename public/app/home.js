@@ -126,6 +126,20 @@ export function waitingCard(card, { compact = false } = {}) {
     return node;
   };
   const quiet = element("span", "ws-wait-quiet");
+  const open = button("Open", "ghost compact ws-wait-open", "home-card-open", () => { requested = false; return openConversation(card); });
+  const arrow = chevron();
+  arrow.classList.add("ws-wait-open-chevron");
+  open.append(arrow);
+  if (card.teamAlert) {
+    // It is answered in its team, and there is no conversation to read or write to: the card, like its button, opens the team.
+    quiet.append(open);
+    actions.append(element("span", "ws-home-spacer"), quiet);
+    root.append(top, question, summary, actions);
+    root.title = "Open the team";
+    root.dataset.tap = "";
+    root.addEventListener("click", (event) => { if (!event.target.closest("a")) open.click(); });
+    return root;
+  }
   if (review) {
     // A risky step held by Guardian is answered with its own two buttons.
     actions.append(
@@ -145,10 +159,6 @@ export function waitingCard(card, { compact = false } = {}) {
   actions.append(snooze);
   const done = button("Done", "compact ghost", "home-card-done", () => markDone(card));
   done.title = card.turnRunning ? "Stop it and close it: it leaves Home, and you can open it again from its project" : "Close it: it leaves Home, and you can open it again from its project";
-  const open = button("Open", "ghost compact ws-wait-open", "home-card-open", () => { requested = false; return openConversation(card); });
-  const arrow = chevron();
-  arrow.classList.add("ws-wait-open-chevron");
-  open.append(arrow);
   quiet.append(done, open);
   actions.append(element("span", "ws-home-spacer"), quiet);
   root.append(top, question, summary, actions);
