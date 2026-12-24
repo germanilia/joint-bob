@@ -6,7 +6,7 @@ import { resolveDataDirectory } from "../data-directory.js";
 import { decrypt, encrypt, settingsDatabase } from "../settings-store.js";
 import type { MasterSettings } from "./core.js";
 import type { AskJev } from "./driver.js";
-import { defaultQuestions, memoryQuestions, thresholds } from "./driver-questions.js";
+import { defaultQuestions, keptQuestion, memoryQuestions, thresholds } from "./driver-questions.js";
 import { safeText } from "./history.js";
 import type { askPlanner } from "./providers.js";
 
@@ -38,13 +38,28 @@ export function readMemories(settings: MasterSettings): Preference[] {
   return memoryModel(settings) ? snapshot().entries : [];
 }
 
-// A direct request about memory gets a receipt, never a desktop action. The Mac handles named workflows separately.
+// Words that begin like a direct request about memory. The Mac handles named workflows separately.
 export function memoryCommand(text: string) {
   const words = text.trim().replace(/^(?:hey )?(?:bob[, ]+)?(?:please )?/i, "");
   if (/^(?:forget (?:it|that)(?:[.,!]|$)|remember (?:that|this|it|the last run) as )/i.test(words)) return false;
   if (/^(?:remember |forget |stop remembering |(?:remove|delete|clear) (?:my |the )?(?:saved )?(?:memory|memories|preference)\b)/i.test(words)) return true;
   if (/[,;.!?]\s|\b(?:and then|then|and)\s/i.test(words)) return false;
   return /^(?:my .{1,60} (?:is|are) |i (?:now |usually |always |no longer )?(?:prefer|use) |(?:from now on |always )use |use .+ (?:by default|from now on|as my default)\b)/i.test(words);
+}
+
+// A direct request about memory gets a receipt, never a desktop action. Without an answer of Jev the words are what they begin like.
+export async function aboutMemory(words: string, settings: MasterSettings, ask?: AskJev, signal?: AbortSignal) {
+  if (!memoryCommand(words)) return false;
+  if (settings.decision.provider !== "jev") return true;
+  const patience = AbortSignal.timeout(2_000), waiting = signal ? AbortSignal.any([signal, patience]) : patience;
+  const jev = ask ?? (async (state, questions) => (await import("./providers.js")).askJev(settings.decision, state, questions, waiting));
+  try {
+    const { kept } = await jev({ words }, { kept: keptQuestion });
+    return (kept as { noul: number }).noul >= thresholds.kept;
+  } catch {
+    signal?.throwIfAborted();
+    return true;
+  }
 }
 
 const instructions = `You manage Bob Master's private long-term memory. Return only {"changes":[{"key":"...","value":"..."}]}. No actions or replies.

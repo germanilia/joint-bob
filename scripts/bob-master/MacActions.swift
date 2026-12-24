@@ -40,6 +40,22 @@ enum InboxUnavailable: LocalizedError {
         return AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, ask) == noErr
     }
 
+    // The browsers of these that macOS lets Bob look through. macOS asks the browser itself, and one asleep in the
+    // background has kept it waiting for 14 s: Bob asks beside his own work, and leaves out one that takes over a second.
+    static func scriptable(_ ids: [String], may: @escaping @Sendable (String) -> Bool = { mayScript($0) }) async -> Set<String> {
+        let answers = AsyncStream<(id: String, may: Bool)> { stream in
+            for id in ids { DispatchQueue.global().async { stream.yield((id, may(id))) } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1) { stream.finish() }
+        }
+        var allowed = Set<String>(), left = ids.count
+        for await answer in answers {
+            if answer.may { allowed.insert(answer.id) }
+            left -= 1
+            if left == 0 { break }
+        }
+        return allowed
+    }
+
     // The script receives a destination over stdin. It returns only positions and browser IDs,
     // never a list of the user's tabs. Selection is a second call after the takeover checkpoint.
     // `own` is the address Bob last opened in its own tab: among several tabs that match, that one is taken.
@@ -51,7 +67,7 @@ enum InboxUnavailable: LocalizedError {
             "active": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         ])
         return try await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", tabScript], capture: true,
-                             timeout: 12, failure: "Could not verify the browser tabs. Check Automation permissions.", input: input)
+                             timeout: 3, failure: "Could not verify the browser tabs. Check Automation permissions.", input: input)
     }
 
     static let tabScript = #"""

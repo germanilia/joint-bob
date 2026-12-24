@@ -17,30 +17,49 @@ const REQUEST_TIMEOUT_MS = 25_000;
 // instruction made it quicker still, but it then left fields out and pressed again what was already done.
 const NUDGES = 3;
 // Google counts tokens per minute for each Live model by itself, and a busy minute reaches the limit: a decision about a
-// window counts 14,000. The next model then goes on, so that the work does not stop in the middle.
+// window counts 14,000. The next model then goes on, so that the work does not stop in the middle. A model at its limit
+// refuses, or says nothing at all. One that says nothing may also be slow: the next is asked beside it, and the first
+// answer counts.
 const LIMIT_MS = 60_000;
 const atLimit = new Map<string, number>();
 class AtLimit extends Error {}
 
 function inReach(model: string, accountId: string) {
   return [model, ...GOOGLE_REALTIME_MODELS.filter(other => other !== model)]
-    .find(one => (atLimit.get(one + "\n" + accountId) ?? 0) < Date.now());
+    .filter(one => (atLimit.get(one + "\n" + accountId) ?? 0) < Date.now());
 }
 
-export async function withinLimits<T>(model: string, accountId: string, ask: (model: string) => Promise<T>): Promise<T> {
-  let using = inReach(model, accountId) ?? model;
-  for (;;) {
-    try {
-      return await ask(using);
-    } catch (error) {
-      if (!(error instanceof AtLimit)) throw error;
-      atLimit.set(using + "\n" + accountId, Date.now() + LIMIT_MS);
-      const next = inReach(model, accountId);
-      if (!next) throw error;
-      using = next;
-    }
-  }
+export async function withinLimits<T>(
+  model: string, accountId: string, ask: (model: string, over: AbortSignal, silent: () => void) => Promise<T>,
+): Promise<T> {
+  const free = inReach(model, accountId), left = free.length ? free : [model], over = new AbortController();
+  let asked = 0;
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const next = () => {
+        const using = left.shift();
+        if (!using) return false;
+        const full = () => atLimit.set(using + "\n" + accountId, Date.now() + LIMIT_MS);
+        asked++;
+        ask(using, over.signal, () => { full(); next(); }).then(answer => {
+          atLimit.delete(using + "\n" + accountId);
+          resolve(answer);
+        }, error => {
+          asked--;
+          if (over.signal.aborted) return;
+          if (error instanceof AtLimit) full();
+          if ((error instanceof AtLimit || asked) && next() || asked) return;
+          reject(error);
+        });
+        return true;
+      };
+      next();
+    });
+  } finally { over.abort(); }
 }
+
+// Now and then Gemini writes what it thinks into a field of the form, behind a mark of its own: "<ctrl94>thought …" was to be the text of an email.
+const thinking = /<ctrl\d+>/;
 
 type Line = { key: string; socket: WebSocket; setup: Promise<void> };
 
@@ -126,7 +145,7 @@ function connect(model: string, accountId: string, apiKey?: string, scopeKey = "
 // gave 34 in a row (measured).
 export function prepareGoogleRealtime(model: string, accountId: string, apiKey?: string, scopeKey = "") {
   const key = model + "\n" + accountId + "\n" + scopeKey;
-  if (inReach(model, accountId) !== model || prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN) return;
+  if (inReach(model, accountId)[0] !== model || prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN) return;
   closeGoogleRealtime();
   prepared = connect(model, accountId, apiKey, scopeKey);
   idleTimer = setTimeout(() => {
@@ -148,7 +167,7 @@ export function askGoogleRealtime(
   apiKey?: string,
   scopeKey = "",
 ) {
-  return withinLimits(chosen, accountId, async model => {
+  return withinLimits(chosen, accountId, async (model, over, silent) => {
     signal?.throwIfAborted();
     const key = model + "\n" + accountId + "\n" + scopeKey;
     clearIdleTimer();
@@ -158,9 +177,8 @@ export function askGoogleRealtime(
     const line = waiting ?? connect(model, accountId, apiKey, scopeKey);
     // Pre-warm the next clean session immediately in persistent mode so back-to-back steps skip the handshake.
     if (autoWarm && !signal?.aborted) prepareGoogleRealtime(chosen, accountId, apiKey, scopeKey);
-    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-    const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    return googleRealtimeAnswer(line.socket, model, prompt, active, output, image, line.setup, schema, silence);
+    const active = AbortSignal.any([over, AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...(signal ? [signal] : [])]);
+    return googleRealtimeAnswer(line.socket, model, prompt, active, output, image, line.setup, schema, silence, silent);
   });
 }
 
@@ -183,6 +201,7 @@ export async function googleRealtimeAnswer(
   setup = setupReady(socket, model),
   schema?: PlannerSchema,
   silence?: number,
+  silent: () => void = () => undefined,
 ) {
   const toolName = geminiToolNameFor(schema);
   const parts: object[] = [{ text: `Call ${toolName} once. ${prompt}` }];
@@ -224,6 +243,7 @@ export async function googleRealtimeAnswer(
       }
       const call = msg.toolCall?.functionCalls?.[0];
       if (call) {
+        if (thinking.test(JSON.stringify(call.args))) return reject(new Unanswered("Google Realtime wrote what it thinks into its answer. Try again."));
         try { resolve(extractGeminiToolArgs(call, schema, output)); }
         catch (error) { reject(error); }
         return;
@@ -256,7 +276,7 @@ export async function googleRealtimeAnswer(
     };
     closeListener = (code: number, reason: Buffer) => reject(closeReason(code, reason));
     errorListener = () => reject(new Unanswered("Google Realtime encountered a connection error."));
-    endWatch = watchSilence(socket, silence, () => reject(new Unanswered("Google Realtime stopped answering. Try again.")));
+    endWatch = watchSilence(socket, silence, silent);
     socket.on("message", receiveListener);
     socket.once("close", closeListener);
     socket.once("error", errorListener);

@@ -230,7 +230,9 @@ export async function askPlanner(config: ProviderConfig, prompt: string, signal?
       ? (config.provider === "openai-realtime" ? bobRealtimeCredential(secretAccountId, ctx.actingAccount) : bobGoogleRealtimeCredential(secretAccountId, ctx.actingAccount))
       : undefined;
     const scopeKey = ctx?.accountId ?? "";
-    return askTwice(silence => realtime(model, secretAccountId, text, new ModelOutput(onStep), signal, image, schema, persistentRealtime, silence, apiKey, scopeKey), signal);
+    // Google has a next model to ask beside a silent one, so that begins sooner: 98 of 100 answers came within 3 s.
+    return askTwice(silence => realtime(model, secretAccountId, text, new ModelOutput(onStep), signal, image, schema, persistentRealtime, silence, apiKey, scopeKey), signal,
+      config.provider === "google-realtime" ? 4_000 : undefined);
   }
   if (ctx?.isAdmin === false) throw new Error("This provider requires node administrator access.");
   const messages = [{ role: "user", content: text }];
@@ -275,14 +277,19 @@ export async function askPlannerText(
   throw new Error("Configure an assistant provider and its model.");
 }
 
-async function scores(config: ProviderConfig, state: string, questions: Record<string, string>, signal?: AbortSignal, ctx?: ProviderExecutionContext) {
+// What the decision model is asked. A hard question also says what counts as a yes and what as a no: asked in one long
+// text instead, Jev said yes to things it should not have (measured).
+export type Check = string | { instructions: string; criteria: { true: string; false: string } };
+
+async function scores(config: ProviderConfig, state: string, questions: Record<string, Check>, signal?: AbortSignal, ctx?: ProviderExecutionContext) {
   if (config.provider === "jev" || config.provider === "laya") {
     if (config.provider === "laya" && ctx?.isAdmin === false) throw new Error("Laya requires node administrator access.");
     const base = config.provider === "jev" ? (process.env.JOINT_BOB_TYPESAFE_ENDPOINT?.replace(/\/v1\/systemone$/, "") ?? "https://api.typesafe.ai") : config.endpoint;
     if (!base) throw new Error("Enter the Laya URL.");
     const result = await post(config, urlFor(base, "/v1/systemone"), {
       state, model: config.model ?? (config.provider === "jev" ? "jev-latest" : "multilingual"),
-      questions: Object.fromEntries(Object.entries(questions).map(([id, instructions]) => [id, { type: "noul", instructions }])),
+      questions: Object.fromEntries(Object.entries(questions).map(([id, check]) =>
+        [id, { type: "noul", ...(typeof check === "string" ? { instructions: check } : check) }])),
     }, signal, false, undefined, {}, ctx);
     const { answers } = z.object({ answers: z.record(z.string(), z.object({ noul: probability })) }).parse(result);
     return Object.fromEntries(Object.entries(answers).map(([key, answer]) => [key, answer.noul]));
@@ -291,7 +298,8 @@ async function scores(config: ProviderConfig, state: string, questions: Record<s
     if (ctx?.isAdmin === false) throw new Error("OpenAI Decisions requires node administrator access.");
     const result = await post(config, "https://api.openai.com/v1/decisions", {
       model: config.model ?? "gpt-6-luna", input: [{ role: "user", content: [{ type: "input_text", text: state }] }],
-      questions: Object.entries(questions).map(([name, instructions]) => ({ name, type: "predicate", instructions })),
+      questions: Object.entries(questions).map(([name, check]) => ({ name, type: "predicate", instructions: typeof check === "string" ? check
+        : check.instructions + " Yes: " + check.criteria.true + " No: " + check.criteria.false })),
     }, signal, false, undefined, {}, ctx);
     const { answers } = z.object({ answers: z.array(z.object({
       name: z.string(), type: z.literal("predicate").optional(),
@@ -340,7 +348,7 @@ export async function askSight(config: ProviderConfig, state: unknown, questions
 }
 
 // `yes` is how sure the decision model has to be of a yes, and `no` how unsure of it for a no.
-export async function checkCandidate(config: ProviderConfig, question: string, evidence: string, signal?: AbortSignal, yes = 0.85, no = 0.15, ctx?: ProviderExecutionContext): Promise<boolean | undefined> {
+export async function checkCandidate(config: ProviderConfig, question: Check, evidence: string, signal?: AbortSignal, yes = 0.85, no = 0.15, ctx?: ProviderExecutionContext): Promise<boolean | undefined> {
   if (config.provider === "local") return;
   const score = probability.parse((await scores(config, evidence, { check: question }, signal, ctx)).check);
   return score >= yes ? true : score <= no ? false : undefined;

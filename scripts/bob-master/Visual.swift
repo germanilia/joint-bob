@@ -145,7 +145,7 @@ extension Desktop {
             down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)
             up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
         } else {
-            let codes: [String: CGKeyCode] = ["returnKey": 36, "tabKey": 48, "downKey": 125, "upKey": 126, "escapeKey": 53]
+            let codes: [String: CGKeyCode] = ["returnKey": 36, "tabKey": 48, "downKey": 125, "upKey": 126, "escapeKey": 53, "deleteKey": 51]
             guard let code = codes[kind], let focused = try attribute(app, kAXFocusedUIElementAttribute),
                   CFEqual(focused, element) else { throw MasterError("Keyboard focus changed. No key was sent.") }
             down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)
@@ -162,7 +162,9 @@ extension Desktop {
     // Types text as keys, for an editor that says yes to a text change and shows none. The keys go to the app only,
     // and only while it is in front with this field holding the keyboard focus. One key event carries twenty UTF-16
     // units at most. A line break is Shift+Return, which no message box takes for "send".
-    func typeText(_ text: String, into element: AXUIElement) async throws {
+    // With `follows` Bob waits until each key shows in the field. An app that is busy can lose one, as Outlook did while a new
+    // email filled its window, and a key that has not shown after most of a second is sent again.
+    func typeText(_ text: String, into element: AXUIElement, follows: Bool = false) async throws {
         guard let part = try part(element, Part.kind), let role = try role(of: part) else { throw AppUnreadable() }
         guard role != "AXSecureTextField" else {
             throw MasterError("Bob types nothing into a password field. That part is yours.")
@@ -188,16 +190,32 @@ extension Desktop {
                 post(event, to: pid)
             }
         }
+        let held = { (try? self.attribute(element, kAXNumberOfCharactersAttribute)) as? Int }
+        var follows = follows, shown = false
+        func send(_ code: CGKeyCode, _ flags: CGEventFlags, _ units: [UniChar]) async throws {
+            let before = follows ? held() : nil
+            try key(code, flags, units)
+            guard let before else {
+                if !units.isEmpty { try await Task.sleep(for: .milliseconds(12)) }
+                return
+            }
+            for turn in 1...300 {
+                if let now = held(), now != before { shown = true; return }
+                // Not every field says how much it holds. One that shows nothing of the first key gets the others at a steady pace.
+                if turn == 50, !shown { follows = false; return }
+                if turn == 140 { try key(code, flags, units) }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
         for (index, line) in text.components(separatedBy: "\n").enumerated() {
-            if index > 0 { try key(36, .maskShift, []) }
+            if index > 0 { try await send(36, .maskShift, []) }
             var units = Array(line.utf16)
             while !units.isEmpty {
                 // A character of two units is never cut in half.
                 var count = min(20, units.count)
                 if count < units.count, UTF16.isLeadSurrogate(units[count - 1]) { count -= 1 }
-                try key(0, [], Array(units.prefix(count)))
+                try await send(0, [], Array(units.prefix(count)))
                 units.removeFirst(count)
-                try await Task.sleep(for: .milliseconds(12))
             }
         }
     }

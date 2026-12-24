@@ -31,16 +31,39 @@ export const thresholds = {
   here: 0.7,      // what the person searches for is something of the app in front. Asked with the options in both orders too
   page: 0.9,      // a page of a website is in front and the request is carried out on that website. Asked with the options in
                   // both orders, and both have to say so: of 84 requests, 39 of the 40 for the website passed and no other one
-  follows: 0.85,  // the words lean on the request before them, so they are read with it and not as a new command. Measured on
-                  // 42 requests: leaning ones gave 0.90 or more in 19 of 20, and ones that stand alone 0.60 or less in 17 of 19
+  away: 0.5,        // the request needs another website or a search of the web first. Of 125 made-up requests the 38 that do gave
+                  // 0.58 or more, and the 87 for the page in front or for the browser itself 0.09 or less
+  follows: 0.7,   // the words lean on the request before them, or on the work they interrupt, so they are read with it and not as a new
+                  // command: after finished work, after a question of Bob's and in the middle of it. Of 173 made-up words that lean 170 gave
+                  // 0.72 or more ("another one for five" 0.59), and of 422 that stand alone 419 gave 0.69 or less
   shown: 0.5,     // words that lean on a request can be carried out on the page that request opened. Measured on 18
                   // follow-ups: the 9 for the page ("which one is the cheapest") gave 0.83 or more, the 9 that take
                   // something elsewhere or name another place ("put those links into a mail") 0.07 or less
   dictated: 0.2,  // dictation scored 0.33 and up, the same personal facts alone scored at most 0.08
   private: 0.65,  // “please forget my email app” scored 0.47, private requests scored 0.86 and up
   memory: 0.25,   // possible evidence only. A language model must verify every change.
+  kept: 0.45,     // words that begin like a request about the memory are about it: of 63 made-up ones the 30 that are gave 0.51 or more,
+                  // and the 33 about the work in hand or something wrong now ("forget the table", "my screen is too dark") 0.33 or less
+  heldHere: 0.7,  // the links Bob holds go into what is open in front: of 64 made-up requests the 25 that ask for it gave 0.78 or more, and
+                  // 35 of the 39 others 0.53 or less. The four that gave more name another place, which the wording shows
+  known: 0.4,     // a flow Bob learned in this app may be what is asked for: of 57 made-up requests 16 of the 17 such ones gave 0.54 or
+                  // more, and the 40 others 0.33 or less
   transfer: 0.75, // reuse of the same material across apps scored 0.79–0.92. Independent commands scored at most 0.50.
   defaultApp: 0.85, // the whole job belongs in this kind of app, and the person left the choice open
+  whole: 0.2,     // a plan that ends with a page or an app does all the person asked for: of 30 such plans, the 14 complete ones
+                  // gave 0.34 or more, 13 of them 0.86 or more, and the 16 that stop too early 0.14 or less
+  needsPage: 0.7, // what follows a page in a plan needs that page read: of 24 made-up plans the 12 that do gave 0.71 or more, and
+                  // the others 0.14 or less, but one gave 0.67
+  doing: 0.6,       // the person wants something done, and the planning model only replied: of 43 made-up requests the 23 for work gave 0.81
+                  // or more, but "write down what …" 0.31, and the 20 that only want to be told something 0.08 or less
+  links: 0.5,     // the person wants the links of a page themselves: of 48 made-up requests the 24 that do gave 0.76 or more, and the
+                  // 24 that want something a page says 0.20 or less
+  goesOn: 0.6,    // a request asks for more than what the person does in System Settings or Terminal: of 27 made-up ones the 12
+                  // that do gave 0.69 or more and the others 0.42 or less
+  ownText: 0.6,     // what the person wants written is a text of its own: of 116 made-up requests the 56 for one gave 0.61 or more,
+                  // but one 0.54, and the others 0.51 or less, but "write a reply …" 0.70
+  newMail: 0.78,    // a new email that can be opened at once: of 78 made-up requests 25 of the 29 for one gave 0.86 or more and 4 0.54 or
+                  // less, and the others 0.35 or less, but "write a letter …" 0.71
   maxSteps: 6,
 };
 
@@ -76,6 +99,29 @@ export function memoryQuestions(sentences: string[]): Record<string, JevQuestion
   };
   return questions;
 }
+
+// "Forget about the email, just put the body" begins like a request about the memory and is about the work.
+export const keptQuestion: JevQuestion = { type: "noul",
+  instructions: "`words` is what a person says to an assistant that operates their Mac. Besides that, the assistant keeps a list of lasting facts and "
+    + "preferences about the person, such as their name or their favourite email app. Do `words` give it something for that list, or change or remove "
+    + "something on it?",
+  criteria: {
+    true: "The person tells a lasting fact or preference about themselves, or tells the assistant to remember one, or to forget one or all of them, also "
+      + "when they only name what it is about.",
+    false: "`words` are about work or a problem of this moment: leaving out or dropping a step, a recipient, an item or an idea, doing something else "
+      + "instead, not leaving something out, or something that is wrong now.",
+  } };
+
+// Asked while Bob holds links and another app than the browser is in front: "put the videos in the body".
+export const heldQuestion: JevQuestion = { type: "noul",
+  instructions: "An assistant that operates a Mac collected a list of links for the person a moment ago, such as videos, articles or products, and still "
+    + "holds it. The person is in the app `app` now and says `request`. Do they want that list put into what is open there?",
+  criteria: {
+    true: "They want those links, videos, results or things written into the mail, the note, the document or the text that is open in `app`, in whatever "
+      + "words, such as \"put the videos in the body\", \"paste them here\" or \"you forgot the links\".",
+    false: "They want the list in another app or in a new item, or something else: a new search or other links, one of them opened, played or removed, an "
+      + "answer about them, a change to the text, its subject, its look or its recipient, something else written, or what is there sent, saved or closed.",
+  } };
 
 export function defaultQuestions(defaults: string[]): Record<string, JevQuestion> {
   return Object.fromEntries(defaults.map((_, i) => ["app" + i, {
@@ -235,13 +281,18 @@ export const sites: Record<string, { home: string; search?: string; unasked?: bo
 
 // A whole job done in one go. Jev picks one, says on its own whether it fits, and picks each value it needs.
 export type SlotValue = string | number | App;
-// `otherwise` is the value of a choice the request does not have to make.
-export interface RoutineSlot { kind: "app" | "text" | "choice" | "number"; say: string; values?: Record<string, string>; otherwise?: string }
+// `otherwise` is the value of a choice the request does not have to make. `without` holds names, in lower case, that are
+// no part of the words a text slot asks for.
+export interface RoutineSlot { kind: "app" | "text" | "choice" | "number"; say: string; values?: Record<string, string>; otherwise?: string; without?: string[] }
 export interface Routine {
   id: string;
   say: string;
   // A flow Bob learned: after its steps Bob goes on in the same window with the whole request.
   goesOn?: boolean;
+  // Its steps end with work on the whole request, so nothing is left to decide after them.
+  last?: boolean;
+  // When the person asks for it and when they do not, where `say` alone does not tell the two apart.
+  fits?: { true: string; false: string };
   slots: Record<string, RoutineSlot>;
   // The steps with the values put in, or what to tell the person when they cannot be carried out. `app` is the app
   // Bob is working in when the routine starts, and `working` names the app its steps end in.
@@ -249,7 +300,8 @@ export interface Routine {
 }
 
 // `within` names the app when the rules read the whole request as work inside one app.
-export interface Situation { request: string; done: string[]; app: string; apps: App[]; routines: Routine[]; within?: string }
+// `words` is the request without the browser it names as the place to open a page in: what a value can be taken from.
+export interface Situation { request: string; words: string; done: string[]; app: string; apps: App[]; routines: Routine[]; within?: string }
 
 const scene = "A person said `request` to an assistant that operates their Mac for them. `done` lists the steps the assistant has "
   + "already carried out for this request, in order; an empty list means nothing has been done yet. `app` is the app the assistant is working in.";
@@ -306,7 +358,8 @@ export function numbersIn(request: string): number[] {
 function slotList(slot: RoutineSlot, apps: App[], textSpans: string[]): Options {
   if (slot.kind === "app") return listed("a", apps.map(app => [app, app.name]), "The request does not say, or the app is not in this list");
   if (slot.kind === "choice") return listed("v", Object.entries(slot.values!), "The request does not say");
-  return listed("s", textSpans.map(text => [text, text]), "The request does not say");
+  const offered = textSpans.filter(text => !slot.without?.some(name => (" " + text.toLowerCase() + " ").includes(" " + name + " ")));
+  return listed("s", offered.map(text => [text, text]), "The request does not say");
 }
 
 // The values a standard action can need. Each is asked whether or not the step turns out to need it.
@@ -342,7 +395,7 @@ function routineQuestions(routines: Routine[], apps: App[], textSpans: string[])
   };
   for (const routine of routines) {
     questions["fits." + routine.id] = { type: "noul", instructions: scene + " One of the person's saved routines does this: " + routine.say
-      + ". Is that what the person is asking for now?" };
+      + ". Is that what the person is asking for now?", ...(routine.fits ? { criteria: routine.fits } : {}) };
     for (const [name, slot] of Object.entries(routine.slots)) {
       if (slot.kind === "number") continue;
       const id = "flow." + routine.id + "." + name;
@@ -448,10 +501,14 @@ export function unfinishedQuestions(task: string, words: string, apps: string[])
   const questions: Record<string, JevQuestion> = {
     follows: {
       type: "noul",
-      instructions: "A Mac assistant is in the middle of `task`. The person interrupts with `words`. Are they changing or adding to that same task?",
+      instructions: "A Mac assistant is in the middle of `task`. The person interrupts with `words`. Do `words` lean on `task`, so that the "
+        + "assistant cannot carry them out properly without knowing it?",
       criteria: {
-        true: "Correct a detail or the destination, add or omit content, clarify what to use, or continue part of the unfinished task.",
-        false: "Abandon it, give a new independent command, or ask for a different task. Just launching an app is independent.",
+        true: "They correct, complete or change it: a detail, the destination, who or what it is about, or a part of what it makes, such as "
+          + "the text, the recipient, a row or the title. Or they say how it is to be done, how many or which ones, or what to leave out.",
+        false: "They are a complete request of their own that makes full sense without `task`, also when it is about the same app or the "
+          + "same subject: opening something, a search, a timer, a setting, a question, or something the assistant is to remember. Or they "
+          + "give `task` up.",
       },
     },
   };
@@ -484,9 +541,12 @@ export function followQuestions(earlier: string, outcome: string, words: string)
       + "them out properly without knowing it?",
       criteria: {
         true: "`words` correct or complete the earlier request, answer what the assistant asked, tell it to try again, go on or do "
-          + "it differently, or point at something from it with words such as \"that one\", \"it\", \"there\", \"instead\" or \"again\"",
+          + "it differently, or point at something or somebody from it with words such as \"that one\", \"it\", \"him\", \"there\", "
+          + "\"instead\" or \"again\". Or they change what the assistant made: they add to it, or name a part of it, such as \"the "
+          + "text\", \"the recipient\", \"the last row\" or \"the title\"",
         false: "`words` are a complete request of their own and make full sense without the earlier one, also when they are about "
-          + "the same app or the same subject",
+          + "the same app or the same subject. So are words about the Mac itself, such as a screenshot or a setting, and about what "
+          + "the assistant is to remember",
       } },
     // Whether those words stay on the page the earlier request opened: "which one is the cheapest" does, "put those
     // links into an email" does not.
@@ -514,11 +574,22 @@ const places = {
   other: "Somewhere else: in another app or on another website the person names, in the computer's own settings, windows, files or "
     + "sound, or it is a question or a remark and not a task for a website.",
 };
+const awayQuestion: JevQuestion = { type: "noul",
+  instructions: "`request` is what a person asked their assistant to do while a page of the website named in `website` is open in front of "
+    + "them. Is that page of no use for this, so that the assistant has to open another website or search the web first?",
+  criteria: {
+    true: "They name or mean another website, such as a newspaper, their bank or a shop, or want something that the web has and this "
+      + "website does not, such as the weather, a fact, a recipe or a pizza.",
+    false: "They want something of this website or of the page that is open, such as reading, searching, choosing, changing or filling in "
+      + "something there. Or it is about something the page shows, such as \"this hotel\" or \"its maker\", also when that is then looked up, "
+      + "compared or written down elsewhere. Or it is about the browser itself, such as its tabs, windows, bookmarks, history, downloads or "
+      + "settings.",
+  } };
 export function placeQuestions(request: string, website: string) {
   const instructions = "`request` is what a person asked their assistant to do while a page of the website named in `website` is open "
     + "in front of them. Where is this request carried out?";
   const questions: Record<string, JevQuestion> = { forward: { type: "choice", instructions, criteria: places },
-    backward: { type: "choice", instructions, criteria: Object.fromEntries(Object.entries(places).reverse()) } };
+    backward: { type: "choice", instructions, criteria: Object.fromEntries(Object.entries(places).reverse()) }, away: awayQuestion };
   return { state: { request, website }, questions };
 }
 
@@ -534,10 +605,93 @@ export const lookUpQuestion: JevQuestion = { type: "noul",
       + "or sending, also after a search. Or they want to compare what several websites or shops have.",
   } };
 
+// Asked about a plan of the planning model that ends with a page or an app. Asked to look something up and write it into
+// a note, the model at times planned only the search.
+export const wholeQuestion: JevQuestion = { type: "noul",
+  instructions: "A person said `request` to an assistant that operates their Mac for them. `steps` is all the assistant is going to do for it, in "
+    + "order. A step of kind browser opens the page of its address and does nothing there. Do `steps` do everything the person asked for?",
+  criteria: {
+    true: "Each part of `request` has its step. To look something up, to find it or to see it is done once a search for it is open: the person "
+      + "reads the results.",
+    false: "`request` also asks for something that no step does, such as writing it down, sending it, opening one of the results, playing it, "
+      + "adding it somewhere, or looking at a second place.",
+  } };
+
+// Asked where the planning model went from a page to another page, or to work in an app, and planned no reading in between.
+export const needsPageQuestion: JevQuestion = { type: "noul",
+  instructions: "A person said `request` to an assistant that operates their Mac. The assistant opens `page` and then goes on with `next`. Does it have to "
+    + "read `page` first, because what it does or says afterwards needs something that the page shows?",
+  criteria: {
+    true: "Something from the page is used afterwards, such as a number, a name, a price, an address, a time or a text to write down, to send, to sum up or "
+      + "to compare.",
+    false: "The person only wants the page to be open, and what follows is a job of its own that needs nothing from the page.",
+  } };
+
+// Asked when the planning model answers with a reply alone. Asked to translate a sentence and write it into TextEdit, it only gave
+// the translation, and for a taxi to the airport it said that it cannot order one.
+export const doingQuestion: JevQuestion = { type: "noul",
+  instructions: "`request` is what a person said to an assistant that operates their Mac for them: it opens apps and pages, reads them, types, "
+    + "writes and presses buttons. Does the person want it to do something there, so that an answer in words alone would leave work undone?",
+  criteria: {
+    true: "They want something opened, written down, made, entered, sent, ordered, booked, bought, played, changed, saved or found on their Mac or "
+      + "on a website, also when they want an answer as well.",
+    false: "They only want to be told something, such as a fact, an explanation, a translation, an idea or a joke. Or they are only talking, "
+      + "greeting or thanking.",
+  } };
+
+// Asked where the planning model takes links from a page. For "find the nearest pharmacy and save its address in a note" it
+// put the link of the first search result into the note.
+export const linksQuestion: JevQuestion = { type: "noul",
+  instructions: "`request` is what a person said to an assistant that operates their Mac. The assistant is about to take links with their "
+    + "titles from a web page and put them where the person wants them. Is that what the person asks for?",
+  criteria: {
+    true: "They want the results of a search or the links of a page themselves: videos, articles, pages, places or products with their "
+      + "titles, all of them or a number of them.",
+    false: "They want something that has to be read on a page or thought about, such as an address, a phone number, a price, opening "
+      + "hours, a text, a summary or an answer.",
+  } };
+
+// Asked where Bob took the person to a place he does not work in, such as System Settings.
+export const goesOnQuestion: JevQuestion = { type: "noul",
+  instructions: "A person said `request` to an assistant that operates their Mac. The assistant opened `place`. It does not work there itself: whatever "
+    + "`request` wants looked at, changed or done there, the person does. Does `request` also ask for something that happens in another place?",
+  criteria: {
+    true: "Another job is left for the assistant, such as opening an app or a website, playing music, starting a timer, searching, writing something down or "
+      + "telling somebody.",
+    false: "All that is asked for happens in `place`, or is one more setting of the Mac.",
+  } };
+
+// "Put the answer in a note", "jot down that …": an app that has a text open gets a new document for it. The ways to say it
+// are too many for a pattern, which took 13 of the first 38.
+const ownTextQuestion: JevQuestion = { type: "noul",
+  instructions: "A person said `request` to an assistant that operates their Mac. Does it ask to write down a text of its own, for which the assistant "
+    + "should open a new, empty document or note, rather than put it into the text that is open?",
+  criteria: {
+    true: "A new document, note or file is asked for, or a text that stands by itself, such as a note, a letter, a list, a poem or a summary, or a number, an "
+      + "address or an answer to write down and keep.",
+    false: "It goes into a text that is there already, such as this document, my note, the list or here, it goes on with, adds to or changes such a text, or "
+      + "nothing is to be written.",
+  } };
+
+// "Email Dana that …", "I want to mail these to …": the mail app gets its command for an empty email while the planning
+// model would still be asked to press the button. An email about a message in the mail app is no such request: with an
+// empty one in front, Bob no longer sees that message.
+const newMailQuestion: JevQuestion = { type: "noul",
+  instructions: "A person said `request` to an assistant that operates their Mac. Does it ask for a new email, for which the assistant can open an empty one "
+    + "right away?",
+  criteria: {
+    true: "Something is to be emailed or mailed to somebody, or an email is to be written or drafted: about something, with a text, or with what the "
+      + "assistant knows, looks up, takes from a web page or collects, such as an article, a result or links. It counts also when more is asked for before it.",
+    false: "The mail app has to be looked at first, because the email needs messages that are there, such as this email, my unread mail, the last one from "
+      + "somebody or what somebody wrote. Or it is about a message or a draft that is there already: a reply, a forward, an answer, a change of its text, its "
+      + "subject or its recipient, or something added to it. Or mail is to be found, read, moved, marked or deleted. Or it goes out another way, such as a "
+      + "chat or a text message. Or no email is written: a letter, a note, a document, an event, a call, a search.",
+  } };
+
 // One call: what the next step is about, which action within each family, whether a routine fits, and every value such a
 // step could need. Nothing here needs the screen.
-export function stepQuestions({ request, done, app, apps, routines, within }: Situation) {
-  const textSpans = spans(request);
+export function stepQuestions({ request, words, done, app, apps, routines, within }: Situation) {
+  const textSpans = spans(words);
   const slots = slotQuestions(apps, textSpans), saved = routineQuestions(routines, apps, textSpans);
   const lists: Record<string, Options> = { ...slots.lists, ...saved.lists };
   // With no app being worked in there is nothing to be "inside" of, so that answer is not offered.
@@ -562,6 +716,8 @@ export function stepQuestions({ request, done, app, apps, routines, within }: Si
         nothing: "Nothing more: being there was all they asked for" } };
   } else {
     questions.lookUp = lookUpQuestion;
+    questions.ownText = ownTextQuestion;
+    questions.newMail = newMailQuestion;
     // "… and put the top ten in Excel" ends like work inside Excel and is not.
     if (within) questions.within = { type: "noul", instructions: scene + " Does everything the person asks for happen inside the window of the app " + within + "?" };
   }

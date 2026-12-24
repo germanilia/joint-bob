@@ -5,7 +5,7 @@ import { beforeEach, test } from "node:test";
 import { resolveDataDirectory } from "../src/data-directory.js";
 import { masterSettingsSchema, resolveMasterRequest, saveMasterSettings, masterSettings } from "../src/bob-master/core.js";
 import { decideInteraction, interactionSchema, plannerKey } from "../src/bob-master/interaction.js";
-import { memoryModel, readMemories, reviewMemory, memoryCommand } from "../src/bob-master/memory.js";
+import { aboutMemory, memoryModel, readMemories, reviewMemory, memoryCommand } from "../src/bob-master/memory.js";
 import type { AskJev } from "../src/bob-master/driver.js";
 
 const file = join(resolveDataDirectory(), "bob-master", "memory.enc");
@@ -145,6 +145,27 @@ test("commands for memory exclude cancelling, dictation and naming a workflow", 
   for (const text of ["Forget it", "Forget that, open Notes", "My notes are open, find the latest entry", "Remember this as morning", "Type remember to post the package", "Show me my emails in Outlook"]) {
     assert.equal(memoryCommand(text), false, text);
   }
+});
+
+test("words that only begin like a request about the memory go on as work, and nobody is asked about others", async () => {
+  const asked: unknown[] = [];
+  const ask = (kept: number): AskJev => async (state, questions) => {
+    asked.push(state);
+    assert.deepEqual(Object.keys(questions), ["kept"]);
+    return { kept: { noul: kept } };
+  };
+  const refuse: AskJev = async () => { throw new Error("No answer"); };
+  assert.equal(await aboutMemory("Forget the table, just write the text", settings, ask(0.03)), false);
+  assert.equal(await aboutMemory("My picture is too dark", settings, ask(0.09)), false);
+  assert.equal(await aboutMemory("Forget that Outlook is my email app", settings, ask(0.86)), true);
+  assert.deepEqual(asked, ["Forget the table, just write the text", "My picture is too dark", "Forget that Outlook is my email app"].map(words => ({ words })));
+  assert.equal(await aboutMemory("Show me the table", settings, async () => assert.fail("Not about the memory at all")), false);
+  // Without an answer the words count as what they begin like.
+  assert.equal(await aboutMemory("Forget my email app", settings, refuse), true);
+  assert.equal(await aboutMemory("Forget my email app", masterSettingsSchema.parse({ planner }), refuse), true);
+  // A request that is stopped meanwhile stays stopped.
+  const stopped = AbortSignal.abort(new Error("Stopped"));
+  await assert.rejects(aboutMemory("Forget my email app", settings, refuse, stopped), /Stopped/);
 });
 
 test("inbox probes respect a changed default and explicit choices without any network call", async () => {

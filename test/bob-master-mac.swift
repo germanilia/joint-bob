@@ -91,6 +91,33 @@ final class DeafEditor: NSTextView {
     override func setAccessibilitySelectedText(_ accessibilitySelectedText: String?) {}
 }
 
+// One whose window is still filling, as that of a new email: it loses one of the keys.
+final class BusyEditor: NSTextView {
+    var keys = 0
+    override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
+    override func setAccessibilityValue(_ accessibilityValue: Any?) { string = accessibilityValue as? String ?? "" }
+    override func setAccessibilitySelectedText(_ accessibilitySelectedText: String?) {}
+    override func keyDown(with event: NSEvent) {
+        keys += 1
+        if keys != 3 { super.keyDown(with: event) }
+    }
+}
+
+// An editor that leaves a text selected that was put into it, as those built on WebKit do: the next key takes its place.
+// `refuses` has it say yes to a new text and take none, and `took` is told of one it took.
+final class KeptSelection: NSTextView {
+    var refuses = false, took: () -> Void = {}
+    override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
+    override func setAccessibilityValue(_ accessibilityValue: Any?) { string = accessibilityValue as? String ?? "" }
+    override func setAccessibilitySelectedText(_ accessibilitySelectedText: String?) {
+        guard !refuses else { return }
+        let place = selectedRange(), text = accessibilitySelectedText ?? ""
+        insertText(text, replacementRange: place)
+        setSelectedRange(NSRange(location: place.location, length: text.utf16.count))
+        took()
+    }
+}
+
 // A field that says yes to a new value and to the keyboard focus through Accessibility and takes neither. A click
 // gives it the focus, and it takes what is typed.
 final class DeafField: NSTextView {
@@ -107,6 +134,44 @@ final class TypedSearch: NSTextView {
     override func didChangeText() {
         super.didChangeText()
         looked = string
+    }
+}
+
+// A field for people, such as the recipients of a message. The app lists who a typed name can be, a moment later, and no one
+// for a name that is only put in. The list is a small window of its own without a title bar, and a press on an entry works and
+// is answered with an error, as in Outlook.
+final class PeopleField: NSTextView {
+    var known: [String] = [], chosen: [String] = [], typed = 0
+    let list = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+    override func accessibilityRole() -> NSAccessibility.Role? { .textField }
+    override func accessibilityLabel() -> String? { "Guests" }
+    override func setAccessibilityValue(_ accessibilityValue: Any?) { string = accessibilityValue as? String ?? "" }
+    override func didChangeText() {
+        super.didChangeText()
+        typed += 1
+        let last = typed
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [self] in
+            guard typed == last else { return }
+            let found = known.filter { $0.hasPrefix(string) }, place = window!.convertToScreen(frame)
+            guard !found.isEmpty else { return }
+            list.setFrame(NSRect(x: place.minX, y: place.minY - 63, width: place.width, height: 60), display: false)
+            for (index, person) in found.enumerated() {
+                let row = PagePart(frame: NSRect(x: 0, y: index * 20, width: 150, height: 20)), entry = PagePart(frame: row.bounds)
+                (row.role, entry.role, entry.label, entry.answers) = (.row, .cell, person, false)
+                entry.pressed = { [self] in
+                    chosen.append(person)
+                    list.contentView!.subviews.forEach { $0.removeFromSuperview() }
+                    window!.removeChildWindow(list)
+                    list.orderOut(nil)
+                }
+                row.addSubview(entry)
+                row.setAccessibilityChildren([entry])
+                list.contentView!.addSubview(row)
+            }
+            list.isReleasedWhenClosed = false
+            list.alphaValue = 0
+            window!.addChildWindow(list, ordered: .above)
+        }
     }
 }
 
@@ -227,11 +292,13 @@ final class Suggestion: NSView {
 
 // A link or a button inside a page. A browser that serves assistive software lets it be pressed.
 final class PagePart: NSView {
-    var role = NSAccessibility.Role.button, label = "", pressed: () -> Void = {}, reached: () -> Void = {}
+    var role = NSAccessibility.Role.button, label = "", pressed: () -> Void = {}, reached: () -> Void = {}, asked: () -> Void = {}
+    // Whether a press is answered with a yes.
+    var answers = true
     override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { role }
+    override func accessibilityRole() -> NSAccessibility.Role? { asked(); return role }
     override func accessibilityLabel() -> String? { label }
-    override func accessibilityPerformPress() -> Bool { pressed(); return true }
+    override func accessibilityPerformPress() -> Bool { pressed(); return answers }
     // A browser brings a part of its page into view when it is asked to.
     override func accessibilityPerformAction(_ action: NSAccessibility.Action) { if action.rawValue == "AXScrollToVisible" { reached() } }
 }
@@ -292,7 +359,7 @@ final class OddPart: NSView {
     }
 
     func run(_ text: String, known: Step? = nil, editor: Step? = nil,
-             approve: @MainActor (Step) async -> Bool = { _ in true }, hold: @MainActor (String) -> Void = { _ in }) async throws -> Step {
+             approve: @MainActor (Step) async -> Bool = { _ in true }, hold: @MainActor ([Desktop.Taken]) -> Void = { _ in }) async throws -> Step {
         let apps = [DesktopApp(id: Self.target, name: appName, active: true)]
         let plan = try await bridge.request(.init(op: "plan", text: text, apps: apps))
         guard let step = plan.steps?.first, step.kind == "operate" else { throw MasterError(plan.reply ?? "Missing plan") }
@@ -671,7 +738,7 @@ final class OddPart: NSView {
             window.contentView!.addSubview(pane)
             _ = try await run("In \(appName), \(request)")
             precondition(shown.stringValue == end, "\(request) ended with \(shown.stringValue)")
-            _ = try await run("In \(appName), take along what the list says", hold: { carried = $0 })
+            _ = try await run("In \(appName), take along what the list says", hold: { carried = Desktop.together($0) })
             precondition(carried.contains(entries === folders ? "Sent" : "Noa Katz, Lunch on Friday"), "Bob took along: \(carried)")
             pane.removeFromSuperview()
         }
@@ -875,6 +942,13 @@ final class OddPart: NSView {
             deaf.string.replacingOccurrences(of: "\u{2028}", with: "\n") == "First line\nSecond line" ? nil : "editor holds “\(deaf.string)”"
         }
         deaf.removeFromSuperview()
+        // A key that an app loses is sent again. A long text that stands there already does not go in twice.
+        let busy = BusyEditor(frame: deaf.frame), log = Array(repeating: "Wind from the west, two sails up.", count: 6).joined(separator: " ")
+        window.contentView!.addSubview(busy)
+        for request in ["write the log of the trip", "put the log of the trip in once more"] {
+            await attempt(request, busy) { busy.string == log ? nil : "editor holds “\(busy.string)”" }
+        }
+        busy.removeFromSuperview()
         // A field that takes neither a value nor the focus through Accessibility is clicked into, and the new text
         // is typed over what it holds.
         let tag = DeafField(frame: NSRect(x: 330, y: 100, width: 150, height: 30))
@@ -911,6 +985,150 @@ final class OddPart: NSView {
         await attempt("take the suggestion Maple Street", suggestion) { suggestion.taken ? nil : "the click did not reach the entry" }
         if Date().timeIntervalSince(asked) > 5 { failures.append("take the suggestion Maple Street: took too long") }
         guard failures.isEmpty else { throw MasterError(failures.joined(separator: "\n")) }
+    }
+
+    // A name in a field for people is typed, and the planner is told who came up for it, or that nobody did.
+    func verifyPeople() async throws {
+        let guests = PeopleField(frame: NSRect(x: 330, y: 100, width: 150, height: 30))
+        guests.known = ["Dana Levi, dana@boats.example", "Dana Katz, dana@bakery.example", "Tom Hale, tom@boats.example"]
+        window.contentView!.addSubview(guests)
+        let config = try await bridge.request(.init(op: "config")).config
+        func invite(_ name: String) async throws {
+            var step = Step(kind: "operate", target: Self.target, control: nil, value: nil, ifMissing: nil, goal: "invite \(name) from the bakery")
+            step.route = [RouteAction(kind: "set", role: "AXTextField", label: "Guests", state: nil, irreversible: false, value: name, people: true)]
+            _ = try await desktop.operate(step, config: config, history: [], bridge: bridge, approve: { _ in true }, progress: { print($0) })
+        }
+        try await invite("Dana")
+        precondition(guests.chosen == ["Dana Katz, dana@bakery.example"], "Bob chose “\(guests.chosen)” for the typed “\(guests.string)”")
+        let began = Date()
+        try await invite("Zoe")
+        precondition(guests.string == "Zoe" && Date().timeIntervalSince(began) < 6)
+        // Two came up, and Bob asks. The answer goes on in the window where that stopped: the name is not typed again.
+        var open: OpenWork?
+        func work(_ said: String = "", typing name: String? = nil) async throws {
+            var step = Step(kind: "operate", target: Self.target, control: nil, value: nil, ifMissing: nil, goal: "invite Dana to the launch" + said)
+            step.route = name.map { [RouteAction(kind: "set", role: "AXTextField", label: "Guests", state: nil, irreversible: false, value: $0, people: $0.isEmpty ? nil : true)] }
+            _ = try await desktop.operate(step, config: config, history: [], bridge: bridge, approve: { _ in true }, going: open, keep: { open = $0 }, progress: { print($0) })
+        }
+        guests.chosen = []
+        do {
+            try await work(typing: "Dana")
+            throw CancellationError()
+        } catch let question as MasterError {
+            precondition(question.message == "Which Dana?" && open?.question == "Which Dana?" && open?.completed.count == 1, "Bob did not ask: \(question.message)")
+        }
+        let asked = open!, typed = guests.typed
+        try await work("\nThe person then said: the one with the boats")
+        precondition(guests.chosen == ["Dana Levi, dana@boats.example"] && guests.typed == typed, "The answer chose \(guests.chosen), typed \(guests.typed) times")
+        // Taken back, the name leaves the field.
+        open = asked
+        try await work("\nThe person then said: leave the name out", typing: "")
+        precondition(guests.string.isEmpty, "The field still holds “\(guests.string)”")
+        // In another window the words begin anew.
+        open = .init(target: asked.target, window: AXUIElementCreateSystemWide(), completed: asked.completed, before: [], people: nil, addressed: nil, question: asked.question, held: false, editor: nil)
+        try await work("\nThe person then said: and nobody else")
+        guests.removeFromSuperview()
+        try await verifyReadyEmail(in: asked.window, config)
+    }
+
+    // An email that is ready takes more words: the text Bob wrote is changed in its place, and what the person wrote below it stays.
+    func verifyReadyEmail(in place: AXUIElement, _ config: MasterConfig?) async throws {
+        let text = KeptSelection(frame: NSRect(x: 330, y: 100, width: 150, height: 60)), about = NSTextField(string: "Two boats")
+        text.string = "Two boats sail on Monday.\n\nBring rope.\nTom Shore"
+        about.placeholderString = "Subject"
+        about.frame = NSRect(x: 330, y: 60, width: 150, height: 24)
+        window.contentView!.addSubview(text)
+        window.contentView!.addSubview(about)
+        var open = OpenWork(target: Self.target, window: place, completed: [.init(kind: "set", label: "Subject", changed: true, verifiedInput: "Two boats"),
+                                                                            .init(kind: "add", label: "Unlabeled text area", changed: true, verifiedInput: "Two boats sail on Monday.")],
+                            before: [], people: [], addressed: ["dana@boats.example"], question: "", held: false, editor: nil, wrote: ["Two boats sail on Monday."], finished: true)
+        func say(_ words: String) async throws {
+            let step = Step(kind: "operate", target: Self.target, control: nil, value: nil, ifMissing: nil, goal: "email Dana about the boats\nThe person then said: " + words)
+            _ = try await desktop.operate(step, config: config, history: [], bridge: bridge, approve: { _ in true }, going: open, keep: { open = $0 }, progress: { print($0) })
+        }
+        try await say("they need a hat")
+        precondition(text.string == "Two boats sail on Monday.\nBring a hat.\n\nBring rope.\nTom Shore" && about.stringValue == "Boats and hats",
+                     "The email says “\(text.string)”, about “\(about.stringValue)”")
+        precondition(text.selectedRange() == NSRange(location: 38, length: 0), "The next key takes the place of \(text.selectedRange())")
+        // Once the person changed what Bob wrote, it is theirs.
+        text.string = text.string.replacingOccurrences(of: "hat", with: "coat")
+        let theirs = text.string
+        do {
+            try await say("add a raft")
+            throw CancellationError()
+        } catch let refused as MasterError {
+            precondition(refused.message.hasPrefix("Bob adds to a text") && text.string == theirs, "“\(refused.message)”, the email says “\(text.string)”")
+        }
+        try await verifyChanges(of: text, about, in: place, config)
+        text.removeFromSuperview()
+        about.removeFromSuperview()
+    }
+
+    // A change of such an email as the helper gives it: the text with the subject that goes with it.
+    func verifyChanges(of text: KeptSelection, _ about: NSTextField, in place: AXUIElement, _ config: MasterConfig?) async throws {
+        let script = URL(fileURLWithPath: bridge.dataDirectory).appendingPathComponent("changes.mjs")
+        try #"""
+        import { createInterface } from "node:readline";
+        const config = { voice: "", language: "en-US", shortcuts: { show: "", mute: "", kill: "" }, allowAllApps: true, allowedApps: [], speak: false, readInbox: false };
+        for await (const line of createInterface({ input: process.stdin })) {
+          const { req, payload } = JSON.parse(line);
+          if (payload?.op === "config") console.log("BOB_MASTER " + req + " " + JSON.stringify({ config }));
+          if (!payload?.interaction) continue;
+          const { controls, completed, asked, goal } = payload.interaction;
+          // Words that the next ones stop while Bob decides.
+          if (goal.endsWith("hold on")) continue;
+          config.plannerKey = payload.interaction.plannerKey;
+          const about = controls.findIndex(control => control.label === "Subject"), body = controls.findIndex(control => control.more === "holds text");
+          const decision = completed.length > asked.after ? { kind: "done", reply: "Ready." } : asked.words ? { kind: "done", reply: asked.words + " sentences, finished " + asked.finished + "." } : goal.includes("tea") ? { kind: "add", index: body, value: "\n\nBring tea." }
+            : { kind: "rewrite", value: "One boat sails on Monday.", then: [{ kind: "set", index: about, value: "One boat" }] };
+          console.log("BOB_MASTER " + req + " " + JSON.stringify({ decision }));
+        }
+        """#.write(to: script, atomically: true, encoding: .utf8)
+        let helper = MasterBridge(node: bridge.node, script: script.path, dataDirectory: bridge.dataDirectory)
+        // What the email says before, about what, and the words. Returns how the work ended, and what Bob knows of it then.
+        func change(_ written: String, below: String = "\n\nBring rope.\nTom Shore", about subject: String = "Two boats", _ words: String = "only one of them", spoken: Bool = false) async throws -> (String, OpenWork) {
+            (text.string, about.stringValue) = (written + below, subject)
+            var open = OpenWork(target: Self.target, window: place, completed: [.init(kind: "set", label: "Subject", changed: true, verifiedInput: "Two boats"),
+                                                                                .init(kind: "add", label: "Unlabeled text area", changed: true, verifiedInput: written)],
+                                before: [], people: [], addressed: ["dana@boats.example"], question: "", held: false, editor: nil, wrote: [written], finished: true)
+            let going = open, step = Step(kind: "operate", target: Self.target, control: nil, value: nil, ifMissing: nil, goal: "email Dana about the boats\nThe person then said: " + words)
+            let work = Task { try await desktop.operate(step, config: config, history: [], bridge: helper, approve: { _ in true }, going: going, keep: { open = $0 }, progress: { print($0) }).0 }
+            // The person says more in the moment the text goes in.
+            text.took = { if spoken { work.cancel() } }
+            defer { text.took = {} }
+            do { return (try await work.value, open) } catch is CancellationError { return ("Stopped", open) } catch let failed as MasterError { return (failed.message, open) }
+        }
+        let two = "Two boats sail on Monday.", one = "One boat sails on Monday.", rest = "\n\nBring rope.\nTom Shore"
+        var (ended, open) = try await change(two)
+        precondition(ended == "Ready." && text.string == one + rest && about.stringValue == "One boat", "\(ended): “\(text.string)”, about “\(about.stringValue)”")
+        precondition(open.wrote == [one] && open.completed.map(\.label) == ["Subject", "Unlabeled text area", "Unlabeled text area", "Subject"], "Bob knows \(open.wrote), \(open.completed.map(\.label))")
+        (ended, open) = try await change(two, about: "For Friday")
+        precondition(ended == "Ready." && text.string == one + rest && about.stringValue == "For Friday", "The person's subject became “\(about.stringValue)”")
+        // The new text stands in the old one, so finding it there shows nothing.
+        text.refuses = true
+        (ended, open) = try await change(one + " A second one follows.")
+        text.refuses = false
+        precondition(ended.hasPrefix("The email did not take the new text") && text.selectedRange().length == 0, "A change the editor refused: \(ended), selected \(text.selectedRange())")
+        // With the next words Bob still knows his own text by its words.
+        (ended, open) = try await change(two, spoken: true)
+        precondition(ended == "Stopped" && text.string == one + rest && about.stringValue == "One boat" && open.wrote == [one] && open.completed.count == 4 && text.selectedRange().length == 0,
+                     "\(ended): “\(text.string)”, about “\(about.stringValue)”, Bob knows \(open.wrote), selected \(text.selectedRange())")
+        (ended, open) = try await change(two, below: "", "add that they need tea", spoken: true)
+        precondition(ended == "Stopped" && text.string == two + "\n\nBring tea." && open.wrote == [two, "\n\nBring tea."] && open.completed.count == 3, "\(ended): “\(text.string)”, Bob knows \(open.wrote), \(open.completed.count) actions")
+        // Words stopped before anything was done for them are still to be done with the next ones, and the email was finished before both.
+        open.finished = true
+        func say(_ words: String) -> Task<String, Error> {
+            let going = open, step = Step(kind: "operate", target: Self.target, control: nil, value: nil, ifMissing: nil, goal: "email Dana about the boats\nThe person then said: " + words)
+            return Task { try await desktop.operate(step, config: config, history: [], bridge: helper, approve: { _ in true }, going: going, keep: { open = $0 }, progress: { print($0) }).0 }
+        }
+        let first = say("hold on")
+        for _ in 0..<40 where open.waiting == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        first.cancel()
+        _ = try? await first.value
+        precondition(open.waiting == 1 && open.finished, "Bob knows \(open.waiting) sentences that wait, finished \(open.finished)")
+        ended = try await say("hold on\nThe person then said: only one of them").value
+        precondition(ended == "2 sentences, finished true.", ended)
+        helper.discardPrepared()
     }
 
     // What the built-in flows use: a command the menus may hold under several paths, a shortcut where they hold none
@@ -1171,6 +1389,7 @@ final class OddPart: NSView {
             throw MasterError("A press went ahead on a page that had gone on to payment")
         } catch is CancellationError {}
         precondition(asked.last?.paying == true && total.stringValue == "In the basket: 1")
+        try await verifyNewTab(page, config: response.config)
         // A password field in the page is the person's: Bob lists nothing of that page and waits for them.
         let password = NSSecureTextField(frame: NSRect(x: 25, y: 40, width: 180, height: 26))
         page.addSubview(password)
@@ -1181,6 +1400,72 @@ final class OddPart: NSView {
             throw MasterError("Worked in a page that asks for a password")
         } catch let error as MasterError where error.message.contains("Sign in") {}
         precondition(total.stringValue == "In the basket: 1")
+    }
+
+    // A shop opens each of its goods in a new tab, which is empty at first. The page the press was in goes on answering
+    // after that. Bob waits for the new page, presses once, and never presses in a page that is no longer in front.
+    func verifyNewTab(_ page: NSView, config: MasterConfig?) async throws {
+        let before = page.accessibilityChildren() ?? [], shell = PagePart(), last = PagePart(), tab = NSView(frame: page.frame)
+        let more = (1...6).map { number in
+            let part = PagePart()
+            part.label = "Shell number \(number)"
+            return part
+        }
+        (shell.role, shell.label, last.label) = (.link, "Blue shell", "About the shop")
+        let parts = [shell] + more + [last]
+        parts.forEach(page.addSubview)
+        page.setAccessibilityChildren(before + parts)
+        page.setAccessibilityURL(URL(string: "https://unfamiliar.example/shells")!)
+        tab.setAccessibilityElement(true)
+        tab.setAccessibilityRole(.init(rawValue: "AXWebArea"))
+        let content = window.contentView!, opened = NSTextField(labelWithString: "Blue shell, 12 euros")
+        // The page that is left goes on answering, at its old place, from a window that is not on the screen.
+        let behind = NSWindow(contentRect: window.contentRect(forFrameRect: window.frame), styleMask: [], backing: .buffered, defer: true)
+        behind.isReleasedWhenClosed = false
+        func open(after seconds: Double, own: URL? = nil) {
+            // It changes once more, as a shop's does when it marks what was looked at.
+            last.label = "About the shop, 1 seen"
+            behind.contentView!.addSubview(page)
+            content.addSubview(tab)
+            // Chrome shows a small page of its own in a new tab.
+            opened.stringValue = own == nil ? "Blue shell, 12 euros" : "Added by an extension"
+            tab.setAccessibilityURL(own)
+            tab.setAccessibilityChildren(own == nil ? [] : [opened])
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+                opened.stringValue = "Blue shell, 12 euros"
+                tab.addSubview(opened)
+                tab.setAccessibilityChildren([opened])
+                tab.setAccessibilityURL(URL(string: "https://unfamiliar.example/shells/blue")!)
+            }
+        }
+        let step = Step(kind: "operate", target: Step.Browser.chrome.bundleID, control: nil, value: nil, ifMissing: nil, goal: "open the first shell")
+        var presses = 0, looks = 0
+        for own in [nil, URL(string: "chrome://newtab-footer")] {
+            (presses, looks) = (0, 0)
+            shell.pressed = {
+                presses += 1
+                // The new tab comes up while Bob reads the end of the page.
+                last.asked = { last.asked = {}; open(after: 0.7, own: own) }
+            }
+            _ = try await desktop.operate(step, config: config, history: [], bridge: bridge, approve: { _ in true }, progress: {
+                if $0.hasPrefix("Checking") { looks += 1 }
+                print($0)
+            })
+            precondition(presses == 1 && looks == 2, "Bob pressed \(presses) times and asked about the page \(looks) times")
+            tab.removeFromSuperview()
+            content.addSubview(page, positioned: .below, relativeTo: nil)
+        }
+        // The person goes to that tab after Bob chose the press. The page takes long to read, so Bob asks about the link alone.
+        more.forEach { $0.asked = { Thread.sleep(forTimeInterval: 0.06) } }
+        _ = try await desktop.operate(step, config: config, history: [], bridge: bridge, approve: { step in
+            if step.kind == "press" { open(after: 0) }
+            return true
+        }, progress: { print($0) })
+        precondition(presses == 1, "Bob pressed in a page that was no longer in front")
+        tab.removeFromSuperview()
+        content.addSubview(page, positioned: .below, relativeTo: nil)
+        parts.forEach { $0.removeFromSuperview() }
+        page.setAccessibilityChildren(before)
     }
 
     func verifyStreaming() async throws {
@@ -1290,7 +1575,7 @@ final class OddPart: NSView {
         let config = try await bridge.request(.init(op: "config")).config
         var carried = ""
         let (report, tested) = try await desktop.operate(check, config: config, history: [], after: ["Write a bug report"],
-            bridge: bridge, approve: { _ in true }, hold: { carried = $0 }, progress: { print($0) })
+            bridge: bridge, approve: { _ in true }, hold: { carried = Desktop.together($0) }, progress: { print($0) })
         precondition(status.stringValue == "Iris" && writes == 2)
         precondition(report.hasPrefix("FAIL") && report.contains("Evidence: Iris") && report == carried && tested.route == nil)
 
@@ -1319,6 +1604,7 @@ final class OddPart: NSView {
         precondition(composer.string == "Hello World", "Added text replaced the selection: \(composer.string)")
         composer.removeFromSuperview()
         try await verifyKeysAndMouse()
+        try await verifyPeople()
         try await verifyFlows()
         try await verifyRow()
         try await verifyNames()

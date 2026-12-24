@@ -618,7 +618,8 @@ struct Part {
         return url
     }
 
-    // `previous` is the step this one follows in the plan: a window step acts on the app that step opened.
+    // `previous` is the step this one follows in the plan: a window step acts on the app that step opened, and a page
+    // it opened stays open beside the next one.
     func execute(_ step: Step, after previous: Step? = nil, reused: (Step.Browser) -> Void = { _ in },
                  approve: @MainActor (Step) async -> Bool) async throws -> String {
         try await checkpoint()
@@ -636,7 +637,7 @@ struct Part {
         case "open":
             return try await open(step.target)
         case "browser":
-            return try await openBrowser(step, reused: reused)
+            return try await openBrowser(step, after: previous, reused: reused)
         case "shortcut":
             guard await approve(step) else { throw CancellationError() }
             return try await MacActions.shortcut(step.target)
@@ -732,30 +733,30 @@ struct Part {
             }
             // Looking through a browser's tabs needs macOS Automation access. Without it the page
             // opens in a new tab: a system prompt must never interrupt a request.
-            let browsers = Step.Browser.allCases.filter { browser in
+            let running = Step.Browser.allCases.filter { browser in
                 browser != .firefox && (step.browser == nil || browser == step.browser) && permits(browser.bundleID)
             }.compactMap { browser in Self.running(browser.bundleID).map { (browser, $0) } }
-                .filter { MacActions.mayScript($0.0.bundleID) }
+            if running.isEmpty { return nil }
+            let allowed = await MacActions.scriptable(running.map(\.0.bundleID))
+            let browsers = running.filter { allowed.contains($0.0.bundleID) }
             if browsers.isEmpty { return nil }
             let open = browsers.map { (id: $0.0.bundleID, pid: $0.1.processIdentifier) }
-            let candidate = try await MacActions.tab(url, site: site, browsers: open, own: ownTab.address)
+            let candidate = try? await MacActions.tab(url, site: site, browsers: open, own: ownTab.address)
             if try await checkpoint() { continue }
-            // No open tab shows the page, or a browser did not let its tabs be looked through: the page opens in a
-            // tab of its own. Bob asks nothing here.
-            if candidate == "missing" || candidate == "denied" { return nil }
-            let selected = try await MacActions.tab(url, site: site, browsers: open, own: ownTab.address, selected: candidate)
+            // No open tab shows the page, or a browser did not let its tabs be looked through or took too long: the page
+            // opens in a tab of its own. Bob asks nothing here.
+            guard let candidate, candidate != "missing", candidate != "denied" else { return nil }
+            let selected = try? await MacActions.tab(url, site: site, browsers: open, own: ownTab.address, selected: candidate)
             if try await checkpoint() {
                 throw MasterError("Control changed while selecting a tab. Check the selected tab before continuing.")
             }
-            guard let found = browsers.first(where: { $0.0.bundleID == selected }) else {
-                throw MasterError("The browser changed before I could verify the tab. Check it and try again.")
-            }
+            guard let found = browsers.first(where: { $0.0.bundleID == selected }) else { return nil }
             try await Self.activate(found.1)
             return found
         }
     }
 
-    private func openBrowser(_ step: Step, reused: (Step.Browser) -> Void) async throws -> String {
+    private func openBrowser(_ step: Step, after previous: Step?, reused: (Step.Browser) -> Void) async throws -> String {
         let target = step.target, browser = step.browser
         let workspace = NSWorkspace.shared
         if target == "default" {
@@ -790,7 +791,7 @@ struct Part {
         let action: String
         if let site, let query { action = "Opened a search on \(site) for “\(query)”" }
         else { action = "Opened \(host)" }
-        if let (used, went) = try await useFrontTab(url, step: step) {
+        if let (used, went) = try await useFrontTab(url, step: step, after: previous) {
             reused(used)
             let name = used.rawValue.capitalized
             return went ? "\(action) in the open \(name) tab." : "Switched to the open \(host) tab in \(name)."
@@ -809,8 +810,9 @@ struct Part {
             }
         }
         // The page gets a tab of its own, which is the tab Bob opens the next page in.
+        let before = (browser?.bundleID ?? step.opensIn).flatMap(Self.running).flatMap { try? frontTab(of: $0) }?.address
         ownTab.mark = nil
-        ownTab.opened = (url, Date())
+        ownTab.opened = (url, Date(), before)
         ownTab.address = url
         ownTab.browser = browser ?? Step.Browser.allCases.first { $0.bundleID == step.opensIn }
         // macOS hands an address to the copy of a browser that was started first, a hidden one too, whichever is in
@@ -834,7 +836,7 @@ struct Part {
             }
             return "\(action) in \(browser.rawValue.capitalized)."
         }
-        guard workspace.open(url) else { throw MasterError("Could not open \(host).") }
+        do { _ = try await workspace.open(url, configuration: .init()) } catch { throw MasterError("Could not open \(host).") }
         return "\(action)."
     }
 
@@ -881,9 +883,11 @@ struct Part {
         return owners.lazy.compactMap { owner in able.first { $0.processIdentifier == owner } }.first ?? able.first
     }
 
-    // The open app with this bundle identifier, as the person sees it.
+    // The open app with this bundle identifier, as the person sees it. While apps change places, macOS now and then finds
+    // none by that name (once in 900 questions, measured), and the list the workspace keeps has it all the same.
     static func running(_ id: String) -> NSRunningApplication? {
         seen(NSRunningApplication.runningApplications(withBundleIdentifier: id))
+            ?? seen(NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier == id })
     }
 
     // Resolve again at execution, including on learned workflows. Never relaunch an app that is open.

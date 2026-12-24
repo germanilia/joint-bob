@@ -68,6 +68,19 @@ test("ordinary app requests and web searches keep their named destination", asyn
   assert.equal((await plan("Search for team sports on YouTube")).steps?.[0].kind, "browser");
 });
 
+test("a sentence that ends with a project or a team is no order to open one", async () => {
+  const left = { plan: async () => ({ reply: "Left to the planning model." }), rank: async () => assert.fail("unexpected ranking") };
+  for (const text of ["And tell him it's for the school project.", "Email the report to the team", "Say hi to the team", "Please send it to the marketing team", "Write a note about the project", "Summarize this conversation",
+    "Show me the emails from the design team", "Find the message about the school project", "List the members of the team", "Give me ideas for a school project", "Open the document about the project",
+    "Team dinner is at eight.", "And the team is ready", "Project deadline moved to Friday"]) {
+    assert.deepEqual(await resolveMasterRequest(text, settings, [], left), { reply: "Left to the planning model." }, text);
+  }
+  for (const [text, value] of [["Switch to the marketing project", "project marketing"], ["Bring up the Back to School project", "project Back to School"], ["The project Orchard.", "project Orchard"],
+    ["Open the Back to the Future project in Joint Bob", "project Back to the Future"]]) {
+    assert.deepEqual((await plan(text)).steps, [{ kind: "bob", target: "navigate", value }], text);
+  }
+});
+
 test("a Joint Bob lookup retains names, time qualifiers and words that resemble commands", async () => {
   for (const [text, value] of [
     ["Open project Run Club in Joint Bob", "project Run Club"],

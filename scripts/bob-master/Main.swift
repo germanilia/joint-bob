@@ -47,8 +47,9 @@ import UniformTypeIdentifiers
     func place(of step: Step, besides used: Set<Int>) -> Int? {
         steps.indices.first { place in
             let done = steps[place]
-            let samePage = done.kind == "browser" && step.kind == "browser" && done.browser == step.browser && done.goal == step.goal
-                && done.target.caseInsensitiveCompare(step.target) == .orderedSame
+            // The browser counts only when the step names one: "open Etsy", and then "in Safari".
+            let samePage = done.kind == "browser" && step.kind == "browser" && (step.browser == nil || done.opensIn == step.opensIn)
+                && done.goal == step.goal && done.target.caseInsensitiveCompare(step.target) == .orderedSame
             return (done == step || samePage) && !used.contains(place)
         }
     }
@@ -138,6 +139,8 @@ struct StoppedWork {
     private var pageLinksAt: URL?
     // Text Bob took from a page or a window during this call, for a later step in another app.
     private(set) var holding = ""
+    // The parts of it that the request in progress took, each with its place.
+    private var taken: [Desktop.Taken] = []
     private var holdsLinks: Bool { holding.contains("https://") || holding.contains("http://") }
     private var turn: Task<Void, Never>?
     private var loading: Task<Void, Never>?
@@ -201,6 +204,8 @@ struct StoppedWork {
     // complete and say what becomes of it.
     private var working: StoppedWork?
     private var carried: StoppedWork?
+    // How work in a window stood when it was stopped or asked the person something, for words that go on with it.
+    private var openWork: OpenWork?
     // The words Bob asked about last before the pause was over, and the questions that are still open, by their words.
     private var probed = ""
     private var probes: [String: Task<Void, Never>] = [:]
@@ -616,12 +621,15 @@ struct StoppedWork {
             let desktop = self.desktop(response.config)
             if let reply = response.reply { lines.append(reply) }
             var steps = response.steps ?? []
-            // Collected URLs belong to the work that produced them and explicit follow-ups only.
-            if holdsLinks && response.continuing != true && response.reuseLinks != true {
-                holding = ""
-                pageLinks.removeAll()
-                pageLinksAt = nil
-            }
+            // Collected links belong to the work that produced them and to a request that asks for them. Any other goes
+            // without them, and Bob still has them for the one after it.
+            let going = response.continuing == true || response.request != nil || response.reuseLinks == true ? openWork : nil
+            openWork = nil
+            // Work that goes on in the same app keeps what it held, unless it takes something new from elsewhere first.
+            let carries = going?.held == true && steps.first?.target == going?.target
+            let setAside = holdsLinks && response.continuing != true && response.reuseLinks != true && !carries
+            if setAside { pageLinks.removeAll() }
+            if response.continuing != true && !carries { taken.removeAll() }
             if response.continuing == true, let stopped {
                 sentText = asked
                 carriedOn = stopped.did
@@ -652,14 +660,17 @@ struct StoppedWork {
                 if start != nil { editor = nil }
                 workedIn = task.target
                 defer { if !Task.isCancelled { working = nil } }
-                return try await desktop.operate(task, config: response.config, history: history, holding: holding,
-                                                 before: before, after: rest.map(\.outline), editor: start, overText: response.overText == true,
+                return try await desktop.operate(task, config: response.config, history: history, holding: setAside && taken.isEmpty ? "" : holding, taken: taken,
+                                                 before: before, after: rest.map(\.outline), usedLater: rest.contains { $0.kind == "operate" },
+                                                 editor: start, mail: start != nil && response.mail == true, overText: response.overText == true,
                                                  typed: previous?.kind == "type" && previous?.target == task.target ? previous?.value : nil,
                                                  bridge: bridge, approve: approve, hold: {
-                                                     self.holding = $0
+                                                     self.taken = $0
+                                                     self.holding = Desktop.together($0)
                                                      self.pageLinksAt = Step.Browser.supports(task.target) ? self.pageInFront(task.target) : nil
                                                  },
                                                  previousTest: response.request == nil ? nil : lastTest, tested: { tested = $0 },
+                                                 going: going, keep: { self.openWork = $0 },
                                                  decided: { self.flow.note("route", "Decided: " + $0, detail: $1, since: $2) },
                                                  did: { self.working?.did.append($0); inside.append($0) }) { status = $0 }
             }
@@ -732,8 +743,9 @@ struct StoppedWork {
                         pageLinksAt = shownNow(desktop)
                     }
                     let chosen = Array(pageLinks.prefix(step.limit ?? pageLinks.count))
-                    let taken = Desktop.held(chosen.map(\.block), separator: "\n\n")
-                    holding = taken.text
+                    let links = Desktop.held(chosen.map(\.block), separator: "\n\n"), place = pageLinksAt?.host ?? "the page"
+                    taken = taken.filter { $0.place != place } + [.init(place: place, text: links.text)]
+                    holding = Desktop.together(taken)
                     // What the person asked for and the page did not show.
                     var missing: [String] = []
                     if let limit = step.limit, chosen.count < limit { missing.append("You asked for \(limit) links. The page showed \(chosen.count) that fit.") }
@@ -747,9 +759,9 @@ struct StoppedWork {
                     } else {
                         // An email, a note, a document or a web page takes the links as text, in a step that follows.
                         guard !chosen.isEmpty else { throw MasterError("No matching links were exposed. Ask Bob to list the results on the selected page first.") }
-                        guard taken.count > 0 else { throw MasterError("The first link is too long for Bob to carry over.") }
-                        lines.append(taken.count < chosen.count
-                            ? "Took the first \(taken.count) of \(chosen.count) links from the page. The rest are more than Bob can carry over at once."
+                        guard links.count > 0 else { throw MasterError("The first link is too long for Bob to carry over.") }
+                        lines.append(links.count < chosen.count
+                            ? "Took the first \(links.count) of \(chosen.count) links from the page. The rest are more than Bob can carry over at once."
                             : "Took \(chosen.count) links from the page.")
                         lines += missing
                     }
@@ -765,7 +777,7 @@ struct StoppedWork {
                 } else {
                     var actual = step
                     do {
-                        lines.append(try await desktop.execute(step, after: index > 0 ? steps[index - 1] : nil,
+                        lines.append(try await desktop.execute(step, after: Desktop.before(index, in: steps),
                                                                reused: { actual.browser = $0 }, approve: approve))
                     } catch let missing as FlowUnavailable {
                         flow.note("step", step.progress, detail: missing.why + " Bob works in the window instead.", since: began, failed: true)
@@ -814,6 +826,7 @@ struct StoppedWork {
             }
             status = "Ready"
             lastTest = tested
+            leaveWork(finished: true)
             entry.status = "completed"
             // Keep quiet while the person is in the middle of the next request.
             let aloud = speakReplies && !result.isEmpty && heard.text.isEmpty
@@ -834,6 +847,7 @@ struct StoppedWork {
                     recall(asked, (place + inside + ["Stopped: " + error.localizedDescription]).joined(separator: "\n"))
                 }
                 lastApp = workedIn
+                leaveWork(finished: false)
                 entry.status = "failed"
                 entry.error = String(error.localizedDescription.prefix(2000))
                 if let doing { flow.note(doing.kind, doing.text, detail: entry.error, since: doing.start, failed: true) }
@@ -841,6 +855,15 @@ struct StoppedWork {
                 status = error.localizedDescription
             }
         }
+    }
+
+    // What Bob can go on with once a request has ended: the work he asked about, and an email he opened. The person often says
+    // more about that one when it is ready: "forget the recipient", "add that I'll call".
+    private func leaveWork(finished: Bool) {
+        if openWork?.people == nil, finished || openWork?.question.isEmpty == true { openWork = nil }
+        guard finished else { return }
+        openWork?.finished = true
+        openWork?.waiting = 0
     }
 
     // The page the links of a request come from: the one Bob opened last, brought forward again when another tab or
@@ -898,7 +921,9 @@ struct StoppedWork {
     // what became of it.
     private func recall(_ request: String, _ outcome: String) {
         lastTest = nil
-        history += [.init(role: "user", text: String(request.prefix(2_000))), .init(role: "assistant", text: String(outcome.prefix(1_500)))]
+        // A long one keeps its start, which names the app, and its end, which says how it ended.
+        let told = outcome.count > 1_500 ? outcome.prefix(700) + "\n…\n" + outcome.suffix(750) : outcome[...]
+        history += [.init(role: "user", text: String(request.prefix(2_000))), .init(role: "assistant", text: String(told))]
         history = Array(history.suffix(8))
     }
 
@@ -1538,6 +1563,15 @@ struct StoppedWork {
         return !rest.contains(#/\b(?:actually|instead|rather|cancel|stop|wait|no|not|don t)\b/#)
     }
 
+    // Whether the words said since then go on with where to open it: "open YouTube", and then "in Chrome". The
+    // recognizer writes that as "and Chrome" at times.
+    static func namesPlace(after prefix: String, in text: String) -> Bool {
+        let next = wordsOnly(text).dropFirst(wordsOnly(prefix).count).split(separator: " ")
+        guard let first = next.first else { return false }
+        return ["in", "on", "using", "with"].contains(first)
+            || first == "and" && next.dropFirst().prefix(2).contains { Step.Browser(rawValue: String($0)) != nil }
+    }
+
     // A command the built-in rules read as complete need not wait out the pause. Bob asks them while the
     // person may still be speaking, so their answer is ready when the request ends.
     private func planAhead() {
@@ -1615,11 +1649,12 @@ struct StoppedWork {
         request.open = open
         request.have = DesktopApp.known(config)
         request.browser = workingBrowser(text)
-        // The contents never go into a plan. A different front page cannot inherit earlier links.
+        // The contents never go into a plan. A different front page cannot inherit earlier links, and a sheet takes links
+        // as a table of their own.
         if holdsLinks {
             let front = NSWorkspace.shared.menuBarOwningApplication?.bundleIdentifier
             let browsing = front.map(Step.Browser.supports) == true
-            request.heldLinks = !browsing || (pageLinksAt != nil && front.flatMap(pageInFront) == pageLinksAt)
+            request.heldLinks = browsing ? pageLinksAt != nil && front.flatMap(pageInFront) == pageLinksAt : front.map(Desktop.opensTables) != true
         }
         // The website of the page in front. Jev and the planning model use it to tell a request for that website from
         // one for the web or for another app. Joint Bob's own page is no website to work in: Bob finds its way there
@@ -1665,11 +1700,15 @@ struct StoppedWork {
         // Bring the named app or site forward while the rest is still being dictated. Never run a partial
         // query or a menu action, and never use a result from an old or corrected utterance.
         func startDestination(_ response: MasterResponse) {
-            guard work === early, work.steps.isEmpty, !work.failed, work.task == nil, work.asking == nil,
-                  !Task.isCancelled, !heard.settled, turn == nil, pending == nil, pauseReason == nil, carried == nil,
-                  Self.stillAsking(text, in: heard.text),
-                  let step = response.destination, ["open", "browser"].contains(step.kind), let settings = response.config else { return }
-            carryOut([step], config: settings, work: work)
+            guard let step = response.destination, ["open", "browser"].contains(step.kind), let settings = response.config else { return }
+            Task {
+                // The browser is named last, as in "open YouTube in Chrome". The next word says whether that follows.
+                if step.kind == "browser", step.browser == nil { try? await Task.sleep(for: .seconds(0.3)) }
+                guard work === early, work.steps.isEmpty, !work.failed, work.task == nil, work.asking == nil,
+                      !heard.settled, turn == nil, pending == nil, pauseReason == nil, carried == nil,
+                      Self.stillAsking(text, in: heard.text), !Self.namesPlace(after: text, in: heard.text) else { return }
+                carryOut([step], config: settings, work: work)
+            }
         }
         startDestination(plan)
         // A menu names its commands in a few words.
@@ -1748,9 +1787,8 @@ struct StoppedWork {
                 if work === early, turn == nil, recording { status = "Listening…" }
             }
             let desktop = desktop(config)
-            var done: Set<Int> = [], previous: Step?
-            for step in steps {
-                defer { previous = step }
+            var done: Set<Int> = []
+            for (index, step) in steps.enumerated() {
                 if let place = work.place(of: step, besides: done) {
                     done.insert(place)
                     continue
@@ -1761,9 +1799,9 @@ struct StoppedWork {
                 status = step.progress
                 do {
                     var actual = step
-                    let line = try await desktop.execute(step, after: previous, reused: { actual.browser = $0 }, approve: { _ in false })
+                    let line = try await desktop.execute(step, after: Desktop.before(index, in: steps), reused: { actual.browser = $0 }, approve: { _ in false })
                     try Task.checkCancellation()
-                    work.add(step, line)
+                    work.add(actual, line)
                     done.insert(work.steps.count - 1)
                     if step.kind == "browser" {
                         lastBrowser = actual
@@ -1928,6 +1966,38 @@ struct StoppedWork {
         model.submitTurn()
         precondition(model.carried == nil && model.later.isEmpty && model.draft.isEmpty, "Saying no did not drop queued follow-up speech")
         model.kill()
+    }
+
+    // Links Bob collected are still there after a request that has nothing to do with them, or that he got wrong. The work he had
+    // asked about is not: words that do not go on with it end it.
+    fileprivate static func verifyHeldLinks(script: String) async {
+        let model = MasterModel(bridge: MasterBridge(node: "/bin/sh", script: script, dataDirectory: ""), bobURL: URL(string: "http://localhost")!)
+        let page = URL(string: "https://videos.example/boats")!
+        (model.holding, model.pageLinksAt) = ("Boats\nhttps://videos.example/1", page)
+        model.openWork = OpenWork(target: "com.test.Letters", window: AXUIElementCreateSystemWide(), completed: [], before: [], people: ["Dana"], addressed: nil,
+                                  question: "Which Dana?", held: true, editor: nil)
+        model.draft = "next"
+        model.send()
+        await model.turn?.value
+        precondition(model.result == "Fresh" && model.holdsLinks && model.pageLinksAt == page, "The collected links were lost: \(model.result)")
+        precondition(model.openWork == nil, "Bob would go on with work the person left")
+        // An email he opened stays open for more words once it is ready. Other work is over then, and goes on only with an answer.
+        for (people, question, finished, stays) in [(["Dana"], "", true, true), (nil, "", true, false), (nil, "Which one?", true, false), (nil, "", false, false), (nil, "Which one?", false, true)] as [([String]?, String, Bool, Bool)] {
+            model.openWork = OpenWork(target: "com.test.Letters", window: AXUIElementCreateSystemWide(), completed: [], before: [], people: people, addressed: nil,
+                                      question: question, held: false, editor: nil)
+            model.openWork!.waiting = 2
+            model.leaveWork(finished: finished)
+            // Words that still waited are done with the rest.
+            precondition(model.openWork.map { $0.waiting == (finished ? 0 : 2) && $0.finished == finished } == (stays ? true : nil),
+                         "Kept for the next words: \(String(describing: people)) \(question) \(finished), \(String(describing: model.openWork?.waiting)) wait")
+        }
+        model.openWork = nil
+        // A long outcome keeps its start, which names the app, and its end, which holds what Bob asked.
+        model.recall("Email the links", "Worked in com.test.Letters.\n" + String(repeating: "Done in this app: set · Subject\n", count: 80) + "Stopped: Which Dana?")
+        let told = model.history.last!.text
+        precondition(told.count < 1_500 && told.hasPrefix("Worked in com.test.Letters.\n") && told.hasSuffix("\nStopped: Which Dana?"), "A long outcome: \(told)")
+        model.kill()
+        precondition(model.holding.isEmpty, "The links outlived the call")
     }
 
     func acceptSpeech(_ text: String) {
@@ -2980,6 +3050,7 @@ struct StoppedWork {
                      "Did not locate the search label in the synthetic image")
         precondition(!labels.contains { $0.text.localizedCaseInsensitiveContains("Password") })
         MasterModel.verifyQueuedFollowUp()
+        await MasterModel.verifyHeldLinks(script: script.path)
         print("On-device window text checks passed")
         print("Voice overlay checks passed")
     }
@@ -3018,6 +3089,9 @@ struct StoppedWork {
         precondition(!MasterModel.stillAsking("open Notes", in: "Open Music"))
         precondition(!MasterModel.stillAsking("open Notes", in: "Open Notes, actually use something else"))
         precondition(!MasterModel.stillAsking("open Notes", in: "open Notesbook"))
+        precondition(MasterModel.namesPlace(after: "open YouTube", in: "Open YouTube in Chrome.") && MasterModel.namesPlace(after: "open YouTube", in: "open YouTube in"))
+        precondition(MasterModel.namesPlace(after: "open YouTube", in: "Open YouTube and Google Chrome"))
+        precondition(!MasterModel.namesPlace(after: "open YouTube", in: "Open YouTube.") && !MasterModel.namesPlace(after: "open YouTube", in: "open YouTube and look in Chrome"))
         let twins = [(frame, "Inbox" as String?), (frame, "Results" as String?)]
         precondition(VisualLabel.windowIndex(twins, frame: frame, title: "Results") == 1)
         precondition(VisualLabel.windowIndex(twins, frame: frame, title: nil) == 0 && VisualLabel.windowIndex(twins, frame: frame, title: "Results · Work") == 0,
@@ -3319,8 +3393,40 @@ struct StoppedWork {
         let opened = URL(string: "https://www.example.org/")!, further = URL(string: "https://example.org/watch")!
         precondition(OwnTab.shows(further, opened: opened, age: OwnTab.recent) && !OwnTab.shows(further, opened: opened, age: OwnTab.recent + 1))
         precondition(OwnTab.shows(opened, opened: opened, age: 86_400) && !OwnTab.shows(URL(string: "https://example.com/")!, opened: opened, age: 0))
+        // A new tab is empty at first, or the page that was in front before still shows.
+        for (shown, before, there) in [(nil, nil, false), (nil, further, false), (further, further, false), (URL(string: "about:blank"), further, false),
+                                       (further, nil, true), (opened, further, true)] as [(URL?, URL?, Bool)] {
+            precondition(OwnTab.wentOn(to: shown, from: before) == there, "A page on its way was taken for the page itself")
+        }
+        // A page that goes on loading for good is waited for once, and not with every look. One that has loaded gets the
+        // whole time again when it loads anew.
+        let access = PageAccess(), from = ContinuousClock.now
+        for (page, loaded, second, waits) in [(opened, false, 0, true), (opened, false, 7, true), (opened, false, 9, false), (further, false, 9, true),
+                                              (further, true, 10, false), (further, false, 30, true)] {
+            precondition(access.waits(for: page, loaded: loaded, now: from.advanced(by: .seconds(second))) == waits, "Second \(second) of a page that loads")
+        }
+        // A browser that is asleep keeps macOS waiting for its answer. Bob goes on without it.
+        let waitedFrom = ContinuousClock.now
+        let quick = await MacActions.scriptable(["awake", "refused", "asleep"]) { id in
+            if id == "asleep" { Thread.sleep(forTimeInterval: 5) }
+            return id != "refused"
+        }
+        precondition(quick == ["awake"] && waitedFrom.duration(to: .now) < .seconds(3), "A silent browser held Bob up")
         precondition(Desktop.sameHost(URL(string: "https://www.example.org/a")!, URL(string: "https://example.org/b")!))
         precondition(!Desktop.sameHost(URL(string: "https://example.org/")!, URL(string: "https://mail.example.org/")!))
+        // "Open the shop and my mail" keeps both pages. A search on the website just opened, or a page Bob has taken
+        // the text of, gives its tab to the next one.
+        var shop = Step(kind: "browser", target: "https://shop.example.org/", control: nil, value: nil, ifMissing: nil)
+        let mail = URL(string: "https://mail.example.org/")!, found = URL(string: "https://shop.example.org/search?q=kettle")!
+        precondition(Desktop.stays(shop, for: mail) && !Desktop.stays(shop, for: found) && !Desktop.stays(nil, for: mail))
+        // An app opened in between changes nothing, and a page Bob worked in gives its tab to the next one.
+        let post = Step(kind: "browser", target: mail.absoluteString, control: nil, value: nil, ifMissing: nil)
+        let notes = Step(kind: "open", target: "Notes", control: nil, value: nil, ifMissing: nil)
+        let compares = Step(kind: "operate", target: "com.apple.Safari", control: nil, value: nil, ifMissing: nil, goal: "Compare the prices")
+        precondition(Desktop.before(2, in: [shop, notes, post]) == shop && Desktop.before(2, in: [shop, compares, post]) == compares)
+        precondition(Desktop.before(1, in: [shop, notes]) == shop && Desktop.before(0, in: [shop]) == nil && Desktop.before(1, in: [notes, post]) == nil)
+        shop.goal = "Take the text of this page along."
+        precondition(!Desktop.stays(shop, for: mail))
         // Only the host of a web page is passed on as its website: no path, no sign-in name, and nothing for a local page.
         precondition(Desktop.site(URL(string: "https://user:secret@shop.example.org:8443/cart?id=7")!) == "shop.example.org")
         precondition(Desktop.site(URL(string: "file:///Users/me/notes.html")!) == nil && Desktop.site(URL(string: "chrome://settings/")!) == nil)
@@ -3396,6 +3502,16 @@ struct StoppedWork {
         pages.add(page(site + "results?search_query=otters"), "Opened a search.")
         let sameSearch = await pages.did(page(site + "results?search_query=Otters")), otherSearch = await pages.did(page(site + "results?search_query=cats"))
         precondition(sameSearch && !otherSearch && pages.lines == ["Opened a search."], "A page opened during the speech was not counted once")
+        // "Open YouTube", and then "in Safari": the page is open there already. In another browser it is not.
+        let openedEarly = EarlyWork()
+        func youTube(in browser: Step.Browser?) -> Step {
+            var step = page(site)
+            step.browser = browser
+            return step
+        }
+        openedEarly.add(youTube(in: .safari), "Opened YouTube.")
+        precondition(openedEarly.place(of: youTube(in: .safari), besides: []) == 0 && openedEarly.place(of: youTube(in: nil), besides: []) == 0
+                     && openedEarly.place(of: youTube(in: .chrome), besides: []) == nil, "A page opened during the speech was looked for in another browser")
         // An app Bob opens for the first words hides the page the person began with. The rest is still about that page.
         let reading = EarlyWork()
         reading.looking = ("com.apple.Safari", "en.wikipedia.org")
@@ -3474,6 +3590,8 @@ struct StoppedWork {
         precondition(DesktopApp.mentioned("Microsoft Excel", in: "put them in exccel"))
         precondition(DesktopApp.mentioned("Tables", in: "save results to Tablles"))
         precondition(!DesktopApp.mentioned("Microsoft Excel", in: "read my calendar"))
+        precondition(!DesktopApp.mentioned("Mail", in: "email it to Dana, or e-mail it") && DesktopApp.mentioned("Mail", in: "write it in Mail"))
+        precondition(!DesktopApp.mentioned("Microsoft Edge", in: "a test of my knowledge") && DesktopApp.mentioned("TextEdit", in: "in text edit"))
         let allApps = Desktop(bobURL: desktop.bobURL, allowedApps: [], allowAllApps: true)
         precondition(allApps.permits("com.microsoft.Excel") && !desktop.permits("com.microsoft.Excel"))
         var monitor = MicMonitor()
@@ -3609,6 +3727,22 @@ struct StoppedWork {
         let table = try! PageExcerpt.writeTable(results.links, in: FileManager.default.temporaryDirectory)
         precondition(try! String(contentsOf: table, encoding: .utf8).hasSuffix("abc\",\"1.2M\",\"3 weeks ago\"\r\n\"Lock keeper\",\"https://www.youtube.com/watch?v=def\",\"\",\"\"\r\n"))
         try! FileManager.default.removeItem(at: table)
+        // In a table of the planning model a plain figure is a number to the app, and everything else is text, a formula too.
+        do {
+            let lines = [["City", "Population"], ["Istanbul", "15754053"], ["=SUM(B2)", "2.8"], ["R&D", "007"]]
+            let folder = FileManager.default.temporaryDirectory, unzip = Process(), out = Pipe()
+            let book = try! LinkWorkbook.write(lines, in: folder), values = try! PageExcerpt.writeTable(lines, in: folder)
+            unzip.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+            unzip.arguments = ["-p", book.path, "xl/worksheets/sheet1.xml"]
+            unzip.standardOutput = out
+            try! unzip.run()
+            let xml = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            precondition(xml.contains("<c r=\"B2\"><v>15754053</v></c></row>") && xml.contains("<c r=\"B3\"><v>2.8</v></c>")
+                         && xml.contains("<c r=\"A3\" t=\"inlineStr\"><is><t>=SUM(B2)</t></is></c>") && xml.contains("<t>R&amp;D</t>")
+                         && xml.contains("<t>007</t>") && !xml.contains("<hyperlinks") && !xml.contains("<f>"), xml)
+            precondition(try! String(contentsOf: values, encoding: .utf8).hasSuffix("\"City\",\"Population\"\r\n\"Istanbul\",\"15754053\"\r\n\"'=SUM(B2)\",\"2.8\"\r\n\"R&D\",\"007\"\r\n"))
+            for file in [book, values] { try! FileManager.default.removeItem(at: file) }
+        }
         precondition(StoppedWork.spoken("okay") == .resumes && StoppedWork.spoken("um") == .resumes && StoppedWork.spoken("Thanks!") == .resumes)
         precondition(StoppedWork.spoken("But you need to fill the address bar") == .adds)
         precondition(StoppedWork.spoken("no, send it to Dana instead") == .adds)
@@ -3845,11 +3979,67 @@ struct StoppedWork {
         precondition(!Desktop.added("Bring water and lunch.", to: "Trip.", now: "Trip. Bring water"))
         precondition(!Desktop.added("Bring water", to: "Bring water", now: "Bring water"))
         precondition(!Desktop.added("Friday", to: "Saturday", now: "Friday"))
+        // A mail app puts its signature below the text, and a new email that holds the signature alone has no text yet.
+        precondition(Desktop.added("Two boats", to: "", now: "Two boats\n\nDana Shore\nHarbour office") && !Desktop.added("Two boats", to: "", now: "Dana Shore\nHarbour office"))
+        // The part of an email that Bob wrote, in one piece or in several and whatever the app made of its quotes. The person may have written before it and
+        // below it. With anything else in it, it is theirs.
+        func own(_ text: String, _ pieces: [String]) -> String? {
+            Desktop.part(of: text, written: pieces).map { (text as NSString).substring(with: NSRange(location: $0.location, length: $0.length)) }
+        }
+        precondition(own("🚣 Hi Dana,\nit’s two boats 🚣.\nAt ten.\n\nTom Shore", ["It's Two boats 🚣.\n\nAt ten."]) == "it’s two boats 🚣.\nAt ten.")
+        precondition(own("Two boats.\n\nSee you.\nBring rope.", ["Two boats.", "See you."]) == "Two boats.\n\nSee you.")
+        precondition(own("Two boats and a raft.\nSee you.", ["Two boats.", "See you."]) == nil && own("Two boats.\nOr three?\nSee you.", ["Two boats.", "See you."]) == nil
+                     && own("Two boats.", []) == nil && own("", ["Two boats."]) == nil, "Bob took the person's own text for his")
+        // What means something in an address, and a line break, arrive in the email as they are.
+        let address = Desktop.mailAddress("Crew & boats + list?", "Two boats:\nhttps://boats.example/a?b=1&c=2+3#top", to: ["dana+crew@boats.example", "tom@boats.example"])!.absoluteString
+        precondition(address.hasPrefix("mailto:dana+crew@boats.example,tom@boats.example?subject=Crew%20%26%20boats%20%2B%20list") && address.contains("&body=Two%20boats:%0D%0Ahttps://boats.example/a")
+                     && address.contains("b%3D1%26c%3D2%2B3%23top"), "The address of an email: \(address)")
         precondition(Desktop.holds("One\nTwo\n", "One\nTwo") && Desktop.holds(" One", "One") && !Desktop.holds("One Two", "One") && !Desktop.holds(nil, "One"))
         // Bob holds whole entries only, counted the way the helper counts them.
         let carried = Desktop.held(["a", String(repeating: "😀", count: 2998), "bcd"], separator: "\n")
         precondition(carried.count == 2 && carried.text.utf16.count == 5998)
         precondition(Desktop.held([String(repeating: "x", count: 6001)], separator: "\n").count == 0)
+        // What Bob took from one place goes on as it is. Two places say which text is whose, and both fit.
+        precondition(Desktop.together([.init(place: "Mail", text: "Tour at ten")]) == "Tour at ten" && Desktop.together([]).isEmpty)
+        precondition(Desktop.together([.init(place: "lamps.example.com", text: "Lamp\n$20"), .init(place: "barn.example.com", text: "Lamp\n$25")])
+                     == "From lamps.example.com:\nLamp\n$20\n\nFrom barn.example.com:\nLamp\n$25")
+        let crowded = (1...5).map { shop in Desktop.Taken(place: "shop\(shop).example.com", text: (1...400).map { "Lamp \($0) of \(shop)" }.joined(separator: "\n")) }
+        precondition(Desktop.together(crowded).utf16.count <= 12_000 && Desktop.together(crowded).contains("From shop5.example.com:\nLamp 1 of 5\n"))
+        // The text of a page: each long line once, each price every time, no picture marks and nothing secret.
+        var text = PageExcerpt(textOnly: true)
+        text.take("\u{FFFC}Red Kettle for Gas and Induction\n $20 \nRed Kettle for Gas and Induction\n4.5\u{FFFC}\u{FFFC}Blue Kettle\n$20\nYour password is mild\n")
+        precondition(text.lines == ["Red Kettle for Gas and Induction", "$20", "4.5", "Blue Kettle", "$20"] && text.links.isEmpty && !text.full)
+        text.take((1...900).map { "Kettle number \($0)" }.joined(separator: "\n"))
+        precondition(text.full && text.lines.count < 900, "Bob took more of a page than he can hold")
+        // A press that leads to another page first changes buttons of the browser alone.
+        var leaving = AppWindow(window: AXUIElementCreateApplication(1))
+        let lamp = AppControl(role: "AXLink", label: "Reading Lamp", actions: ["press"], state: nil)
+        (leaving.own, leaving.whole, leaving.page) = (2, [lamp], URL(string: "https://lamps.example.com/"))
+        leaving.controls = [.init(role: "AXButton", label: "Reload this page", actions: ["press"], state: nil), .init(role: "AXRadioButton", label: "Lamps", actions: ["press"], state: "selected"), lamp]
+        var now = leaving
+        precondition(!leaving.isLeft(in: now) && !leaving.blank)
+        now.controls[0] = .init(role: "AXButton", label: "Stop loading this page", actions: ["press"], state: nil)
+        precondition(leaving.isLeft(in: now), "Bob took the page before for what a press led to")
+        precondition(!now.isLeft(in: leaving), "Bob waited on for a page that had only finished loading")
+        var renamed = leaving, playing = now, arrived = now, stepped = leaving, doubled = leaving
+        // The page shows a button of the same name now, so the browser's own goes by its place as well.
+        doubled.controls[0] = .init(role: "AXButton", label: "Reload this page · top left", actions: ["press"], state: nil)
+        renamed.controls[1] = .init(role: "AXRadioButton", label: "Lamps (1)", actions: ["press"], state: "selected")
+        playing.controls.insert(.init(role: "AXButton", label: "Mute This Tab", actions: ["press"], state: nil), at: 1)
+        playing.own = 3
+        arrived.page = URL(string: "https://lamps.example.com/reading")
+        stepped.controls[0] = .init(role: "AXButton", label: "Reload this page", actions: ["press"], state: "disabled")
+        precondition(![renamed, playing, arrived, stepped, doubled].contains { leaving.isLeft(in: $0) }, "Bob would wait for a page that is not on its way")
+        now.controls[2] = .init(role: "AXLink", label: "Desk Lamp", actions: ["press"], state: nil)
+        precondition(leaving.isLeft(in: now), "Bob took a page that changed while the next one loads for that one")
+        (arrived.whole, arrived.area) = ([], arrived.window)
+        precondition(arrived.blank)
+        // A link that opens a tab of its own: the tab is there first, and then its page.
+        var tab = leaving
+        (tab.whole, tab.page) = ([], URL(string: "about:blank"))
+        precondition(leaving.opensTab(in: tab) && !leaving.opensTab(in: leaving) && !leaving.opensTab(in: arrived) && !tab.opensTab(in: tab), "Bob took an empty tab for the page a press led to")
+        arrived.page = URL(string: "https://lamps.example.com/catalogue.PDF")
+        precondition(!arrived.blank, "Bob waited for the text of a PDF")
         let visual = VisualLabel(text: "Find", frame: CGRect(x: 50, y: 70, width: 40, height: 20))
         precondition(visual.matches([visual]))
         precondition(!visual.matches([visual, visual]))

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { beginsInstruction, masterSettingsSchema, resolveMasterRequest, speechDestination, type Step } from "../src/bob-master/core.js";
+import { beginsInstruction, masterSettingsSchema, onlyReads, resolveMasterRequest, speechDestination, type Step } from "../src/bob-master/core.js";
 import { drive, goneOn, standardRoutines, type AskJev } from "../src/bob-master/driver.js";
-import { longestRun, numbersIn, panes, spans, thresholds } from "../src/bob-master/driver-questions.js";
+import { longestRun, numbersIn, panes, spans, thresholds, linksQuestion, wholeQuestion } from "../src/bob-master/driver-questions.js";
 
 // Jev as a script: for each call, the option wanted per question, by its id or by the words Jev reads.
-// A question the script leaves out gets "none", and a yes/no gets 0. Bob asks for the words of a named action
+// A question the script leaves out gets "none", and a yes/no gets 0, but a plan counts as whole and links as what the person wants. Bob asks for the words of a named action
 // alongside its other questions, so a turn that holds `fits` or a value answers the first call that asks all it
 // holds, whenever that call comes. A call for words that no turn answers gets "none" and 0 like any other.
 function jev(...turns: Record<string, string | number | [string, number]>[]): AskJev & { calls: number } {
@@ -17,7 +17,7 @@ function jev(...turns: Record<string, string | number | [string, number]>[]): As
     const wanted = ("more" in questions ? asked < 0 ? undefined : reading.splice(asked, 1)[0] : deciding.shift()) ?? {};
     return Object.fromEntries(Object.entries(questions).map(([id, question]) => {
       const want = wanted[id];
-      if (question.type === "noul") return [id, { noul: Number(want ?? 0) }];
+      if (question.type === "noul") return [id, { noul: Number(want ?? (question === wholeQuestion || question === linksQuestion ? 1 : 0)) }];
       const [words, confidence] = Array.isArray(want) ? want : [want, 0.95];
       const choice = words === undefined ? "none" in question.criteria ? "none" : "think"
         : Object.keys(question.criteria).find(option => option === words || question.criteria[option] === words);
@@ -32,7 +32,7 @@ function jev(...turns: Record<string, string | number | [string, number]>[]): As
 const left = "Make the current window take the left half of the screen";
 const apps = [{ name: "Notes" }, { name: "Maps" }, { name: "Google Chrome", id: "com.google.Chrome", browser: true }];
 const run = (request: string, ask: AskJev, app = "", emit?: (step: Step) => void) =>
-  drive({ request, app, apps, routines: standardRoutines() }, ask, emit);
+  drive({ request, words: request, app, apps, routines: standardRoutines() }, ask, emit);
 
 test("Jev decides one standard step at a time and each starts as soon as it is decided", async () => {
   const emitted: Step[] = [];
@@ -85,6 +85,8 @@ test("the values a step needs come from closed lists and from the words of the r
   // The browser Bob is working in is the one that gets the page. A search with no site is a web search.
   assert.deepEqual(await one("google pasta recipes", { family: "web", "pick.web": search, query: "google pasta recipes" }, "Google Chrome"),
     [{ kind: "browser", target: "https://www.google.com/search?q=pasta+recipes", browser: "chrome" }]);
+  assert.deepEqual(await one("search for Google stock price", { family: "web", "pick.web": search, query: "Google stock price" }),
+    [{ kind: "browser", target: "https://www.google.com/search?q=Google+stock+price" }]);
   // A website counts only when the person said its name, in one word or two. Jev also offers the one that fits
   // best, such as a shop for something to buy: that request goes on to the planning model.
   assert.deepEqual(await one("search you tube for pasta recipes", { family: "web", "pick.web": search, site: "YouTube", query: "pasta recipes" }),
@@ -119,8 +121,9 @@ test("one search that shows all the person asks for is the whole plan", async ()
     ["where is the nearest bakery", { site: "Google Maps", query: "where is the nearest bakery" }, web + "where+is+the+nearest+bakery"],
     // Where Jev is not sure of the words, or thinks of a website Bob does not know, the sentence itself is looked up.
     ["how many euros is fifty dollars", {}, web + "how+many+euros+is+fifty+dollars"],
-    ["how tall is the Eiffel Tower", { site: "A website that is not in this list", query: "Eiffel Tower" }, web + "how+tall+is+the+Eiffel+Tower"],
-    // No look-up: other known websites are named, the website itself is asked for, or Jev is not sure.
+    ["how tall is the Eiffel Tower", { site: ["A website that is not in this list", 0.4], query: "Eiffel Tower" }, web + "how+tall+is+the+Eiffel+Tower"],
+    // No look-up: a website Bob does not know or other known ones are named, the website itself is asked for, or Jev is not sure.
+    ["read me the headlines of the BBC", { site: "A website that is not in this list", query: "headlines of the BBC" }, undefined],
     ["compare the kettles on Amazon and eBay", {}, undefined],
     ["take me to the BBC website", { query: "BBC website" }, undefined],
     ["show me pictures of otters", { lookUp: 0.5, query: "pictures of otters" }, undefined],
@@ -210,7 +213,7 @@ test("a choice the request does not have to make falls back to its usual value",
     return [id, { choice: option(top), confidence: chance, probabilities: Object.fromEntries(Object.entries(probabilities).map(([words, value]) => [option(words), value])) }];
   }));
   const fetch = async (probabilities: Record<string, number>) =>
-    (await drive({ request: "fetch them", app: "", apps, routines: [routine] }, order(probabilities))).steps.map(step => step.target);
+    (await drive({ request: "fetch them", words: "fetch them", app: "", apps, routines: [routine] }, order(probabilities))).steps.map(step => step.target);
   // "As shown" and "does not say" together are sure enough.
   assert.deepEqual(await fetch({ "As shown": 0.5, none: 0.25, "The newest": 0.25 }), ["Downloads"]);
   assert.deepEqual(await fetch({ none: 0.9, "As shown": 0.1 }), ["Downloads"]);
@@ -240,18 +243,20 @@ const desktop = [
 ];
 const noModel = { rank: async () => undefined, plan: async () => assert.fail("the planning model was asked") };
 type Services = NonNullable<Parameters<typeof resolveMasterRequest>[3]>;
-function resolve(text: string, services: Services, options: { ahead?: boolean; onStep?: (step: Step) => void; route?: string[] } = {}) {
+function resolve(text: string, services: Services, options: { ahead?: boolean; onStep?: (step: Step) => void; route?: string[]; named?: string[] } = {}) {
   return resolveMasterRequest(text, settings, [], services, undefined, undefined, desktop, undefined, undefined, options.onStep, [],
-    name => options.route?.push(name), undefined, { front: "Notes", systemApps: [{ name: "Calculator", id: "com.apple.calculator" }, { name: "System Settings" }], ahead: options.ahead });
+    name => options.route?.push(name), undefined, { front: "Notes", systemApps: [{ name: "Calculator", id: "com.apple.calculator" }, { name: "System Settings" }], ahead: options.ahead, named: options.named });
 }
 
 test("a dictated search into a spreadsheet is one routine, however it was worded", async () => {
   const collect = "Search a website for something and put the results into a spreadsheet";
   const ask = jev({ routine: collect, "fits.collect": 0.9, "flow.collect.site": "YouTube", "flow.collect.input": "videos about dogs",
     "flow.collect.app": "Microsoft Excel", "flow.collect.order": "The first ones, in the order the page shows them" }, { finished: 0.95 });
-  const route: string[] = [];
+  const route: string[] = [], fits: unknown[] = [];
   const result = await resolve("I want you to open my Chrome brows and I want you to search YouTube for videos about dogs and they want you to Put the top 10 in Excel.",
-    { ...noModel, jev: ask }, { route });
+    { ...noModel, jev: (state, questions) => { fits.push(questions["fits.collect"]); return ask(state, questions); } }, { route });
+  // A table of facts, such as the population of five cities, is no table of links.
+  assert.match(JSON.stringify(fits[0]), /facts or figures in the spreadsheet/);
   const [page, table] = result.steps!;
   assert.deepEqual(page, { kind: "browser", target: "https://www.youtube.com/results?search_query=dogs", browser: "chrome" });
   assert.deepEqual({ ...table, goal: "" }, { kind: "exportLinks", target: "com.microsoft.Excel", goal: "", limit: 10, pageOrder: true });
@@ -396,8 +401,11 @@ test("a request that names no installed app is not opened as one", async () => {
   // The rules read "open the wifi page" as an app called "wifi page".
   const page = await resolve("open the wifi page", { ...noModel, jev: jev({ family: "settings", pane: "Wi-Fi" }, { finished: 0.9 }) });
   assert.deepEqual(page.steps, [{ kind: "settings", target: panes["Wi-Fi"], value: "Wi-Fi" }]);
-  // When Jev has no better reading, the rule stands.
-  assert.deepEqual((await resolve("open Ghostty", { ...noModel, jev: jev({ family: "think" }) })).steps, [{ kind: "open", target: "Ghostty" }]);
+  // An app this Mac has opens by its name, also one Bob does not work inside. Without such an app the name is most
+  // often a website, and the planning model knows its address.
+  assert.deepEqual((await resolve("open Ghostty", { ...noModel, jev: jev() }, { named: ["Ghostty"] })).steps, [{ kind: "open", target: "Ghostty" }]);
+  assert.deepEqual((await resolve("open Ghostty", { rank: async () => undefined, jev: jev({ family: "think" }),
+    plan: async () => ({ steps: [{ kind: "site", address: "https://ghostty.org/" }] }) })).steps, [{ kind: "browser", target: "https://ghostty.org/" }]);
   // The rules alone, asked ahead of the full request, leave such a name for it. An app this Mac has opens at once.
   const rules = masterSettingsSchema.parse({ planner: { provider: "local" }, decision: { provider: "local" } });
   const probe = (text: string) => resolveMasterRequest(text, rules, [], noModel, undefined, undefined, desktop, undefined, undefined, undefined, [],
@@ -408,6 +416,29 @@ test("a request that names no installed app is not opened as one", async () => {
   assert.deepEqual((await probe("open wifi settings")).steps, [{ kind: "settings", target: panes["Wi-Fi"], value: "Wi-Fi" }]);
   // "Google Calendar" is the site, not a search for "calendar".
   assert.deepEqual((await resolve("google calendar in the browser", { ...noModel, jev: jev() })).steps, [{ kind: "browser", target: "https://calendar.google.com/" }]);
+});
+
+test("a website Bob has a topic for opens by its name, unless this Mac has an app of that name", async () => {
+  const opened = async (text: string, named: string[] = []) => (await resolve(text, { ...noModel, jev: jev() }, { named })).steps;
+  const etsy = { kind: "browser", target: "https://www.etsy.com/" };
+  for (const text of ["Open Etsy", "Go to Etsy.", "Visit Etsy", "Take me to Etsy please", "Open the Etsy website"]) assert.deepEqual(await opened(text), [etsy], text);
+  for (const text of ["Open Etsy", "Go to Etsy"]) assert.deepEqual(await opened(text, ["Etsy"]), [{ kind: "open", target: "Etsy" }], text);
+  // A browser or the word "website" says which of the two is meant.
+  assert.deepEqual(await opened("Open the Etsy website", ["Etsy"]), [etsy]);
+  assert.deepEqual(await opened("Open Etsy in Chrome", ["Etsy", "Google Chrome"]), [{ ...etsy, browser: "chrome" }]);
+  // Several places in one request, each with a word of its own or in one list.
+  const notes = { kind: "open", target: "Notes" }, youtube = { kind: "browser", target: "https://www.youtube.com/" }, calculator = { kind: "open", target: "Calculator" };
+  assert.deepEqual(await opened("Open Notes and go to Etsy"), [notes, etsy]);
+  for (const text of ["Open Notes, YouTube and Calculator", "Open Notes, open YouTube and open Calculator", "Open the Notes app, YouTube, and Calculator"]) {
+    assert.deepEqual(await opened(text), [notes, youtube, calculator], text);
+  }
+  assert.deepEqual(await opened("Open Etsy and YouTube in Chrome"), [{ ...etsy, browser: "chrome" }, { ...youtube, browser: "chrome" }]);
+  // The recognizer writes "in Chrome" as "and Chrome". After an app alone the browser is one more app to open.
+  for (const text of ["Open Etsy and Chrome", "Open Chrome and Etsy"]) assert.deepEqual(await opened(text), [{ ...etsy, browser: "chrome" }], text);
+  assert.deepEqual(await opened("Open Notes and Chrome"), [notes, { kind: "open", target: "Google Chrome" }]);
+  // A search after an app is one inside that app, and a name nobody knows leaves the list to the models.
+  await assert.rejects(opened("Open Notes and search for milk"), /the planning model was asked/);
+  await assert.rejects(opened("Open Notes and Bananarama"), /the planning model was asked/);
 });
 
 test("a search that names no website is Jev's to place while an app that is no browser is in front", async () => {
@@ -478,6 +509,22 @@ test("a search that names no website is Jev's to place while an app that is no b
   assert.equal((await probe("jev", { ahead: true }, jev({ family: "think" }))).steps, undefined);
 });
 
+test("the browser a request names is none of the words Jev may search for", async () => {
+  const web = { family: "web", "pick.web": "Search a website or the web for something" };
+  for (const [text, words, chrome] of [["Find me a recipe for lentil soup in Chrome", "recipe for lentil soup", false],
+    ["Find out how to block ads in Chrome", "how to block ads in Chrome", true]] as const) {
+    const scripted = jev({ ...web, query: words }, { finished: 0.95 }), offered: string[] = [];
+    const asked: AskJev = (state, questions) => {
+      const { query } = questions;
+      if (query?.type === "choice") offered.push(...Object.values(query.criteria));
+      return scripted(state, questions);
+    };
+    const { steps } = await resolve(text, { ...noModel, jev: asked }, { named: ["Google Chrome"] });
+    assert.deepEqual(steps, [{ kind: "browser", target: "https://www.google.com/search?q=" + words.replaceAll(" ", "+"), browser: "chrome" }]);
+    assert.equal(offered.some(option => option.includes("Chrome")), chrome, text);
+  }
+});
+
 test("the wording of a request names an action, and Jev reads the words the action takes", async () => {
   const youtube = (query: string) => [{ kind: "browser", target: "https://www.youtube.com/results?search_query=" + query }];
   const jevOnly = masterSettingsSchema.parse({ planner: { provider: "local" }, decision: { provider: "jev" } });
@@ -498,6 +545,23 @@ test("the wording of a request names an action, and Jev reads the words the acti
   const read = await ask(polite, settings, { ...noModel, jev: jev({ fits: 0.9, "value.query": "dog videos" }) });
   assert.deepEqual(read.steps, youtube("dog+videos"));
   assert.equal(read.route.at(-2), "The words of the request, read by Jev");
+  // Jev counts the "google" of "google red pandas" as one of the words. It says where to search.
+  assert.deepEqual((await ask("google red pandas", settings, { ...noModel, jev: jev({ fits: 0.9, "value.query": "google red pandas" }) })).steps,
+    [{ kind: "browser", target: "https://www.google.com/search?q=red+pandas" }]);
+  // In these it is a part of what the person looks for.
+  assert.deepEqual((await ask("search for Google stock price", settings, { ...noModel, jev: jev({ fits: 0.9, "value.query": "Google stock price" }) })).steps,
+    [{ kind: "browser", target: "https://www.google.com/search?q=Google+stock+price" }]);
+  assert.deepEqual((await ask("search youtube for YouTube Premium price", settings, { ...noModel, jev: jev({ fits: 0.9, "value.query": "YouTube Premium price" }) })).steps, youtube("YouTube+Premium+price"));
+  // A browser named at the end is where the page opens, whichever one is in front, and no word to search for. In a
+  // question it can be what the question is about, so Jev reads that with the browser in it.
+  const safari = { front: "Safari", browser: "com.apple.Safari" };
+  for (const [text, given, words] of [["search youtube for dog videos in Chrome", "search youtube for dog videos", "dog videos"],
+    ["search youtube for how to block ads in Chrome", "search youtube for how to block ads in Chrome", "how to block ads in Chrome"]]) {
+    const reads = jev({ fits: 0.9, "value.query": words }), seen: string[] = [];
+    const named = await ask(text, settings, { ...noModel, jev: (state, questions) => { seen.push((state as { request: string }).request); return reads(state, questions); } }, safari);
+    assert.deepEqual(named.steps, youtube(words.replaceAll(" ", "+")).map(step => ({ ...step, browser: "chrome" })), text);
+    assert.deepEqual(seen, [given]);
+  }
   // The request asks for more than the search, or for something else: it is read as a whole, by Jev and then by the
   // planning model, and the words the wording took are not searched for by themselves.
   const whole = [{ kind: "search", site: "youtube", query: "dog videos" }];
@@ -626,7 +690,7 @@ test("a right step counts when it names its app or its browser once more, or com
     [{ kind: "open", target: "Microsoft Excel" }, { kind: "operate", target: excel, goal: letter }]);
   assert.equal(asked, 1);
   // The app to open by its bundle ID, in either field.
-  for (const open of [{ kind: "open", app: excel }, { kind: "open", target: excel }]) {
+  for (const open of [{ kind: "open", app: excel }, { kind: "open", target: excel }, { kind: "open", goal: "Open Microsoft Excel" }]) {
     assert.deepEqual((await ask(letter, { steps: [open, { kind: "operate", app: excel, goal: "write a letter" }] }))?.[0], { kind: "open", target: "Microsoft Excel" });
     assert.equal(asked, 1);
   }
@@ -689,18 +753,208 @@ test("a plan Bob cannot carry out is asked for once more, with what was wrong wi
   const result = await resolve(said, made.services, { route });
   assert.deepEqual(result.steps!.map(step => step.kind), ["browser"]);
   assert.doesNotMatch(made.prompts[0], /was refused/);
-  assert.match(made.prompts[1], /Your last plan .*the best chefs.* was refused: the query of a search may only hold words of the request\./);
+  assert.match(made.prompts[1], /Your last plan .*the best chefs.* was refused: the query of a search has to hold words of the request\./);
   assert.equal(JSON.parse(made.prompts[1].split("\n").at(-1)!).request, said);
-  assert.ok(route.includes("Asked for another plan: the query of a search may only hold words of the request."));
-  // The second plan has the last word, and a question or an app Bob may not use is not asked about again.
+  assert.ok(route.includes("Asked for another plan: the query of a search has to hold words of the request."));
+  // The second plan has the last word, and a question is not asked about again.
   const stubborn = planner({ steps: [{ kind: "press", target: "x", control: "y" }] }, { steps: [{ kind: "press", target: "x", control: "y" }] });
   await assert.rejects(resolve(said, stubborn.services), /could not turn that request/);
   assert.equal(stubborn.prompts.length, 2);
+  // The model hears which of its steps has no form.
+  const formless = planner({ steps: [search, { kind: "open" }] }, { steps: [search] });
+  assert.deepEqual((await resolve(said, formless.services)).steps!.map(step => step.kind), ["browser"]);
+  assert.match(formless.prompts[1], /was refused: its step \{"kind":"open"\} is not one of the forms described above\./);
   const question = planner({ reply: "Which shows?" });
   assert.equal((await resolve(said, question.services)).reply, "Which shows?");
-  const elsewhere = planner({ steps: [{ kind: "operate", target: "com.example.unknown", goal: said }] });
+  // The model can make up an app that this Mac does not have.
+  const unknown = { steps: [{ kind: "operate", target: "com.example.unknown", goal: said }] }, corrected = planner(unknown, { steps: [search] });
+  assert.deepEqual((await resolve(said, corrected.services)).steps!.map(step => step.kind), ["browser"]);
+  assert.match(corrected.prompts[1], /was refused: the app of an operate step has to be a bundle ID of desktopApps, allowedApps or otherApps/);
+  const elsewhere = planner(unknown, unknown);
   await assert.rejects(resolve(said, elsewhere.services), /installed, supported app/);
-  assert.equal(elsewhere.prompts.length, 1);
+  assert.equal(elsewhere.prompts.length, 2);
+});
+
+test("a reply alone is asked about once where the person wants something done", async () => {
+  const text = "Translate good morning into Japanese and write it into TextEdit", notes = { kind: "operate", target: "com.apple.Notes", goal: "Write it" };
+  const ask = async (doing: number, ...answers: object[]) => {
+    const prompts: string[] = [], given = [...answers];
+    const result = await resolve(text, { rank: async () => undefined, jev: jev({ family: "think" }, { sure: doing }),
+      plan: async (_config: unknown, prompt: string) => { prompts.push(prompt); return given.length > 1 ? given.shift() : given[0]; } } as Services);
+    return { result, asked: prompts.length, prompts };
+  };
+  const reply = { reply: "おはよう" };
+  const worked = await ask(0.95, reply, { steps: [notes] });
+  assert.deepEqual([worked.result.steps?.map(step => step.kind), worked.asked], [["operate"], 2]);
+  assert.match(worked.prompts[1], /only a reply, and the person wants something done/);
+  // The same reply again stands: Bob has to ask something first, or cannot do it. An answer to a question needs no second look.
+  assert.deepEqual(await ask(0.95, reply).then(({ result, asked }) => [result.reply, asked]), [reply.reply, 2]);
+  assert.deepEqual(await ask(0.05, reply).then(({ result, asked }) => [result.reply, asked]), [reply.reply, 1]);
+  // A second answer Bob cannot use leaves the first one standing.
+  assert.deepEqual(await ask(0.95, reply, { steps: [{ kind: "press", target: "x", control: "y" }] }).then(({ result, asked }) => [result.reply, asked]), [reply.reply, 2]);
+});
+
+test("whether the person wants something done is asked of the words said now, not of the request before them", async () => {
+  const said = "what does that one mean", states: unknown[] = [], scripted = jev({ follows: 0.9 }, { family: "think" }, { sure: 0.05 });
+  const history = [{ role: "user" as const, text: "search youtube for sourdough starter" }, { role: "assistant" as const, text: "Opened a search on YouTube for “sourdough starter”." }];
+  const result = await resolveMasterRequest(said, settings, history, { rank: async () => undefined, plan: async () => ({ reply: "Flour and water, left to rise." }),
+    jev: (state, questions) => { if ("sure" in questions) states.push(state); return scripted(state, questions); } }, undefined, undefined, desktop, undefined, undefined, undefined, [],
+    undefined, undefined, { front: "Notes" });
+  assert.equal(result.reply, "Flour and water, left to rise.");
+  assert.deepEqual(states, [{ request: said }]);
+});
+
+test("a plan goes on from the page Jev has just opened, in the browser the person named", async () => {
+  const chrome = "com.google.Chrome", prompts: string[] = [];
+  const browsers = [{ id: chrome, name: "Google Chrome", active: true, browser: true }, { id: "com.apple.Safari", name: "Safari", active: false, browser: true }];
+  const { steps } = await resolveMasterRequest("Show me YouTube in Safari, then look for a pasta video that is not too long", settings, [], { rank: async () => undefined,
+    jev: jev({ family: "web", "pick.web": "Open a website in the browser", site: "YouTube" }, { away: 0.95 }, { family: "think" }),
+    plan: async (_config: unknown, prompt: string) => { prompts.push(prompt); return { steps: [{ kind: "search", site: "youtube", query: "pasta video" }] }; } },
+    undefined, undefined, browsers, undefined, undefined, undefined, [], undefined, undefined, { front: "Google Chrome", browser: chrome, site: "www.shop.example.org" });
+  assert.deepEqual(steps, [{ kind: "browser", target: "https://www.youtube.com/", browser: "safari" }, { kind: "browser", target: "https://www.youtube.com/results?search_query=pasta+video", browser: "safari" }]);
+  assert.deepEqual([prompts.length, /No page that is open now is of use/.test(prompts[0])], [1, false]);
+});
+
+test("links are no answer where the person wants something the page says", async () => {
+  const said = "Find the nearest pharmacy that is open now and save its address in a note", query = "nearest pharmacy open now";
+  const page = { kind: "browser", target: "https://www.google.com/search?q=nearest+pharmacy+open+now" }, note = { kind: "operate", target: "com.apple.Notes", goal: said };
+  const search = { kind: "search", site: "google", query }, collect = { kind: "collect", site: "google", query, app: "com.apple.Notes", order: "shown", count: 1 };
+  const ask = async (links: number, ...answers: object[]) => {
+    const prompts: string[] = [], result = await resolve(said, { rank: async () => undefined, jev: jev({ family: "think" }, { sure: links }),
+      plan: async (_config: unknown, prompt: string) => { prompts.push(prompt); return answers[prompts.length - 1]; } });
+    return { kinds: result.steps!.map(step => step.kind), prompts };
+  };
+  const read = await ask(0.06, { steps: [collect] }, { steps: [search, note] });
+  assert.deepEqual([read.kinds, read.prompts.length], [["browser", "operate"], 2]);
+  assert.match(read.prompts[1], /was refused: a collect only takes links with their titles, and the person wants something the page says/);
+  assert.deepEqual(await ask(0.9, { steps: [collect] }).then(({ kinds, prompts }) => [kinds, prompts.length]), [["browser", "exportLinks"], 1]);
+});
+
+test("the planning model may word a search better than the person did", async () => {
+  const page = async (said: string, search: object) => (await resolve(said, { rank: async () => undefined, jev: jev({ family: "think" }), plan: async () => ({ steps: [{ kind: "search", ...search }] }) })).steps;
+  const web = (query: string) => [{ kind: "browser", target: "https://www.google.com/search?q=" + query }];
+  assert.deepEqual(await page("Find out when the Prado opens and tell me", { site: "google", query: "Prado opening hours" }), web("Prado+opening+hours"));
+  assert.deepEqual(await page("Please check for my dogs what a vet asks", { site: "google", query: "dog checkup price" }), web("dog+checkup+price"));
+  // A search that names no website is one of the web.
+  assert.deepEqual(await page("Check who won the last chess olympiad", { query: "winner of the last chess olympiad" }), web("winner+of+the+last+chess+olympiad"));
+  // A word can be short and say what it is all about.
+  assert.deepEqual(await page("Find out what AI is and tell me", { site: "google", query: "AI meaning" }), web("AI+meaning"));
+  await assert.rejects(page("Go and see what is new", { site: "google", query: "google maps" }), /could not turn that request/);
+  // None of it is about what the person said, small words aside.
+  for (const query of ["the best chefs", "how to fix it"]) {
+    await assert.rejects(page("Find out when the Prado opens and tell me", { site: "google", query }), /could not turn that request/);
+  }
+});
+
+test("a plan that ends with a page or an app and leaves out the rest is asked for once more", async () => {
+  const said = "Find a recipe for lentil soup and write the first steps into a new note", search = { kind: "search", site: "google", query: "lentil soup" };
+  const rest = { kind: "operate", target: "com.apple.Notes", goal: said }, page = { kind: "browser", target: "https://www.google.com/search?q=lentil+soup" };
+  const planned = async (ask: AskJev | ((state: any, questions: any) => Promise<any>), ...answers: object[]) => {
+    const prompts: string[] = [];
+    const result = await resolve(said, { rank: async () => undefined, jev: ask as AskJev, plan: async (_config: unknown, prompt: string) => {
+      prompts.push(prompt);
+      return answers[prompts.length - 1];
+    } });
+    return { prompts, steps: result.steps };
+  };
+  // Jev reads the request and the steps, and says that something is left out. The second plan has the last word.
+  const states: unknown[] = [], doubts = jev({ family: "think" }, { sure: 0.1 });
+  const early = await planned(async (state, questions) => { if ("sure" in questions) states.push(state); return doubts(state, questions); }, { steps: [search] }, { steps: [search, rest] });
+  assert.deepEqual(early.steps, [page, rest]);
+  assert.deepEqual(states, [{ request: said, steps: [page] }]);
+  assert.match(early.prompts[1], /Your last plan .*lentil soup.* was refused: it ends with a page or an app and leaves out the rest of the request\. Add the steps/);
+  const opens = { kind: "open", target: "Notes" };
+  assert.deepEqual((await planned(jev({ family: "think" }, { sure: 0.1 }), { steps: [search, opens] }, { steps: [search, opens] })).steps, [page, opens]);
+  // The first plan is better than none when the second one is of no use.
+  assert.deepEqual((await planned(jev({ family: "think" }, { sure: 0.1 }), { steps: [search] }, { steps: [{ kind: "press", target: "x", control: "y" }] })).steps, [page]);
+  // Jev is not sure of it, or does not answer: the plan stands. Work in a window is given the whole request, so nobody asks.
+  assert.equal((await planned(jev({ family: "think" }, { sure: 0.3 }), { steps: [search] })).prompts.length, 1);
+  const outage = await planned(async (state, questions) => { if ("sure" in questions) throw new Error("offline"); return jev({ family: "think" })(state, questions); }, { steps: [search] });
+  assert.deepEqual([outage.steps, outage.prompts.length], [[page], 1]);
+  assert.equal((await planned(jev({ family: "think" }, { sure: 0 }), { steps: [search, rest] })).prompts.length, 1);
+});
+
+test("a page is read before the work that needs it, also when the plan leaves that out", async () => {
+  const said = "What's the phone number of the Lindner hotel, put it into a new contact", browser = "com.apple.Safari";
+  const contacts = { id: "com.apple.AddressBook", name: "Contacts" }, reads = { kind: "operate", target: browser, goal: said }, fills = { kind: "operate", target: contacts.id, goal: said };
+  const search = (query: string) => ({ kind: "search", site: "google", query }), page = (words: string) => ({ kind: "browser", target: "https://www.google.com/search?q=" + words });
+  const opens = { kind: "open", target: "Contacts" }, states: any[] = [];
+  const planned = async (steps: object[], sure: number, mac: object = { browser }) => {
+    states.length = 0;
+    const script = jev({ family: "think" }, { sure }, { sure });
+    return (await resolveMasterRequest(said, settings, [], { rank: async () => undefined, plan: async () => ({ steps }),
+      jev: async (state, questions) => { if ("sure" in questions) states.push(state); return script(state, questions); } }, undefined, undefined, desktop,
+      undefined, undefined, undefined, [], undefined, undefined, { front: "Notes", systemApps: [contacts], have: [contacts], ...mac })).steps;
+  };
+  assert.deepEqual(await planned([search("Lindner hotel phone number"), opens, fills], 0.9), [page("Lindner+hotel+phone+number"), reads, opens, fills]);
+  assert.deepEqual(states, [{ request: said, page: page("Lindner+hotel+phone+number").target, next: "work in " + contacts.id }]);
+  // Two searches in a row are each read. Nobody asks about a page the plan reads itself.
+  assert.deepEqual(await planned([search("Lindner hotel phone number"), search("Lindner hotel"), reads], 0.9), [page("Lindner+hotel+phone+number"), reads, page("Lindner+hotel"), reads]);
+  assert.equal(states.length, 1);
+  await planned([search("Lindner hotel phone number"), reads, opens, fills], 0.9);
+  assert.equal(states.length, 0);
+  // The page is for the person alone, or Bob has no browser to read it in.
+  for (const [sure, mac] of [[0.5, { browser }], [0.9, {}]] as const) {
+    assert.deepEqual(await planned([search("Lindner hotel phone number"), opens, fills], sure, mac), [page("Lindner+hotel+phone+number"), opens, fills]);
+  }
+});
+
+test("what a request asks for besides a setting of the Mac is still done", async () => {
+  const pane = { family: "settings", pane: "Focus" }, inside = { family: "inside", next: "act" }, calls: any[] = [];
+  const theirs = "The rest is inside System Settings, and that part is yours.";
+  const ask = async (text: string, script: AskJev, answer?: object) => {
+    calls.length = 0;
+    const told: string[][] = [];
+    const result = await resolve(text, { rank: async () => undefined, jev: async (state, questions) => { if ("sure" in questions) calls.push(state); return script(state, questions); },
+      plan: async (_config: unknown, prompt: string) => { told.push(JSON.parse(prompt.split("\n").at(-1)!).done); return answer ?? assert.fail("the planning model was asked"); } });
+    return { steps: result.steps, reply: result.reply, told };
+  };
+  const focus = { kind: "settings", target: panes.Focus, value: "Focus" }, both = "Turn on do not disturb and start a ten minute timer";
+  const clock = { kind: "operate", target: "com.apple.Notes", goal: both };
+  assert.deepEqual(await ask(both, jev(pane, inside, { sure: 0.9 }), { steps: [clock] }),
+    { steps: [focus, clock], reply: theirs, told: [["Opened the Focus page of System Settings", "The person does what is left in System Settings themselves"]] });
+  assert.deepEqual(calls, [{ request: both, place: "the Focus page of System Settings" }]);
+  // Nothing but the setting, or Jev does not say.
+  const alone = "Turn on do not disturb", silent = jev(pane, inside);
+  assert.deepEqual(await ask(alone, jev(pane, inside, { sure: 0.3 })), { steps: [focus], reply: theirs, told: [] });
+  assert.deepEqual(await ask(alone, async (state, questions) => { if ("sure" in questions) throw new Error("offline"); return silent(state, questions); }), { steps: [focus], reply: theirs, told: [] });
+});
+
+test("one thing on several websites is searched on each of them, with no plan of the model", async () => {
+  const look = (names: string) => "Look for the same thing on " + names + ", and compare or tell what each of them shows";
+  const picked = (names: string, more: object = {}) => jev({ routine: look(names), "fits.every-site": 0.9, "flow.every-site.input": "wool blanket", ...more });
+  const pages = { amazon: "https://www.amazon.com/s?k=wool+blanket", etsy: "https://www.etsy.com/search?q=wool+blanket", walmart: "https://www.walmart.com/search?q=wool+blanket" };
+  const ask = async (text: string, script: AskJev, answer?: object) => {
+    const asked: Record<string, any> = {}, early: Step[] = [], safari = { id: "com.apple.Safari", name: "Safari", active: true, browser: true };
+    let plans = 0;
+    const result = await resolveMasterRequest(text, settings, [], { rank: async () => undefined, plan: async () => { plans++; return answer ?? assert.fail("the planning model was asked"); },
+      jev: async (state, questions) => { Object.assign(asked, questions); return script(state, questions); } }, undefined, undefined, [...desktop, safari], undefined, undefined,
+      step => early.push(step), [], undefined, undefined, { front: "Safari", browser: safari.id });
+    return { steps: result.steps, asked, early, plans };
+  };
+  const work = (goal: string) => ({ kind: "operate", target: "com.apple.Safari", goal }), browse = (target: string) => ({ kind: "browser", target });
+  // The first page opens while the person may still be speaking. Bob only reads each page, and answers on the last.
+  const two = "Compare the price of a wool blanket on Amazon and Etsy", both = await ask(two, picked("Amazon and on Etsy")), read = "Take the text of this page along.";
+  assert.deepEqual(both.steps, [browse(pages.amazon), work(read), browse(pages.etsy), work(two)]);
+  assert.ok(onlyReads(read));
+  assert.deepEqual(both.early, [browse(pages.amazon)]);
+  const three = "I need a wool blanket, compare what Walmart, Amazon and Etsy want for it";
+  assert.deepEqual((await ask(three, picked("Walmart and on Amazon and on Etsy"))).steps?.filter(step => step.kind === "browser"), [pages.walmart, pages.amazon, pages.etsy].map(browse));
+  // The names of the shops are no part of the words to search for, and Jev is told what more a person can want there.
+  const words = Object.values(both.asked["flow.every-site.input"].criteria) as string[];
+  assert.ok(words.includes("wool blanket") && !words.some(run => /amazon|etsy/i.test(run)), words.join(" | "));
+  assert.match(both.asked["fits.every-site"].criteria.false, /writing it down.*putting one of them into the cart/);
+  // More is asked for, or the words are not clear: the planning model reads the request.
+  for (const doubt of [{ "fits.every-site": 0.2 }, { "flow.every-site.input": ["wool blanket", 0.3] }]) {
+    assert.equal((await ask(two, picked("Amazon and on Etsy", doubt), { steps: [work(two)] })).plans, 1);
+  }
+  // One website, work in an app, or a search of the web for their names is no such request.
+  for (const other of ["Show me a wool blanket on Etsy", "Use Numbers to compare a wool blanket on Amazon and Etsy", "Google Amazon versus Etsy prices"]) {
+    assert.ok(!("fits.every-site" in (await ask(other, jev({ family: "think" }), { steps: [work(other)] })).asked), other);
+  }
+  // A clock is an app and a thing to buy. Jev says which is meant.
+  const clock = await ask("Compare the price of a wooden clock on Etsy and Amazon", picked("Etsy and on Amazon", { "flow.every-site.input": "wooden clock" }));
+  assert.deepEqual(clock.steps?.filter(step => step.kind === "browser"), ["https://www.etsy.com/search?q=wooden+clock", "https://www.amazon.com/s?k=wooden+clock"].map(browse));
 });
 
 test("the planning model takes the links of a page that is already open, with no search of its own", async () => {
@@ -920,6 +1174,28 @@ test("with a web page in front, Jev says whether a request is for that website",
     { steps: [{ kind: "browser", target: "https://www.google.com/search?q=dog+videos" }], calls: 1 });
   assert.deepEqual(await ask("search for dog videos in chrome", dogs, page, shop),
     { steps: [{ kind: "browser", target: "https://www.google.com/search?q=dog+videos", browser: "chrome" }], calls: 1 });
+  // A website Bob does not know by name is no work in the page in front, also when the request names the browser in
+  // front and Jev says that all of it happens there. The planning model knows the address.
+  const unknown = { family: "web", "pick.web": "Open a website in the browser", site: "A website that is not in this list", within: 0.95 };
+  const gazette = { kind: "browser", target: "https://www.harbourgazette.example/", browser: "chrome" };
+  for (const mac of [shop, { ...shop, site: undefined }]) {
+    assert.deepEqual((await ask("open the harbour gazette in chrome", [unknown, elsewhere], page, mac, [{ kind: "site", address: gazette.target }])).steps, [gazette]);
+  }
+  // Naming the browser in front does not place a request in its page: Jev is asked about it without that name. What is
+  // for the website is work there, and so is what is for the browser itself. Where the page in front is of no use, the
+  // planning model says which one to open, although all of it happens in Chrome.
+  const inChrome = { family: "inside", within: 0.95 }, away = { away: 0.95 };
+  assert.deepEqual((await ask("put the first one in my cart in chrome", [inChrome, onSite], page, shop)).steps, inPage("put the first one in my cart in chrome"));
+  assert.deepEqual(states.at(-1), { request: "put the first one in my cart", website: "shop.example.org" });
+  assert.deepEqual((await ask("clear my history in chrome", [inChrome, elsewhere], page, shop)).steps, inPage("clear my history in chrome"));
+  const bank = { kind: "search", site: "google", query: "my bank" }, there = { kind: "operate", target: chrome, goal: "anything" };
+  const banks = { kind: "browser", target: "https://www.google.com/search?q=my+bank", browser: "chrome" };
+  assert.deepEqual((await ask("go to my bank in chrome", [inChrome, away], page, shop, [bank])).steps, [banks]);
+  assert.deepEqual((await ask("go to my bank in chrome", [inChrome, away], page, shop, [bank, there])).steps, [banks, ...inPage("go to my bank in chrome")]);
+  // A plan that begins in that page, or only brings the browser forward, would be typed into a website it is not for.
+  for (const steps of [[there], [there, bank], [{ kind: "browser", target: "default" }]]) {
+    await assert.rejects(ask("go to my bank in chrome", [inChrome, away], page, shop, steps), /could not turn that request/);
+  }
   // A browser whose page Bob cannot read: Jev is not told any website. A search of many words may hold a further
   // instruction, so the rules do not answer it alone: Jev searches for the thing itself and places the rest in the
   // page that opens.
@@ -994,6 +1270,13 @@ test("words that lean on the request before them carry it on, and are no command
   assert.deepEqual(planned, { request: whole, steps: inOutlook(whole) });
   assert.deepEqual([contexts.at(-1)!.request, contexts.at(-1)!.history], [whole, earlier]);
   assert.deepEqual(started, []);
+  // So are words that name another app for it, whatever follows the name.
+  const notes = { id: "com.apple.Notes", name: "Notes", active: false };
+  for (const words of ["put it in Notes", "put it in Notes instead", "write it in my Notes app as well"]) {
+    const moved = await resolveMasterRequest(words, settings, earlier, { rank: async () => undefined, jev: jev({ follows: 0.9 }, { family: "think" }), plan: async () => ({ steps: [{ kind: "operate", target: notes.id, goal: "x" }] }) },
+      undefined, undefined, [outlook, notes], outlook.id, undefined, undefined, [], undefined, undefined, { front: outlook.name });
+    assert.deepEqual(moved.steps?.map(step => step.target), [notes.id], words);
+  }
   // A page of some website is in front and the words read like a search of it. They still carry on the request Bob
   // worked on in Outlook, so they are not for that page.
   const safari = { id: "com.apple.Safari", name: "Safari", active: true, browser: true };
@@ -1038,6 +1321,28 @@ test("words that lean on the request before them carry it on, and are no command
   const first = jev({ family: "sound", "pick.sound": "Mute the sound" }, { finished: 0.95 });
   assert.deepEqual((await ask("silence the speakers", first, outlook.id, undefined, [])).steps, quiet);
   assert.equal(first.calls, 2);
+});
+
+test("an answer to what Bob asked goes on in the work it asked about, however long that was", async () => {
+  const outlook = { id: "com.microsoft.Outlook", name: "Microsoft Outlook", active: true }, seen: { outcome?: string }[] = [];
+  const request = "Email the links to Dana", question = "Stopped: Which “Dana” do you mean: Dana Shore · Dana Reed?";
+  const ask = (text: string, outcome: string, follows: number) => {
+    const answer = jev({ follows }, { family: "think" });
+    return resolveMasterRequest(text, settings, [{ role: "user", text: request }, { role: "assistant", text: outcome }], { rank: async () => undefined,
+      jev: (state, questions) => { if ("follows" in questions) seen.push(state as { outcome: string }); return answer(state, questions); }, plan: async () => ({ reply: "Planned anew" }) },
+      undefined, undefined, [outlook], outlook.id, undefined, undefined, [], undefined, undefined, { front: outlook.name });
+  };
+  const worked = "Worked in " + outlook.id + ".\n", whole = request + "\nThe person then said: Dana Reed";
+  assert.deepEqual(await ask("Dana Reed", worked + question, thresholds.follows), { request: whole, steps: [{ kind: "operate", target: outlook.id, goal: whole }] });
+  assert.deepEqual(await ask("Dana Reed", worked + question, thresholds.follows - 0.01), { reply: "Planned anew" });
+  assert.deepEqual(seen[0]!.outcome, worked + question);
+  // What Bob did before it asked can be long: Jev still reads how the work began and the question.
+  assert.equal((await ask("Dana Reed", worked + "Done in this app: set · Subject\n".repeat(60) + question, thresholds.follows)).request, whole);
+  assert.ok(seen.at(-1)!.outcome!.length < 750 && seen.at(-1)!.outcome!.startsWith(worked) && seen.at(-1)!.outcome!.endsWith(question));
+  // Words that only drop the request ask for nothing, and no model is asked about them.
+  seen.length = 0;
+  for (const text of ["Never mind.", "Forget it", "never mind"]) assert.deepEqual(await ask(text, worked + question, 0.9), { reply: "Okay." }, text);
+  assert.deepEqual(seen, []);
 });
 
 test("the browser, named by no name, is the one this Mac opens pages in", async () => {
@@ -1193,6 +1498,13 @@ test("an unfinished command can only bring forward an unambiguous allowed destin
   // "Open Google" may go on as "Google Maps", and "open TextEdit" as another app of this Mac.
   assert.equal(first("open Google"), undefined);
   assert.equal(speechDestination("open TextEdit", apps, settings, undefined, ["TextEdit Pro"]), undefined);
+  // "Open Etsy in" goes on with a browser, and a single letter with the rest of a name: the "X" of "Xcode". An app
+  // that is called like a website is for the full request.
+  assert.deepEqual(first("open Etsy"), { kind: "browser", target: "https://www.etsy.com/" });
+  assert.equal(first("open Etsy in"), undefined);
+  assert.deepEqual(first("open Etsy in Chrome"), { kind: "browser", target: "https://www.etsy.com/", browser: "chrome" });
+  assert.equal(first("open X"), undefined);
+  assert.equal(speechDestination("open Etsy", apps, settings, undefined, ["Etsy"]), undefined);
   assert.equal(speechDestination("In TextEdit", apps, { ...settings, allowAllApps: false, allowedApps: [] }), undefined);
   assert.equal(speechDestination("In TextEdit", apps.concat(edit), settings), undefined);
   const guided = await resolveMasterRequest("In TextEdit , point out the Format menu", settings, [], noModel, undefined, undefined, apps);
@@ -1318,6 +1630,69 @@ test("a link transfer uses the current results and the saved app, unless a desti
   assert.equal(search.steps?.[0].target, "https://www.youtube.com/results?search_query=paper+boats");
   const missing = await run("Put those links in a new email", true, [reader]);
   assert.ok(!missing.steps && missing.reply);
+  // An order to email them asks for a new one as well. "The email" and "my email" are one the person has.
+  const taken = ({ steps, editor }: Awaited<ReturnType<typeof run>>) => [steps?.map(step => [step.kind, step.target, step.kind === "exportLinks" && step.limit]), editor?.kind];
+  for (const [words, limit, opens] of [["And I want to email the top three videos to Ben, use my Outlook", 3, true], ["mail the first 5 links to Ben with Outlook", 5, true],
+    ["Take the first 3 links from this page and mail them to Ben", 3, true], ["Send the first 3 links from this page to Ben by email", 3, true], ["Email the first video to Ben", 1, true],
+    ["Put the first 3 links from this page into the email to Ben", 3, false], ["Add the first 3 links from this page to my email", 3, false]] as const) {
+    assert.deepEqual(taken(await run(words)), [[["exportLinks", writer.id, limit]], opens ? "menu" : undefined], words);
+  }
+  // Nobody named the mail app that is in front, and none is saved.
+  const front = await resolveMasterRequest("Email Ben the first 4 results", settings, [], { ...noModel, jev: jev() }, undefined, opened, [{ ...writer, active: true }],
+    undefined, undefined, undefined, [], undefined, undefined, { have: letters });
+  assert.deepEqual(taken(front), [[["exportLinks", writer.id, 4]], "menu"]);
+});
+
+test("an email nobody named an app for goes to the mail app that is open", async () => {
+  const chrome = { ...desktop[1], active: true }, closed = { ...reader, active: false };
+  const run = async (text: string, open: typeof letters, apps = [chrome]) => {
+    let offered: string[] | undefined;
+    const { steps, mail } = await resolveMasterRequest(text, settings, [], { ...noModel, jev: jev({ family: "think", newMail: 0.9 }), plan: async (_config, prompt) => {
+      offered = JSON.parse(prompt.slice(prompt.lastIndexOf("\n{"))).desktopApps.map((app: { id: string }) => app.id);
+      return { steps: [{ kind: "operate", target: writer.id, goal: text }] };
+    } }, undefined, opened, apps, undefined, undefined, undefined, [], undefined, undefined, { have: letters, open, browser: chrome.id, site: "www.youtube.com" });
+    return { step: steps?.map(step => step.kind + " " + step.target), mail, offered };
+  };
+  const links = { step: ["exportLinks " + writer.id], mail: true, offered: undefined };
+  assert.deepEqual(await run("And I want to email the top ten videos to Ben", [writer]), links);
+  // The word "mail" makes an app of that name count as named, also when it is closed.
+  assert.deepEqual(await run("Mail the first 4 results to Ben", [writer], [chrome, closed]), links);
+  const written = await run("Mail Ben that the boat is late", [writer], [chrome, closed]);
+  assert.deepEqual(written, { step: ["operate " + writer.id], mail: true, offered: [chrome.id, writer.id] });
+  // With both open, or an app named, nothing is taken for granted.
+  assert.deepEqual((await run("Email Ben the first 4 results", [writer, closed])).offered, [chrome.id, writer.id, reader.id]);
+  assert.deepEqual((await run("Mail Ben that the boat is late, use the mail app", [writer], [chrome, closed])).offered, [chrome.id, reader.id, writer.id]);
+});
+
+test("a text about the results of a page takes no links", async () => {
+  const chrome = { ...desktop[1], active: true }, work: Step[] = [{ kind: "operate", target: writer.id, goal: "Write it" }];
+  for (const text of ["Write an email to Ben about the articles we read", "Email Ben about the videos", "Open the email with the links"]) {
+    const { steps } = await resolveMasterRequest(text, settings, [], { ...noModel, jev: jev({ family: "think" }), plan: async () => ({ steps: work }) }, undefined, opened, [chrome],
+      undefined, undefined, undefined, [], undefined, undefined, { have: letters, preferences: [emailApp], browser: chrome.id, site: "www.youtube.com" });
+    assert.deepEqual(steps?.map(step => step.kind), ["operate"], text);
+  }
+});
+
+test("a request Jev reads as a new email brings the command that opens one, whatever is open in the mail app", async () => {
+  const chrome = { ...desktop[1], active: true };
+  const run = async (newMail: number, plan: object[], front = chrome, request = "Let Ben know by mail that the boat is late") => {
+    const { steps, editor, overText, mail } = await resolveMasterRequest(request, settings, [], { ...noModel, jev: jev({ family: "think", newMail }), plan: async () => ({ steps: plan }) },
+      undefined, undefined, [front], undefined, undefined, undefined, [], undefined, undefined, { front: front.name, open: [...letters, desktop[2]], have: letters });
+    assert.equal(overText, undefined);
+    // The Mac app is told that it is an email, which it can open written already.
+    assert.equal(mail, editor ? true : undefined);
+    return [steps?.map(step => step.kind), editor?.kind === "menu" ? editor.target + " " + editor.control : undefined];
+  };
+  const work = { kind: "operate", target: writer.id, goal: "Write it" };
+  assert.deepEqual(await run(thresholds.newMail, [work]), [["operate"], writer.id + " File → New → Mail"]);
+  assert.deepEqual(await run(thresholds.newMail, [work], { ...writer, active: true }), [["operate"], writer.id + " File → New → Mail"]);
+  assert.deepEqual(await run(thresholds.newMail - 0.01, [work]), [["operate"], undefined]);
+  // Links go into it, and work after it changes nothing.
+  assert.deepEqual(await run(0.9, [{ kind: "collect", app: reader.id, site: "youtube", query: "kites", count: 3, order: "shown" }], chrome, "Let Ben have three videos about kites by mail"),
+    [["browser", "exportLinks"], reader.id + " File → New Message"]);
+  assert.deepEqual(await run(0.9, [work, { ...work, target: desktop[2].id }]), [["operate", "operate"], writer.id + " File → New → Mail"]);
+  // An app without such a command leaves it to the planning model.
+  assert.deepEqual(await run(0.9, [{ ...work, target: chrome.id }]), [["operate"], undefined]);
 });
 
 test("a follow-up on a previous page cannot repeat the same search or draft around a collection", async () => {
@@ -1387,6 +1762,12 @@ test("work that writes a new text brings the app's command for an empty editor",
   const more = async () => ({ steps: [...(await plan()).steps, { kind: "open", target: "Notes" }] });
   const both = await ask("Write a short poem about the sea and then open Notes", { ...noModel, jev: jev({ family: "think" }), plan: more }, { ...chrome, active: true });
   assert.deepEqual([both.steps?.map(step => step.kind), both.editor?.target], [["open", "operate", "open"], edit.id]);
+  // Where the words do not show it, Jev says that the text is one of its own, for the planning model's plan as well.
+  const said = (ownText: number, more: Services = {}) => ({ ...noModel, jev: jev({ family: more.plan ? "think" : "inside", within: 0.97, ownText }), ...more });
+  assert.equal(await opened("Jot down that the ferry is late", said(thresholds.ownText)), "File → New");
+  assert.equal(await opened("Jot down that the ferry is late", said(thresholds.ownText - 0.01)), undefined);
+  const lookUp = "Look up when the harbour opens and write it into a new text edit document";
+  assert.equal(await opened(lookUp, said(0.9, { plan }), { ...chrome, active: true }), "File → New");
   // What belongs to the text that is open goes into it.
   for (const text of ["Write the words see you on Monday at the end of this document", "Write a summary of this", "Write a list at the top of the page", "Fix the spelling", "Save this in a new file"]) {
     assert.equal(await opened(text), undefined, text);
@@ -1471,6 +1852,37 @@ test("only an explicit reference to held results reuses links, and an explicit n
   assert.equal(page.steps?.[0].kind === "exportLinks" && page.steps[0].inFront, true);
   const unrelated = await run("Open Outlook");
   assert.equal(unrelated.reuseLinks, undefined);
+});
+
+test("links Bob holds go into what is open in front as soon as Jev says so, with nothing left to plan", async () => {
+  const board = { id: "com.example.board", name: "Pinboard", active: true };
+  const asked: object[] = [];
+  const run = (text: string, sure: number, heldLinks = true, apps = [board]) => {
+    asked.length = 0;
+    const answer = jev({ family: "think" });
+    return resolveMasterRequest(text, settings, [], { ...noModel, jev: async (state, questions) => {
+      if (!("sure" in questions)) return answer(state, questions);
+      asked.push(state);
+      return { sure: { noul: sure } };
+    }, plan: async () => ({ reply: "Asked the planning model" }) }, undefined, opened, apps, undefined, undefined, undefined, [], undefined, undefined,
+    { have: letters, heldLinks });
+  };
+  for (const text of ["Put the kite videos under the title", "paste them here"]) {
+    const plan = await run(text, 0.94);
+    assert.deepEqual([plan.steps, plan.reuseLinks], [[{ kind: "operate", target: board.id, goal: text }], true]);
+    assert.deepEqual(asked, [{ request: text, app: board.name }]);
+  }
+  // Jev is not sure, or another place is named, a new item or the page of the browser: that is planned as ever.
+  assert.equal((await run("Which of those videos is the longest?", 0.11)).reuseLinks, undefined);
+  for (const text of ["put the links in Outlook", "write an email with these links", "take the links of this page"]) {
+    assert.equal((await run(text, 0.94, true, [board, writer])).reuseLinks, undefined, text);
+    assert.equal(asked.some(state => "app" in state), false, text);
+  }
+  // Nobody is asked while Bob holds none, or with the browser in front.
+  await run("Put the kite videos under the title", 0.94, false);
+  assert.equal(asked.some(state => "app" in state), false);
+  await run("Put the kite videos under the title", 0.94, true, [{ ...desktop[1], active: true }]);
+  assert.equal(asked.some(state => "app" in state), false);
 });
 
 test("a change of medium can continue the same material, while a new app launch stays independent", async () => {

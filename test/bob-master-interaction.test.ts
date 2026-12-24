@@ -21,20 +21,19 @@ const state = interactionSchema.parse({
 });
 
 test("a page that only has to be read needs no planner, and Bob goes on to the next app by himself", async () => {
-  const read = { kind: "collect" as const, label: "Page text", changed: true }, next = ["Work inside TextEdit"];
-  const page = (goal: string, more: object = {}) => interactionSchema.parse({ ...state, goal, site: "en.wikipedia.org", after: next,
+  const read = { kind: "collect" as const, label: "Page text", changed: true }, next = ["Work inside TextEdit"], reply = "Read en.wikipedia.org.";
+  const page = (goal: string, more: object = {}) => interactionSchema.parse({ ...state, goal, site: "en.wikipedia.org", after: next, usedLater: true,
     controls: [{ role: "AXMenuBarItem", label: "Safari", actions: ["inspectMenu"] }, { role: "AXLink", label: "History", actions: ["press"] }], ...more });
   const unasked = async () => assert.fail("the planner was asked");
   for (const goal of ["Write a short summary of this article in TextEdit", "Open TextEdit and write three questions about this article", "Read this page and then make a list of its places in Notes",
     "Copy this article into Notes", "Add this video to my notes"]) {
-    assert.deepEqual(await decideInteraction(settings, page(goal), unasked), { kind: "collect" }, goal);
-    assert.equal((await decideInteraction(settings, page(goal, { completed: [read] }), unasked)).kind, "done", goal);
+    assert.deepEqual(await decideInteraction(settings, page(goal), unasked), { kind: "collect", reply }, goal);
   }
   // Work in the page itself, a page that gave no text, or nothing to do in another app is for the planner.
   const press = async () => ({ kind: "press", index: 1, label: "History" });
   for (const input of [page("Open the first link on this page and copy its title into Notes"), page("Copy the last comment on this video into Notes"),
     page("Write a summary of this article in Notes and then close the page"), page("Copy this article into Notes", { completed: [{ ...read, changed: false, problem: "It changed" }] }),
-    page("Write a summary of this article", { after: undefined })]) {
+    page("Write a summary of this article", { after: undefined, usedLater: undefined }), page("Tell me what this article says and open Notes", { after: ["Opening Notes…"], usedLater: undefined })]) {
     assert.equal((await decideInteraction(settings, input, press)).kind, "press", input.goal);
   }
   // With the text collected, going to the next app is Bob's part. A press in the page is still the planner's.
@@ -47,6 +46,144 @@ test("a page that only has to be read needs no planner, and Bob goes on to the n
   }
   assert.equal((await decideInteraction(settings, collected, press)).kind, "press");
   assert.equal((await decideInteraction(settings, { ...collected, after: undefined }, async () => ({ kind: "wait" }))).kind, "wait");
+});
+
+test("two places are compared with one look at the first: the decision model says when its text is all that is needed", async () => {
+  const judged: { question: any; evidence: any; yes?: number }[] = [];
+  const says = (answer?: boolean): any => async (_: unknown, question: unknown, evidence: string, _signal: unknown, yes?: number) => {
+    judged.push({ question, evidence: JSON.parse(evidence), yes });
+    return answer;
+  };
+  const shop = (more: object = {}) => interactionSchema.parse({ ...state, goal: "Compare the price of a lamp at Lamp House and Light Barn", site: "lamps.example.com",
+    after: ["Opening barn.example.com…", "Work inside Safari"], usedLater: true, controls: [{ role: "AXMenuBarItem", label: "Safari", actions: ["inspectMenu"] },
+      { role: "AXCheckBox", label: "In stock", actions: ["press"], state: "on" }, { role: "AXRow", label: "Reading Lamp", actions: ["press"], more: "$20" }], ...more });
+  const unasked = async () => assert.fail("the planner was asked"), press = async () => ({ kind: "press", index: 2, label: "Reading Lamp" });
+  const reply = "Read lamps.example.com.", searched = { kind: "press" as const, label: "Search", changed: true, appeared: ["Results"] };
+  assert.deepEqual(await decideInteraction(settings, shop({ completed: [searched] }), unasked, undefined, says(true)), { kind: "collect", reply });
+  assert.deepEqual(judged[0].evidence, { goal: shop().goal, place: "lamps.example.com", completed: [{ kind: "press", label: "Search", changed: true }],
+    after: shop().after, shown: ["In stock (on)", "Reading Lamp, $20"] });
+  assert.match(judged[0].question.criteria.false, /not in `completed` yet/);
+  assert.equal(judged[0].yes, 0.6);
+  // The planner collected the text itself: the work there is over.
+  assert.deepEqual(await decideInteraction(settings, shop({ completed: [{ kind: "collect", label: "Page text", changed: true }] }), unasked, undefined, says(true)), { kind: "done", reply });
+  // Something is left to do, or the decision model is not sure or gives no answer.
+  for (const answer of [false, undefined]) assert.equal((await decideInteraction(settings, shop(), press, undefined, says(answer))).kind, "press");
+  assert.equal((await decideInteraction(settings, shop(), press, undefined, (async () => { throw new Error("offline"); }) as any)).kind, "press");
+  // A step that is there to read the page needs no judge.
+  assert.deepEqual(await decideInteraction(settings, shop({ goal: "Take the text of this page along." }), unasked, undefined, says(false)), { kind: "collect", reply });
+  // Nobody asks after typing, which has something follow it, after a press that did nothing, or where no later window takes a text.
+  const textIsAll = judged[0].question;
+  judged.length = 0;
+  for (const input of [shop({ completed: [{ kind: "set", label: "Search", changed: true }] }), shop({ completed: [{ ...searched, changed: false }] }), shop({ usedLater: undefined })]) {
+    assert.equal((await decideInteraction(settings, input, press, undefined, says(true))).kind, "press");
+  }
+  assert.ok(judged.every(({ question }) => question !== textIsAll));
+});
+
+test("at the last place of a comparison the planner only writes the answer, once the page shows what it needs", async () => {
+  const held = "Reading Lamp, $20", judged: { question: any; evidence: any }[] = [], prompts: { prompt: string; form?: string; picture?: unknown }[] = [];
+  const says = (answer?: boolean): any => async (_: unknown, question: unknown, evidence: string) => { judged.push({ question, evidence: JSON.parse(evidence) }); return answer; };
+  const barn = (more: object = {}) => interactionSchema.parse({ ...state, goal: "Compare the price of a lamp at Lamp House and Light Barn", site: "barn.example.com", holding: held,
+    before: ["Opened lamps.example.com", "Read lamps.example.com."], controls: [{ role: "AXMenuBarItem", label: "Safari", actions: ["inspectMenu"] },
+      { role: "AXLink", label: "Desk Lamp", actions: ["press"], more: "$35" }], ...more });
+  const planner = (answer: object): any => async (_: unknown, prompt: string, _signal: unknown, _json: unknown, _part: unknown, picture: unknown, form: string) => {
+    prompts.push({ prompt, form, picture });
+    return answer;
+  };
+  const told = { reply: "Lamp House asks $20 and Light Barn $35.", linkIndices: [] }, press = { kind: "press", index: 1, label: "Desk Lamp" };
+  assert.deepEqual(await decideInteraction(settings, barn(), planner(told), undefined, says(true)), { kind: "done", reply: told.reply });
+  assert.deepEqual(judged[0].evidence, { goal: barn().goal, place: "barn.example.com", before: barn().before, holding: held, completed: [], shown: ["Desk Lamp, $35"] });
+  // The answer has a form of its own, and nothing of the window's controls goes with it.
+  assert.equal(prompts.length, 1);
+  assert.deepEqual([prompts[0].form, prompts[0].picture], ["readPage", undefined]);
+  const { today: _today, ...given } = JSON.parse(prompts[0].prompt.split("\n").at(-1)!);
+  assert.deepEqual(given, { goal: barn().goal, before: barn().before, holding: held, shown: ["Desk Lamp, $35"] });
+  // Something is left to do there, the model gives no answer, or there is no page to answer from: the planner works in the window.
+  for (const answer of [false, true]) assert.equal((await decideInteraction(settings, barn(), planner(press), undefined, says(answer))).kind, "press");
+  const answerIsAll = judged[0].question, answers: any = async (_: unknown, question: unknown) => question === answerIsAll;
+  for (const input of [barn({ holding: undefined }), barn({ after: ["Opening Notes…"] }), barn({ site: undefined }), barn({ completed: [{ kind: "set", label: "Search", changed: true }] })]) {
+    assert.equal((await decideInteraction(settings, input, planner(press), undefined, answers)).kind, "press");
+  }
+});
+
+test("a new table in a spreadsheet app comes as a workbook the planner writes", async () => {
+  const questions: unknown[] = [], asked: { evidence: any; yes?: number }[] = [], prompts: string[] = [], forms: (string | undefined)[] = [];
+  const says = (answer: boolean | undefined): any => async (_: unknown, question: unknown, evidence: string, _signal: unknown, yes?: number) => {
+    questions.push(question);
+    asked.push({ evidence: JSON.parse(evidence), yes });
+    return answer;
+  };
+  const press = { kind: "press", index: 0, label: "Insert" }, goal = "Look up the population of three cities and make a table in Excel";
+  const planner = (answer: object): any => async (_: unknown, prompt: string, _signal: unknown, _json: unknown, _part: unknown, _picture: unknown, form: string) => {
+    prompts.push(prompt);
+    forms.push(form);
+    return form === "table" ? answer : press;
+  };
+  const sheet = (more: object = {}) => interactionSchema.parse({ ...state, appName: "Microsoft Excel", goal, tables: true, before: ["Read www.google.com."],
+    holding: "Rome 2,8 million, Oslo 724,290", controls: [{ role: "AXRadioButton", label: "Insert", actions: ["press"] }], ...more });
+  // A figure may come as a number, and a row with a value too few or too many.
+  const made = { columns: ["City", "Population"], rows: [["Rome", 2800000], ["Oslo", "724290", "Norway"], ["Bergen"], [null, " 3 "]] };
+  assert.deepEqual(await decideInteraction(settings, sheet(), planner(made), undefined, says(true)),
+    { kind: "table", columns: made.columns, rows: [["Rome", "2800000"], ["Oslo", "724290"], ["Bergen", ""], ["", "3"]] });
+  assert.deepEqual([asked, forms], [[{ evidence: { goal, place: "Microsoft Excel" }, yes: 0.5 }], ["table"]]);
+  assert.equal(JSON.parse(prompts[0].split("\n").at(-1)!).holding, "Rome 2,8 million, Oslo 724,290");
+  // Work in a sheet that is there, no answer from Jev, or no table from the planner: the planner works in the window.
+  for (const answer of [false, undefined]) assert.equal((await decideInteraction(settings, sheet(), planner(made), undefined, says(answer))).kind, "press");
+  assert.equal((await decideInteraction(settings, sheet(), planner({ columns: ["City"], rows: [] }), undefined, says(true))).kind, "press");
+  // Another app has no tables to open, and once something is done in the window the work goes on there: nobody asks.
+  const tableIsAll = questions[0];
+  questions.length = 0;
+  for (const input of [sheet({ tables: undefined }), sheet({ completed: [{ kind: "press", label: "Insert", changed: true }] })]) await decideInteraction(settings, input, planner(made), undefined, says(true));
+  assert.ok(!questions.includes(tableIsAll));
+});
+
+test("a question the page in front answers takes its text and one answer of the planner", async () => {
+  const judged: { question: any; evidence: any; yes?: number }[] = [], forms: (string | undefined)[] = [], prompts: string[] = [];
+  const says = (...answers: (boolean | undefined)[]): any => async (_: unknown, question: unknown, evidence: string, _signal: unknown, yes?: number) => {
+    judged.push({ question, evidence: JSON.parse(evidence), yes });
+    return answers.length > 1 ? answers.shift() : answers[0];
+  };
+  const page = (goal: string, more: object = {}) => interactionSchema.parse({ ...state, goal, site: "lamps.example.com", before: ["Opened lamps.example.com"],
+    controls: [{ role: "AXMenuBarItem", label: "Safari", actions: ["inspectMenu"] }, { role: "AXLink", label: "Desk Lamp", actions: ["press"], more: "$35" }], ...more });
+  const press = { kind: "press", index: 1, label: "Desk Lamp" };
+  const planner = (answer: object): any => async (_: unknown, prompt: string, _signal: unknown, _json: unknown, _part: unknown, _picture: unknown, form: string) => {
+    prompts.push(prompt);
+    forms.push(form);
+    return answer;
+  };
+  const goal = "Go to Lamp House and tell me what the lamp costs", told = { reply: "It costs $35.", linkIndices: [] };
+  // The Mac app ends its work in a window with the text it takes when the decision holds a reply. The answer is still to come here.
+  assert.deepEqual(await decideInteraction(settings, page(goal), planner(press), undefined, says(true)), { kind: "collect" });
+  assert.equal(forms.length, 0);
+  // With the text of the page, the same question about the same page, which Jev has answered already, and then the answer.
+  const read = { holding: "Desk Lamp, $35, ships on Monday", completed: [{ kind: "collect", label: "Page", changed: true }] };
+  assert.deepEqual(await decideInteraction(settings, page(goal, read), planner(told), undefined, says(true)), { kind: "done", reply: told.reply });
+  assert.deepEqual(judged[0], { question: judged[0].question, evidence: { goal, place: "lamps.example.com", shown: ["Desk Lamp, $35"] }, yes: 0.7 });
+  assert.deepEqual(judged[1], judged[0]);
+  assert.deepEqual([judged.length, forms], [2, ["readPage"]]);
+  const shown = JSON.parse(prompts[0].split("\n").at(-1)!);
+  assert.equal(shown.holding, read.holding);
+  // "Is the shop open now?" needs the day and the time.
+  assert.match(shown.today, /^[A-Z][a-z]+day \d{4}-\d\d-\d\d \d\d:\d\d$/);
+  // An answer that is too long is cut.
+  const long = await decideInteraction(settings, page(goal, read), planner({ ...told, reply: "Desk lamp. ".repeat(300) }), undefined, says(true));
+  assert.equal(long.kind === "done" && long.reply.length, 2_000);
+  // The text Bob holds from the question before is not about this page. He takes the page's own, and never answers from the other.
+  const earlier = { holding: "Red Kettle, $20", heldBefore: true };
+  assert.deepEqual(await decideInteraction(settings, page(goal, earlier), planner(press), undefined, says(true)), { kind: "collect" });
+  [judged.length, forms.length] = [0, 0];
+  assert.equal((await decideInteraction(settings, page(goal, earlier), planner(press), undefined, says(false))).kind, "press");
+  assert.deepEqual([judged.length, forms.includes("readPage")], [1, false]);
+  [judged.length, forms.length] = [0, 0];
+  // Not sure, no answer from Jev, or a page that gave no text: the planner works in the window.
+  for (const answer of [false, undefined]) assert.equal((await decideInteraction(settings, page(goal), planner(press), undefined, says(answer))).kind, "press");
+  assert.equal((await decideInteraction(settings, page(goal, { completed: [{ kind: "collect", label: "Page", changed: false, problem: "It changed" }] }), planner(press), undefined, says(true))).kind, "press");
+  // Something to do on the page is no question, a later place gets the text, and an app's window is no page: nobody asks.
+  judged.length = 0;
+  for (const input of [page("Put the first one in the cart"), page(goal, { after: ["Opening Notes…"] }), page(goal, { site: undefined }), page(goal, { completed: [{ kind: "press", label: "Menu", changed: true }] })]) {
+    assert.equal((await decideInteraction(settings, input, planner(press), undefined, says(false))).kind, "press");
+  }
+  assert.ok(judged.every(({ yes }) => yes !== 0.7));
 });
 
 test("new apps get a live task before generic web search and replay against current controls", async () => {
@@ -422,6 +559,14 @@ test("a configured verifier receives evidence only after a change and can veto a
   }
 });
 
+test("a line break that is written out goes in as one, but not in a line of code", async () => {
+  const page = interactionSchema.parse({ ...state, goal: "write about boats", controls: [{ role: "AXTextArea", label: "Page", actions: ["set", "add"] }] });
+  for (const [value, text] of [["Boats\\nTwo sails", "Boats\nTwo sails"], ["Boats\\\\nTwo sails", "Boats\nTwo sails"], ['puts("Ahoy\\n");', 'puts("Ahoy\\n");'],
+    ['main() {\n  puts("Ahoy" + "\\n" + "\\nBoats");\n}', 'main() {\n  puts("Ahoy" + "\\n" + "\\nBoats");\n}']]) {
+    assert.deepEqual(await decideInteraction(settings, page, async () => ({ kind: "set", index: 0, value })), { kind: "set", index: 0, value: text });
+  }
+});
+
 test("a picture, held text and the steps around it reach the planner, and added text keeps what is there", async () => {
   const draft = interactionSchema.parse({
     ...state, image: "aGVsbG8=", holding: "Dogs\nhttps://example.org/dogs", before: ["Took 1 links from the page."], after: ["Work inside Notes"],
@@ -648,7 +793,8 @@ test("a full saved replay is done on a clear yes of the decision model, and the 
   const press = { kind: "set", index: 0, value: "boats" };
   for (const verdict of [false, undefined]) {
     let asked = 0, checked = 0;
-    const check = async () => { checked++; return verdict; };
+    // What a field takes is asked about besides.
+    const check = async (_: unknown, __: unknown, evidence: string) => { if (!JSON.parse(evidence).field) checked++; return verdict; };
     assert.deepEqual(await decideInteraction(config, input, async () => { asked++; return press; }, undefined, check), press);
     assert.deepEqual([asked, checked], [1, 1]);
     const done = decideInteraction(config, input, async () => ({ kind: "done", reply: "Found boats" }), undefined, check);
@@ -837,6 +983,338 @@ test("a matching search result alone is not the current recipient", async () => 
   assert.equal(answer.kind, "press");
 });
 
+// A new message as a mail app shows it. Jev is asked about the field a short text goes into, and about the people who came up.
+const letter = (more: object = {}) => interactionSchema.parse({ ...state, appName: "Letters", goal: "Email the crew list to Robin", completed: [{ kind: "press", label: "New Letter", changed: true }],
+  controls: [{ role: "AXButton", label: "Send", actions: ["press"] }, { role: "AXTextField", label: "To", actions: ["set", "add"] }, { role: "AXTextField", label: "Subject", actions: ["set"] },
+    { role: "AXTextArea", label: "Letter text", actions: ["set", "add"] }, { role: "AXRow", label: "Robin Ashe", actions: ["press"] }, { role: "AXRow", label: "Robin Bell", actions: ["press"] }], ...more });
+const jev = (several: boolean, asked: any[] = []): any => async (_: unknown, question: { instructions: string }, evidence: string) => {
+  const seen = JSON.parse(evidence);
+  asked.push(seen);
+  return question.instructions.includes("where the people are entered") ? seen.field === "To" : question.instructions.includes("two of them different people") ? several : undefined;
+};
+
+test("a name for a field that takes people is marked for the Mac app, and nothing is done after it unseen", async () => {
+  const asked: any[] = [], row = { kind: "set", index: 2, label: "Subject", value: "Crew list", then: [{ kind: "add", index: 3, label: "Letter text", value: "Ann, Bo and Cy sail on Monday, and the boat leaves at seven in the morning." },
+    { kind: "set", index: 1, label: "To", value: "Robin" }, { kind: "press", index: 4, label: "Robin Ashe" }] };
+  const answer = await decideInteraction(settings, letter(), async (_, prompt) => {
+    assert.match(prompt, /then the text, and the recipient last, all three in one answer/);
+    return row;
+  }, undefined, jev(false, asked));
+  assert.deepEqual(answer, { kind: "set", index: 2, value: "Crew list", then: [{ kind: "add", index: 3, value: row.then[0]!.value }, { kind: "set", index: 1, value: "Robin", people: true }] });
+  // Only a short text without a number, or an address, can stand for somebody.
+  assert.deepEqual(asked.filter(seen => seen.field).map(seen => [seen.app, seen.field, seen.text]), [["Letters", "Subject", "Crew list"], ["Letters", "To", "Robin"]]);
+  for (const [value, people] of [["robin9@example.com", true], ["Pier 7", undefined]] as const) {
+    assert.deepEqual(await decideInteraction(settings, letter(), async () => ({ kind: "set", index: 1, value }), undefined, jev(false)), { kind: "set", index: 1, value, ...(people ? { people } : {}) });
+  }
+});
+
+test("Bob asks who is meant when several people came up for a name, or nobody did, and enters nothing twice", async () => {
+  const wrote = [{ kind: "press", label: "New Letter", changed: true }, { kind: "add", label: "Letter text", changed: true, verifiedInput: "Ann, Bo and Cy" }];
+  const named = (offered: string[] | undefined, before = wrote) => letter({ completed: [...before, { kind: "set", label: "To", changed: true, verifiedInput: "Robin", offered }] });
+  const unasked = async () => assert.fail("the planner was asked");
+  assert.deepEqual(await decideInteraction(settings, named(["Robin Ashe", "Robin Bell"]), unasked, undefined, jev(true)), { kind: "blocked", reply: "Which “Robin” do you mean: Robin Ashe · Robin Bell?" });
+  assert.deepEqual(await decideInteraction(settings, named([]), unasked, undefined, jev(false)), { kind: "blocked", reply: "The rest is entered, but nobody came up for “Robin”. Who is it for?" });
+  // One person, or one the request tells apart, is the planning model's to press.
+  const press = { kind: "press", index: 4 };
+  for (const input of [named(["Robin Ashe"]), named(["Robin Ashe", "Robin Bell"])]) assert.deepEqual(await decideInteraction(settings, input, async () => press, undefined, jev(false)), press);
+  // Without the text there is work left, and the planning model is told to leave the name alone.
+  const write = { kind: "add", index: 3, value: "Ann, Bo and Cy" };
+  assert.deepEqual(await decideInteraction(settings, named([], wrote.slice(0, 1)), async (_, prompt) => {
+    assert.match(prompt, /Nobody came up for “Robin” in “To”/);
+    return write;
+  }, undefined, jev(false)), write);
+  // An app that says nothing about people is worked in as before.
+  assert.deepEqual(await decideInteraction(settings, named(undefined), async (_, prompt) => { assert.doesNotMatch(prompt, /Nobody came up/); return press; }, undefined, jev(true)), press);
+});
+
+test("a new email is written before it opens, with what Bob holds below its text", async () => {
+  const mail = (more: object = {}) => letter({ mail: true, completed: [], holding: "https://example.com/crew", ...more });
+  const written = async (answer: unknown) => decideInteraction(settings, mail(), async (_, prompt, _signal, _json, _model, _image, form) => {
+    assert.equal(form, "email");
+    assert.match(prompt, /Email the crew list to Robin/);
+    return answer;
+  }, undefined, jev(false));
+  assert.deepEqual(await written({ subject: " Crew list ", text: "Here it is.", held: true, to: ["Robin"] }), { kind: "draft", subject: "Crew list", value: "Here it is.\n\nhttps://example.com/crew", to: ["Robin"] });
+  assert.deepEqual(await written({ subject: "Crew list", text: "Here it is." }), { kind: "draft", subject: "Crew list", value: "Here it is.", to: [] });
+  // An answer in another form leaves the window to the planning model.
+  assert.deepEqual(await written("Sure!"), { kind: "draft" });
+  // A link the planner did not copy character by character is a dead one.
+  assert.deepEqual(await written({ subject: "Crew list", text: "Here it is: https://example.com/crow" }), { kind: "draft" });
+  assert.equal((await written({ subject: "Crew list", text: "Hi Robin,\\n\\nhere it is." })).value, "Hi Robin,\n\nhere it is.");
+  // Two links of a longer list are known, and the start of one is not.
+  const list = "Red boat\nhttps://boats.example/red\n\nBlue boat\nhttps://boats.example/blue\n\nOld boat\nhttps://boats.example/old", two = list.split("\n\n").slice(0, 2).join("\n\n");
+  for (const [text, known] of [[two, true], ["See https://boats.example/blue.", true], ["See https://boats.example/blu", false]] as const) {
+    const draft = await decideInteraction(settings, mail({ holding: list }), async () => ({ subject: "Boats", text, held: false, to: ["Robin"] }), undefined, jev(false));
+    assert.equal(draft.value, known ? text : undefined, text);
+  }
+});
+
+test("an email goes to the addresses that were given, and to the person's own when they ask for it themselves", async () => {
+  const to = async (goal: string, given: string[], more: object = {}) => (await decideInteraction(settings, letter({ mail: true, completed: [], goal, ...more }),
+    async () => ({ subject: "Crew list", text: "Here it is.", to: given }), undefined, jev(false))).to;
+  assert.deepEqual(await to("Email Robin at boats dot example the crew list", ["robin@boats.example"]), ["robin@boats.example"]);
+  assert.deepEqual(await to("Email the crew list to Dale", ["dale@boats.example"], { holding: "Ask Dale@Boats.example" }), ["dale@boats.example"]);
+  assert.deepEqual(await to("Email the support of the kettle shop", ["support@kettleshop.example"]), []);
+  // A mail app names the account in the title of its window.
+  const window = { controls: [{ role: "AXWindow", label: "Inbox • ann@example.com", actions: [] }, { role: "AXRow", label: "bo@example.com", actions: ["press"] }] };
+  assert.deepEqual(await to("Email me and Dale the crew list", ["me", "Dale"], window), ["ann@example.com", "Dale"]);
+  assert.deepEqual(await to("Email me the crew list", ["Me"]), []);
+  // Jev is told that this address is the person's.
+  const asked: any[] = [], written = [{ kind: "set", label: "Subject", changed: true, verifiedInput: "Crew list" }, { kind: "add", label: "Letter text", changed: true, verifiedInput: "Ann and Bo" }];
+  const ready = await decideInteraction(settings, letter({ ...window, goal: "Email me the crew list", people: [], addressed: ["ann@example.com"], completed: written }), async () => assert.fail("the planner was asked"), undefined,
+    async (_, question: any, evidence) => { if (String(question.instructions).includes("Is that all of what")) asked.push(JSON.parse(evidence).to); return true; });
+  assert.deepEqual([ready, asked], [{ kind: "done", reply: "The email to ann@example.com is ready. It is not sent." }, [["me"]]]);
+});
+
+test("the people of such an email are entered one after the other, beside the addresses that are in it", async () => {
+  const wrote = [{ kind: "set", label: "Subject", changed: true, verifiedInput: "Crew list" }, { kind: "add", label: "Letter text", changed: true, verifiedInput: "Ann, Bo and Cy" }];
+  const unasked = async () => assert.fail("the planner was asked"), to = (name: string, offered: string[]) => ({ kind: "set", label: "To", changed: true, verifiedInput: name, offered });
+  const next = (more: object) => decideInteraction(settings, letter({ people: ["Robin", "Dale"], completed: wrote, ...more }), unasked, undefined, jev(true));
+  assert.deepEqual(await next({}), { kind: "set", index: 1, value: "Robin", people: true });
+  assert.deepEqual(await next({ addressed: ["ann@example.com"] }), { kind: "add", index: 1, value: "Robin", people: true });
+  // The one who came up is chosen, and the next name goes in beside.
+  assert.deepEqual(await next({ completed: [...wrote, to("Robin", ["Robin Bell"])] }), { kind: "press", index: 5 });
+  assert.deepEqual(await next({ completed: [...wrote, to("Robin", ["Robin Bell"]), { kind: "press", label: "Robin Bell", changed: true }] }), { kind: "add", index: 1, value: "Dale", people: true });
+});
+
+// The email whose "Robin" can be two people: Bob asked who is meant, and the person said something.
+const withJev = masterSettingsSchema.parse({ ...settings, decision: { provider: "jev" } });
+const robins = ["Robin Ashe, ashe@example.com.", "Robin Bell"], which = "Which “Robin” do you mean: Robin Ashe, ashe@example.com · Robin Bell?";
+const answered = (said: string, since: object[] = [], more: object = {}) => letter({ goal: "Email the crew list to Robin\nThe person then said: " + said, people: ["Robin"], asked: { question: which, after: 3 }, plannerKey: plannerKey(withJev),
+  completed: [{ kind: "set", label: "Subject", changed: true, verifiedInput: "Crew list" }, { kind: "add", label: "Letter text", changed: true, verifiedInput: "Ann, Bo and Cy" },
+    { kind: "set", label: "To", changed: true, verifiedInput: "Robin", offered: robins }, ...since],
+  controls: [...letter().controls.slice(0, 4), ...robins.map(label => ({ role: "AXMenuItem", label, actions: ["press"] }))], ...more });
+// Jev: whom the words choose, whether they turn both down, whether they answer at all, what is done, and whether they want nobody in it, another text,
+// more of it or other links.
+const hears = ({ chooses = [] as string[], none = false, tells = chooses.length > 0 || none, keeps = !none, ready = false, done = undefined as boolean | undefined, nobody = false, changes = false, adds = false,
+  links = false, met = ready as boolean | null, answers = [] as string[] }): any => async (_: unknown, question: any, evidence: string) => {
+  const seen = JSON.parse(evidence), asks = String(question.instructions ?? question);
+  return asks.includes("Do they choose `entry`") ? chooses.includes(seen.entry) : asks.includes("say who is meant") ? tells || answers.includes(seen.answer) : asks.includes("say that it is none of these") ? none
+    : asks.includes("Is it still to go to") ? keeps : asks.includes("Do they want nobody entered") ? nobody : asks.includes("ask for something in `text` to go") ? changes
+    : asks.includes("ask for other links") ? links : asks.includes("to say something more") ? adds : asks.includes("Is that everything `words` ask for") ? met ?? undefined
+    : asks.includes("Is that all of what") ? ready : asks.startsWith("Has everything") ? done : asks.includes("where the people are entered") ? seen.field === "To" : undefined;
+};
+
+test("the person's answer says who is meant, and Bob chooses them", async () => {
+  const unasked = async () => assert.fail("the planner was asked"), next = (input: ReturnType<typeof answered>, heard: object) => decideInteraction(withJev, input, unasked, undefined, hears(heard));
+  assert.deepEqual(await next(answered("The second one."), { chooses: ["Robin Bell"] }), { kind: "press", index: 5 });
+  // With its list closed, the address brings up that person alone.
+  const closed = { controls: letter().controls.slice(0, 4) };
+  assert.deepEqual(await next(answered("The first one.", [], closed), { chooses: ["Robin Ashe, ashe@example.com"] }), { kind: "set", index: 1, value: "ashe@example.com", people: true });
+  // An answer that fits both, or neither for certain, brings the question again.
+  assert.deepEqual(await next(answered("Robin."), { chooses: ["Robin Ashe, ashe@example.com", "Robin Bell"] }), { kind: "blocked", reply: which });
+  assert.deepEqual(await next(answered("Robin from work."), { tells: true }), { kind: "blocked", reply: which });
+  // Words said in the middle of the work can answer before Bob has asked.
+  assert.deepEqual(await next(answered("I mean Robin Bell.", [], { asked: { question: "", after: 3 } }), { chooses: ["Robin Bell"] }), { kind: "press", index: 5 });
+  // Once chosen, the email is ready, and nobody has to ask the planning model.
+  assert.deepEqual(await next(answered("The first one.", [{ kind: "press", label: robins[0], changed: true }]), { ready: true }), { kind: "done", reply: "The email to Robin Ashe, ashe@example.com is ready. It is not sent." });
+});
+
+test("a name the person takes back is taken out of the email", async () => {
+  const unasked = async () => assert.fail("the planner was asked"), cleared = { kind: "set", label: "To", changed: true, verifiedInput: "" };
+  for (const heard of [{ none: true }, { keeps: false }]) {
+    assert.deepEqual(await decideInteraction(withJev, answered("Leave the name out."), unasked, undefined, hears(heard)), { kind: "set", index: 1, value: "" });
+  }
+  assert.deepEqual(await decideInteraction(withJev, answered("Leave the name out.", [cleared]), unasked, undefined, hears({ ready: true, nobody: true })), { kind: "done", reply: "The email is ready, with nobody entered. It is not sent." });
+  // Somebody else is for the planning model to enter, and a name that was not in yet is not entered against the person's word.
+  const dale = { kind: "set", index: 1, value: "Dale" };
+  assert.deepEqual(await decideInteraction(withJev, answered("To Dale instead.", [cleared]), async () => dale, undefined, hears({ ready: true })), { ...dale, people: true });
+  const early = answered("Leave the name out.", [], { asked: { question: "", after: 2 }, completed: answered("").completed.slice(0, 2) });
+  assert.deepEqual(await decideInteraction(withJev, early, async () => ({ kind: "done", reply: "Written." }), undefined, hears({ keeps: false })), { kind: "done", reply: "Written." });
+});
+
+test("an email that is ready takes more words", async () => {
+  const chosen = { kind: "press", label: robins[0], changed: true }, unasked = async () => assert.fail("the planner was asked");
+  const ready = (said: string, since: object[] = []) => answered("The first one.\nThe person then said: " + said, [chosen, ...since], { asked: { question: "", after: 4 } });
+  const next = (input: ReturnType<typeof answered>, heard: object, plan: any = unasked) => decideInteraction(withJev, input, plan, undefined, hears(heard));
+  assert.deepEqual(await next(ready("Forget about the recipient."), { nobody: true }), { kind: "set", index: 1, value: "" });
+  // Bob changes no text, and says so before anything is tried.
+  assert.deepEqual(await next(ready("Only the first two."), { changes: true }), { kind: "blocked", reply: "Bob adds to a text and does not change what is there. Change it by hand, or ask for a new one." });
+  // What was done before these words is no reason to doubt the planner, and neither is the general question once Bob has begun: the email's own text tells.
+  const line = { kind: "add", index: 3, value: "See you on Monday." }, cleared = { kind: "set", label: "To", changed: true, verifiedInput: "" };
+  for (const since of [[], [cleared]]) assert.deepEqual(await next(ready("Leave the name out and add see you on Monday.", since), { done: true }, async (_: unknown, prompt: string) => {
+    assert.doesNotMatch(prompt, /looks done/);
+    return line;
+  }), line);
+  assert.deepEqual(await next(ready("Add see you on Monday.", [{ kind: "add", label: "Letter text", changed: true, verifiedInput: line.value }]), { ready: true }),
+    { kind: "done", reply: "The email to Robin Ashe, ashe@example.com is ready. It is not sent." });
+});
+
+test("the text of an email that is ready is written anew, and nothing the person did not say", async () => {
+  const two = "Here are the two boats:\nhttps://boats.example/one\nhttps://boats.example/two", one = "Here is the boat:\nhttps://boats.example/one";
+  const chosen = { kind: "press", label: robins[0], changed: true }, done = { kind: "done", reply: "Looked." };
+  const email = (said: string, more: object = {}, since: object[] = []) => answered("The first one.\nThe person then said: " + said, [chosen, ...since],
+    { asked: { question: "", after: 4, finished: true }, written: two, controls: letter().controls.map(control => control.role === "AXTextArea" ? { ...control, more: "holds text" } : control), ...more });
+  // The planning model writes the email on a form of its own. Its answer for the window is "Looked.".
+  const told: any[] = [], says = async (input: ReturnType<typeof answered>, heard: object, form: unknown, next: object = done) => decideInteraction(withJev, input, async (...given: any[]) => {
+    if (given[6] !== "email") return next;
+    told.push(JSON.parse(given[1].slice(given[1].lastIndexOf("\n{") + 1).split("\n")[0]));
+    return form;
+  }, undefined, hears(heard));
+  const wanted = { kind: "rewrite", value: one, then: [{ kind: "set", index: 2, value: "One boat" }] };
+  assert.deepEqual(await says(email("Only the first one."), { changes: true, links: true }, { subject: "One boat", text: one }), wanted);
+  // Who was chosen for the name is no part of the wish: "The first one" left one link of ten.
+  assert.deepEqual([told[0].words, told[0].goal, told[0].subject, told[0].text], ["Only the first one.", "Email the crew list to Robin", "Crew list", two]);
+  const more = two + "\n\nI'll call tomorrow.";
+  assert.deepEqual(await says(email("Add that I'll call tomorrow."), { adds: true }, { subject: "Crew list", text: "Here are the two boats:\n{{links 1}}\n\nI'll call tomorrow." }), { kind: "rewrite", value: more });
+  // One wrong character makes a dead link, and an answer without a text is none.
+  for (const form of [{ subject: "Crew list", text: "Here is the boat:\nhttps://boats.example/On3" }, { subject: "Crew list", text: "" }, "Sure!"]) {
+    assert.deepEqual(await says(email("Only the first one."), { changes: true, links: true }, form), done);
+  }
+  // It was that way already.
+  assert.deepEqual(await says(email("The boats' links, please."), { changes: true, links: true, ready: true }, { subject: "Crew list", text: two }), { kind: "done", reply: "The email to Robin Ashe, ashe@example.com is ready. It is not sent." });
+  // Asked for the next action, the planner gives all of the text again: that takes the old one's place, and does not go in below it.
+  for (const kind of ["set", "add"]) assert.deepEqual(await says(email("And add that I'll call tomorrow."), {}, {}, { kind, index: 3, value: more }), { kind: "rewrite", value: more });
+  assert.notEqual((await says(email("Look at it once more."), {}, {}, { kind: "set", index: 3, value: two }) as { kind: string }).kind, "rewrite");
+  // With the wish carried out it is ready again, however short of the first request it is now. That is only told of an email that was ready before.
+  const changed = { kind: "set", label: "Letter text", changed: true, verifiedInput: one }, ready = { kind: "done", reply: "The email to Robin Ashe, ashe@example.com is ready. It is not sent." };
+  assert.deepEqual(await says(email("Only the first one.", { written: one }, [changed]), { met: true }, {}), ready);
+  assert.deepEqual(await says(email("Only the first one.", { written: one, asked: { question: "", after: 4 } }, [changed]), { met: true }, {}), done);
+  assert.deepEqual(await says(email("Only the first one, and copy Dale.", { written: one }, [changed]), { met: false }, {}), done);
+});
+
+test("the links of an email stay whatever becomes of its sentences, and a slip of the planning model is asked for again", async () => {
+  const list = "Red boat\nhttps://boats.example/red\n1.2M views · 2 years ago\n\nBlue boat\nhttps://boats.example/blue\n900K views · 1 year ago", written = "Here are the top two boats you can look at:\n\n" + list + "\n\nI'll call tomorrow.";
+  const chosen = { kind: "press", label: robins[0], changed: true };
+  const email = (said: string, more: object = {}) => answered("The first one.\nThe person then said: " + said, [chosen], { asked: { question: "", after: 4, finished: true }, written, holding: list,
+    controls: letter().controls.map(control => control.role === "AXTextArea" ? { ...control, more: "holds text" } : control), ...more });
+  const run = async (input: ReturnType<typeof answered>, heard: object, ...forms: unknown[]) => {
+    const prompts: string[] = [], got = await decideInteraction(withJev, input, async (...given: any[]) => { if (given[6] !== "email") return { kind: "done", reply: "Looked." }; prompts.push(given[1]); return forms.shift(); }, undefined, hears(heard)) as any;
+    return { got, prompts, told: prompts.map(prompt => JSON.parse(/\n(\{"words".*)/.exec(prompt)![1]!)) };
+  };
+  // Words about the sentences: the model does not get to see the links, so it can lose none.
+  const short = await run(email("Make it shorter."), { changes: true }, { subject: "Crew list", text: "Two boats:\n\n{{links 1}}\n\nI'll call tomorrow." });
+  assert.deepEqual([short.told[0].text, short.told[0].holding], ["Here are the top two boats you can look at:\n\n{{links 1}}\n\nI'll call tomorrow.", "{{links 2}}"]);
+  assert.deepEqual(short.got, { kind: "rewrite", value: "Two boats:\n\n" + list + "\n\nI'll call tomorrow." });
+  assert.equal((await run(email("Make it shorter."), { changes: true }, { subject: "Crew list", text: "Two boats." })).got.value, "Two boats.\n\n" + list);
+  // Words about the links: it sees them all.
+  const red = await run(email("Only the red one."), { changes: true, links: true }, { subject: "Crew list", text: "Here is the boat:\n\nRed boat\nhttps://boats.example/red" });
+  assert.deepEqual([red.told[0].text, red.told[0].holding, red.got.value], [written, list, "Here is the boat:\n\nRed boat\nhttps://boats.example/red"]);
+  // A sentence above a link is no title, and a text that is nothing but a link is told as it is.
+  const one = await run(email("Say it in French.", { written: "Here it is:\nhttps://boats.example/red", holding: "" }), { changes: true }, { subject: "Crew list", text: "Le voici :\n{{links 1}}" });
+  assert.deepEqual([one.told[0].text, one.got.value], ["Here it is:\n{{links 1}}", "Le voici :\nhttps://boats.example/red"]);
+  assert.equal((await run(email("Say it in French.", { written: "The red boat\nhttps://boats.example/red" }), { changes: true }, undefined)).told[0].text, "The red boat\nhttps://boats.example/red");
+  // The text as it was, the order itself in the email, or a wrong link: asked once more, and told why.
+  const shorter = { subject: "Crew list", text: "Two boats:\n\n{{links 1}}" };
+  for (const [slip, why] of [[{ subject: "Crew list", text: "Here are the top two boats you can look at:\n\n{{links 1}}\n\nI'll call tomorrow." }, /it left the text as it was/], [{ subject: "Crew list", text: "Make it shorter!\n\n{{links 1}}" }, /it said `words` to the reader/],
+    [{ subject: "Crew list", text: "See https://boats.example/rod\n\n{{links 1}}" }, /it held a link that is not in `text`/]] as const) {
+    const again = await run(email("Make it shorter."), { changes: true }, slip, shorter);
+    assert.match(again.prompts[1]!, why);
+    assert.equal(again.got.value, "Two boats:\n\n" + list);
+  }
+  // Said to the reader because the person wants just that.
+  assert.equal((await run(email("I'll be late."), { adds: true }, { subject: "Crew list", text: "Two boats:\n\n{{links 1}}\n\nI'll be late." })).prompts.length, 1);
+  // Bob repeats all of a long text or none of it.
+  const long = "Boat after boat. ".repeat(600).trim();
+  assert.equal((await run(email("Add thanks.", { written: long, holding: "" }), { adds: true }, { subject: "Crew list", text: long + "\n\nThanks!" })).got.value.length, long.length + 9);
+});
+
+test("a wish for the text is carried out while it is open who gets the email, and Bob asks again", async () => {
+  const mail = { controls: answered("").controls.map(control => control.role === "AXTextArea" ? { ...control, more: "holds text" } : control) }, unasked = async () => assert.fail("the planner was asked");
+  const form = async (...given: any[]) => { assert.equal(given[6], "email"); return { subject: "Crew list", text: "Ann and Bo" }; };
+  assert.deepEqual(await decideInteraction(withJev, answered("Leave Cy out.", [], { ...mail, written: "Ann, Bo and Cy" }), form, undefined, hears({ changes: true })), { kind: "rewrite", value: "Ann and Bo" });
+  const changed = { kind: "set", label: "Letter text", changed: true, verifiedInput: "Ann and Bo" };
+  assert.deepEqual(await decideInteraction(withJev, answered("Leave Cy out.", [changed], { ...mail, written: "Ann and Bo" }), unasked, undefined, hears({ ready: true })), { kind: "blocked", reply: which });
+  // The answer comes with a wish: who it is first, then the text, and the model is told the wish alone.
+  assert.deepEqual(await decideInteraction(withJev, answered("The second one, and leave Cy out.", [], { ...mail, written: "Ann, Bo and Cy" }), unasked, undefined, hears({ chooses: ["Robin Bell"], changes: true })), { kind: "press", index: 5 });
+  const both = async (said: string, answers: string[]) => {
+    const prompts: string[] = [], input = answered(said, [{ kind: "press", label: robins[1], changed: true }], { ...mail, written: "Ann, Bo and Cy" });
+    assert.deepEqual(await decideInteraction(withJev, input, async (...given: any[]) => { prompts.push(given[1]); return form(...given); }, undefined, hears({ changes: true, answers })), { kind: "rewrite", value: "Ann and Bo" });
+    const { words, done } = JSON.parse(/\n(\{"words".*)/.exec(prompts[0]!)![1]!);
+    return [words, done];
+  };
+  assert.deepEqual(await both("The second one, and leave Cy out.", ["The second one,"]), ["and leave Cy out.", undefined]);
+  assert.deepEqual(await both("Robin Bell. Leave Cy out but keep Bo.", ["Robin Bell."]), ["Leave Cy out but keep Bo.", undefined]);
+  // Said in one breath it stays whole, with what is done for a part of it.
+  assert.deepEqual(await both("number two leave Cy out", ["number two leave Cy out"]), ["number two leave Cy out", ["entered “Robin Bell” as the recipient"]]);
+  // Nobody came up, and the text was changed: it is still open who gets it. Once the person has let that be, it is not asked again.
+  const nobody = { ...mail, written: "Ann and Bo", asked: { question: "The rest is entered, but nobody came up for “Robin”. Who is it for?", after: 3 } }, open = answered("Leave Cy out.", [changed], nobody);
+  open.completed[2]!.offered = [];
+  assert.deepEqual(await decideInteraction(withJev, open, unasked, undefined, hears({ ready: true })), { kind: "blocked", reply: "The rest is entered, but nobody came up for “Robin”. Who is it for?" });
+  assert.deepEqual(await decideInteraction(withJev, { ...open, asked: { question: "", after: 3, finished: true } }, unasked, undefined, hears({ ready: true, met: true })), { kind: "done", reply: "The email to Robin is ready. It is not sent." });
+});
+
+test("Bob knows the fields of an email by what he did there", async () => {
+  const mail = { controls: letter().controls.map(control => control.role === "AXTextArea" ? { ...control, more: "holds text" } : control), written: "Ann, Bo and Cy" }, wrote = { kind: "add", label: "Letter text", changed: true, verifiedInput: "Ann, Bo and Cy" };
+  const said = (completed: object[], more: object = {}) => answered("Leave Cy out.", [], { people: [], completed, asked: { question: "", after: completed.length, finished: true }, ...mail, ...more });
+  const form = async (...given: any[]) => given[6] === "email" ? { subject: "Two for the crew", text: "Ann and Bo" } : { kind: "done", reply: "Looked." };
+  // It opened with no subject, and an address went into the field above it later: no new subject belongs there.
+  assert.deepEqual(await decideInteraction(withJev, said([wrote, { kind: "set", label: "To", changed: true, verifiedInput: "dale@boats.example" }]), form, undefined, hears({ changes: true })), { kind: "rewrite", value: "Ann and Bo" });
+  // A press on the text is no change to it.
+  const pressed = said([wrote]), told: string[][] = [], heard = hears({ ready: true, met: false, nobody: true });
+  assert.deepEqual(await decideInteraction(withJev, { ...pressed, completed: [...pressed.completed, { kind: "press", label: "Letter text", changed: true }] }, form, undefined, (async (...given: any[]) => {
+    const seen = JSON.parse(given[2]);
+    if (seen.done) told.push(seen.done);
+    return heard(...given);
+  }) as any), { kind: "done", reply: "Looked." });
+  assert.deepEqual(told, [[]]);
+});
+
+test("an email is not ready before the last words about it are carried out", async () => {
+  const look = { kind: "set", index: 2, value: "Paper boats" }, chosen = { kind: "press", label: robins[0], changed: true }, asked = { question: "", after: 4, finished: true };
+  const ready = { kind: "done", reply: "The email to Robin Ashe, ashe@example.com is ready. It is not sent." };
+  // All that was asked for together looks done, and the last of it is not.
+  const next = (said: string, since: object[], more: object, heard: object) => decideInteraction(withJev, answered(said, [chosen, ...since], more), async () => look, undefined, hears({ ready: true, ...heard }));
+  assert.deepEqual(await next("The first one.\nThe person then said: Change the subject to paper boats.", [], { asked }, { met: false }), look);
+  assert.deepEqual(await next("The first one, and change the subject to paper boats.", [], {}, { met: false }), look);
+  const subject = { kind: "set", label: "Subject", changed: true, verifiedInput: "Paper boats" };
+  assert.deepEqual(await next("The first one.\nThe person then said: Change the subject to paper boats.", [subject], { asked }, { met: true }), ready);
+  // Not sure about the last words alone, Bob goes by all of it, where he did something since. With nothing done they are left.
+  assert.deepEqual(await next("The first one, use my Outlook.", [], {}, { met: null }), ready);
+  assert.deepEqual(await next("The first one.\nThe person then said: Use Gmail instead.", [], { asked }, { met: null }), look);
+  // Words that ask for nothing leave it as ready as it was, whatever all of it looks like.
+  assert.deepEqual(await next("The first one.\nThe person then said: Great, that's it.", [], { asked }, { ready: false, met: true }), ready);
+});
+
+test("two wishes said one after the other are carried out together", async () => {
+  const prompts: string[] = [], input = answered("The first one.\nThe person then said: Leave Cy out.\nThe person then said: And say thanks.", [{ kind: "press", label: robins[0], changed: true }], { written: "Ann, Bo and Cy", asked: { question: "", after: 4, finished: true, words: 2 },
+    controls: letter().controls.map(control => control.role === "AXTextArea" ? { ...control, more: "holds text" } : control) });
+  assert.equal((await decideInteraction(withJev, input, async (...given: any[]) => { prompts.push(given[1]); return { subject: "Crew list", text: "Ann and Bo. Thanks!" }; }, undefined, hears({ changes: true })) as any).value, "Ann and Bo. Thanks!");
+  assert.match(prompts[0]!, /"words":"Leave Cy out\.\\nAnd say thanks\."/);
+});
+
+test("what the person answers when nobody came up is carried out", async () => {
+  const asked = { question: "The rest is entered, but nobody came up for “Robin”. Who is it for?", after: 3 }, dale = { kind: "set", index: 1, value: "Dale" };
+  const open = (said: string) => { const input = answered(said, [], { asked }); return { ...input, completed: [...input.completed.slice(0, 2), { ...input.completed[2]!, offered: [] }] }; };
+  assert.deepEqual(await decideInteraction(withJev, open("It's for Dale."), async () => dale, undefined, hears({})), { ...dale, people: true });
+  assert.deepEqual(await decideInteraction(withJev, open("Leave it empty."), async () => assert.fail("the planner was asked"), undefined, hears({ nobody: true })), { kind: "set", index: 1, value: "" });
+});
+
+test("other words are carried out while it is open who is meant, and Bob asks again", async () => {
+  const line = { kind: "add", index: 3, value: "See you on Monday." }, heard = hears({});
+  assert.deepEqual(await decideInteraction(withJev, answered("Add see you on Monday."), async (_, prompt) => {
+    // Nobody is there to choose for the planning model.
+    assert.doesNotMatch(prompt.split("\n").at(-1)!, /"role":"AXMenuItem"/);
+    assert.match(prompt, /Several people came up for “Robin” in “To”/);
+    return line;
+  }, undefined, heard), line);
+  const added = [{ kind: "add", label: "Letter text", changed: true, verifiedInput: "See you on Monday." }];
+  assert.deepEqual(await decideInteraction(withJev, answered("Add see you on Monday.", added), async () => ({ kind: "done", reply: "Added." }), undefined, heard), { kind: "blocked", reply: "Added. " + which });
+  // Return in the field would take the first of them, and sending waits for the answer.
+  for (const answer of [{ kind: "returnKey", index: 1 }, { kind: "blocked", reply: "Who is it for?" }]) {
+    assert.deepEqual(await decideInteraction(withJev, answered("Send it.", [], { controls: answered("").controls.map(control => control.label === "To" ? { ...control, actions: ["set", "add", "returnKey"] } : control) }),
+      async () => answer, undefined, heard), { kind: "blocked", reply: which });
+  }
+  // What is in the email already needs no work.
+  assert.deepEqual(await decideInteraction(withJev, answered("Put the crew list in."), async () => assert.fail("the planner was asked"), undefined, hears({ done: true })), { kind: "blocked", reply: "That is done already. " + which });
+  // With no decision model the planning model reads the answer, and has the people before it.
+  const first = { kind: "press", index: 4 };
+  assert.deepEqual(await decideInteraction(settings, answered("The first one.", [], { plannerKey: state.plannerKey }), async (_, prompt) => {
+    assert.match(prompt.split("\n").at(-1)!, /"role":"AXMenuItem","label":"Robin Ashe/);
+    assert.doesNotMatch(prompt, /Several people came up/);
+    return first;
+  }), first);
+});
+
+test("a planner that repeats a choice it made, or would replace a text, is told what is so", async () => {
+  const told: string[] = [], pressed = letter({ controls: letter().controls.slice(0, 4), completed: [{ kind: "press", label: "Robin Bell", changed: true }] });
+  const answers = [{ kind: "press", index: 5, label: "Robin Bell" }, { kind: "done", reply: "Robin Bell is in." }];
+  assert.deepEqual(await decideInteraction(settings, pressed, async (_, prompt) => { told.push(prompt); return answers.shift(); }, undefined, jev(false)), { kind: "done", reply: "Robin Bell is in." });
+  assert.match(told[1]!, /that is done: it is the last action in `completed`/);
+  const held = letter({ controls: [{ role: "AXTextArea", label: "Letter text", actions: ["add"], more: "holds text" }] });
+  await assert.rejects(decideInteraction(settings, held, async () => ({ kind: "set", index: 0, value: "Only Ann" }), undefined, jev(false)), /Bob adds to a text and does not change what is there/);
+});
+
 test("guidance addresses the requested app without running a matching flow or command", async () => {
   const player = { id: "com.example.tunes", name: "Tunes", active: false };
   const config = { ...settings, allowedApps: [target, player.id] };
@@ -979,7 +1457,7 @@ test("replaying a subject alone cannot finish a requested body", async () => {
     controls: [{ role: "AXTextArea", label: "Editor", actions: ["add"] }],
     completed: [{ kind: "set", label: "Subject", changed: true, verifiedInput: "Picnic" }] });
   const write = { kind: "add", index: 0, value: "Meet at six" };
-  assert.deepEqual(await decideInteraction(config, input, async () => write, undefined, async () => true), write);
+  assert.deepEqual(await decideInteraction(config, input, async () => write, undefined, async (_, question) => typeof question === "string"), write);
 });
 
 test("a completed edit is evidence for a follow-up, while unfinished work stays in the goal", async () => {
@@ -1166,10 +1644,10 @@ test("a step Bob can do is not handed to the person", async () => {
 });
 
 test("the planner is told that an editor holds a text, and where a new text goes then", async () => {
-  const told = async (more?: string) => {
+  const told = async (more?: string, goal = "Write a short poem about the sea") => {
     let asked = "";
     const page = { role: "AXTextArea", label: "First Text View", actions: ["set", "add"], ...(more ? { more } : {}) };
-    await decideInteraction(settings, interactionSchema.parse({ ...form, goal: "Write a short poem about the sea", controls: [page] }),
+    await decideInteraction(settings, interactionSchema.parse({ ...form, goal, controls: [page] }),
       async (_config, prompt) => { asked = prompt; return { kind: "add", index: 0, value: "Waves" }; });
     return asked;
   };
@@ -1177,6 +1655,10 @@ test("the planner is told that an editor holds a text, and where a new text goes
   assert.match(held, /gets a document or a note of its own: open an empty one first/);
   assert.match(held, /"label":"First Text View","actions":\["set","add"\],"more":"holds text"/);
   assert.doesNotMatch(await told(), /holds text/);
+  // It is not told to use the open editor as well: told both, it added a new text to the one the person had open.
+  const letter = "Write a letter to the harbour master";
+  assert.match(await told(undefined, letter), /Use the existing matching editor/);
+  assert.doesNotMatch(await told("holds text", letter), /existing matching editor/);
 });
 
 test("a planner does not give up on what a long list holds further on", async () => {

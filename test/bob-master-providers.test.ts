@@ -37,9 +37,11 @@ test("Ollama receives a JSON-only request and obeys cancellation", async () => {
 });
 
 test("a typed decision provider must identify a single workflow and can abstain", async () => {
+  let last: unknown;
   const server = createServer(async (request, response) => {
     assert.equal(request.url, "/v1/systemone");
     const body = await input(request);
+    last = body.questions;
     const answers = Object.fromEntries(Object.keys(body.questions as Record<string, unknown>).map(key => [
       key, { noul: key === "check" ? .5 : key === "option0" || String(body.state).includes("ambiguous") ? .91 : .1 },
     ]));
@@ -57,6 +59,10 @@ test("a typed decision provider must identify a single workflow and can abstain"
     assert.equal(await rankCandidates(config, "ambiguous", workflows), undefined);
     assert.equal(await checkCandidate(config, "Finished?", "Partial evidence"), undefined);
     assert.equal(await checkCandidate(config, "Finished?", "Partial evidence", undefined, 0.85, 0.5), false);
+    // A hard question says what counts as a yes and what as a no, each in a field of its own.
+    const hard = { instructions: "Enough?", criteria: { true: "All of it is there.", false: "Something is missing." } };
+    assert.equal(await checkCandidate(config, hard, "Partial evidence", undefined, 0.4), true);
+    assert.deepEqual(last, { check: { type: "noul", ...hard } });
   } finally { server.closeAllConnections(); server.close(); await once(server, "close"); }
 });
 
@@ -534,7 +540,7 @@ test("Google Realtime asks again on the same socket after a turn without a tool 
 test("each answer of Gemini has a form of its own, and named values come as pairs", async () => {
   const { extractGeminiToolArgs, geminiLiveTools, geminiToolNameFor } = await import("../src/bob-master/schemas.js");
   const forms = JSON.stringify(geminiLiveTools());
-  for (const [schema, name] of [["plan", "submit_plan"], ["learn", "submit_flow"], ["export", "submit_export"], ["interact", "submit_interact"]] as const) {
+  for (const [schema, name] of [["plan", "submit_plan"], ["learn", "submit_flow"], ["export", "submit_export"], ["interact", "submit_interact"], ["table", "submit_table"], ["email", "submit_email"]] as const) {
     assert.equal(geminiToolNameFor(schema), name);
     assert.ok(forms.includes(`"name":"${name}"`), name);
   }
@@ -587,6 +593,29 @@ test("an answer that Gemini begins to say aloud is cut off and asked for in the 
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
 });
 
+test("an answer that Gemini wrote its thoughts into is none, and is asked for again", async () => {
+  const { WebSocket, WebSocketServer } = await import("ws");
+  const { askTwice } = await import("../src/bob-master/output.js");
+  const { googleRealtimeAnswer } = await import("../src/bob-master/google-realtime.js");
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const email = { subject: "Boats", text: "Two boats.", held: false, to: [] }, thought = { ...email, text: "<ctrl94>thought\nTwo links. Make it shorter?\n<ctrl95>Two boats." };
+  let forms: object[] = [];
+  server.on("connection", client => client.on("message", data => {
+    const { setup } = JSON.parse(data.toString());
+    client.send(JSON.stringify(setup ? { setupComplete: {} } : { toolCall: { functionCalls: [{ name: "submit_email", args: forms.shift() }] } }));
+  }));
+  const ask = () => askTwice(() => googleRealtimeAnswer(new WebSocket("ws://127.0.0.1:" + address.port), "gemini-4-live", "Write it.", AbortSignal.timeout(2000), undefined, undefined, undefined, "email"));
+  try {
+    forms = [thought, email];
+    assert.deepEqual(await ask(), email);
+    forms = [thought, thought];
+    await assert.rejects(ask(), /wrote what it thinks into its answer/);
+  } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
+});
+
 test("another Gemini Live model goes on when one reaches its limit per minute", async () => {
   const { closeReason, withinLimits } = await import("../src/bob-master/google-realtime.js");
   const limit = () => closeReason(1011, Buffer.from("You exceeded your current quota, please check your plan and billing details."));
@@ -607,4 +636,61 @@ test("another Gemini Live model goes on when one reaches its limit per minute", 
   assert.deepEqual(asked.splice(0), [...all, "gemini-4-live"]);
   // Any other failure is none of its business.
   await assert.rejects(withinLimits("gemini-4-live", "three", () => Promise.reject(closeReason(1008, Buffer.from("")))), /rejected the key/);
+});
+
+test("another Gemini Live model is asked beside one that says nothing, and the first answer counts", async () => {
+  const { WebSocket, WebSocketServer } = await import("ws");
+  const { googleRealtimeAnswer, withinLimits } = await import("../src/bob-master/google-realtime.js");
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const asked: string[] = [];
+  // How long each model takes with its answer. One that is not listed says nothing at all.
+  let takes: Record<string, number> = {};
+  server.on("connection", client => {
+    let model = "";
+    client.on("message", data => {
+      const { setup, clientContent } = JSON.parse(data.toString());
+      if (setup) { model = setup.model.slice("models/".length); asked.push(model); client.send(JSON.stringify({ setupComplete: {} })); }
+      else if (clientContent && model in takes) {
+        setTimeout(() => client.send(JSON.stringify({ toolCall: { functionCalls: [{ name: "submit_decision", args: { kind: "press", index: asked.indexOf(model) } }] } })), takes[model]);
+      }
+    });
+  });
+  const ask = () => withinLimits("gemini-4-live", "silent", (model, over, silent) =>
+    googleRealtimeAnswer(new WebSocket("ws://127.0.0.1:" + address.port), model, "What now?", AbortSignal.any([over, AbortSignal.timeout(3000)]),
+      undefined, undefined, undefined, "interact", 300, silent));
+  try {
+    // One that is only slow still answers first, and is asked first the next time too.
+    takes = { "gemini-4-live": 500, "gemini-3.8-live": 1500 };
+    assert.deepEqual(await ask(), { kind: "press", index: 0 });
+    assert.deepEqual(asked.splice(0), ["gemini-4-live", "gemini-3.8-live"]);
+    await delay(50);
+    assert.equal(server.clients.size, 0, "the line that is not needed any more stays open");
+    takes = { "gemini-3.8-live": 0 };
+    assert.deepEqual(await ask(), { kind: "press", index: 1 });
+    assert.deepEqual(asked.splice(0), ["gemini-4-live", "gemini-3.8-live"]);
+    // The silent one is left alone for a minute.
+    assert.deepEqual(await ask(), { kind: "press", index: 0 });
+    assert.deepEqual(asked.splice(0), ["gemini-3.8-live"]);
+  } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
+});
+
+test("a Gemini Live model that fails beside a silent one hands on, and the last failure is the one told", async () => {
+  const { withinLimits } = await import("../src/bob-master/google-realtime.js");
+  const asked: string[] = [];
+  const ask = (last: () => Promise<string>) => withinLimits("gemini-4-live", "fails", (model, _over, silent) => {
+    asked.push(model);
+    if (model === "gemini-4-live") { silent(); return new Promise(() => undefined); }
+    return model === "gemini-3.8-live" ? Promise.reject(new Error("disconnected")) : last();
+  });
+  assert.equal(await ask(() => Promise.resolve("done")), "done");
+  assert.deepEqual(asked, ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview"]);
+  // With nobody left who may still answer, the request ends.
+  await assert.rejects(withinLimits("gemini-4-live", "ends", (model, _over, silent) => {
+    if (model !== "gemini-4-live") return Promise.reject(new Error("no answer from " + model));
+    silent();
+    return new Promise((_, reject) => setTimeout(() => reject(new Error("gave up")), 50));
+  }), /gave up/);
 });

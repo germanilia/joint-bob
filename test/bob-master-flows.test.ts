@@ -127,6 +127,10 @@ test("a flow Bob learned runs for a new request, with the words Jev or the plann
     { steps: [{ kind: "flow", id: "learned-99", values: {} }] }, { steps: inWindow }, { reply: "Which card?" }]) {
     assert.deepEqual((await ask(settings, plan(answer))).steps, inWindow);
   }
+  // Jev sees that no flow learned in the app is meant: the work there starts, and the planning model has nothing to say.
+  const unfit = (fits: number) => jev({ family: "inside", within: 0.9, ["fits." + id]: fits });
+  assert.deepEqual((await ask(withJev, { ...local, jev: unfit(0.33) })).steps, inWindow);
+  assert.deepEqual((await ask(withJev, { ...plan(named), jev: unfit(0.54) })).steps, filled);
   // An app this Mac lacks, or one Bob may not work in, offers none of the flows Bob learned in it.
   for (const [config, apps] of [[settings, [other]], [{ ...settings, allowAllApps: false, allowedApps: [other.id] }, [app, other]]] as const) {
     prompt = "";

@@ -14,16 +14,18 @@ export async function askTwice<Answer>(ask: (silence?: number) => Promise<Answer
   }
 }
 
-// Calls `gone` when a connection brings nothing for that long: it can go dead without closing, and an answer on its way
+// Calls `gone` once a connection brings nothing for that long: it can go dead without closing, and an answer on its way
 // brings something all the time. Returns what ends the watch.
 export function watchSilence(socket: EventEmitter, silence: number | undefined, gone: () => void) {
   if (silence === undefined) return () => {};
-  const timer = setTimeout(gone, silence), heard = () => { timer.refresh(); };
-  socket.on("message", heard);
-  return () => {
+  const heard = () => { timer.refresh(); };
+  const end = () => {
     clearTimeout(timer);
     socket.off("message", heard);
   };
+  const timer = setTimeout(() => { end(); gone(); }, silence);
+  socket.on("message", heard);
+  return end;
 }
 
 // Providers send cumulative text. Only a complete, immutable record can trigger a step.

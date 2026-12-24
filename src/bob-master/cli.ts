@@ -2,7 +2,7 @@ import { createInterface } from "node:readline";
 import { appAliases, prepareAppFlows } from "./app-flows.js";
 import { flowLibrary, learnFlow } from "./flows.js";
 import { historyTurn, recordTurn } from "./history.js";
-import { memoryCommand, memoryModel, readMemories, reviewMemory } from "./memory.js";
+import { aboutMemory, memoryCommand, memoryModel, readMemories, reviewMemory } from "./memory.js";
 import { text } from "node:stream/consumers";
 import { loadEnvFile } from "node:process";
 import path from "node:path";
@@ -157,8 +157,8 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
       return { place };
     }
     // Memory commands run only on the final request, once. No app launch or speculative write.
-    if (memoryCommand(input.text)) {
-      if (input.probe || input.ahead) return { config };
+    if (memoryCommand(input.text) && (input.probe || input.ahead)) return { config };
+    if (await aboutMemory(input.text, settings, undefined, signal)) {
       if (!memoryModel(settings)) return { config, reply: "Choose Jev and a memory model in Settings → Bob Master." };
       const changed = await reviewMemory(input.text, settings, undefined, signal);
       return { config, route: ["Long-term memory"], reply: changed ? "Memory updated." : "No memory changed." };
@@ -197,7 +197,7 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
       }
       const destination = !input.ahead && !input.menu && !input.rest
         ? speechDestination(input.text, input.apps ?? [], settings, input.site,
-          [...(input.systemApps ?? []), ...(input.open ?? []), ...(input.have ?? [])].map(app => app.name)) : undefined;
+          [...(input.systemApps ?? []), ...(input.open ?? []), ...(input.have ?? [])].map(app => app.name).concat(input.named ?? [])) : undefined;
       return { destination, ...(await plan), route, config };
     }
     if (streamId || serveMode) frame({ progress: "Matching command…" });
@@ -207,7 +207,7 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
       name => route.push(name), input.menu, mac);
     return { ...plan, route, config };
   } catch (error) {
-    if (timeout.aborted && !outerSignal.aborted) {
+    if ((timeout.aborted || (error as Error).name === "TimeoutError") && !outerSignal.aborted) {
       return { error: "The model took too long to answer. Try again or choose a different model." };
     }
     return { error: error instanceof Error ? error.message : "Bob Master could not process the request." };

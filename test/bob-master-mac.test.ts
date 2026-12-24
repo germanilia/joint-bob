@@ -18,7 +18,7 @@ type Snapshot = {
   goal: string;
   site?: string;
   controls: { index: number; role?: string; label: string; actions: string[]; state?: string; more?: string }[];
-  completed: { kind: string; label?: string; changed?: boolean; newLabel?: string; problem?: string }[];
+  completed: { kind: string; label?: string; changed?: boolean; newLabel?: string; problem?: string; offered?: string[] }[];
   before?: string[];
 };
 
@@ -95,6 +95,11 @@ function choose({ goal, site, controls, completed, before }: Snapshot) {
     return completed.length ? named("select", "Stone 250") : { ...named("scrollDown", "Scroll area of stones"), value: "stone 250" };
   }
   if (goal.includes("take care of the stones")) return completed.length ? { kind: "done", reply: "Verified" } : named("press", controls.find(c => /^(Sort|Delete|Buy) stones$/.test(c.label))!.label);
+  if (goal.includes("the first shell")) {
+    if (controls.some(c => c.label === "Blue shell, 12 euros")) return { kind: "done", reply: "Verified" };
+    assert.deepEqual(completed, [], "The page before was taken for what the press led to");
+    return named("press", "Blue shell");
+  }
   if (goal.includes("read review 390")) {
     if (controls.some(c => c.label === "Reading review 390")) return { kind: "done", reply: "Verified" };
     if (completed.length) return named("press", "Review 390");
@@ -126,6 +131,35 @@ function choose({ goal, site, controls, completed, before }: Snapshot) {
     const field = named("set", "Search");
     return { ...field, value: "Shop", then: [{ kind: "confirm", label: "Search", index: field.index }] };
   }
+  if (goal.includes("from the bakery")) {
+    if (completed.length > 1) return { kind: "done", reply: "Verified" };
+    const { offered } = completed[0];
+    if (goal.includes("Zoe")) {
+      assert.deepEqual(offered, []);
+      return { kind: "done", reply: "Verified" };
+    }
+    assert.deepEqual(offered, ["Dana Levi, dana@boats.example", "Dana Katz, dana@bakery.example"]);
+    return named("press", "Dana Katz, dana@bakery.example");
+  }
+  if (goal.includes("to the launch")) {
+    const said = goal.split("\nThe person then said: ")[1];
+    if (said === "and nobody else") {
+      assert.deepEqual(completed, [], "What was done in one window was told of another");
+      return { kind: "done", reply: "Verified" };
+    }
+    assert.deepEqual([completed[0]!.kind, completed[0]!.label, completed[0]!.offered], ["set", "Guests", ["Dana Levi, dana@boats.example", "Dana Katz, dana@bakery.example"]]);
+    if (!said) return { kind: "blocked", reply: "Which Dana?" };
+    return completed.length > 1 ? { kind: "done", reply: "Verified" } : named("press", "Dana Levi, dana@boats.example");
+  }
+  if (goal.includes("about the boats")) {
+    // All of the text once more, with a line added to it: that takes the place of the old one, where it is still as Bob wrote it.
+    const text = (value: string) => ({ ...named("add", "Unlabeled text area"), kind: "set", value });
+    if (goal.includes("a raft")) return text("Two boats sail on Monday.\nBring a hat.\nA raft comes too.");
+    if (completed.length === 2) return text("Two boats sail on Monday.\nBring a hat.");
+    if (completed.length === 3) return { ...named("set", "Subject"), value: "Boats and hats" };
+    assert.deepEqual(completed.map(({ label }) => label), ["Subject", "Unlabeled text area", "Unlabeled text area", "Subject"]);
+    return { kind: "done", reply: "Verified" };
+  }
   if (goal.includes("pick a colour")) {
     if (!completed.length) return { ...named("set", "Colour"), value: "Teal" };
     if (completed.length > 1) return { kind: "done", reply: "Verified" };
@@ -148,6 +182,11 @@ function choose({ goal, site, controls, completed, before }: Snapshot) {
     const field = controls.find(c => c.label === "Unlabeled text area");
     if (!field?.actions.includes("add")) return { kind: "blocked", reply: "Missing editor" };
     return completed.length ? { kind: "done", reply: "Verified" } : { kind: "add", index: field.index, value: "First line\nSecond line" };
+  }
+  if (goal.includes("the log of the trip")) {
+    const field = controls.find(c => c.label === "Unlabeled text area");
+    if (!field?.actions.includes("add")) return { kind: "blocked", reply: "Missing editor" };
+    return completed.length ? { kind: "done", reply: "Verified" } : { kind: "add", index: field.index, value: Array(6).fill("Wind from the west, two sails up.").join(" ") };
   }
   if (goal.includes("change the tag")) {
     const field = controls.find(c => c.label === "Tag" && c.actions.includes("set"));

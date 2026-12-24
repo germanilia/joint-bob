@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { indexText, listTopics } from "../src/control-center/memory-store.js";
-import { appAliases, appFlowRoot, appRoutines, builtInFlows, compilePhrase, flowTopicSchema, linkSchemes, loadAppFlows, matchFlow, namedApps, placedFlow,
+import { appAliases, appFlowRoot, appRoutines, builtInFlows, compilePhrase, flowTopicSchema, linkSchemes, loadAppFlows, matchFlow, namedApps, namedWebsites, placedFlow,
   siteHome, siteSearch, titledFor, wayAsked, type FlowContext, type FlowMatch, type FlowTopic } from "../src/bob-master/app-flows.js";
 import { masterSettingsSchema, masterStepsSchema, resolveMasterRequest } from "../src/bob-master/core.js";
 
@@ -471,6 +471,13 @@ test("a website opens on its own start page, and its search is a page for the wo
   assert.equal(siteSearch("notes", place, "open notes and show me blue vases"), undefined);
 });
 
+test("the websites a request names are known in the order it names them", () => {
+  for (const [request, names] of [["Compare a brass lamp on Etsy and Amazon", ["etsy", "amazon"]], ["What do Reddit, Quora and Wikipedia say about tides?", ["reddit", "quora", "wikipedia"]],
+    ["Compare a brass lamp on Etsy and Amazon in Chrome", ["etsy", "amazon"]], ["Show me brass lamps on Etsy", ["etsy"]], ["What is the tallest tower?", []],
+    // An app is no website, and what is bought can have the name of one.
+    ["Compare a wooden clock on Etsy and Amazon and put it into Notes", ["etsy", "amazon"]]] as const) assert.deepEqual(namedWebsites(request), names, request);
+});
+
 test("no two apps of the library answer to the same name or the same words", () => {
   const found: string[] = [], shipped = loadAppFlows();
   for (const key of ["names", "ids"] as const) {
@@ -529,8 +536,8 @@ test("the planner runs a built-in flow before anything else, with no model", asy
   assert.equal(shuffled.flow, "Spotify · Turn shuffle on or off");
   assert.equal(shuffled.fallback?.target, spotify.id);
   assert.deepEqual(shuffled.route.slice(-1), ["A built-in flow: Spotify · Turn shuffle on or off"]);
-  // On a Mac without the app the request goes on as before.
-  assert.equal((await plan("open Spotify")).flow, undefined);
+  // On a Mac without the app no flow of it runs, and the planning model says what was meant.
+  await assert.rejects(plan("open Spotify"), /unexpected planner call/);
   // What follows opening the app is its flow too, and so is a request the rules read while the person may go on.
   const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel" };
   assert.equal((await plan("open excel and create a new sheet", { have: [excel] })).flow, "Excel · Insert a new sheet");

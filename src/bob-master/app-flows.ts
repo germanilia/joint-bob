@@ -637,6 +637,14 @@ export function siteSearch(name: string, context: FlowContext, request: string) 
   } };
 }
 
+// The websites the words name, in that order. None when they name one by an everyday word.
+export function namedWebsites(request: string): string[] {
+  const text = plain(request).replace(inBrowser, ""), words = " " + lower(text) + " ";
+  const named = [...namedIn(text, library())].filter(topic => topic.sites.length)
+    .map(topic => ({ topic, at: words.indexOf(" " + namesOf(topic).find(name => words.includes(" " + name + " ")) + " ") }));
+  return named.some(({ topic }) => topic.everyday) ? [] : named.sort((a, b) => a.at - b.at).map(({ topic }) => lower(topic.app));
+}
+
 // What people call the apps of the library, by identifier: "zoom" is zoom.us.
 export function appAliases(topics?: FlowTopic[]): Record<string, string[]> {
   const aliases: Record<string, string[]> = {};

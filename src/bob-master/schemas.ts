@@ -1,6 +1,6 @@
 import { ModelOutput } from "./output.js";
 
-export type PlannerSchema = "interact" | "guide" | "plan" | "memory" | "learn" | "selectLinks" | "readPage" | "export" | "reply" | "appStep";
+export type PlannerSchema = "interact" | "guide" | "plan" | "memory" | "learn" | "selectLinks" | "readPage" | "table" | "email" | "export" | "reply" | "appStep";
 
 const interactKinds = [
   "press", "set", "add", "done", "blocked", "wait", "look", "collect", "find", "report",
@@ -94,6 +94,22 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
     parameters: strictObject({
       reply: { type: "string" },
       linkIndices: { type: ["array", "null"], items: { type: "integer" } },
+    }),
+  },
+  table: {
+    description: "Return a table: the name of each column, and the values of each row in the same order.",
+    parameters: strictObject({
+      columns: { type: "array", items: { type: "string" } },
+      rows: { type: "array", items: { type: "array", items: { type: "string" } } },
+    }),
+  },
+  email: {
+    description: "Return an email: its subject, its text, whether the text that is held goes in below it, and who it is for.",
+    parameters: strictObject({
+      subject: { type: "string" },
+      text: { type: "string" },
+      held: { type: "boolean" },
+      to: { type: "array", items: { type: "string" } },
     }),
   },
   export: {
@@ -316,6 +332,24 @@ const geminiDeclarations = [
     },
   },
   {
+    name: "submit_table",
+    description: "Return a table: the name of each column, and the values of each row in the same order.",
+    parameters: { type: "OBJECT", required: ["columns", "rows"], properties: {
+      columns: { type: "ARRAY", items: { type: "STRING" } },
+      rows: { type: "ARRAY", items: { type: "ARRAY", items: { type: "STRING" } } },
+    } },
+  },
+  {
+    name: "submit_email",
+    description: "Return an email: its subject, its text, whether the text that is held goes in below it, and who it is for.",
+    parameters: { type: "OBJECT", required: ["subject", "text", "held", "to"], properties: {
+      subject: { type: "STRING" },
+      text: { type: "STRING" },
+      held: { type: "BOOLEAN" },
+      to: { type: "ARRAY", items: { type: "STRING" } },
+    } },
+  },
+  {
     name: "submit_app_step",
     description: "Return the next Joint Bob web UI steps, or set finished=true with a concise answer in say.",
     parameters: {
@@ -376,6 +410,8 @@ export function geminiToolNameFor(schema?: PlannerSchema): string {
     case "memory": return "submit_memory";
     case "selectLinks": return "submit_links";
     case "readPage": return "submit_page";
+    case "table": return "submit_table";
+    case "email": return "submit_email";
     case "appStep": return "submit_app_step";
     default: return "submit_json";
   }

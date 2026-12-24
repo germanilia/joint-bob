@@ -32,7 +32,12 @@ struct PageExcerpt {
     private let collectViews: Bool
     private var videoIndices: [String: Int] = [:]
     private let collectDates: Bool
-    init(resultHost: String? = nil, collectViews: Bool = false, collectDates: Bool = false) {
+    // For a later step in another place: as much text as Bob can hold, and no links.
+    private let textOnly: Bool
+    private var known = Set<String>(), size = 0
+    var full: Bool { textOnly ? size >= Desktop.mostHeld : links.count >= 120 }
+    init(resultHost: String? = nil, collectViews: Bool = false, collectDates: Bool = false, textOnly: Bool = false) {
+        self.textOnly = textOnly
         self.collectDates = collectDates
         self.resultHost = resultHost
         self.collectViews = collectViews
@@ -115,6 +120,18 @@ struct PageExcerpt {
     // The address of a video without what a results page adds to it for its own bookkeeping.
     private static func videoAddress(_ url: URL, id: String) -> URL {
         url.path == "/watch" ? URL(string: "https://www.youtube.com/watch?v=" + id) ?? url : url
+    }
+
+    // Takes text of the page along, each line of it once: a product goes by its name on its picture, above its price and
+    // once more for screen readers. A short line, such as a price, says something else each time.
+    mutating func take(_ text: String) {
+        // A picture stands in the text as a character of its own.
+        for part in text.components(separatedBy: .newlines.union(["\u{FFFC}"])) where !full {
+            let line = String(decoding: part.trimmingCharacters(in: .whitespaces).utf16.prefix(2000), as: UTF16.self)
+            guard !line.isEmpty, line != lines.last, !AppControl.sensitive([line]), line.utf16.count < 20 || known.insert(line).inserted else { continue }
+            lines.append(line)
+            size += line.utf16.count + 1
+        }
     }
 
     mutating func append(_ text: String, address: String?) {
@@ -209,9 +226,16 @@ struct PageExcerpt {
             let extra = (counted ? "," + field(link.views ?? "") : "") + (dated ? "," + field(link.uploaded ?? "") : "")
             return field(link.title) + "," + field(link.url.absoluteString) + extra
         }
-        let file = directory.appendingPathComponent("Bob Links \(UUID().uuidString.prefix(8)).csv")
-        let csv = "\u{feff}Title,URL" + (counted ? ",Views" : "") + (dated ? ",Uploaded" : "") + "\r\n" + rows.joined(separator: "\r\n") + "\r\n"
-        try Data(csv.utf8).write(to: file, options: .withoutOverwriting)
+        return try write(["Title,URL" + (counted ? ",Views" : "") + (dated ? ",Uploaded" : "")] + rows, named: "Bob Links", in: directory)
+    }
+
+    static func writeTable(_ lines: [[String]], in directory: URL) throws -> URL {
+        try write(lines.map { $0.map(field).joined(separator: ",") }, named: "Bob Table", in: directory)
+    }
+
+    private static func write(_ lines: [String], named name: String, in directory: URL) throws -> URL {
+        let file = directory.appendingPathComponent("\(name) \(UUID().uuidString.prefix(8)).csv")
+        try Data(("\u{feff}" + lines.joined(separator: "\r\n") + "\r\n").utf8).write(to: file, options: .withoutOverwriting)
         return file
     }
 }
@@ -223,13 +247,28 @@ extension Desktop {
     }
 
     // Read one top-level document in tree order. Never inspect frames, field values or browser chrome.
-    func pageText(_ app: AXUIElement, destination: URL, includeViews: Bool = false, collectDates: Bool = false, loadUpTo: Int? = nil) async throws -> PageExcerpt? {
+    func pageText(_ app: AXUIElement, destination: URL, includeViews: Bool = false, collectDates: Bool = false, textOnly: Bool = false,
+                  loadUpTo: Int? = nil) async throws -> PageExcerpt? {
         try await observeAfterSignIn {
-            try await readDocument(app, destination: destination, includeViews: includeViews, collectDates: collectDates, loadUpTo: loadUpTo)
+            try await readDocument(app, destination: destination, includeViews: includeViews, collectDates: collectDates, textOnly: textOnly, loadUpTo: loadUpTo)
         }
     }
 
-    private func readDocument(_ app: AXUIElement, destination: URL, includeViews: Bool, collectDates: Bool, loadUpTo: Int?) async throws -> PageExcerpt? {
+    // The whole text of a page in one question, the way a screen reader asks for it. Safari answers within a few
+    // milliseconds, where reading part by part takes up to a second, and keeps the lines apart. The other browsers run
+    // them together, a price into the number beside it, so there Bob reads part by part.
+    private func wholeText(of document: AXUIElement, in app: AXUIElement) throws -> String? {
+        func asked(_ name: String, _ value: CFTypeRef) -> CFTypeRef? {
+            var answer: CFTypeRef?
+            return AXUIElementCopyParameterizedAttributeValue(document, name as CFString, value, &answer) == .success ? answer : nil
+        }
+        guard try NSRunningApplication(processIdentifier: processID(app))?.bundleIdentifier == Step.Browser.safari.bundleID,
+              let start = try attribute(document, "AXStartTextMarker"), let end = try attribute(document, "AXEndTextMarker"),
+              let range = asked("AXTextMarkerRangeForUnorderedTextMarkers", [start, end] as CFArray) else { return nil }
+        return asked("AXStringForTextMarkerRange", range) as? String
+    }
+
+    private func readDocument(_ app: AXUIElement, destination: URL, includeViews: Bool, collectDates: Bool, textOnly: Bool, loadUpTo: Int?) async throws -> PageExcerpt? {
         guard let focused = try attribute(app, kAXFocusedWindowAttribute),
               CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
         let window = unsafeBitCast(focused, to: AXUIElement.self)
@@ -237,21 +276,26 @@ extension Desktop {
         var stack = [window], document: AXUIElement?
         // Site searches return items on that site. General web searches can link anywhere.
         let host = Self.searchSite(destination) == "YouTube" ? destination.host : nil
-        var excerpt = PageExcerpt(resultHost: host, collectViews: includeViews, collectDates: collectDates)
+        var excerpt = PageExcerpt(resultHost: host, collectViews: includeViews, collectDates: collectDates, textOnly: textOnly)
         var lastVideo: AXUIElement?
         var requested = false
         for index in 0..<2400 {
             try Task.checkCancellation()
-            guard let node = stack.popLast(), excerpt.links.count < 120, ContinuousClock.now < deadline else { break }
+            guard let node = stack.popLast(), !excerpt.full, ContinuousClock.now < deadline else { break }
             if index.isMultiple(of: 12) { await Task.yield() }
             guard let part = try part(node, Part.ofPage), let role = try attribute(part, kAXRoleAttribute) as? String,
                   try attribute(part, "AXHidden") as? Bool != true else { continue }
             if role == "AXWebArea" {
                 if document != nil { continue }
-                // On redirect, inspect roles for a password prompt only. Never read other page text.
-                requested = try pageAddress(node) == destination.absoluteString && attribute(node, "AXLoaded") as? Bool != false
+                // On redirect, inspect roles for a password prompt only. Never read other page text. A page that is still
+                // loading here is one Bob has waited for long enough.
+                requested = try pageAddress(node) == destination.absoluteString
                 document = node
                 stack.removeAll()
+                if requested, textOnly, let text = try wholeText(of: node, in: app) {
+                    excerpt.take(text)
+                    break
+                }
             }
             if role == "AXSecureTextField" { throw PasswordRequired(field: node) }
             if ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role) {
@@ -261,7 +305,9 @@ extension Desktop {
             if requested && ["AXStaticText", "AXHeading", "AXLink"].contains(role) {
                 let value = role == "AXStaticText" ? try attribute(part, kAXValueAttribute) as? String : nil
                 let label = try value ?? attribute(part, kAXTitleAttribute) as? String ?? attribute(part, kAXDescriptionAttribute) as? String
-                if let text = label?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+                if textOnly {
+                    excerpt.take(label ?? "")
+                } else if let text = label?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
                    text.utf16.count <= 500, !AppControl.sensitive([text]) {
                     let address = role == "AXLink" ? try pageAddress(node) : nil
                     if includeViews || collectDates, let address, let url = URL(string: address), host != nil,
@@ -310,6 +356,10 @@ extension Desktop {
         guard let browser = Self.running(id) else { throw MasterError("The browser with that page is not open. Open the page first.") }
         let app = AXUIElementCreateApplication(browser.processIdentifier)
         AXUIElementSetMessagingTimeout(app, 0.15)
+        try await pageArrives(in: browser)
+        try await observeAfterSignIn {
+            if let window = try frontTab(of: browser)?.window, let area = try pageArea(in: window) { try await pageLoads(area) }
+        }
         let delays = [0, 200, 450, 800, 1200]
         // How many links the page has to show before Bob chooses among them.
         var wanted = step.limit
@@ -362,6 +412,18 @@ extension Desktop {
     func exportLinks(_ links: [PageExcerpt.Link], to target: String, bridge: MasterBridge,
                      approve: @MainActor (Step) async -> Bool) async throws -> String {
         guard !links.isEmpty else { throw MasterError("No matching links were exposed. Ask Bob to list the results on the selected page first.") }
+        let preview = links.map { link in
+            let age = link.uploaded.map { " · " + $0 } ?? ""
+            return link.title + age + (link.views.map { " · " + $0 + " views" } ?? "") + " · " + link.url.absoluteString
+        }.joined(separator: "\n")
+        return try await save("\(links.count) links", preview: preview, to: target, bridge: bridge, approve: approve) { workbook, folder in
+            try workbook ? LinkWorkbook.write(links, in: folder) : PageExcerpt.writeTable(links, in: folder)
+        }
+    }
+
+    // Saves a table in Downloads and opens it in a spreadsheet app. `write` makes the file: a workbook where the app opens one.
+    func save(_ what: String, preview: String, to target: String, bridge: MasterBridge, approve: @MainActor (Step) async -> Bool,
+              write: (_ workbook: Bool, _ folder: URL) throws -> URL) async throws -> String {
         guard permits(target), let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target),
               !Step.Browser.supports(target) else { throw MasterError("Choose an installed spreadsheet app.") }
         try Self.checkApp(target, url: app)
@@ -370,10 +432,6 @@ extension Desktop {
             NSWorkspace.shared.urlsForApplications(toOpen: type).contains { Bundle(url: $0)?.bundleIdentifier == target }
         } ?? false
         let format = workbook ? "XLSX" : "CSV"
-        let preview = links.map { link in
-            let age = link.uploaded.map { " · " + $0 } ?? ""
-            return link.title + age + (link.views.map { " · " + $0 + " views" } ?? "") + " · " + link.url.absoluteString
-        }.joined(separator: "\n")
         let consent = Step(kind: "exportLinks", target: target, control: "\(name) · \(format)",
                            value: preview, ifMissing: nil)
         guard await approve(consent) else { throw CancellationError() }
@@ -382,7 +440,7 @@ extension Desktop {
         try Task.checkCancellation()
         try await checkpoint()
         let downloads = try FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        let file = try workbook ? LinkWorkbook.write(links, in: downloads) : PageExcerpt.writeTable(links, in: downloads)
+        let file = try write(workbook, downloads)
         try await checkpoint()
         do {
             let opened = try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: .init())
@@ -390,6 +448,6 @@ extension Desktop {
         } catch {
             throw MasterError("Saved \(file.lastPathComponent) in Downloads but could not open it in \(name).")
         }
-        return "Saved \(links.count) links in Downloads as \(file.lastPathComponent) and opened it in \(name)."
+        return "Saved \(what) in Downloads as \(file.lastPathComponent) and opened it in \(name)."
     }
 }

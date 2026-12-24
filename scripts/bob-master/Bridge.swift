@@ -38,9 +38,10 @@ struct MasterResponse: Decodable {
     var destination: Step? = nil
     var continuing: Bool? = nil
     var reuseLinks: Bool? = nil
-    // The menu command that opens an empty editor for the text to write, and whether it is needed only where the editor
-    // in front holds a text already.
+    // The menu command that opens an empty editor for the text to write, whether that is an empty email, and whether it is
+    // needed only where the editor in front holds a text already.
     var editor: Step? = nil
+    var mail: Bool? = nil
     var overText: Bool? = nil
     // The built-in flow the steps are, by name, and the work in the app's own window that stands in for it when the
     // app lacks what the flow uses.
