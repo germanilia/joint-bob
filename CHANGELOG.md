@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.412.0 — 2026-12-24
+
+- Added a **Clear pending** bar in Bob's chat window (and `POST /api/control-center/bob/dismiss-pending`) to clear all pending Bob notifications at once and reset the waiting badge while leaving active Guardian approvals untouched.
+
 ## 2.411.1 — 2026-12-24
 
 - Bob Auto now resolves a project's mandatory cluster subscription pool first (local or remote), fixing "This project requires its cluster subscription pool; the automation selected a different pool" errors.
