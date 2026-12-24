@@ -174,6 +174,12 @@ function choose({ goal, site, controls, completed, before }: Snapshot) {
     assert(field.actions.includes("returnKey"));
     return { kind: "done", reply: "Verified" };
   }
+  if (goal.includes("a short poem about the tide")) {
+    if (completed.length) return { kind: "done", reply: "Verified" };
+    const page = named("set", "Unlabeled text area");
+    assert(!controls[page.index].more, "The page still holds another text");
+    return { ...page, value: "The tide" };
+  }
   if (goal.includes("open a slow editor")) {
     const trigger = controls.find(c => c.label === "Compose here");
     if (!completed.length && trigger) return { kind: "press", index: trigger.index };

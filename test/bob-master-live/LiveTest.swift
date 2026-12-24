@@ -15,7 +15,7 @@ struct LiveStep: Decodable {
     }
     // Words typed to Bob.
     var say: String?
-    // One recorded call through the configured recognizer, played at its original speed.
+    // A recorded call, played at its original speed through the configured recognizer or the one of this Mac.
     var recording: String?
     // Words as the recognizer hands them over during a call, each at its time in seconds from the start of the step.
     var hear: [Heard]?
@@ -41,6 +41,7 @@ struct LiveStep: Decodable {
 
 @MainActor final class LiveTest {
     private let model: MasterModel
+    private let voice: StepVoice
     private let out: FileHandle
     private let began = ContinuousClock.now
     private var shown = ""
@@ -63,8 +64,9 @@ struct LiveStep: Decodable {
         }
     }
 
-    init(model: MasterModel, out: URL) {
+    init(model: MasterModel, voice: StepVoice, out: URL) {
         self.model = model
+        self.voice = voice
         FileManager.default.createFile(atPath: out.path, contents: nil)
         self.out = try! FileHandle(forWritingTo: out)
     }
@@ -76,14 +78,10 @@ struct LiveStep: Decodable {
 
     private func log(_ event: String, _ detail: String = "") {
         let t = (Self.seconds(began, .now) * 100).rounded() / 100
-        out.write(try! JSONSerialization.data(withJSONObject: ["t": t, "event": event, "detail": detail]) + Data("\n".utf8))
+        out.write(try! JSONSerialization.data(withJSONObject: ["t": t, "at": Date().timeIntervalSince1970, "event": event, "detail": detail]) + Data("\n".utf8))
     }
 
     func run(_ steps: [LiveStep], scenario: URL) async {
-        if let recording = steps.first?.recording {
-            let file = try! AVAudioFile(forReading: URL(fileURLWithPath: recording, relativeTo: scenario.deletingLastPathComponent()))
-            log("audio-duration", String(Double(file.length) / file.processingFormat.sampleRate))
-        }
         var loaded = false
         model.onConfig = { _ in loaded = true }
         model.refresh()
@@ -104,7 +102,7 @@ struct LiveStep: Decodable {
                       checkWindow(window, app: app) else { log("window-mismatch"); break }
                 log("verified-before", window.app)
             }
-            if step.recording != nil { await call(step) }
+            if let recording = step.recording { await call(step, URL(fileURLWithPath: recording, relativeTo: scenario.deletingLastPathComponent())) }
             else if let text = step.say { await type(step, text) }
             else if let phrases = step.hear { await speak(step, phrases) }
             else if let app = step.probe { await probeWindows(app, raise: step.raise) }
@@ -338,16 +336,23 @@ struct LiveStep: Decodable {
         return true
     }
 
-    private func call(_ step: LiveStep) async {
+    private func call(_ step: LiveStep, _ recording: URL) async {
+        let file = try! AVAudioFile(forReading: recording)
+        log("audio-duration", String(Double(file.length) / file.processingFormat.sampleRate))
+        if model.conversation { model.kill() }
+        voice.source = RecordedVoice(recording)
+        voice.played = { [weak self] in self?.log("audio-start") }
         // Starting the clock before microphone setup gives a conservative bound on when speech ends.
         log("call-start")
         model.toggleConversation()
         let start = ContinuousClock.now
+        // Everything can be done by the time the person stops, and then Bob is busy for a moment only.
         var worked = false
+        let watching = model.$busy.sink { if $0 { worked = true } }
+        defer { watching.cancel() }
         while Self.seconds(start, .now) < (step.limit ?? 90) {
             try? await Task.sleep(for: .milliseconds(50))
             if tend(step) { return }
-            if model.busy { worked = true }
             if worked && !model.busy {
                 log("result", model.result)
                 return
@@ -410,11 +415,17 @@ struct LiveStep: Decodable {
     }
 }
 
-// No microphone: the words of a live test are typed, or handed over the way the recognizer hands them over.
-final class NoVoice: VoiceSource {
+// No microphone: the words of a live test are typed, handed over the way the recognizer hands them over, or spoken in
+// the recording of the step.
+final class StepVoice: VoiceSource {
     let needsPermission = false
-    func start(feed: VoiceFeed, cancelEcho: Bool, sample: @escaping (Float, Double) -> Void, failed: @escaping (String) -> Void) {}
-    func stop() {}
+    var source: RecordedVoice?
+    var played: @MainActor () -> Void = {}
+    func start(feed: VoiceFeed, cancelEcho: Bool, sample: @escaping (Float, Double) -> Void, failed: @escaping (String) -> Void) {
+        Task { @MainActor in played() }
+        source?.start(feed: feed, cancelEcho: cancelEcho, sample: sample, failed: failed)
+    }
+    func stop() { source?.stop() }
 }
 
 extension BobMaster {
@@ -423,14 +434,9 @@ extension BobMaster {
         let bridge = MasterBridge(node: args[0], script: args[1], dataDirectory: args[3])
         let scenario = URL(fileURLWithPath: args[4])
         let steps = try! JSONDecoder().decode([LiveStep].self, from: Data(contentsOf: scenario))
-        let microphone: VoiceSource
-        if let recording = steps.first?.recording {
-            microphone = RecordedVoice(URL(fileURLWithPath: recording, relativeTo: scenario.deletingLastPathComponent()))
-        } else {
-            microphone = NoVoice()
-        }
-        let model = MasterModel(bridge: bridge, bobURL: URL(string: args[2])!, microphone: microphone)
-        let test = LiveTest(model: model, out: URL(fileURLWithPath: args[5]))
+        let voice = StepVoice()
+        let model = MasterModel(bridge: bridge, bobURL: URL(string: args[2])!, microphone: voice)
+        let test = LiveTest(model: model, voice: voice, out: URL(fileURLWithPath: args[5]))
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         Task { @MainActor in

@@ -20,6 +20,35 @@ const state = interactionSchema.parse({
   controls: [{ role: "AXTextField", label: "Find", actions: ["set", "confirm"] }],
 });
 
+test("a page that only has to be read needs no planner, and Bob goes on to the next app by himself", async () => {
+  const read = { kind: "collect" as const, label: "Page text", changed: true }, next = ["Work inside TextEdit"];
+  const page = (goal: string, more: object = {}) => interactionSchema.parse({ ...state, goal, site: "en.wikipedia.org", after: next,
+    controls: [{ role: "AXMenuBarItem", label: "Safari", actions: ["inspectMenu"] }, { role: "AXLink", label: "History", actions: ["press"] }], ...more });
+  const unasked = async () => assert.fail("the planner was asked");
+  for (const goal of ["Write a short summary of this article in TextEdit", "Open TextEdit and write three questions about this article", "Read this page and then make a list of its places in Notes",
+    "Copy this article into Notes", "Add this video to my notes"]) {
+    assert.deepEqual(await decideInteraction(settings, page(goal), unasked), { kind: "collect" }, goal);
+    assert.equal((await decideInteraction(settings, page(goal, { completed: [read] }), unasked)).kind, "done", goal);
+  }
+  // Work in the page itself, a page that gave no text, or nothing to do in another app is for the planner.
+  const press = async () => ({ kind: "press", index: 1, label: "History" });
+  for (const input of [page("Open the first link on this page and copy its title into Notes"), page("Copy the last comment on this video into Notes"),
+    page("Write a summary of this article in Notes and then close the page"), page("Copy this article into Notes", { completed: [{ ...read, changed: false, problem: "It changed" }] }),
+    page("Write a summary of this article", { after: undefined })]) {
+    assert.equal((await decideInteraction(settings, input, press)).kind, "press", input.goal);
+  }
+  // With the text collected, going to the next app is Bob's part. A press in the page is still the planner's.
+  const collected = page("Open the first link on this page and copy its title into Notes", { completed: [read] });
+  for (const wandering of [{ kind: "press", index: 0, label: "Notes" }, { kind: "raise", index: 0, label: "Notes" }, { kind: "inspectMenu", index: 0, label: "Safari" }, { kind: "wait" },
+    { kind: "continue", reason: "Notes is next" }, { kind: "collect" }]) {
+    let asked = 0;
+    assert.equal((await decideInteraction(settings, collected, async () => { asked++; return wandering; })).kind, "done", wandering.kind);
+    assert.equal(asked, 1);
+  }
+  assert.equal((await decideInteraction(settings, collected, press)).kind, "press");
+  assert.equal((await decideInteraction(settings, { ...collected, after: undefined }, async () => ({ kind: "wait" }))).kind, "wait");
+});
+
 test("new apps get a live task before generic web search and replay against current controls", async () => {
   const plan = await resolveMasterRequest(goal, settings, [], noModels, undefined, undefined, apps);
   assert.deepEqual(plan.steps, [step]);
@@ -220,6 +249,8 @@ test("companion CLI routes a new app through a loopback model and stops on revoc
     saveMasterSettings(masterSettingsSchema.parse({ planner, allowAllApps: false }));
     const allowed = await send({ op: "allowApp", text: target });
     assert.deepEqual(allowed.config.allowedApps, [target]);
+    // Asked while the recognizer closes the phrase, the whole question also goes on to what only a model can do.
+    assert.deepEqual((await send({ op: "plan", text: goal, apps, ahead: true })).steps, [step]);
     const plan = await send({ op: "plan", text: goal, apps });
     assert.deepEqual(plan.steps, [step]);
     assert.match(plan.route.at(-1), /^Work inside /);
@@ -272,8 +303,12 @@ test("memory spans CLI processes, receives only requests Bob understood and runs
     const turn = { id: crypto.randomUUID(), sessionId: crypto.randomUUID(), startedAt: new Date().toISOString(),
       request: "Check my email in Apple Mail", durationMs: 300, result: "private-result", actions: ["private-window"], status: "completed", planner: "fixture" };
     const check = { op: "plan", text: "Read my latest emails", probe: true, have: [{ id: "com.apple.mail", name: "Mail" }] };
-    const probe = await send({ ...check, text: "Forget my email app" }, [], env);
-    assert.equal(probe.steps, undefined);
+    // Only the finished request changes the memory: not a probe, and not the whole question asked before its end.
+    for (const early of [{ probe: true }, { probe: undefined, ahead: true }]) {
+      const { config, ...rest } = await send({ ...check, ...early, text: "Forget my email app" }, [], env);
+      assert(config);
+      assert.deepEqual(rest, {});
+    }
     for (const [status, actions] of [["ignored", turn.actions], ["interrupted", turn.actions], ["failed", []]] as const) {
       assert.deepEqual(await send({ op: "record", turn: { ...turn, id: crypto.randomUUID(), status, actions } }, [], env), {});
     }
@@ -293,7 +328,7 @@ test("memory spans CLI processes, receives only requests Bob understood and runs
   }
 });
 
-test("companion CLI plans a finished part of a sentence only once Jev says the person has gone on", async () => {
+test("companion CLI plans a finished part of a sentence once the person has gone on", async () => {
   const asked: { state: unknown; questions: object }[] = [];
   let further = 0.9;
   const server = createServer(async (req, res) => {
@@ -306,23 +341,24 @@ test("companion CLI plans a finished part of a sentence only once Jev says the p
   try {
     const address = server.address();
     assert(address && typeof address !== "string");
-    const jev = { JOINT_BOB_TYPESAFE_ENDPOINT: "http://127.0.0.1:" + address.port, TYPESAFE_API_KEY: "test", TYPESAFE_AI_API_KEY: "test" };
+    const jev = { JOINT_BOB_TYPESAFE_ENDPOINT: "http://127.0.0.1:" + address.port, TYPESAFE_API_KEY: "0", TYPESAFE_AI_API_KEY: "0" };
     const part = { op: "plan", text: "Open Bob Master settings", rest: "and then turn", probe: true, ahead: true };
+    const settings = [{ kind: "bob", target: "bob-master-settings" }];
     saveMasterSettings(masterSettingsSchema.parse({ decision: { provider: "jev" } }));
-    assert.deepEqual((await send(part, [], jev)).steps, [{ kind: "bob", target: "bob-master-settings" }]);
-    assert.deepEqual(asked.map(call => [call.state, Object.keys(call.questions)]), [[{ said: part.text, next: part.rest }, ["further"]]]);
-    const search = { ...part, text: "I want you to open my Chrome browser, search YouTube for videos about Siberian Huskies",
-      rest: "and then put links into a spreadsheet" };
-    assert.deepEqual((await send(search, [], jev)).steps, [{ kind: "browser", browser: "chrome", target: "https://www.youtube.com/" }]);
-    asked.length = 0;
-    // Words that may still belong to the instruction before them start nothing.
+    // Words that begin an instruction of their own need no question.
+    assert.deepEqual((await send(part, [], jev)).steps, settings);
+    assert.deepEqual(asked, []);
+    // Of other words Jev says whether the person has gone on. What may still belong to the part starts nothing.
+    const other = { ...part, rest: "and the voice" };
+    assert.deepEqual((await send(other, [], jev)).steps, settings);
+    assert.deepEqual(asked.map(call => [call.state, Object.keys(call.questions)]), [[{ said: part.text, next: other.rest }, ["further"]]]);
     further = 0.4;
-    assert.equal((await send(search, [], jev)).steps, undefined);
-    const waiting = await send({ ...part, rest: "page" }, [], jev);
+    const waiting = await send(other, [], jev);
     assert.deepEqual([waiting.steps, waiting.route], [undefined, ["The person may still be saying this part"]]);
-    // Without Jev nobody says whether the person has gone on, so the part waits for the end of the request.
+    // Without Jev nobody says it, so the part waits for the end of the request.
     saveMasterSettings(masterSettingsSchema.parse({}));
-    assert.equal((await send(part, [], jev)).steps, undefined);
+    assert.deepEqual((await send(part, [], jev)).steps, settings);
+    assert.equal((await send(other, [], jev)).steps, undefined);
     assert.equal(asked.length, 2);
   } finally {
     saveMasterSettings(original);
@@ -422,7 +458,7 @@ test("a picture, held text and the steps around it reach the planner, and added 
   }), { kind: "press", index: 0, irreversible: true });
   // The text of a window is collected once, and adding needs its text and a control that offers it.
   assert.deepEqual(await decideInteraction(settings, draft, async () => ({ kind: "collect" })), { kind: "collect" });
-  const collected = interactionSchema.parse({ ...draft, completed: [{ kind: "collect", label: "Window text", changed: true }] });
+  const collected = interactionSchema.parse({ ...draft, after: undefined, completed: [{ kind: "collect", label: "Window text", changed: true }] });
   await assert.rejects(decideInteraction(settings, collected, async () => ({ kind: "collect" })), /same text twice/);
   let collectRetries = 0;
   assert.deepEqual(await decideInteraction(settings, collected, async (_config, prompt) => {
@@ -1127,6 +1163,20 @@ test("a step Bob can do is not handed to the person", async () => {
   // A planner that says it again has a reason, and one that asks what only the person knows is not asked twice.
   assert.deepEqual(await run([hand, hand], true), { result: hand, asked: 2 });
   for (const verdict of [false, undefined]) assert.deepEqual(await run([hand], verdict), { result: hand, asked: 1 });
+});
+
+test("the planner is told that an editor holds a text, and where a new text goes then", async () => {
+  const told = async (more?: string) => {
+    let asked = "";
+    const page = { role: "AXTextArea", label: "First Text View", actions: ["set", "add"], ...(more ? { more } : {}) };
+    await decideInteraction(settings, interactionSchema.parse({ ...form, goal: "Write a short poem about the sea", controls: [page] }),
+      async (_config, prompt) => { asked = prompt; return { kind: "add", index: 0, value: "Waves" }; });
+    return asked;
+  };
+  const held = await told("holds text");
+  assert.match(held, /gets a document or a note of its own: open an empty one first/);
+  assert.match(held, /"label":"First Text View","actions":\["set","add"\],"more":"holds text"/);
+  assert.doesNotMatch(await told(), /holds text/);
 });
 
 test("a planner does not give up on what a long list holds further on", async () => {

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { preferenceRules, readMemories } from "./memory.js";
-import { desktopVerb as verb, desktopTaskSchema, historySchema, mostActions, wantsWriting, type MasterSettings } from "./core.js";
+import { desktopVerb as verb, desktopTaskSchema, historySchema, mostActions, onlyReads, wantsWriting, type MasterSettings } from "./core.js";
 import type { askPlanner, checkCandidate } from "./providers.js";
 
 const label = z.string().min(1).max(320);
@@ -152,6 +152,13 @@ const withPicture = ' The picture shows this window as it is now. Use it to unde
 const goingOn = ' This window holds more than is listed here. When the goal names something that is not listed, never ask the person where it is: ' +
   'scroll to it with its name as "value", e.g. {"kind":"scrollDown","label":"Scroll area of notes","index":7,"value":"Harbour plans"}, and Bob ' +
   'goes on until it shows. Or type its name into a search field.';
+// An editor says that it holds a text (`describe` in Interaction.swift). Not told, the planner put a poem into the text
+// the person had open, or in its place.
+const heldText = "holds text";
+const newText = ' An editor whose `more` is "' + heldText + '" has a text in it already. A new text the goal asks to write, such as a letter, a poem ' +
+  'or a list, gets a document or a note of its own: open an empty one first, with a button such as "New Note" or with New in the File menu, ' +
+  'unless `completed` or `before` says that this one was opened for the goal. What stands in that one is a signature or a heading: keep it and use "add". ' +
+  'Only a goal about the text that is there goes into it: "add" to go on with it, "set" to replace it.';
 const withHolding = ' When the goal says to put a report in this app and holding contains it, the test in the other app is over. ' +
   'Write {{holding}} once, including a failed or inconclusive result, then return done. Do not ask to switch apps or produce a second report. ' +
   '`holding` is text Bob collected earlier for this person, such as links. To enter it, write {{holding}} inside a value ' +
@@ -212,6 +219,14 @@ function directControl({ completed, appName, goal, controls }: z.infer<typeof in
   // A click on an entry of a list chooses it. To press a file is to open it.
   const kind = match[1] === "select" || (role === "AXRow" && actions.includes("select")) ? "select" : actions.includes("press") ? "press" : "click";
   if (actions.includes(kind)) return { kind, index } as const;
+}
+
+// "Write a summary of this article in TextEdit": in the browser there is just the page in front to read, and nothing for
+// the planning model to choose. That saves two of its answers, about two seconds.
+function readsPage({ goal, site, after, completed }: z.infer<typeof interactionSchema>) {
+  if (!site || !after?.length || !onlyReads(goal)) return;
+  if (!completed.length) return { kind: "collect" } as const;
+  if (completed.length === 1 && completed[0].kind === "collect" && completed[0].changed) return { kind: "done", reply: "Read the page." } as const;
 }
 
 // The day and the time on this Mac, written the way a date field shows them: "Sunday 2026-12-20 12:34".
@@ -536,7 +551,7 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     if (!result.success) throw new Error("Could not verify the on-screen guidance. No action was taken.");
     return result.data;
   }
-  const direct = directControl(input) ?? advanceCalendar(input);
+  const direct = directControl(input) ?? advanceCalendar(input) ?? readsPage(input);
   if (direct) return direct;
   const { target, goal, history, controls, completed, holding, before, after, image } = input;
   const evidence = { target, goal, today: today(), ...(input.site ? { site: input.site } : {}), completed, newVisibleText: input.newVisibleText,
@@ -552,7 +567,7 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
   const rules = instructions + collecting + testing + searched + writing + (preferences.length ? preferenceRules : "") + (history.length ? conversation : "") + (input.site ? inPage : "") +
     (last?.kind === "collect" && last.changed ? ' Bob just collected text into `holding`. Do not call collect again; finish any remaining work in this window or return done.' : "") +
     (controls.some(control => control.role === "AXDateTimeArea") ? dateFields : "") + (image ? withPicture : "") +
-    (goesOn(controls) ? goingOn : "") + (holding ? withHolding : "") + (input.sight ? findByDescription : "");
+    (controls.some(control => control.more === heldText) ? newText : "") + (goesOn(controls) ? goingOn : "") + (holding ? withHolding : "") + (input.sight ? findByDescription : "");
   const emptyTable = controls.some(c => c.role === "AXTable" && c.state === "0 rows");
   const table = emptyTable ? ' For a read-only search, a table with 0 rows currently shows no matches. If the last action changed nothing, ' +
     'report only what is visible with outcome "observed" and cite the table. Never claim that action succeeded.' : "";
@@ -669,6 +684,11 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
   };
   const decide = async (prompt: string) => withKind(await ask(settings.planner, prompt + "\n" + shown, signal, true, undefined, image, "interact"));
   let answer = await decide(rules + table);
+  // With the text collected, the rest belongs to the next app, and Bob goes there by itself. The planner at times tries
+  // to go there through the menus of this window, or waits for it: measured with gemini-4-live on 9 of 9 answers to a
+  // request that began with "Open TextEdit and", 5 of them told that Bob does it. No such answer is work in this window.
+  if (last?.kind === "collect" && last.changed && after?.length
+    && (["wait", "continue", "inspectMenu", "raise"].includes((answer as { kind?: string }).kind ?? "") || slip(answer, input))) return { kind: "done" as const, reply: "Read the text." };
   // A slip of the model must not end the person's request: it is told what was wrong and asked again, twice at most.
   // The third answer in a row that Bob has to refuse ends the request.
   let wrong: { tell: string; end: string; restart?: boolean; over?: boolean } | undefined = await refusal(answer, true);

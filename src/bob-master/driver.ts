@@ -1,7 +1,7 @@
 // Jev drives the standard Mac actions: it decides one step at a time, and Bob carries a step out only when Jev is sure.
 // Anything else goes to the language model, together with what has been done so far.
 import type { Step } from "./core.js";
-import { actions, followQuestions, longestRun, numbersIn, panes, partQuestions, placeQuestions, refusals, sightQuestions, sites, stepQuestions, thresholds, valueQuestions } from "./driver-questions.js";
+import { actions, followQuestions, longestRun, lookUpQuestion, numbersIn, panes, partQuestions, placeQuestions, refusals, sightQuestions, sites, stepQuestions, thresholds, valueQuestions } from "./driver-questions.js";
 import type { Action, App, Box, Family, JevAnswer, JevQuestion, Options, Routine, RoutineSlot, SightQuestion, SlotValue } from "./driver-questions.js";
 
 export type AskJev = (state: unknown, questions: Record<string, JevQuestion>) => Promise<Record<string, JevAnswer>>;
@@ -30,7 +30,7 @@ export interface Drive {
 
 interface Choice { value: unknown; confidence: number; probabilities: Record<string, number>; values: Record<string, unknown> }
 type Reading = Record<string, Choice | number>;
-type Verdict = { steps: Step[]; did: string; app: string; worded?: boolean } | { finished: true } | { reply: string } | { why: string; inside?: boolean; act?: boolean };
+type Verdict = { steps: Step[]; did: string; app: string; worded?: boolean; last?: boolean } | { finished: true } | { reply: string } | { why: string; inside?: boolean; act?: boolean };
 
 type Browser = "safari" | "chrome" | "firefox" | "edge" | "brave";
 // The browsers Bob can open a page in, by the name of their app.
@@ -98,6 +98,47 @@ function webStep(target: string, app: string): Step {
   return browser ? { kind: "browser", target, browser } : { kind: "browser", target };
 }
 
+// "Videos about dolphins" is a search for dolphins on YouTube, unless the person names another place.
+export const mediaPrefix = /^videos? (?:that are )?(?:about|of|on|related to) /i;
+
+const letters = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+// The words of a search on a website Bob knows: "google pasta recipes" searches for the recipes.
+function searched(site: string, said: string) {
+  const bare = said.toLowerCase().startsWith(site.toLowerCase() + " ") ? said.slice(site.length + 1) : said;
+  return site === "YouTube" ? bare.replace(mediaPrefix, "") : bare;
+}
+
+// The website Bob has a search address for, by the name the person gives it.
+export const searchedSite = (name: string) => Object.keys(sites).find(site => site.toLowerCase() === name && sites[site].search);
+
+// The page of that search. Spaces become "+", the way Bob's rules write a search address, so the same search is the
+// same page.
+export function searchPage(site: string, said: string): string | undefined {
+  return sites[site].search?.replace("{{query}}", new URLSearchParams({ q: searched(site, said) }).toString().slice(2));
+}
+
+function searchSteps(site: string, said: string, app: string): Verdict {
+  const page = searchPage(site, said), search = actions.find(action => action.id === "web.search")!;
+  if (!page) return { why: "Bob has no search address for " + site };
+  return { steps: [webStep(page, app)], did: fill(search.did, { site, query: searched(site, said) }),
+    app: browsers[app.toLowerCase()] ? app : "the web browser", worded: true };
+}
+
+// One search shows all the person asks for. It goes to the website they name, to the one for videos or for places when
+// Jev is sure they look for those, and else to the web. Where Jev is not sure of the words, or thinks of a website Bob
+// does not know, the web is searched for the person's own sentence.
+function lookUpSteps(read: Reading, request: string, app: string): Verdict {
+  const offered = sure<string>(choice(read, "site")), said = words(choice(read, "query"));
+  const fits = offered !== undefined && offered !== "other" && (sites[offered].unasked || letters(request).includes(letters(offered)));
+  // A map finds a place by its name, and not by a whole question.
+  if (said && fits && letters(said) !== letters(request)) return searchSteps(offered, said, app);
+  // "Compare the prices on Amazon and on YouTube" is no search of the web.
+  if (Object.keys(sites).some(site => site !== "Google" && within(site, request))) return { why: "Jev is not sure which website" };
+  const query = said && choice(read, "site").value !== "other" ? said : request;
+  return searchSteps(mediaPrefix.test(query) ? "YouTube" : "Google", query, app);
+}
+
 function actionSteps(action: Action, read: Reading, request: string, app: string): Verdict {
   const [group, name] = action.id.split(".");
   const did = (values: Record<string, string>) => fill(action.did, { window: app, ...values });
@@ -129,24 +170,18 @@ function actionSteps(action: Action, read: Reading, request: string, app: string
     if (!folder) return { why: "Jev is not sure which folder" };
     return { steps: [{ kind: "folder", target: folder }], did: did({ folder }), app: "Finder" };
   }
-  // A search that names no website is a web search.
-  const site = name === "search" && choice(read, "site").value === undefined ? "Google" : sure<string>(choice(read, "site"));
-  if (!site) return { why: "Jev is not sure which website" };
-  if (site === "other") return { why: "The website is not one Bob knows by name" };
   // Jev also offers the website that fits best, such as a shop for something to buy. Only one the person said counts.
-  const letters = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-  if (choice(read, "site").value !== undefined && !letters(request).includes(letters(site))) return { why: "The person named no website" };
-  const browser = browsers[app.toLowerCase()] ? app : "the web browser";
-  if (name === "open") return { steps: [webStep(sites[site].home, app)], did: did({ site }), app: browser };
-  const said = words(choice(read, "query"));
-  if (!said) return { why: "Jev is not sure what to search for" };
-  // "google pasta recipes" searches for the recipes.
-  const query = said.toLowerCase().startsWith(site.toLowerCase() + " ") ? said.slice(site.length + 1) : said;
-  const address = sites[site].search;
-  if (!address) return { why: "Bob has no search address for " + site };
-  // Spaces become "+", the way Bob's rules write a search address, so the same search is the same page.
-  const encoded = new URLSearchParams({ q: query }).toString().slice(2);
-  return { steps: [webStep(address.replace("{{query}}", encoded), app)], did: did({ site, query }), app: browser, worded: true };
+  // A search that names none is a web search, and one for videos goes to YouTube. When Jev offers a shop and more is to
+  // be done with what is found, such as putting it in the basket, the planning model picks the website.
+  const offered = choice(read, "site").value as string | undefined;
+  const named = offered === "other" || (offered !== undefined && letters(request).includes(letters(offered)));
+  const said = name === "search" ? words(choice(read, "query")) : undefined;
+  const anywhere = said && (offered === undefined || offered === "Google" || letters(request).endsWith(letters(said)));
+  const site = named ? sure<string>(choice(read, "site")) : anywhere ? mediaPrefix.test(said) ? "YouTube" : "Google" : undefined;
+  if (!site) return { why: named ? "Jev is not sure which website" : name === "search" && !said ? "Jev is not sure what to search for" : "The person named no website" };
+  if (site === "other") return { why: "The website is not one Bob knows by name" };
+  if (name === "open") return { steps: [webStep(sites[site].home, app)], did: did({ site }), app: browsers[app.toLowerCase()] ? app : "the web browser" };
+  return said ? searchSteps(site, said, app) : { why: "Jev is not sure what to search for" };
 }
 
 // A family with one action needs no pick: the family already says which.
@@ -188,6 +223,12 @@ function decide(read: Reading, request: string, done: string[], app: string): Ve
   if (done.length && (read.finished as number) >= thresholds.finished) return { finished: true };
   const routine = routineSteps(read, request, app);
   if (routine) return routine;
+  // One search shows all the person asks for, so nothing is left to do after it. To "take me to the BBC website" it
+  // would only lead the way.
+  if (!done.length && (read.lookUp as number) >= thresholds.lookUp && !/\b(?:web ?site|home ?page)$/i.test(request)) {
+    const search = lookUpSteps(read, request, app);
+    if ("steps" in search) return { ...search, last: true };
+  }
   const about = choice(read, "family"), family = about.value as Family;
   // Once the steps led somewhere, whether the person wants Bob to act there or to carry on themselves.
   const act = done.length ? (choice(read, "next").probabilities.act ?? 0) >= thresholds.act : undefined;
@@ -242,21 +283,25 @@ export async function drive(input: { request: string; app: string; apps: App[]; 
     done.push(verdict.did);
     app = verdict.app;
     worded ||= verdict.worded === true;
+    if (verdict.last) return stopped({ finished: true });
   }
   return stopped({ why: "The request takes more steps than Jev may decide" });
 }
 
 // The words an action takes from the request, when the wording of the request named the action. `values` holds the
-// ones Jev is sure of, `fits` whether the action is what the person asks for, and `more` whether they ask for more.
-export async function saidValues(request: string, action: string, asks: Record<string, string>, heard: Record<string, string>, ask: AskJev) {
-  const { state, questions, lists } = valueQuestions(request, action, asks, heard);
+// ones Jev is sure of, `fits` whether the action is what the person asks for, `more` whether they ask for more, and
+// `elsewhere` whether they would look for it in another place than the one in front.
+export async function saidValues(request: string, action: string, asks: Record<string, string>, heard: Record<string, string>, ask: AskJev, front = false) {
+  const { state, questions, lists } = valueQuestions(request, action, asks, heard, front);
   const read = readings(questions, lists, await ask(state, questions));
   const values: Record<string, string> = {};
   for (const name of Object.keys(asks)) {
     const said = words(choice(read, "value." + name));
     if (said !== undefined) values[name] = said;
   }
-  return { fits: (read.fits as number) >= thresholds.fits, more: (read.more as number) >= thresholds.more, values };
+  const here = (order: string) => choice(read, order).probabilities.here ?? 0;
+  return { fits: (read.fits as number) >= thresholds.fits, more: (read.more as number) >= thresholds.more, values,
+    elsewhere: front && Math.min(here("forward"), here("backward")) < thresholds.here };
 }
 
 // In the middle of a sentence: whether the person has finished saying `said` and gone on to a further instruction,
@@ -265,6 +310,13 @@ export async function goneOn(said: string, next: string, ask: AskJev): Promise<b
   const { state, questions } = partQuestions(said, next);
   const { further } = await ask(state, questions);
   return (further as { noul: number }).noul >= thresholds.further;
+}
+
+// Whether one search of the web shows all the person asks for: "how do I get wine out of a carpet" is no question
+// about the app in front, and "how do I add a column" is.
+export async function looksUp(request: string, app: string, ask: AskJev): Promise<boolean> {
+  const { lookUp } = await ask({ request, done: [], app }, { lookUp: lookUpQuestion });
+  return (lookUp as { noul: number }).noul >= thresholds.lookUp;
 }
 
 // Whether what the person says now leans on the request before it in the same conversation, and whether it can be

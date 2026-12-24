@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { indexText, listTopics } from "../src/control-center/memory-store.js";
 import { appAliases, appFlowRoot, appRoutines, builtInFlows, compilePhrase, flowTopicSchema, linkSchemes, loadAppFlows, matchFlow, namedApps, placedFlow,
-  titledFor, wayAsked, type FlowContext, type FlowMatch, type FlowTopic } from "../src/bob-master/app-flows.js";
+  siteHome, siteSearch, titledFor, wayAsked, type FlowContext, type FlowMatch, type FlowTopic } from "../src/bob-master/app-flows.js";
 import { masterSettingsSchema, masterStepsSchema, resolveMasterRequest } from "../src/bob-master/core.js";
 
 const topic = (name: string, body: object): FlowTopic => ({ ...flowTopicSchema.parse(body), name, description: name });
@@ -459,6 +459,16 @@ test("the index of the built-in flows lists every app", () => {
   assert.deepEqual(more, []);
   assert.ok(loadAppFlows().every(topic => apps.title.includes(topic.app)));
   assert.ok(builtInFlows("shuffle").some(found => found.title.startsWith("Spotify · ")));
+});
+
+test("a website opens on its own start page, and its search is a page for the words", () => {
+  // The host of these is shared: its front page is another website.
+  for (const [name, page] of [["google maps", "https://www.google.com/maps"], ["google sheets", "https://docs.google.com/spreadsheets/u/0/"],
+    ["google slides", "https://docs.google.com/presentation/u/0/"], ["etsy", "https://www.etsy.com/"]]) assert.equal(siteHome(name), page);
+  const place = at([], { works: "com.apple.Safari" });
+  const etsy = siteSearch("etsy", place, "open etsy and show me blue vases");
+  assert.deepEqual([etsy?.app, etsy?.page("blue vases")], ["Etsy", "https://www.etsy.com/search?q=blue+vases"]);
+  assert.equal(siteSearch("notes", place, "open notes and show me blue vases"), undefined);
 });
 
 test("no two apps of the library answer to the same name or the same words", () => {

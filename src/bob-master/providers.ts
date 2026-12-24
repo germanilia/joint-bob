@@ -240,11 +240,21 @@ const jevAnswers = z.object({ answers: z.record(z.string(), z.union([
   z.object({ noul: probability }),
 ])) });
 
+// Bob asks Jev about the words of a request while the person speaks, and the full request asks the same again. An answer
+// serves for as long as people take over a request, so the second time costs nothing.
+const JEV_KEPT_MS = 30_000;
+const jevKept = new Map<string, z.infer<typeof jevAnswers>["answers"]>();
+
 // Jev's typed judgments: one option of a closed list, or the chance that something holds.
 export async function askJev(config: ProviderConfig, state: unknown, questions: Record<string, JevQuestion>, signal?: AbortSignal) {
-  const base = process.env.JOINT_BOB_TYPESAFE_ENDPOINT?.replace(/\/v1\/systemone$/, "") ?? "https://api.typesafe.ai";
-  const result = await post(config, urlFor(base, "/v1/systemone"), { state, model: config.model ?? jevModel, questions }, signal);
-  return jevAnswers.parse(result).answers;
+  const url = urlFor(process.env.JOINT_BOB_TYPESAFE_ENDPOINT?.replace(/\/v1\/systemone$/, "") ?? "https://api.typesafe.ai", "/v1/systemone");
+  const body = { state, model: config.model ?? jevModel, questions }, asked = url + JSON.stringify(body);
+  const kept = jevKept.get(asked);
+  if (kept) return kept;
+  const { answers } = jevAnswers.parse(await post(config, url, body, signal));
+  jevKept.set(asked, answers);
+  setTimeout(() => jevKept.delete(asked), JEV_KEPT_MS).unref();
+  return answers;
 }
 
 const sightAnswers = z.object({ answers: z.object({

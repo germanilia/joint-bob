@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { once } from "node:events";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { askPlanner, checkCandidate, rankCandidates, matchingLinks } from "../src/bob-master/providers.js";
+import { askJev, askPlanner, checkCandidate, rankCandidates, matchingLinks } from "../src/bob-master/providers.js";
 
 // AbortSignal.timeout does not keep the process alive, and some of these turns wait on nothing else.
 const alive = setInterval(() => {}, 1000);
@@ -58,6 +58,31 @@ test("a typed decision provider must identify a single workflow and can abstain"
     assert.equal(await checkCandidate(config, "Finished?", "Partial evidence"), undefined);
     assert.equal(await checkCandidate(config, "Finished?", "Partial evidence", undefined, 0.85, 0.5), false);
   } finally { server.closeAllConnections(); server.close(); await once(server, "close"); }
+});
+
+test("the full request reuses what Jev answered about the same words while the person spoke", async () => {
+  const asked: unknown[] = [];
+  const server = createServer(async (request, response) => {
+    asked.push((await input(request)).state);
+    if (asked.length === 1) { response.statusCode = 503; response.end(); return; }
+    response.end(JSON.stringify({ answers: { fits: { noul: 0.9 } } }));
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const before = { ...process.env };
+  Object.assign(process.env, { JOINT_BOB_TYPESAFE_ENDPOINT: "http://127.0.0.1:" + address.port, TYPESAFE_API_KEY: "test", TYPESAFE_AI_API_KEY: "test" });
+  const ask = (request: string) => askJev({ provider: "jev" }, { request }, { fits: { type: "noul", instructions: "Does it fit?" } });
+  try {
+    // A question that failed has no answer to keep.
+    await assert.rejects(ask("open notes"), /503/);
+    for (let time = 0; time < 2; time++) assert.deepEqual(await ask("open notes"), { fits: { noul: 0.9 } });
+    await ask("open notes and");
+    assert.deepEqual(asked, ["open notes", "open notes", "open notes and"].map(request => ({ request })));
+  } finally {
+    process.env = before;
+    server.close(); await once(server, "close");
+  }
 });
 
 test("matchingLinks takes titles from 0.5 where too few reach 0.85, excluding low scores", async () => {
@@ -484,9 +509,9 @@ test("Google Realtime asks again on the same socket after a turn without a tool 
         return;
       }
       assert.ok(turn <= (mode === "recover" ? 2 : 4));
-      assert.match(text, /Call submit_json once now/);
+      assert.match(text, /Call submit_plan once now/);
       if (mode === "recover") {
-        client.send(JSON.stringify({ toolCall: { functionCalls: [{ name: "submit_json", args: { json: '{"steps":[],"reply":"ok"}' } }] } }));
+        client.send(JSON.stringify({ toolCall: { functionCalls: [{ name: "submit_plan", args: { steps: [], reply: "ok" } }] } }));
       } else {
         client.send(JSON.stringify({ serverContent: { turnComplete: true } }));
       }
@@ -504,6 +529,24 @@ test("Google Realtime asks again on the same socket after a turn without a tool 
     );
     assert.equal(connections, 2);
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
+});
+
+test("each answer of Gemini has a form of its own, and named values come as pairs", async () => {
+  const { extractGeminiToolArgs, geminiLiveTools, geminiToolNameFor } = await import("../src/bob-master/schemas.js");
+  const forms = JSON.stringify(geminiLiveTools());
+  for (const [schema, name] of [["plan", "submit_plan"], ["learn", "submit_flow"], ["export", "submit_export"], ["interact", "submit_interact"]] as const) {
+    assert.equal(geminiToolNameFor(schema), name);
+    assert.ok(forms.includes(`"name":"${name}"`), name);
+  }
+  // Written as JSON inside a string, an answer with an apostrophe was often lost on the way.
+  const joke = { reply: "Why don't they? They'd rather not." };
+  assert.deepEqual(extractGeminiToolArgs({ name: "submit_plan", args: joke }, "plan"), joke);
+  assert.deepEqual(extractGeminiToolArgs({ name: "submit_plan", args: { steps: [{ kind: "flow", id: "a", values: [{ name: "input", value: "paper boats" }] }, { kind: "open", target: "Notes" }] } }, "plan"),
+    { steps: [{ kind: "flow", id: "a", values: { input: "paper boats" } }, { kind: "open", target: "Notes" }] });
+  assert.deepEqual(extractGeminiToolArgs({ name: "submit_flow", args: { say: "Add a task", values: [{ name: "task", said: "water the plants", ask: "What is the task?" }] } }, "learn"),
+    { say: "Add a task", values: { task: { said: "water the plants", ask: "What is the task?" } } });
+  assert.deepEqual(extractGeminiToolArgs({ name: "submit_flow", args: { skip: true, say: "" } }, "learn"), { skip: true });
+  assert.deepEqual(extractGeminiToolArgs({ name: "submit_export", args: { query: "origami", quantity: "ten" } }, "export"), { query: "origami", quantity: "ten" });
 });
 
 test("an answer that Gemini begins to say aloud is cut off and asked for in the form", async () => {

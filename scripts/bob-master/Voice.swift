@@ -154,15 +154,16 @@ struct TurnText {
         return ["and", "then", "also", "plus", "next", "after", "afterwards", "finally"].contains(first)
     }
 
-    // A place where the person may have gone from one instruction to the next: before a word that adds on, or after the
-    // end of a sentence. A comma is no such place: it also ends "after that," and every name in a list. `said` holds the
-    // words before the place, and `next` the ones that follow as far as the place after it.
+    // A place where the person may have gone from one instruction to the next: before a word that adds on, after the end
+    // of a sentence, or before "I want you to …", as a recognizer can leave out the full stop. A comma is no such place:
+    // it also ends "after that," and every name in a list. `said` holds the words before the place, and `next` the ones
+    // that follow as far as the place after it.
     struct Cut: Equatable { let said, next: String }
 
     static func cuts(_ text: String) -> [Cut] {
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
         let places = words.indices.dropFirst().filter { place in
-            (addsOn(words[place]) && !addsOn(words[place - 1])) || ".;!?".contains(words[place - 1].last!)
+            (!addsOn(words[place - 1]) && (addsOn(words[place]) || asks(words[place...]))) || ".;!?".contains(words[place - 1].last!)
         }
         return places.enumerated().compactMap { index, place in
             let next = words[place..<(index + 1 < places.count ? places[index + 1] : words.count)]
@@ -172,6 +173,11 @@ struct TurnText {
             guard place >= 2, next.contains(where: { !addsOn($0) }), !TurnText(said).unfinished else { return nil }
             return Cut(said: said, next: next.joined(separator: " "))
         }
+    }
+
+    private static func asks(_ words: ArraySlice<String>) -> Bool {
+        words.prefix(5).joined(separator: " ")
+            .contains(#/^(?i:(?:i (?:want|need|would like) you to|i['’]d like you to|(?:can|could) you)(?: |$))/#)
     }
 
     // A pause puts a full stop in the middle of a sentence. Remove it when the

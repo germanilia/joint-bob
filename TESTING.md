@@ -342,6 +342,19 @@ echo '[{"recording":"call.aiff","expectEarlyApp":"TextEdit","expectTranscript":"
 sh test/bob-master-live/run.sh "$folder/speech.json" "$folder/results"
 ```
 
+A scenario can hold several recordings, also between typed steps. Each one is a call of its own at the
+speed of real speech, so it shows what Bob does while the person still speaks. Set `"recognizer": "on-device"`
+on the first of them to use the Mac's own recognizer in place of the OpenAI line. In the results, `audio-start`
+in `events.jsonl` and the times of each request's trace give when a step ran against its words.
+
+```bash
+folder=$(mktemp -d)
+say -v Samantha -o "$folder/one.aiff" 'Open YouTube, and find guitar lessons for beginners.'
+say -v Samantha -o "$folder/two.aiff" 'Show me the stopwatch.'
+echo '[{"recording":"one.aiff","recognizer":"on-device"},{"recording":"two.aiff"}]' > "$folder/speech.json"
+sh test/bob-master-live/run.sh "$folder/speech.json" "$folder/results"
+```
+
 For long-term memory, use `test/bob-master-live/scenarios/memory-outlook.json` with a fresh results
 directory, Jev and a memory model. Leave `BOB_LIVE_PLAN` unset. The first step waits for the real
 background review to save a preference. After switching to TextEdit, the next search names no app.

@@ -10,7 +10,7 @@ import { z } from "zod";
 import { resolveDataDirectory } from "../data-directory.js";
 import { configureNetworkDefaults } from "../network-defaults.js";
 import { decideInteraction, interactionSchema, plannerKey } from "./interaction.js";
-import { bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings, speechDestination } from "./core.js";
+import { beginsInstruction, bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings, speechDestination } from "./core.js";
 import { goneOn, locate } from "./driver.js";
 import { randomUUID } from "node:crypto";
 
@@ -158,7 +158,7 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
     }
     // Memory commands run only on the final request, once. No app launch or speculative write.
     if (memoryCommand(input.text)) {
-      if (input.probe) return { config };
+      if (input.probe || input.ahead) return { config };
       if (!memoryModel(settings)) return { config, reply: "Choose Jev and a memory model in Settings → Bob Master." };
       const changed = await reviewMemory(input.text, settings, undefined, signal);
       return { config, route: ["Long-term memory"], reply: changed ? "Memory updated." : "No memory changed." };
@@ -167,10 +167,10 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
     let preferences;
     try { preferences = readMemories(settings); }
     catch (error) { route.push((error as Error).message); }
-    const mac = { preferences, unfinished: input.unfinished, heldLinks: input.heldLinks, front: input.front, named: input.named, systemApps: input.systemApps, open: input.open, browser: input.browser, site: input.site, have: input.have, bobPage: input.bobPage, ahead: input.ahead, rules: input.probe && !input.ahead,
-      part: input.rest !== undefined };
+    const mac = { preferences, unfinished: input.unfinished, heldLinks: input.heldLinks, front: input.front, named: input.named, systemApps: input.systemApps, open: input.open, browser: input.browser, site: input.site, have: input.have, bobPage: input.bobPage, ahead: input.probe && input.ahead, early: !input.probe && input.ahead, rules: input.probe && !input.ahead };
     // A probe asks while the person may still be speaking. The built-in rules answer it, and Jev when the probe is one
-    // that can wait a moment, so it never waits for a language model.
+    // that can wait a moment, so it never waits for a language model. Once the voice rests, the Mac app asks the full
+    // question ahead of the end.
     if (input.probe) {
       const decision = input.ahead && settings.decision.provider === "jev" ? settings.decision : { provider: "local" };
       const rules = masterSettingsSchema.parse({ ...settings, planner: { provider: "local" }, decision });
@@ -182,8 +182,8 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
       if (input.rest !== undefined) {
         plan.catch(() => undefined);
         const { text: said, rest } = input;
-        let finished = false, why = "The person may still be saying this part";
-        if (settings.decision.provider === "jev") {
+        let finished = beginsInstruction(rest), why = "The person may still be saying this part";
+        if (!finished && settings.decision.provider === "jev") {
           const { askJev } = await import("./providers.js");
           const patience = AbortSignal.any([signal, AbortSignal.timeout(2_500)]);
           // Jev is a service on the network. When it does not answer, the part waits for the end of the request.
@@ -196,7 +196,8 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
         }
       }
       const destination = !input.ahead && !input.menu && !input.rest
-        ? speechDestination(input.text, input.apps ?? [], settings, input.site) : undefined;
+        ? speechDestination(input.text, input.apps ?? [], settings, input.site,
+          [...(input.systemApps ?? []), ...(input.open ?? []), ...(input.have ?? [])].map(app => app.name)) : undefined;
       return { destination, ...(await plan), route, config };
     }
     if (streamId || serveMode) frame({ progress: "Matching command…" });

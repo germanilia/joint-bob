@@ -26,7 +26,9 @@ struct DesktopApp: Encodable {
     }
 
     static func mentioned(_ name: String, in text: String) -> Bool {
-        if text.localizedCaseInsensitiveContains(name) { return true }
+        // A name written as one word is heard as two: "text edit" for TextEdit.
+        let heard = name.replacingOccurrences(of: #"(\p{Ll})(\p{Lu})"#, with: "$1 $2", options: .regularExpression)
+        if [name, heard].contains(where: text.localizedCaseInsensitiveContains) { return true }
         guard let short = name.split(separator: " ").last, short.count >= 3 else { return false }
         if text.localizedCaseInsensitiveContains(String(short)) { return true }
         // Keep a candidate for export when typing doubled a letter in the app name.
@@ -36,22 +38,33 @@ struct DesktopApp: Encodable {
         return compact.localizedCaseInsensitiveContains(alias)
     }
 
-    private static func installedApps(in text: String) -> [URL] {
-        var urls: [URL] = []
-        let files = FileManager.default
-        let roots = [files.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
-                     URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications"),
-                     URL(fileURLWithPath: "/System/Library/CoreServices/Applications")]
-        for root in roots {
-            guard let entries = files.enumerator(at: root, includingPropertiesForKeys: nil,
-                                                options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
-            for case let url as URL in entries where url.pathExtension.lowercased() == "app" {
-                entries.skipDescendants()
-                if mentioned(url.deletingPathExtension().lastPathComponent, in: text) { urls.append(url) }
+    // The apps on this Mac's disk. Reading them takes a tenth of a second and more, and Bob asks for them several times
+    // while the person speaks, so a list serves ten seconds.
+    private actor Installed {
+        private var urls: [URL] = []
+        private var read = Date.distantPast
+
+        func list() -> [URL] {
+            guard -read.timeIntervalSinceNow > 10 else { return urls }
+            urls = []
+            let files = FileManager.default
+            let roots = [files.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
+                         URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications"),
+                         URL(fileURLWithPath: "/System/Library/CoreServices/Applications")]
+            for root in roots {
+                guard let entries = files.enumerator(at: root, includingPropertiesForKeys: nil,
+                                                    options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+                for case let url as URL in entries where url.pathExtension.lowercased() == "app" {
+                    entries.skipDescendants()
+                    urls.append(url)
+                }
             }
+            read = Date()
+            return urls
         }
-        return urls
     }
+
+    private static let installed = Installed()
 
     // Filter locally. A model never needs an inventory of installed software. `named` is every installed app the
     // request names, also the ones Bob does not work inside: their names only. `open` is the apps that are open and
@@ -61,7 +74,7 @@ struct DesktopApp: Encodable {
         // The app the person works in. While they type to Bob, Bob is frontmost and that app still owns the menu bar.
         let front = workspace.menuBarOwningApplication?.bundleIdentifier
         let all = config?.allowAllApps ?? true
-        let mentioned = installedApps(in: text)
+        let mentioned = await installed.list().filter { mentioned($0.deletingPathExtension().lastPathComponent, in: text) }
         let running = workspace.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.bundleURL)
         var urls = (config?.allowedApps ?? []).compactMap { workspace.urlForApplication(withBundleIdentifier: $0) }
         if all {
@@ -100,8 +113,12 @@ struct AppControl: Encodable, Equatable {
     let role, label: String
     let actions: [String]
     let state: String?
-    // What else the row of an entry shows, such as the size and the date of a file.
+    // What else the row of an entry shows, such as the size and the date of a file, or that an editor holds a text.
     var more: String?
+
+    static let heldText = "holds text"
+    // What a kept route compares: a text goes where it went before only when the editor is as it was then, empty or not.
+    var condition: String? { state ?? (more == Self.heldText ? more : nil) }
 
     // The rest of a row can change every second, as in a list of processes. The entry stays the same.
     static func == (one: AppControl, other: AppControl) -> Bool {
@@ -247,7 +264,7 @@ struct RouteAction: Codable, Equatable {
             controls[$0].role == role && (named == true ? Self.holds(controls[$0].label, words: label) : controls[$0].label == label)
         }
         let text = Self.typing.contains(kind) ? self.value ?? value : nil
-        guard matches.count == 1, let index = matches.first, controls[index].state == state,
+        guard matches.count == 1, let index = matches.first, controls[index].condition == state,
               controls[index].actions.contains(kind), !Self.typing.contains(kind) || text != nil else { return nil }
         return AppDecision(kind: kind, index: index, value: text, reply: nil, irreversible: irreversible)
     }
@@ -390,7 +407,10 @@ struct AppWindow {
     // Reading the window again would hold every action up.
     var slow: Bool { took > .milliseconds(250) }
 
-    // A new window or an inline composer must expose its own writable body.
+    var holdsText: Bool { controls.contains { $0.more == AppControl.heldText } }
+
+    // A new window or an inline composer must expose its own writable body. Notes shows every note in the same one: it
+    // held a text, and is empty now.
     func newEditor(since old: AppWindow) -> Bool {
         let same = CFEqual(window, old.window)
         if !same && old.windows.contains(where: { CFEqual($0, window) }) { return false }
@@ -398,7 +418,7 @@ struct AppWindow {
             let control = controls[index]
             return ["AXTextArea", "AXWebArea"].contains(control.role) &&
                 (control.actions.contains("add") || control.actions.contains("set")) &&
-                (!same || !old.elements.contains(where: { CFEqual($0, elements[index]) }))
+                (!same || !old.elements.contains(where: { CFEqual($0, elements[index]) }) || old.holdsText && !holdsText)
         }
     }
 
@@ -576,7 +596,10 @@ extension Desktop {
         }
         guard !actions.isEmpty || state != nil || role == "AXStaticText" || role == "AXWindow" || role == "AXSearchField" else { return nil }
         if let section, !actions.isEmpty, section != label { label = "\(section) → \(label)" }
-        return AppControl(role: role, label: AppControl.short(label), actions: actions, state: state)
+        // An empty editor can hold the end of one line.
+        let written = try role == "AXTextArea" && !Set(actions).isDisjoint(with: RouteAction.typing)
+            && (attribute(part, kAXNumberOfCharactersAttribute) as? Int ?? 0) > 1
+        return AppControl(role: role, label: AppControl.short(label), actions: actions, state: state, more: written ? AppControl.heldText : nil)
     }
 
     // What a text, a field or a cell in the row of a list says, or nothing for what Bob must not read.
@@ -1808,7 +1831,7 @@ extension Desktop {
     // next elsewhere. `hold` keeps text this window gives for a later step, `decided` records each decision for
     // the flow view, and `did` gets each action once it is carried out, for work that is stopped and carried on.
     func operate(_ task: Step, config: MasterConfig?, history: [MasterRequest.Message], holding: String? = nil, before: [String] = [],
-                 after: [String] = [], editor: Step? = nil, typed: String? = nil, bridge: MasterBridge, approve: @MainActor (Step) async -> Bool, hold: @MainActor (String) -> Void = { _ in },
+                 after: [String] = [], editor: Step? = nil, overText: Bool = false, typed: String? = nil, bridge: MasterBridge, approve: @MainActor (Step) async -> Bool, hold: @MainActor (String) -> Void = { _ in },
                  previousTest: Interaction.TestRun? = nil, tested: @MainActor (Interaction.TestRun) -> Void = { _ in },
                  decided: @MainActor (String, String, Date) -> Void = { _, _, _ in }, did: @MainActor (String) -> Void = { _ in },
                  progress: (String) -> Void) async throws -> (String, Step) {
@@ -1830,12 +1853,17 @@ extension Desktop {
         if let browser { pageAccess.begin(browser) }
         defer { if let browser { pageAccess.end(browser) } }
         var snapshot = try await observe(target)
-        var before = before
-        if let editor, editor.kind == "menu", editor.target == target, browser == nil, !guiding {
+        var before = before, route: [RouteAction] = []
+        if let editor, editor.kind == "menu", editor.target == target, browser == nil, !guiding, !overText || snapshot.holdsText {
             progress(editor.progress)
             do {
                 snapshot = try await openEditor(editor, from: snapshot, approve: approve, did: did)
                 before.append("A new editor is open. Use this editor for the requested text. Do not open another.")
+                // The way Bob keeps for this work begins with that command, as when the planner chooses it.
+                if let command = editor.control, let menu = command.components(separatedBy: " → ").first {
+                    route = [.init(kind: "inspectMenu", role: "AXMenuBarItem", label: menu, state: nil),
+                             .init(kind: "press", role: "AXMenuItem", label: command, state: "unselected", irreversible: false)]
+                }
             } catch let missing as FlowUnavailable {
                 progress(missing.why)
             }
@@ -1857,7 +1885,7 @@ extension Desktop {
             }
         }
         let initialLabels = Set(snapshot.controls.map(\.label))
-        var completed: [Interaction.Attempt] = [], route: [RouteAction] = []
+        var completed: [Interaction.Attempt] = []
         var inputs = Set<String>(), replay = guiding ? [] : task.route ?? []
         // What is left of the actions the planner decided on together, and the control the last action was on.
         var follow: [FollowUp] = [], acted: AXUIElement?
@@ -2092,7 +2120,7 @@ extension Desktop {
             var pressed = Step(kind: decision.kind, target: target, control: "\(control.role) · \(control.label)", value: nil, ifMissing: nil)
             if Step.pays(on: snapshot.page) { pressed.paying = true }
             if attempt.problem == nil {
-                route.append(kept ?? .init(kind: index < 0 ? "click" : decision.kind, role: control.role, label: control.label, state: control.state,
+                route.append(kept ?? .init(kind: index < 0 ? "click" : decision.kind, role: control.role, label: control.label, state: control.condition,
                                            irreversible: pressed.approvalFamily == nil ? decision.irreversible : true, value: typed))
                 if let value = decision.value { inputs.insert(value) }
             }
@@ -2249,16 +2277,15 @@ extension Desktop {
     private func behind(_ id: String) throws -> NSRunningApplication? {
         guard permits(id) else { throw MasterError("Could not find the requested app. Check its name and desktop permissions.") }
         guard AXIsProcessTrusted() else { throw MasterError("Grant Bob Master Accessibility access in System Settings.") }
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { !$0.isTerminated }
-        guard running.count == 1 else { return nil }
-        try Self.checkApp(id, url: running[0].bundleURL)
-        return running[0]
+        guard let app = Self.running(id) else { return nil }
+        try Self.checkApp(id, url: app.bundleURL)
+        return app
     }
 
     // The app in front and ready for a command. One that had to be started is given time to show its window: keys
     // and menu commands sent before that are lost.
     func ready(_ id: String) async throws -> NSRunningApplication {
-        let started = NSRunningApplication.runningApplications(withBundleIdentifier: id).allSatisfy(\.isTerminated)
+        let started = Self.running(id) == nil
         let app = try await front(id)
         guard started else { return app }
         let root = AXUIElementCreateApplication(app.processIdentifier)

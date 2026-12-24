@@ -53,7 +53,8 @@ if [ -n "$PLAN" ]; then
   /usr/bin/python3 -I -c 'import json,sys; assert isinstance(json.load(open(sys.argv[1])), list)' "$PLAN" || { echo "the plan file is no JSON list: not run"; exit 1; }
 fi
 MEMORY=$(/usr/bin/python3 -I -c 'import json,sys; print(json.dumps(any(s.get("expectMemory") for s in json.load(open(sys.argv[1])))))' "$SCN") || exit 1
-printf '{"cli":"%s","log":"%s","plan":"%s","memory":%s}\n' "$ROOT/dist/bob-master/cli.js" "$OUT/tap.jsonl" "$PLAN" "$MEMORY" > "$OUT/tap-config.json"
+VOICE=$(/usr/bin/python3 -I -c 'import json,sys; print(next((s["recognizer"] for s in json.load(open(sys.argv[1])) if "recognizer" in s), ""))' "$SCN") || exit 1
+printf '{"cli":"%s","log":"%s","plan":"%s","memory":%s,"voice":"%s"}\n' "$ROOT/dist/bob-master/cli.js" "$OUT/tap.jsonl" "$PLAN" "$MEMORY" "$VOICE" > "$OUT/tap-config.json"
 : > "$OUT/events.jsonl"
 /usr/bin/open -n -g "$APP" --args --live-test "$NODE" "$OUT/bridge-tap.mjs" "$URL" "$DATA" "$SCN" "$OUT/events.jsonl"
 i=0
@@ -89,20 +90,23 @@ if (stopped.length !== expectedStops.length || expectedStops.some((phrase, i) =>
 if (turns.length !== results.length || turns.some(row => row.request.turn.status !== "completed")) {
   throw new Error("Bob Master did not complete every request. Check the event log.");
 }
-if (steps.some(s => s.recording)) {
-  if (tap.some(row => row.replacedBy) || !steps[0].recording || turns.length !== results.length) throw new Error("Expected a complete call with the installed models.");
-  const trace = turns[0].request.turn.trace;
-  if (!trace.some(e => e.text === "Line to OpenAI open") || trace.some(e => e.text.startsWith("Listening through OpenAI stopped"))) {
+const calls = events.filter(e => e.event === "call-start"), lengths = events.filter(e => e.event === "audio-duration");
+const ownRecognizer = steps.some(s => s.recognizer);
+for (const [i, step] of steps.filter(s => s.say || s.hear || s.recording).entries()) {
+  if (!step.recording) continue;
+  if (tap.some(row => row.replacedBy)) throw new Error("Expected a complete call with the installed models.");
+  const trace = turns[i].request.turn.trace;
+  if (!ownRecognizer && (!trace.some(e => e.text === "Line to OpenAI open") || trace.some(e => e.text.startsWith("Listening through OpenAI stopped")))) {
     throw new Error("The live call did not use the configured OpenAI recognizer throughout.");
   }
-  const tail = steps[0].expectTranscript;
-  if (tail && !turns[0].request.turn.request.toLowerCase().includes(tail.toLowerCase())) throw new Error("Incomplete voice request.");
-  const name = steps[0].expectEarlyApp;
+  const tail = step.expectTranscript;
+  if (tail && !turns[i].request.turn.request.toLowerCase().includes(tail.toLowerCase())) throw new Error("Incomplete voice request.");
+  const name = step.expectEarlyApp;
   if (name) {
     const last = trace.find(e => e.kind === "heard" && e.text === "Phrase");
     const early = trace.find(e => e.kind === "step" && !e.failed && e.text.includes(name) && e.at + e.ms < last?.at);
-    const start = events.find(e => e.event === "call-start").t;
-    const end = start + Number(events.find(e => e.event === "audio-duration").detail);
+    const call = steps.slice(0, steps.indexOf(step)).filter(s => s.recording).length, start = calls[call].t;
+    const end = start + Number(lengths[call].detail);
     const front = events.find(e => e.event === "front" && e.detail === name && e.t > start && e.t < end);
     if (!early || !front) throw new Error("The requested app did not come forward during speech.");
     console.log("App in front at least", Math.floor((end - front.t) * 1000), "ms before the audio ended,", last.at - early.at - early.ms, "ms before final transcript");

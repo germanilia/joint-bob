@@ -291,11 +291,12 @@ final class OddPart: NSView {
         try await Task.sleep(for: .milliseconds(300))
     }
 
-    func run(_ text: String, approve: @MainActor (Step) async -> Bool = { _ in true }, hold: @MainActor (String) -> Void = { _ in }) async throws -> Step {
+    func run(_ text: String, known: Step? = nil, editor: Step? = nil,
+             approve: @MainActor (Step) async -> Bool = { _ in true }, hold: @MainActor (String) -> Void = { _ in }) async throws -> Step {
         let apps = [DesktopApp(id: Self.target, name: appName, active: true)]
         let plan = try await bridge.request(.init(op: "plan", text: text, apps: apps))
         guard let step = plan.steps?.first, step.kind == "operate" else { throw MasterError(plan.reply ?? "Missing plan") }
-        let (reply, learned) = try await desktop.operate(step, config: plan.config, history: [], bridge: bridge,
+        let (reply, learned) = try await desktop.operate(known ?? step, config: plan.config, history: [], editor: editor, overText: editor != nil, bridge: bridge,
                                                          approve: approve, hold: hold, progress: { print($0) })
         guard reply == "Verified" else { throw MasterError(reply) }
         return learned
@@ -921,6 +922,13 @@ final class OddPart: NSView {
         found.stringValue = "Took " + item.title
     }
     @objc func find(_ item: NSMenuItem) { window.makeFirstResponder(search) }
+    // Every page of this app stands in the same editor, as the notes in Notes do.
+    let leaf = NSTextView(frame: NSRect(x: 330, y: 100, width: 150, height: 60))
+    var pages: [String] = []
+    @objc func turnPage(_ item: NSMenuItem) {
+        pages.append(leaf.string)
+        leaf.string = ""
+    }
     @objc func looked(_ field: NSSearchField) { chosen.append("Looked for " + field.stringValue) }
     // A box as Finder's “Go to Folder” is one: Return closes it on a name it knows, the second Escape on any.
     final class Box: NSTextField {
@@ -960,6 +968,7 @@ final class OddPart: NSView {
         add("Stamp", #selector(choose(_:)), key: "9")
         add("Find Shape", #selector(find(_:)), key: "8")
         add("Go to Shape", #selector(openBox(_:)))
+        add("New Page", #selector(turnPage(_:)))
         let bar = NSMenu(), own = NSMenuItem(), holder = NSMenuItem(title: "Shapes", action: nil, keyEquivalent: "")
         own.submenu = NSMenu(title: appName)
         holder.submenu = shapes
@@ -1033,6 +1042,19 @@ final class OddPart: NSView {
         chosen.removeLast()
         found.removeFromSuperview()
         bar.removeItem(more)
+        // What is new goes on a page of its own where the page in front holds a text, also the way Bob learned it. An
+        // empty page is taken as it is.
+        leaf.string = "Ropes and anchors"
+        window.contentView!.addSubview(leaf)
+        let poem = "In \(appName), write a short poem about the tide", new = menu(["Shapes → New Page"])
+        let way = try await run(poem, editor: new)
+        precondition(pages == ["Ropes and anchors"] && leaf.string == "The tide", "A new text over another: \(pages), “\(leaf.string)”")
+        leaf.string = ""
+        _ = try await run(poem, editor: new)
+        precondition(pages.count == 1 && leaf.string == "The tide", "An empty page was turned: \(pages), “\(leaf.string)”")
+        _ = try await run(poem, known: way)
+        precondition(pages == ["Ropes and anchors", "The tide"] && leaf.string == "The tide", "The way Bob learned: \(pages), “\(leaf.string)”, \(String(describing: way.route))")
+        leaf.removeFromSuperview()
         // A shortcut of its own, as a flow step.
         _ = try await desktop.execute(Step(kind: "keys", target: Self.target, control: nil, value: "cmd+shift+9", ifMissing: nil)) { _ in true }
         try await wait { self.chosen.count == 4 }
@@ -1180,7 +1202,29 @@ final class OddPart: NSView {
         precondition(response.steps == issued)
     }
 
+    // A test or a tool runs a browser of its own under the same name, without a window. That copy never stands for the
+    // app: the one the person sees does, whichever was started first.
+    func verifyCopies() {
+        final class Copy: NSRunningApplication {
+            let policy: NSApplication.ActivationPolicy, front: Bool, ended: Bool
+            init(_ policy: NSApplication.ActivationPolicy, front: Bool = false, ended: Bool = false) {
+                (self.policy, self.front, self.ended) = (policy, front, ended)
+                super.init()
+            }
+            override var activationPolicy: NSApplication.ActivationPolicy { policy }
+            override var isActive: Bool { front }
+            override var isTerminated: Bool { ended }
+            override var processIdentifier: pid_t { -1 }
+        }
+        let hidden = Copy(.prohibited), shown = Copy(.regular), front = Copy(.regular, front: true), menuBar = Copy(.accessory)
+        precondition(Desktop.seen([hidden, shown, hidden]) === shown)
+        precondition(Desktop.seen([hidden, shown, front]) === front)
+        precondition(Desktop.seen([hidden, menuBar]) === menuBar)
+        precondition(Desktop.seen([hidden]) == nil && Desktop.seen([Copy(.regular, ended: true)]) == nil && Desktop.seen([]) == nil)
+    }
+
     func verify() async throws {
+        verifyCopies()
         try await verifyStreaming()
         try await show()
         // Reuse our running process with its existing window and unfinished edit.

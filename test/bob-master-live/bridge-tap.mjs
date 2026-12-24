@@ -4,7 +4,7 @@
 //   private test folder. The installed app's memory is never read or written.
 // - the settings it hands the test app have pictures off, and a decision to read the window from a picture is
 //   refused, so that a test copy never takes a picture of the screen: macOS asks the person about each new program
-//   that does.
+//   that does. A scenario can choose the recognizer of this Mac for its recordings.
 // With a plan file (BOB_LIVE_PLAN of run.sh), the steps in that file stand in for the helper's plan of the first
 // request, once: given steps are carried out in the real windows, such as a flow learned from an earlier run.
 // Started by the app as: node bridge-tap.mjs --stream ID --steps [--warm] or --serve --steps.
@@ -13,7 +13,7 @@ import { appendFileSync, existsSync, readFileSync, renameSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const here = new URL(".", import.meta.url).pathname;
-const { cli, log, plan, memory } = JSON.parse(readFileSync(here + "tap-config.json", "utf8"));
+const { cli, log, plan, memory, voice } = JSON.parse(readFileSync(here + "tap-config.json", "utf8"));
 const args = process.argv.slice(2);
 const serve = args.includes("--serve");
 const id = serve ? undefined : args[args.indexOf("--stream") + 1];
@@ -40,6 +40,7 @@ function passed(line) {
   if (frame.config) {
     frame.config.pictures = false;
     frame.config.sight = false;
+    if (voice) frame.config.voice = voice;
     line = line.slice(0, cut) + JSON.stringify(frame);
   }
   // Reading a window from a picture of it takes a picture of the screen too.
