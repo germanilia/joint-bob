@@ -63,7 +63,7 @@ test("runClaudePrompt restricts tools and reports the session tool list", async 
     await writeFile(path.join(projectPrompts, "project-prompt.md"), "Project prompt\n");
     await writeFile(globalRule, "Global rule\n");
     await writeFile(path.join(projectRules, "project-rule.md"), "Project rule\n");
-    await writeFile(path.join(globalPlugin, ".claude-plugin", "plugin.json"), "{}\n");
+    await writeFile(path.join(globalPlugin, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "global-plugin" }));
     await writeFile(path.join(projectPlugins, "project-plugin", ".claude-plugin", "plugin.json"), "{}\n");
     settings.updateSettings({
       projects: { homePath },
@@ -118,6 +118,13 @@ test("runClaudePrompt restricts tools and reports the session tool list", async 
     assert.match(instructions, /Canonical rule/);
     assert.match(instructions, /Global rule/);
     assert.match(instructions, /Project rule/);
+
+    // Claude's own tools are all `--tools` covers, so a run that may use none or only read files is started without MCP servers.
+    await writeFile(path.join(globalPlugin, ".mcp.json"), JSON.stringify({ mcpServers: { tracker: { command: "tracker" } } }));
+    for (const [tools, servers] of [[undefined, true], [["Bash", "Read"], true], [["Read", "Grep", "Glob"], false], [[], false]] as const) {
+      await runClaudePrompt({ cwd: root, projectId, prompt: "answer", tools: tools && [...tools], onEvent: () => {} }).done;
+      assert.equal((await readFile(argsFile, "utf8")).split("\n").includes("--mcp-config"), servers, `tools: ${tools}`);
+    }
   } finally {
     if (previous.dataDir === undefined) delete process.env.JOINT_BOB_DATA_DIR; else process.env.JOINT_BOB_DATA_DIR = previous.dataDir;
     await rm(root, { recursive: true, force: true });

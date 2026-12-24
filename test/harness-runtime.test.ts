@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { claudeSessionFilePath } from "../src/claude-service.js";
 import { buildHandoffContext } from "../src/handoff-context.js";
 import { listDiscoveredHarnesses } from "../src/harnesses/registry.js";
 import { simplifyMessages, simplifyTranscriptEntries } from "../src/pi-service.js";
@@ -120,6 +121,42 @@ test("Claude default reasoning suppresses configured effort on native spawn", as
     session.dispose();
   } finally {
     replaceSettings({ claudeDefault: previous.conversationDefaults.claude, claudeRuntime: previous.runtimes.claude });
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a tool switched off in a Claude conversation can be switched on again after the next message", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "claude-tool-list-"));
+  const previous = getSettings();
+  const executable = path.join(root, "fake-claude.mjs");
+  try {
+    // Like Claude, it reports only the tools it was given.
+    await writeFile(executable, `#!/usr/bin/env node
+const at = process.argv.indexOf("--tools");
+const tools = at < 0 ? ["Bash", "Read", "mcp__tracker__search"] : process.argv[at + 1].split(",");
+console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "tool_list", tools }));
+console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "ok" }] } }));
+console.log(JSON.stringify({ type: "result", is_error: false }));
+`);
+    await chmod(executable, 0o755);
+    const configPath = path.join(root, "config"), sessionPath = path.join(root, "sessions");
+    await mkdir(configPath, { recursive: true });
+    await mkdir(sessionPath, { recursive: true });
+    replaceSettings({ claudeRuntime: { executable, configPath, sessionPath } });
+    const project = await addProject("Claude tool list", root, { writeInstructions: false });
+    const runtime = await listDiscoveredHarnesses().find(({ id }) => id === "claude")!.runtime!();
+    const session = await runtime.open({ projectId: project.id, cwd: root, sessionId: "tool_list" });
+    await session.prompt({ text: "first" });
+    await mkdir(path.dirname(claudeSessionFilePath(root, "tool_list")), { recursive: true });
+    await writeFile(claudeSessionFilePath(root, "tool_list"), "");
+    await session.setTools(["Read"]);
+    await session.prompt({ text: "second" });
+    assert.deepEqual(session.tools().map(({ name, active }) => [name, active]), [["Bash", false], ["Read", true], ["mcp__tracker__search", false]]);
+    await session.setTools(["Bash", "Read", "mcp__tracker__search"]);
+    assert.ok(session.tools().every((tool) => tool.active));
+    session.dispose();
+  } finally {
+    replaceSettings({ claudeRuntime: previous.runtimes.claude });
     await rm(root, { recursive: true, force: true });
   }
 });

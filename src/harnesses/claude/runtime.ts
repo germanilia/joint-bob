@@ -313,7 +313,8 @@ class ClaudeSession implements HarnessSession {
       throw result.apiError ? Object.assign(error, { status: result.apiError.status ?? undefined, code: result.apiError.code ?? undefined }) : error;
     }
     this.markStarted(input, state);
-    if (result.tools !== null) this.availableTools = [...result.tools];
+    // A turn with some tools switched off reports only the others. The rest stay on the list, so they can be switched on again.
+    if (result.tools !== null) this.availableTools = this.enabledTools === undefined ? [...result.tools] : [...new Set([...this.availableTools, ...result.tools])];
     if (!this.nativeFile && result.sessionId) this.captureSession(result.sessionId);
     if (this.nativeFile && this.pendingTitle) {
       await appendFile(this.nativeFile, `${JSON.stringify({ type: "custom-title", customTitle: this.pendingTitle })}\n`);

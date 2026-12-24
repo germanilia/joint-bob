@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { claudeEnterpriseMcpPath, claudeResourceIsolationArgs } from "../src/harnesses/claude/resources.js";
-import { getSettings } from "../src/settings.js";
+import { getSettings, updateSettings } from "../src/settings.js";
 import { listMcpServers, shareMcpServers } from "../src/resource-inventory.js";
 
 const root = path.join(os.homedir(), "claude-mcp-isolation");
@@ -106,6 +106,24 @@ test("strict MCP preserves helper provenance by rejecting plugin and project hel
   const shared = path.join(root, "shared-helper.json");
   write(shared, { mcpServers: { shared: { type: "http", url: "https://example.com/mcp", headersHelper: "/managed/headers.sh" } } });
   assert.equal(supplied(claudeResourceIsolationArgs(project, ["--mcp-config", shared])).shared.headersHelper, "/managed/headers.sh");
+});
+
+test("a run without MCP gets no server from a plugin, the app or the project, and keeps everything else", () => {
+  const plugin = path.join(root, "quiet-plugin"), shared = path.join(root, "quiet-shared.json");
+  write(path.join(plugin, ".claude-plugin/plugin.json"), { name: "quiet" });
+  write(path.join(plugin, ".mcp.json"), { mcpServers: { local: { command: "local" } } });
+  write(shared, { mcpServers: { shared: { command: "shared" } } });
+  const resources = ["--plugin-dir", plugin, "--mcp-config", shared, "--append-system-prompt-file", "/managed/instructions"];
+  try {
+    for (const strictResourceIsolation of [true, false]) {
+      updateSettings({ strictResourceIsolation });
+      assert.equal(Object.keys(supplied(claudeResourceIsolationArgs(project, resources))).includes("shared"), true);
+      const args = claudeResourceIsolationArgs(project, resources, undefined, {}, undefined, false);
+      assert.equal(args.includes("--mcp-config"), false);
+      assert.equal(args.includes("--strict-mcp-config"), true, "Claude loads none of its own either");
+      assert.deepEqual(args.filter((arg) => arg === plugin || arg === "/managed/instructions"), [plugin, "/managed/instructions"]);
+    }
+  } finally { updateSettings({ strictResourceIsolation: true }); }
 });
 
 test("enterprise MCP keeps native exclusive loading without conflicting flags or dynamic servers", (t) => {

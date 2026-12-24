@@ -206,20 +206,30 @@ export function claudeIsolationEnvironment(): NodeJS.ProcessEnv {
   return getSettings().strictResourceIsolation ? { CLAUDE_CODE_DISABLE_ORG_MEMORY: "1" } : {};
 }
 
-/** `hooks` are the app's own Claude hooks for this run, added to whatever the project defines. */
-export function claudeResourceIsolationArgs(cwd: string, resources: string[], memoryDirectory?: string, hooks: Record<string, unknown[]> = {}, projectId?: string): string[] {
+function withoutMcpConfigs(args: string[]): string[] {
+  let dropping = false;
+  return args.filter((arg) => {
+    if (arg.startsWith("--")) dropping = arg === "--mcp-config";
+    return !dropping;
+  });
+}
+
+/** `hooks` are the app's own Claude hooks for this run, added to whatever the project defines. Without `mcp` the run gets no MCP server. */
+export function claudeResourceIsolationArgs(cwd: string, resources: string[], memoryDirectory?: string, hooks: Record<string, unknown[]> = {}, projectId?: string, mcp = true): string[] {
+  const enterprise = fs.existsSync(claudeEnterpriseMcpPath());
   if (!getSettings().strictResourceIsolation) {
+    const own = Object.keys(hooks).length ? ["--settings", settingsFile(JSON.stringify({ hooks }))] : [];
+    if (!mcp) return [...withoutMcpConfigs(resources), ...(enterprise ? [] : ["--strict-mcp-config"]), ...own];
     assertNoBlockedNativeResources("claude", "mcp", projectId);
     const managed = activeMcpServers("claude", managedMcpBridgeConfigs(), projectId);
     assertClusterResourcesPresent(projectId, "claude", "mcp", Object.keys(managed));
     const combined = Object.keys(managed).length ? [...resources, "--mcp-config", isolatedMcpConfig(managed)] : resources;
-    return Object.keys(hooks).length ? [...combined, "--settings", settingsFile(JSON.stringify({ hooks }))] : combined;
+    return [...combined, ...own];
   }
   // No setting source at all: the CLI then discovers no CLAUDE.md, rules, skills, agents, commands or
   // hooks in the project or its parents, and the app passes what the agent should have.
   const args = ["--setting-sources", "", "--settings", isolatedSettings(cwd, memoryDirectory, hooks)];
   // The pinned CLI gives this file exclusive MCP control. Never send dynamic servers or the conflicting strict flag.
-  const enterprise = fs.existsSync(claudeEnterpriseMcpPath());
   if (enterprise) {
     // Claude 2.1.239 c8r/u8r: only the root shape/read gate is fatal;
     // invalid individual servers are skipped but enterprise exclusivity remains.
@@ -230,20 +240,20 @@ export function claudeResourceIsolationArgs(cwd: string, resources: string[], me
     assertClusterResourcesPresent(projectId, "claude", "mcp", Object.keys(map));
     if (Object.keys(activeMcpServers("claude", object(map), projectId)).length !== Object.keys(map).length) throw new Error("Cannot safely suppress a blocked enterprise MCP server");
   } else args.push("--strict-mcp-config");
-  const servers: Record<string, unknown> = {};
+  const servers: Record<string, unknown> = {}, supplies = mcp && !enterprise;
   for (let i = 0; i < resources.length; i++) {
     const arg = resources[i];
     if (arg === "--mcp-config") {
       while (i + 1 < resources.length && !resources[i + 1].startsWith("--")) {
         const file = resources[++i];
-        if (!enterprise) Object.assign(servers, object(json(file).mcpServers));
+        if (supplies) Object.assign(servers, object(json(file).mcpServers));
       }
     } else {
       args.push(arg);
-      if (arg === "--plugin-dir" && resources[i + 1] && !enterprise) Object.assign(servers, claudePluginMcpServers(path.resolve(resources[i + 1]), cwd));
+      if (arg === "--plugin-dir" && resources[i + 1] && supplies) Object.assign(servers, claudePluginMcpServers(path.resolve(resources[i + 1]), cwd));
     }
   }
-  if (!enterprise) {
+  if (supplies) {
     const decisions = claudeProjectMcpDecisions(cwd);
     for (const [name, server] of Object.entries(object(json(path.join(cwd, ".mcp.json")).mcpServers))) {
       if (!decisions.approved(name)) continue;

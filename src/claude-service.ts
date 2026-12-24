@@ -17,6 +17,7 @@ import { isSyncConflictPath, sessionCwdSet, type SessionProjectPaths } from "./h
 import { claudeProjectDir, claudeProjectDirs } from "./harnesses/claude/paths.js";
 import { getScopedResourcePaths, getSettings } from "./settings.js";
 import { claudeAgentResourceArgs } from "./agent-resources.js";
+import { readOnlyChatTools } from "./read-only-tools.js";
 import { claudeIsolationEnvironment, claudeResourceIsolationArgs } from "./harnesses/claude/resources.js";
 import { conversationMemoryDirectory, prepareProjectMemory } from "./agent-memory.js";
 import { agentCapabilityEnvironment, agentCapabilityInstructionFiles } from "./agent-capabilities.js";
@@ -694,9 +695,12 @@ export function runClaudePrompt(options: ClaudeRunOptions): ClaudeRunHandle {
   if (options.model) args.push("--model", options.model);
   if (options.effort) args.push("--effort", options.effort);
   if (options.tools) args.push("--tools", options.tools.join(","));
+  // `--tools` takes away Claude's own tools only. A run that may use none of them, or only read files, would still get
+  // every tool of the MCP servers, and Claude waits for all of those to start before it asks the model.
+  const mcp = !options.tools?.every((name) => readOnlyChatTools("claude").includes(name));
   args.push(...claudeResourceIsolationArgs(options.cwd,
     claudeAgentResourceArgs(undefined, getScopedResourcePaths(options.projectId, options.conversationId, "claude"), options.systemInstructions, options.cwd),
-    conversationMemoryDirectory(options.projectId, options.resumeSessionId ?? options.sessionId), options.hooks, options.projectId));
+    conversationMemoryDirectory(options.projectId, options.resumeSessionId ?? options.sessionId), options.hooks, options.projectId, mcp));
 
   const settings = getSettings().claude;
   const configPath = claudeConfigPath();
