@@ -764,7 +764,7 @@ async function loadClusters(force = false) {
     clustersState.inventoryLoading = true;
     if (isSectionVisible("clusters")) renderClusters();
     try {
-      clustersState.inventory = await api("/api/cluster/inventory", { signal: AbortSignal.timeout(15_000) });
+      clustersState.inventory = await api("/api/cluster/inventory", { background: true, signal: AbortSignal.timeout(15_000) });
     } catch {
       // Best-effort reachability.
     } finally {

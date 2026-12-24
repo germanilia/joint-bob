@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.406.1 — 2026-12-24
+
+- The home page no longer shows an error, and no longer sends an error report, when a busy machine takes too long to say which of its twins are online. The twins show as unknown until the next check.
+
 ## 2.406.0 — 2026-12-24
 
 - **AWS costs** can tell you what is suspicious in the account within seconds. Switch on **Tell me within seconds** in its settings, under Security. Joint Bob then makes a rule and a queue in each region of your AWS account, and a CloudTrail trail if none records everything yet, for about $1 to $2 a month. When you switch it off, all of it is deleted again. Without it, you know after one to three minutes instead of four to five.
