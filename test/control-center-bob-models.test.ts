@@ -9,6 +9,8 @@ import type { Express } from "express";
 import type { AuthSession } from "../src/auth.js";
 import { masterSettingsSchema, saveMasterSettings } from "../src/bob-master/core.js";
 import { assertBobModelAllowed, BobModelError, bobModelSettingsSchema, isStaleModelMessage, resolveBobModels } from "../src/control-center/bob-models.js";
+import type { HarnessSession } from "../src/harnesses/runtime.js";
+import { runOrderedPool } from "../src/server/ordered-pool.js";
 import { ensureBobSchema, onBobAccountChanged, readBobModelSettings, writeBobModelSettings, writeBobSettings } from "../src/control-center/bob-store.js";
 
 function sessionFor(role: "admin" | "member", accountId: string): AuthSession {
@@ -114,6 +116,24 @@ test("bobModelSettingsSchema validates all provider shapes and detects stale mod
   assert.equal(parsed.uiModel?.model, "gemini-4-live");
   assert.equal(isStaleModelMessage("Model not found: openai-codex/gpt-6-astra"), true);
   assert.equal(isStaleModelMessage("Network timeout"), false);
+});
+
+// fix: Bob ran Pi on a model the Personal pool could not serve, and the chat showed a 502 instead of the way to Bob's settings (Mac, 2026-12-24).
+test("a pool that cannot run Bob's model is a stale model, whatever stopped its last member", async () => {
+  const session = { messages: [], settings: () => ({}), subscribe: () => () => {} } as unknown as HarnessSession;
+  const failure = async (provider: "pi" | "codex", offered: string[]) => {
+    const pool = { id: "personal", name: "Personal", candidates: [{ provider, profileId: provider, label: provider, poolId: "personal" }], preferredModels: [], harnessId: "pi" as const, fallbackModels: {}, sameProviderOnly: false };
+    try {
+      await runOrderedPool(session, pool, { provider: "openai-codex", modelId: "gpt-6-astra", reasoning: "medium" }, { text: "hello" }, {
+        continuation: "continue", announce: () => {}, piModels: async () => undefined,
+        catalog: async () => offered.map((id) => ({ provider: provider === "pi" ? "zai" : provider, id, thinkingLevels: ["medium"] })),
+      });
+    } catch (error) { return (error as Error).message; }
+    throw new Error("The pool ran a model it does not have");
+  };
+  const messages = [await failure("pi", []), await failure("pi", ["glm-5.4"]), await failure("codex", ["gpt-6.3-astra"])];
+  assert.deepEqual(messages, ["No signed-in models for this profile", "Model unavailable in this profile", "No eligible pool model"]);
+  for (const message of messages) assert.equal(isStaleModelMessage(message), true, message);
 });
 
 async function listen(app: Express) {

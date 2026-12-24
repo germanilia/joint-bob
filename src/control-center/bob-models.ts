@@ -99,7 +99,7 @@ export class BobModelError extends Error {
 }
 
 export function isStaleModelMessage(message: string): boolean {
-  return /model not found|unavailable on this connection|not available|choose a connection or pool|choose another|configure a/i.test(message);
+  return /model not found|unavailable on this connection|not available|choose a connection or pool|choose another|configure a|no signed-in models|model unavailable in this profile|no eligible pool model/i.test(message);
 }
 
 export function bobExecutionContext(session: AuthSession): ProviderExecutionContext {

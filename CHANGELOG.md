@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.410.3 — 2026-12-24
+
+- When no account of a subscription pool can run Bob's model, Bob now says so in the chat, with a button that opens his settings. He used to fail with "No signed-in models for this profile", and your message came back to the box.
+
 ## 2.410.2 — 2026-12-24
 
 - **Test** in Bob's model settings, and in Bob Master's, says that a model does not answer in its own line only. It also used to show an error message and send an error report.
