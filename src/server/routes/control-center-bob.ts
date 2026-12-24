@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AuthSession } from "../../auth.js";
 import { BobActionError, runBobAction } from "../../control-center/bob-actions.js";
 import { actingAccountFromSession } from "../../account-context.js";
-import { bobDatabase, clearBobMessages, countBobMessages, getBobMessage, listBobMessages, readBobModelSettings, readBobSettings, rememberBobAccount, writeBobModelSettings, writeBobSettings, type BobImportanceFilter } from "../../control-center/bob-store.js";
+import { bobDatabase, clearBobMessages, countBobMessages, dismissPendingBobNotifications, getBobMessage, listBobMessages, readBobModelSettings, readBobSettings, rememberBobAccount, writeBobModelSettings, writeBobSettings, type BobImportanceFilter } from "../../control-center/bob-store.js";
 import { assertBobModelAllowed, BobModelError, bobModelSettingsSchema, bobSourceModels, bobSourcesCatalog, resolveBobModels, testBobModel, type BobModelRole } from "../../control-center/bob-models.js";
 import { availableUiFlows, deleteLearnedUiFlow } from "../../control-center/bob-ui-flows.js";
 import { GitReviewRunError, bobWorking, handleBobMessage } from "../bob.js";
@@ -169,6 +169,20 @@ app.post("/api/control-center/bob/clear", async (request, response, next) => {
     response.json({ cleared });
   } catch (error) {
     if (error instanceof z.ZodError) { sendError(response, 400, "Invalid clear request"); return; }
+    next(error);
+  }
+});
+
+app.post("/api/control-center/bob/dismiss-pending", async (request, response, next) => {
+  try {
+    const { projectId } = z.object({ projectId: z.string().min(1).max(200).nullable().optional() }).strict().parse(request.body ?? {});
+    const session = response.locals.authSession as AuthSession;
+    const db = await bobDatabase();
+    const dismissed = dismissPendingBobNotifications(db, session.accountId, projectId ?? null);
+    const waiting = countBobMessages(db, session.accountId, "important" as BobImportanceFilter);
+    response.json({ dismissed, waiting });
+  } catch (error) {
+    if (error instanceof z.ZodError) { sendError(response, 400, "Invalid dismiss request"); return; }
     next(error);
   }
 });

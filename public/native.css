@@ -601,6 +601,9 @@ body:not(.focus-ui) #controlChatMessages:empty::before { content: "Ask about wha
 
 .bob-head-btn-icon { width: 15px; height: 15px; flex: none; display: block; }
 #controlChat .control-chat-head > :is(.bob-clear-button, .bob-memory-button, #controlChatSettingsButton) { display: inline-flex; align-items: center; gap: 5px; }
+.control-chat-pending-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--field); color: var(--muted); font-size: 12px; }
+.control-chat-pending-bar[hidden] { display: none; }
+.control-chat-pending-bar button { flex: none; font-size: 12px; }
 .bob-advanced-coding { border: 1px solid var(--line); border-radius: 10px; background: var(--field); padding: 7px 10px; }
 .bob-advanced-coding > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--muted); list-style: none; }
 .bob-advanced-coding > summary::-webkit-details-marker { display: none; }

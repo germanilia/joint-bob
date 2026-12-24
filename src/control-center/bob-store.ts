@@ -368,6 +368,39 @@ export function resolveBobMessage(db: DatabaseSync, accountId: string, id: strin
   changeMessage(db, accountId, id, "actions = '[]', resolved_at = ?, resolution = ?", [new Date().toISOString(), resolution]);
 }
 
+/** Dismisses every open pending notification waiting for the person (leaving active Guardian approvals untouched), and syncs each dismissal. */
+export function dismissPendingBobNotifications(db: DatabaseSync, accountId: string, projectId?: string | null): number {
+  const levels = FILTERS.important;
+  const where = [
+    "account_id = ?",
+    "resolved_at IS NULL",
+    "actions <> '[]'",
+    `importance IN (${levels.map(() => "?").join(", ")})`,
+    `actions NOT LIKE '%"guardian.%'`,
+  ];
+  const params: Array<string> = [accountId, ...levels];
+  if (projectId) {
+    where.push("project_id = ?");
+    params.push(projectId);
+  }
+  const rows = db.prepare(`SELECT id, updated_at FROM control_center_bob_messages WHERE ${where.join(" AND ")}`).all(...params) as Array<{ id: string; updated_at: string | null }>;
+  if (!rows.length) return 0;
+  const now = new Date().toISOString();
+  const update = db.prepare("UPDATE control_center_bob_messages SET actions = '[]', resolved_at = ?, resolution = ?, updated_at = ? WHERE account_id = ? AND id = ?");
+  const changed: Array<{ message: BobMessage; updatedAt: string }> = [];
+  for (const row of rows) {
+    const updatedAt = row.updated_at && row.updated_at >= now ? new Date(Date.parse(row.updated_at) + 1).toISOString() : now;
+    update.run(now, "You dismissed it.", updatedAt, accountId, row.id);
+    const message = getBobMessage(db, accountId, row.id);
+    if (message) changed.push({ message, updatedAt });
+  }
+  for (const listener of changeTimelineListeners) listener(accountId);
+  for (const { message, updatedAt } of changed) {
+    for (const listener of writeListeners) listener(accountId, message, updatedAt);
+  }
+  return changed.length;
+}
+
 const recheckListeners = new Set<(accountId: string) => void>();
 
 /** Something that can settle the person's open items happened (they reviewed or closed a conversation): Bob checks them again now. */

@@ -375,6 +375,10 @@
               <span>Bob is paused. Agents keep running; nobody answers for them, and questions wait for you on the board.</span>
               <button class="primary compact" id="controlChatRestore" type="button">Restore</button>
             </div>
+            <div class="control-chat-pending-bar" id="controlChatPendingBar" hidden data-testid="bob-pending-bar">
+              <span id="controlChatPendingText"></span>
+              <button class="ghost compact" id="controlChatDismissPending" type="button" data-testid="bob-dismiss-pending">Clear pending</button>
+            </div>
             <div class="control-chat-settings" id="controlChatSettings" hidden data-testid="control-chat-settings">
               <div class="bob-settings-tabs" role="tablist" aria-label="Bob settings sections">
                 <button type="button" class="bob-settings-tab active" role="tab" aria-selected="true" data-bob-tab="models" data-testid="bob-settings-tab-models">Models</button>

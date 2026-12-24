@@ -500,6 +500,15 @@ function updateNow() {
   }
 }
 
+function renderPendingNotifications(waiting) {
+  if (!elements.controlChatPendingBar) return;
+  const count = Number(waiting) || 0;
+  elements.controlChatPendingBar.hidden = count <= 0;
+  if (count > 0 && elements.controlChatPendingText) {
+    elements.controlChatPendingText.textContent = `${count} pending notification${count === 1 ? "" : "s"}`;
+  }
+}
+
 /** Items on screen that were cleared since leave with their animation (all together), then the chat is drawn again. */
 async function readMessages() {
   const query = new URLSearchParams();
@@ -509,6 +518,7 @@ async function readMessages() {
   const read = await api(`/api/control-center/bob/messages?${query}`);
   const next = read.messages;
   working = read.working ?? [];
+  renderPendingNotifications(read.waiting);
   // While Bob works on a message this page did not send, the page asks again until he is done (an error leaves no message to announce it).
   clearTimeout(workingTimer);
   if (working.length && !pending.size) workingTimer = setTimeout(() => void loadMessages().catch(() => undefined), WORKING_POLL_MS);
@@ -884,6 +894,18 @@ elements.controlChatClear?.addEventListener("click", () => {
     renderMessages();
     toast(projectId ? "Cleared chat for this project" : "Cleared chat");
   })().catch((error) => toast.error(error.message));
+});
+elements.controlChatDismissPending?.addEventListener("click", () => {
+  elements.controlChatDismissPending.disabled = true;
+  void (async () => {
+    const { dismissed, waiting } = await api("/api/control-center/bob/dismiss-pending", { method: "POST", body: JSON.stringify({ projectId: null }) });
+    renderPendingNotifications(waiting);
+    window.dispatchEvent(new CustomEvent("control-center-changed"));
+    await loadMessages();
+    toast(dismissed ? `Cleared ${dismissed} pending notification${dismissed === 1 ? "" : "s"}` : "No pending notifications to clear");
+  })().catch((error) => toast.error(error.message)).finally(() => {
+    elements.controlChatDismissPending.disabled = false;
+  });
 });
 for (const chip of elements.controlChatFilters.querySelectorAll("[data-importance]")) {
   chip.addEventListener("click", () => {

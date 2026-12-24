@@ -11,7 +11,7 @@ import { masterSettingsSchema, saveMasterSettings } from "../src/bob-master/core
 import { assertBobModelAllowed, BobModelError, bobModelSettingsSchema, isStaleModelMessage, resolveBobModels, targetFromClusterAssignment } from "../src/control-center/bob-models.js";
 import type { HarnessSession } from "../src/harnesses/runtime.js";
 import { runOrderedPool } from "../src/server/ordered-pool.js";
-import { appendBobMessage, clearBobMessages, ensureBobSchema, listBobMessages, onBobAccountChanged, readBobModelSettings, writeBobModelSettings, writeBobSettings } from "../src/control-center/bob-store.js";
+import { appendBobMessage, clearBobMessages, countBobMessages, dismissPendingBobNotifications, ensureBobSchema, listBobMessages, onBobAccountChanged, readBobModelSettings, writeBobModelSettings, writeBobSettings } from "../src/control-center/bob-store.js";
 
 function sessionFor(role: "admin" | "member", accountId: string): AuthSession {
   return {
@@ -198,6 +198,32 @@ test("clearBobMessages clears only the targeted project or non-background chat m
   }
 });
 
+test("dismissPendingBobNotifications resolves pending notifications while protecting active Guardian approvals", () => {
+  const db = new DatabaseSync(":memory:");
+  ensureBobSchema(db);
+  try {
+    appendBobMessage(db, "acc-1", {
+      role: "bob", text: "Auto respond ended", projectId: "proj-a", projectName: "Project A", importance: "needs-you",
+      actions: [{ id: "open", label: "Open" }], via: "Auto respond ended",
+    });
+    appendBobMessage(db, "acc-1", {
+      role: "bob", text: "Review check", projectId: "proj-b", projectName: "Project B", importance: "urgent",
+      actions: [{ id: "review.push", label: "Push it on" }], via: "Review check",
+    });
+    appendBobMessage(db, "acc-1", {
+      role: "bob", text: "Guardian step", projectId: "proj-a", projectName: "Project A", importance: "needs-ok",
+      actions: [{ id: "guardian.allow", label: "Allow" }], via: "Guardian",
+    });
+    assert.equal(countBobMessages(db, "acc-1", "important"), 3);
+    assert.equal(dismissPendingBobNotifications(db, "acc-1", null), 2);
+    assert.equal(countBobMessages(db, "acc-1", "important"), 1);
+    const cleared = listBobMessages(db, "acc-1", { cleared: true });
+    assert.equal(cleared.length, 2);
+  } finally {
+    db.close();
+  }
+});
+
 async function listen(app: Express) {
   const server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -263,6 +289,16 @@ test("Bob model-settings, sources, flows, and test-model HTTP routes work end-to
     });
     assert.equal(cleared.status, 200);
     assert.equal(typeof ((await cleared.json()) as { cleared: number }).cleared, "number");
+
+    const dismissed = await fetch(`${node.baseUrl}/api/control-center/bob/dismiss-pending`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ projectId: null }),
+    });
+    assert.equal(dismissed.status, 200);
+    const dismissedBody = await dismissed.json() as { dismissed: number; waiting: number };
+    assert.equal(typeof dismissedBody.dismissed, "number");
+    assert.equal(dismissedBody.waiting, 0);
   } finally {
     await node?.close();
     process.env.PI_WEB_DATA_DIR = previous.dataDir;
