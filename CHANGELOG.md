@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.412.2 — 2026-12-24
+
+- What a team needs from you, such as a sign-in or a key, now opens that team when you tap it under **Needs you**. It used to show "Conversation not found". It also no longer offers **Answer**, **Push it on**, **Snooze**, **Done**, **Reply** or the conversation menu, which could do nothing there.
+
 ## 2.412.1 — 2026-12-24
 
 - Bob's floating settings submenus (Models, Behavior, Memory) now take the full floating window with a **Back to chat** bar and Esc-to-close, eliminating overlap with the chat composer underneath, keeping tabs on one line, and stacking Behavior controls cleanly.
