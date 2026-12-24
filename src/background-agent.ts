@@ -1,7 +1,7 @@
 import { forgetReadyHarnesses, knownReadyHarnesses, rememberReadyHarnesses } from "./harness-readiness.js";
 import { getHarnessRuntime } from "./harnesses.js";
 import { listDiscoveredHarnesses } from "./harnesses/registry.js";
-import { backgroundAgentNow, type ResolvedBackgroundAgent } from "./settings.js";
+import { backgroundAgentNow, getSettings, type ResolvedBackgroundAgent } from "./settings.js";
 import type { HarnessId } from "./types.js";
 
 /**
@@ -19,13 +19,18 @@ async function harnessReady(id: string): Promise<boolean> {
   try {
     const runtime = await getHarnessRuntime(id as HarnessId);
     if ((await runtime.readiness(process.cwd())).length) return false;
-    return !(await runtime.signInProblems()).length;
+    if ((await runtime.signInProblems()).length) return false;
+    // Automatic runs the agent at its default model. Pi signed in only to Z.ai cannot run its default from OpenAI:
+    // every question to Bob then ended with "Model not found: openai-codex/gpt-6-astra".
+    const { provider, modelId, thinkingLevel } = getSettings().conversationDefaults[id];
+    await runtime.validateSettings({ provider, modelId, reasoning: thinkingLevel });
+    return true;
   } catch {
     return false;
   }
 }
 
-/** Asks every agent that can run here whether it is installed and signed in; one check at a time. */
+/** Asks every agent that can run here whether it is installed, signed in and able to run its default model; one check at a time. */
 export function refreshHarnessReadiness(): Promise<string[]> {
   refreshing ??= (async () => {
     try {
