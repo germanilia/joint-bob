@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.410.0 — 2026-12-24
+
+- **Joint Bob opens again.** Version 2.409.0 stayed at its start screen, because the dialog that sets up AI-DLC for a whole workspace had been lost from the page. The dialog is back, and a check before every release now looks for this.
+- Bob answers in the chat again after he has worked on the page for you. In 2.409.0 that answer went to the background updates.
+- **Email the top ten videos to Dana, use my Outlook** opens an email that is written already, with a subject and all ten links, and then enters the name. In Outlook that took under four seconds. Bob Master used to try the name again and again before it wrote anything, and **… using Outlook** left the links out.
+- Bob Master types a name like you would, so the app offers the people it knows. When several come up, it asks which one you mean: say **The first one**, a family name, a company or **None of them**. When nobody comes up, it writes the rest and asks who it is for.
+- **An email that is ready takes more words.** Say **Only the first five**, **Make it shorter**, **Add that I’ll call tomorrow**, **Change the subject**, **Send it to Tom instead** or **Forget about the recipient**, and about three seconds later the email is that way. Bob Master changes only the text he wrote, keeps every link, and leaves alone what you wrote or changed yourself. It used to begin anew, or to look for something to forget in its memory.
+- You can say such a wish together with your answer when Bob Master asks who is meant: **The second one, and make it shorter**.
+- Words that go on with your last request are recognized far more often, also while Bob Master is at work: **Clear the text**, **Add a title**, **Remove the recipient**. **Put it in Notes instead** goes on in the app you name.
+- When you name no mail app, the one you have open takes the email. Apple Mail used to get it, even when it was closed.
+- A text goes into Outlook at once and no longer letter by letter.
+- Sentences that end in “team”, “project” or “conversation”, such as **Email the report to the team**, are carried out. They used to open a search in Joint Bob.
+- The links Bob Master took stay with it for the whole talk, also after you stopped or corrected it.
+- Ask for a part, such as **Email Dana just the first three**, and only that part goes into the email. **Email me …** goes to your own address when the mail app shows it. Bob Master makes up no address and no link.
+- Bob Master watches each key it types arrive and types a lost one again. A busy app could swallow a few characters of a text.
+- **Forget it** and **Never mind** end a request at once.
+- A way Bob Master learned in an app no longer slows down your other requests there.
+- **Bob Master compares websites in one request.** Ask **What does a wooden clock cost on Amazon and on Etsy?** and it searches one website after the other, reads both and tells you what they show. It used to stop after the first one.
+- Questions about a page get their answer in a few seconds: **Read me the headlines of the BBC**, **What’s the cheapest one here?** Bob Master reads the page and answers. It used to look for the answer in the menus and stories of the page first.
+- The browser you name is where a page opens, and the page you have open there is left alone. **Open the BBC in Safari** could type the address into a search box of the page in front.
+- Bob Master wakes a browser that sleeps in the background, waits for a page that is slow to come up, and neither stops it nor opens it a second time.
+- **Open the first one** works in shops that show each of their goods in a new tab, such as Etsy. Bob Master used to look at the new tab before anything was in it, and pressed something else.
+- Bob Master writes tables. **Look up the population of the five biggest cities in Europe and make a table in Excel** reads the figures on a page, and **Make a spreadsheet with the planets and their distance from the sun** needs no page. The table is saved in Downloads as a workbook of its own and opens in the app you name. Such a request used to end with links or with an error in Excel.
+- Bob Master does what you ask for and does not only answer: **Convert 70 kilos to pounds and write it down** gets written down.
+- A sentence you dictate goes into a document or note of its own when the one in front already holds a text.
+- A website Bob Master does not know opens by its name when you ask for something there, such as **Take a look at the BBC and tell me the top three headlines**.
+- When Google’s Gemini Live says nothing, the next model is asked after four seconds and the first answer counts.
+
 ## 2.409.0 — 2026-12-24
 
 - Added full in-window Settings, Memory, and Learned UI Flows directly inside Bob's floating chat window.
