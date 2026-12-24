@@ -57,19 +57,19 @@ function sessionReady(socket: WebSocket) {
   return session;
 }
 
-function connect(model: string, accountId: string): Line {
+function connect(model: string, accountId: string, apiKey?: string, scopeKey = ""): Line {
   const socket = new WebSocket("wss://api.openai.com/v1/realtime?model=" + encodeURIComponent(model), {
-    headers: { Authorization: "Bearer " + realtimeCredential(accountId) },
+    headers: { Authorization: "Bearer " + (apiKey ?? realtimeCredential(accountId)) },
     maxPayload: 1024 * 1024, handshakeTimeout: 8000,
   });
-  return { key: model + "\n" + accountId, socket, session: sessionReady(socket) };
+  return { key: model + "\n" + accountId + "\n" + scopeKey, socket, session: sessionReady(socket) };
 }
 
-export function prepareRealtime(model: string, accountId: string) {
-  const key = model + "\n" + accountId;
+export function prepareRealtime(model: string, accountId: string, apiKey?: string, scopeKey = "") {
+  const key = model + "\n" + accountId + "\n" + scopeKey;
   if (prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN) return;
   closeRealtime();
-  prepared = connect(model, accountId);
+  prepared = connect(model, accountId, apiKey, scopeKey);
   idleTimer = setTimeout(() => {
     if (prepared?.key === key) closeRealtime();
   }, IDLE_MS);
@@ -87,14 +87,16 @@ export function askRealtime(
   schema?: PlannerSchema,
   reuse = false,
   silence?: number,
+  apiKey?: string,
+  scopeKey = "",
 ) {
   signal?.throwIfAborted();
-  const key = model + "\n" + accountId;
+  const key = model + "\n" + accountId + "\n" + scopeKey;
   clearIdleTimer();
   const waiting = prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN ? prepared : undefined;
   if (!waiting) prepared?.socket.terminate();
   prepared = undefined;
-  const line = waiting ?? connect(model, accountId);
+  const line = waiting ?? connect(model, accountId, apiKey, scopeKey);
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const onReuse = reuse

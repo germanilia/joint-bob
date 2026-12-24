@@ -2,7 +2,9 @@ import { z } from "zod";
 import type { AuthSession } from "../../auth.js";
 import { BobActionError, runBobAction } from "../../control-center/bob-actions.js";
 import { actingAccountFromSession } from "../../account-context.js";
-import { bobDatabase, countBobMessages, getBobMessage, listBobMessages, readBobSettings, rememberBobAccount, writeBobSettings, type BobImportanceFilter } from "../../control-center/bob-store.js";
+import { bobDatabase, countBobMessages, getBobMessage, listBobMessages, readBobModelSettings, readBobSettings, rememberBobAccount, writeBobModelSettings, writeBobSettings, type BobImportanceFilter } from "../../control-center/bob-store.js";
+import { assertBobModelAllowed, BobModelError, bobModelSettingsSchema, bobSourceModels, bobSourcesCatalog, resolveBobModels, testBobModel, type BobModelRole } from "../../control-center/bob-models.js";
+import { availableUiFlows, deleteLearnedUiFlow } from "../../control-center/bob-ui-flows.js";
 import { GitReviewRunError, bobWorking, handleBobMessage } from "../bob.js";
 import { appStepSchema, nextAppSteps } from "../control-center-app.js";
 import { sendError } from "../http-auth.js";
@@ -72,6 +74,70 @@ app.put("/api/control-center/bob/settings", async (request, response, next) => {
   } catch (error) {
     if (error instanceof z.ZodError) { sendError(response, 400, "Invalid settings for Bob"); return; }
     next(error);
+  }
+});
+
+/** Node-local model settings for Bob (decision, UI operator, assistant LLM, memory): never replicated across cluster peers. */
+app.get("/api/control-center/bob/model-settings", async (_request, response, next) => {
+  try {
+    const session = response.locals.authSession as AuthSession;
+    const db = await bobDatabase();
+    response.json({
+      models: readBobModelSettings(db, session.accountId),
+      effectiveModels: resolveBobModels(db, session),
+    });
+  } catch (error) { next(error); }
+});
+
+app.put("/api/control-center/bob/model-settings", async (request, response, next) => {
+  try {
+    const models = bobModelSettingsSchema.parse(request.body);
+    const session = response.locals.authSession as AuthSession;
+    const db = await bobDatabase();
+    if ("decisionModel" in models) assertBobModelAllowed(session, "decision", models.decisionModel);
+    if ("uiModel" in models) assertBobModelAllowed(session, "ui", models.uiModel);
+    if ("assistantModel" in models) assertBobModelAllowed(session, "assistant", models.assistantModel);
+    if ("memoryModel" in models) assertBobModelAllowed(session, "memory", models.memoryModel);
+    const saved = writeBobModelSettings(db, session.accountId, models);
+    rememberBobAccount(db, actingAccountFromSession(session));
+    response.json({
+      models: saved,
+      effectiveModels: resolveBobModels(db, session),
+    });
+  } catch (error) {
+    if (error instanceof z.ZodError) { sendError(response, 400, "Invalid model settings for Bob"); return; }
+    if (error instanceof BobModelError) { sendError(response, error.status, error.message); return; }
+    next(error);
+  }
+});
+
+app.get("/api/control-center/bob/sources", async (_request, response, next) => {
+  try {
+    response.json(bobSourcesCatalog(response.locals.authSession as AuthSession));
+  } catch (error) { next(error); }
+});
+
+app.get("/api/control-center/bob/models", async (request, response, next) => {
+  try {
+    const input = z.strictObject({ type: z.enum(["connection", "pool"]), id: z.uuid() }).safeParse(request.query);
+    if (!input.success) { sendError(response, 400, "Choose a connection or pool."); return; }
+    response.json({ models: await bobSourceModels(response.locals.authSession as AuthSession, input.data) });
+  } catch (error) {
+    sendError(response, 422, error instanceof Error ? error.message : "Could not load models.");
+  }
+});
+
+app.post("/api/control-center/bob/test-model", async (request, response, next) => {
+  try {
+    const role = z.enum(["decision", "ui", "assistant", "memory"]).parse(request.body?.role) as BobModelRole;
+    const session = response.locals.authSession as AuthSession;
+    const db = await bobDatabase();
+    const message = await testBobModel(db, session, readBobSettings(db, session.accountId), role);
+    response.json({ message });
+  } catch (error) {
+    if (error instanceof z.ZodError) { sendError(response, 400, "Choose a model role to test."); return; }
+    if (error instanceof BobModelError) { sendError(response, error.status, error.message); return; }
+    sendError(response, 502, error instanceof Error ? error.message : "Model test failed.");
   }
 });
 
@@ -153,12 +219,32 @@ app.post("/api/control-center/bob/reply", async (request, response, next) => {
   }
 });
 
+app.get("/api/control-center/bob/flows", async (_request, response, next) => {
+  try {
+    response.json({ flows: availableUiFlows(response.locals.authSession as AuthSession) });
+  } catch (error) { next(error); }
+});
+
+app.delete("/api/control-center/bob/flows/:id", async (request, response, next) => {
+  try {
+    const id = z.string().min(1).max(80).parse(request.params.id);
+    const session = response.locals.authSession as AuthSession;
+    const deleted = deleteLearnedUiFlow(session.accountId, id);
+    if (!deleted) { sendError(response, 404, "Learned flow not found"); return; }
+    response.json({ ok: true });
+  } catch (error) {
+    if (error instanceof z.ZodError) { sendError(response, 400, "Invalid flow id"); return; }
+    next(error);
+  }
+});
+
 app.post("/api/control-center/bob/message", async (request, response, next) => {
   try {
     const input = messageSchema.parse(request.body);
     response.json(await handleBobMessage(response.locals.authSession as AuthSession, input));
   } catch (error) {
     if (error instanceof z.ZodError) { sendError(response, 400, "Invalid message for Bob"); return; }
+    if (error instanceof BobModelError) { sendError(response, error.status, error.message); return; }
     if (error instanceof GitReviewRunError || error instanceof QuickNoteLaunchError) { sendError(response, error.status, error.message); return; }
     next(error);
   }
@@ -171,6 +257,7 @@ app.post("/api/control-center/bob/app-step", async (request, response, next) => 
     response.json(await nextAppSteps(response.locals.authSession as AuthSession, appStepSchema.parse(request.body)));
   } catch (error) {
     if (error instanceof z.ZodError) { sendError(response, 400, "Invalid screen for Bob"); return; }
+    if (error instanceof BobModelError) { sendError(response, error.status, error.message); return; }
     if (error instanceof GitReviewRunError || error instanceof BobActionError) { sendError(response, error.status, error.message); return; }
     next(error);
   }

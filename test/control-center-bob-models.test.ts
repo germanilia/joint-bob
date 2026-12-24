@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import type { Express } from "express";
+import type { AuthSession } from "../src/auth.js";
+import { masterSettingsSchema, saveMasterSettings } from "../src/bob-master/core.js";
+import { assertBobModelAllowed, BobModelError, bobModelSettingsSchema, isStaleModelMessage, resolveBobModels } from "../src/control-center/bob-models.js";
+import { ensureBobSchema, onBobAccountChanged, readBobModelSettings, writeBobModelSettings, writeBobSettings } from "../src/control-center/bob-store.js";
+
+function sessionFor(role: "admin" | "member", accountId: string): AuthSession {
+  return {
+    token: "t",
+    userId: accountId,
+    accountId,
+    username: accountId,
+    role,
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  };
+}
+
+test("node-local Bob model settings persist independently and do not trigger cluster bob sync", () => {
+  const db = new DatabaseSync(":memory:");
+  ensureBobSchema(db);
+  const changed: string[] = [];
+  const off = onBobAccountChanged((id) => changed.push(id));
+  try {
+    writeBobModelSettings(db, "acc-1", {
+      assistantModel: { provider: "ollama", model: "qwen2.5:14b" },
+      memoryModel: "off",
+    });
+    assert.deepEqual(changed, []);
+    assert.deepEqual(readBobModelSettings(db, "acc-1"), {
+      assistantModel: { provider: "ollama", model: "qwen2.5:14b" },
+      memoryModel: "off",
+    });
+    writeBobSettings(db, "acc-1", { monitoring: false });
+    assert.deepEqual(changed, ["acc-1"]);
+  } finally {
+    off();
+    db.close();
+  }
+});
+
+test("admin inherits Bob Master decision and planner models when Bob local models are unset, non-admin does not", () => {
+  const db = new DatabaseSync(":memory:");
+  ensureBobSchema(db);
+  try {
+    saveMasterSettings(masterSettingsSchema.parse({
+      decision: { provider: "jev", model: "jev-latest" },
+      planner: { provider: "google-realtime", model: "gemini-4-live", secretAccountId: "sec-google" },
+    }));
+    const adminEffective = resolveBobModels(db, sessionFor("admin", "admin-1"));
+    assert.equal(adminEffective.decisionSource, "bob-master");
+    assert.equal(adminEffective.decisionModel?.provider, "jev");
+    assert.equal(adminEffective.uiSource, "bob-master");
+    assert.equal(adminEffective.uiModel?.provider, "google-realtime");
+    assert.equal(adminEffective.uiModel?.model, "gemini-4-live");
+
+    const memberEffective = resolveBobModels(db, sessionFor("member", "member-1"));
+    assert.equal(memberEffective.decisionSource, "default");
+    assert.equal(memberEffective.decisionModel, null);
+    assert.equal(memberEffective.uiSource, "default");
+    assert.equal(memberEffective.uiModel, null);
+  } finally {
+    saveMasterSettings(masterSettingsSchema.parse({}));
+    db.close();
+  }
+});
+
+test("non-admin accounts are blocked from host-level providers and system Jev keys", () => {
+  const member = sessionFor("member", "member-1");
+  const admin = sessionFor("admin", "admin-1");
+
+  assert.throws(
+    () => assertBobModelAllowed(member, "assistant", { provider: "ollama", model: "llama3" }),
+    (error: unknown) => error instanceof BobModelError && error.status === 403,
+  );
+  assert.throws(
+    () => assertBobModelAllowed(member, "ui", { provider: "bedrock", model: "claude", region: "us-east-1" }),
+    (error: unknown) => error instanceof BobModelError && error.status === 403,
+  );
+  assert.throws(
+    () => assertBobModelAllowed(member, "decision", { provider: "jev" }),
+    (error: unknown) => error instanceof BobModelError && error.status === 403,
+  );
+  // Personal Jev secret account is allowed for non-admin
+  assert.doesNotThrow(() => assertBobModelAllowed(member, "decision", { provider: "jev", secretAccountId: "my-jev" }));
+  // Realtime cannot be assigned to decision role
+  assert.throws(
+    () => assertBobModelAllowed(admin, "decision", { provider: "google-realtime", model: "gemini-4-live", secretAccountId: "sec-1" }),
+    (error: unknown) => error instanceof BobModelError && error.status === 400,
+  );
+  // Decision-only provider cannot be assigned to ui or assistant role
+  assert.throws(
+    () => assertBobModelAllowed(admin, "ui", { provider: "jev" }),
+    (error: unknown) => error instanceof BobModelError && error.status === 400,
+  );
+  // Admin can use host providers
+  assert.doesNotThrow(() => assertBobModelAllowed(admin, "assistant", { provider: "ollama", model: "qwen2.5:14b" }));
+});
+
+test("bobModelSettingsSchema validates all provider shapes and detects stale model errors", () => {
+  const parsed = bobModelSettingsSchema.parse({
+    decisionModel: { provider: "jev", secretAccountId: "sec-jev" },
+    uiModel: { provider: "google-realtime", model: "gemini-4-live", secretAccountId: "sec-g" },
+    assistantModel: { provider: "openai-realtime", model: "gpt-realtime-2.1", secretAccountId: "sec-o" },
+    memoryModel: "assistant",
+  });
+  assert.equal(parsed.uiModel?.model, "gemini-4-live");
+  assert.equal(isStaleModelMessage("Model not found: openai-codex/gpt-6-astra"), true);
+  assert.equal(isStaleModelMessage("Network timeout"), false);
+});
+
+async function listen(app: Express) {
+  const server = createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Test server did not bind");
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
+  };
+}
+
+test("Bob model-settings, sources, flows, and test-model HTTP routes work end-to-end", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-models-api-"));
+  const previous = { dataDir: process.env.PI_WEB_DATA_DIR, user: process.env.MASTER_BOB_ADMIN_USERNAME, password: process.env.MASTER_BOB_INITIAL_PASSWORD };
+  let node: Awaited<ReturnType<typeof listen>> | undefined;
+  try {
+    process.env.PI_WEB_DATA_DIR = root;
+    process.env.MASTER_BOB_ADMIN_USERNAME = "admin";
+    process.env.MASTER_BOB_INITIAL_PASSWORD = "initial-password";
+    const app = await import(`../src/app.js?bob-models=${Date.now()}-${Math.random()}`);
+    node = await listen(app.createApp());
+    const login = await fetch(`${node.baseUrl}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "admin", password: "initial-password" }) });
+    const cookie = login.headers.get("set-cookie")!.split(";", 1)[0];
+    const { csrfToken } = await login.json() as { csrfToken: string };
+    await fetch(`${node.baseUrl}/api/auth/change-password`, { method: "POST", headers: { Cookie: cookie, "X-CSRF-Token": csrfToken, "Content-Type": "application/json" }, body: JSON.stringify({ currentPassword: "initial-password", newPassword: "a-new-long-password-123" }) });
+    const headers = { Cookie: cookie, "X-CSRF-Token": csrfToken, "Content-Type": "application/json" };
+
+    const sources = await fetch(`${node.baseUrl}/api/control-center/bob/sources`, { headers: { Cookie: cookie } });
+    assert.equal(sources.status, 200);
+    const sourcesBody = await sources.json() as { isAdmin: boolean; googleRealtimeModels: string[]; openaiRealtimeModels: string[] };
+    assert.equal(sourcesBody.isAdmin, true);
+    assert.ok(sourcesBody.googleRealtimeModels.includes("gemini-4-live"));
+    assert.ok(sourcesBody.openaiRealtimeModels.includes("gpt-realtime-2.1"));
+
+    const saved = await fetch(`${node.baseUrl}/api/control-center/bob/model-settings`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ decisionModel: { provider: "local" }, memoryModel: "off" }),
+    });
+    assert.equal(saved.status, 200);
+    const savedBody = await saved.json() as { models: { decisionModel?: { provider: string }; memoryModel?: string } };
+    assert.equal(savedBody.models.decisionModel?.provider, "local");
+    assert.equal(savedBody.models.memoryModel, "off");
+
+    const probed = await fetch(`${node.baseUrl}/api/control-center/bob/test-model`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ role: "decision" }),
+    });
+    assert.equal(probed.status, 200);
+    assert.match(((await probed.json()) as { message: string }).message, /built-in matching/i);
+
+    const flows = await fetch(`${node.baseUrl}/api/control-center/bob/flows`, { headers: { Cookie: cookie } });
+    assert.equal(flows.status, 200);
+    const flowsBody = await flows.json() as { flows: Array<{ id: string; source: string }> };
+    assert.ok(flowsBody.flows.some((flow) => flow.id === "ui.control-center" && flow.source === "built-in"));
+  } finally {
+    await node?.close();
+    process.env.PI_WEB_DATA_DIR = previous.dataDir;
+    process.env.MASTER_BOB_ADMIN_USERNAME = previous.user;
+    process.env.MASTER_BOB_INITIAL_PASSWORD = previous.password;
+    await rm(root, { recursive: true, force: true });
+  }
+});

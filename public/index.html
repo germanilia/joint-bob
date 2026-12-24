@@ -375,22 +375,37 @@
               <button class="primary compact" id="controlChatRestore" type="button">Restore</button>
             </div>
             <div class="control-chat-settings" id="controlChatSettings" hidden data-testid="control-chat-settings">
-              <b>Bob's own agent</b>
-              <label>Agent <select id="controlBobHarness" data-testid="control-bob-harness"></select></label>
-              <label>Model <select id="controlBobModel" data-testid="control-bob-model"></select></label>
-              <label>Effort <select id="controlBobThinking" data-testid="control-bob-thinking"></select></label>
-              <label>Decision model <select id="controlBobClassifier" data-testid="control-bob-classifier"><option value="typesafe">TypeSafe</option><option value="laya">Laya</option></select></label>
-              <label>Minimum confidence <input id="controlBobThreshold" type="number" min="0" max="100" step="1" data-testid="control-bob-threshold"> %</label>
-              <label>Auto respond <select id="controlBobAutoRespond" data-testid="control-bob-auto-respond"><option value="bob">Bob decides per task</option><option value="always">Bob always answers for the agent</option><option value="never">Never: agents wait for me</option></select></label>
-              <label>When work stops unfinished <select id="controlBobReviewCheck" data-testid="control-bob-review-check"><option value="push">Bob tells it to go on</option><option value="ask">Bob asks me first</option><option value="off">Leave it in review</option></select></label>
-              <label class="control-check"><input id="controlBobSystemControl" type="checkbox" data-testid="control-bob-system-control"> New conversations start under system control</label>
-              <label>My standing instructions for system control <textarea id="controlBobSystemInstructions" rows="4" maxlength="20000" placeholder="How Bob drives every conversation under system control: what to always do, what never to do." data-testid="control-bob-system-instructions"></textarea></label>
-              <label class="control-check"><input id="controlBobAsk" type="checkbox" data-testid="control-bob-ask"> Ask me before Bob saves anything</label>
-              <div class="control-guard" id="controlBobGuard" data-testid="control-bob-guard">
-                <span id="controlBobGuardText"></span>
-                <button class="ghost compact" id="controlBobGuardButton" type="button" hidden data-testid="control-bob-guard-button">Turn on</button>
+              <div class="bob-settings-tabs" role="tablist" aria-label="Bob settings sections">
+                <button type="button" class="bob-settings-tab active" role="tab" aria-selected="true" data-bob-tab="models" data-testid="bob-settings-tab-models">Models</button>
+                <button type="button" class="bob-settings-tab" role="tab" aria-selected="false" data-bob-tab="behavior" data-testid="bob-settings-tab-behavior">Behavior</button>
+                <button type="button" class="bob-settings-tab" role="tab" aria-selected="false" data-bob-tab="memory" data-testid="bob-settings-tab-memory">Memory &amp; Flows</button>
               </div>
-              <p class="control-hint">Below the confidence, Bob's agent decides instead of the decision model. Work Bob starts uses this agent unless you say otherwise in your message.</p>
+              <div class="bob-settings-pane" data-bob-pane="models" data-testid="bob-settings-pane-models">
+                <div id="bobModelsMount" class="bob-models-mount" data-testid="bob-models-mount"></div>
+                <div class="bob-model-card bob-coding-card">
+                  <b>Coding agent (started tasks &amp; background checks)</b>
+                  <label>Agent <select id="controlBobHarness" data-testid="control-bob-harness"></select></label>
+                  <label>Model <select id="controlBobModel" data-testid="control-bob-model"></select></label>
+                  <label>Effort <select id="controlBobThinking" data-testid="control-bob-thinking"></select></label>
+                </div>
+              </div>
+              <div class="bob-settings-pane" data-bob-pane="behavior" data-testid="bob-settings-pane-behavior" hidden>
+                <label>Legacy decision fallback <select id="controlBobClassifier" data-testid="control-bob-classifier"><option value="typesafe">TypeSafe</option><option value="laya">Laya</option></select></label>
+                <label>Minimum confidence <input id="controlBobThreshold" type="number" min="0" max="100" step="1" data-testid="control-bob-threshold"> %</label>
+                <label>Auto respond <select id="controlBobAutoRespond" data-testid="control-bob-auto-respond"><option value="bob">Bob decides per task</option><option value="always">Bob always answers for the agent</option><option value="never">Never: agents wait for me</option></select></label>
+                <label>When work stops unfinished <select id="controlBobReviewCheck" data-testid="control-bob-review-check"><option value="push">Bob tells it to go on</option><option value="ask">Bob asks me first</option><option value="off">Leave it in review</option></select></label>
+                <label class="control-check"><input id="controlBobSystemControl" type="checkbox" data-testid="control-bob-system-control"> New conversations start under system control</label>
+                <label>My standing instructions for system control <textarea id="controlBobSystemInstructions" rows="4" maxlength="20000" placeholder="How Bob drives every conversation under system control: what to always do, what never to do." data-testid="control-bob-system-instructions"></textarea></label>
+                <label class="control-check"><input id="controlBobAsk" type="checkbox" data-testid="control-bob-ask"> Ask me before Bob saves anything</label>
+                <div class="control-guard" id="controlBobGuard" data-testid="control-bob-guard">
+                  <span id="controlBobGuardText"></span>
+                  <button class="ghost compact" id="controlBobGuardButton" type="button" hidden data-testid="control-bob-guard-button">Turn on</button>
+                </div>
+                <p class="control-hint">Below the confidence, Bob pauses or asks his LLM. Safe UI actions run right away; dangerous or unsure ones pause for your OK.</p>
+              </div>
+              <div class="bob-settings-pane" data-bob-pane="memory" data-testid="bob-settings-pane-memory" hidden>
+                <div id="bobMemoryFlowsMount" class="bob-memory-flows-mount" data-testid="bob-memory-flows-mount"></div>
+              </div>
             </div>
             <div class="control-chat-filters" id="controlChatFilters" data-testid="control-chat-filters">
               <select id="controlChatFilterProject" aria-label="Filter the chat by project" data-testid="control-chat-filter-project"><option value="">All projects</option><option value="general">General</option></select>
@@ -3070,7 +3085,6 @@
             <input id="newSessionNewWorktree" type="checkbox" data-testid="new-session-new-worktree-checkbox" />
             Create in a new worktree
           </label>
-          <div class="aidlc-new-session-section" id="newSessionAidlcScope" hidden data-testid="new-session-aidlc-scope"></div>
           <div class="aidlc-new-session-section" id="newSessionAidlcSection" hidden data-testid="new-session-aidlc-section">
             <label class="checkbox-row">
               <input id="newSessionAidlcCheckbox" type="checkbox" data-testid="new-session-aidlc-checkbox" />
@@ -3422,19 +3436,6 @@
           <button class="primary" value="default" type="submit" data-testid="project-form-save-button">Create project</button>
         </div>
       </form>
-    </dialog>
-
-    <dialog id="aidlcWorkspaceDialog" data-testid="aidlc-workspace-dialog">
-      <div class="dialog-card">
-        <h2 id="aidlcWorkspaceTitle">AI-DLC</h2>
-        <p class="muted compact-copy">Tick the projects AI-DLC works across. Joint Bob creates an orchestrator project in this workspace: its repository holds the shared settings and plans, and its conversations work in all ticked projects at once. Each project keeps its own tools, automations and commits.</p>
-        <div id="aidlcWorkspaceProjects" class="aidlc-accounts"></div>
-        <menu class="dialog-actions">
-          <button type="button" class="ghost" id="aidlcWorkspaceClose" data-testid="aidlc-workspace-close">Close</button>
-          <button type="button" class="ghost" id="aidlcWorkspaceSettings" hidden data-testid="aidlc-workspace-settings">Shared settings…</button>
-          <button type="button" class="primary" id="aidlcWorkspaceSave" data-testid="aidlc-workspace-save">Save projects</button>
-        </menu>
-      </div>
     </dialog>
 
     <dialog id="aidlcWizardDialog" data-testid="aidlc-wizard-dialog">

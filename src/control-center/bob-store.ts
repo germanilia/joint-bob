@@ -2,7 +2,16 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ActingAccount } from "../account-context.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
+import type { ProviderConfig } from "../bob-master/providers.js";
 import { DEFAULT_BOB_CONFIDENCE } from "./decisions.js";
+
+/** Machine-local model choices for Bob's floating assistant. Stored outside `control.bob` cluster replication. */
+export interface BobModelSettings {
+  decisionModel?: ProviderConfig | null;
+  uiModel?: ProviderConfig | null;
+  assistantModel?: ProviderConfig | null;
+  memoryModel?: "assistant" | "off" | ProviderConfig | null;
+}
 
 /** How Bob works for one person. Kept on the node where Bob runs, with the person's account. */
 export interface BobSettings {
@@ -79,6 +88,8 @@ export function ensureBobSchema(db: DatabaseSync): void {
     project_id TEXT, project_name TEXT, importance TEXT NOT NULL, actions TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS control_center_bob_accounts (
     account_id TEXT PRIMARY KEY, actor TEXT NOT NULL, seen_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS control_center_bob_local_models (
+    account_id TEXT PRIMARY KEY, models TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS control_center_bob_messages_recent ON control_center_bob_messages(account_id, created_at DESC);`);
   // Messages follow the person to their other machines: when a message last changed, and which machine wrote it (null: this one).
   const columns = new Set((db.prepare("PRAGMA table_info(control_center_bob_messages)").all() as Array<{ name: string }>).map((column) => column.name));
@@ -157,6 +168,22 @@ export function writeBobSettings(db: DatabaseSync, accountId: string, change: Pa
   const next = clean({ ...readBobSettings(db, accountId), ...change });
   storeBobSettings(db, accountId, next, new Date().toISOString());
   for (const listener of changeListeners) listener(accountId);
+  return next;
+}
+
+/** Reads node-local Bob model settings (never replicated across cluster peers). */
+export function readBobModelSettings(db: DatabaseSync, accountId: string): BobModelSettings {
+  const row = db.prepare("SELECT models FROM control_center_bob_local_models WHERE account_id = ?").get(accountId) as { models: string } | undefined;
+  if (!row) return {};
+  try { return JSON.parse(row.models) as BobModelSettings; } catch { return {}; }
+}
+
+/** Writes node-local Bob model settings for one account without triggering `control.bob` cluster replication. */
+export function writeBobModelSettings(db: DatabaseSync, accountId: string, change: Partial<BobModelSettings>): BobModelSettings {
+  const current = readBobModelSettings(db, accountId);
+  const next: BobModelSettings = { ...current, ...change };
+  db.prepare("INSERT INTO control_center_bob_local_models (account_id, models, updated_at) VALUES (?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET models = excluded.models, updated_at = excluded.updated_at")
+    .run(accountId, JSON.stringify(next), new Date().toISOString());
   return next;
 }
 

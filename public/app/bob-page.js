@@ -278,7 +278,13 @@ const memoryButton = element("button", "ghost compact bob-memory-button", "Memor
 memoryButton.type = "button";
 memoryButton.title = "What Bob remembers: topics, and what he changed";
 memoryButton.dataset.testid = "bob-memory-button";
-memoryButton.addEventListener("click", () => showControlView("memory"));
+memoryButton.addEventListener("click", () => {
+  if (body.classList.contains("bob-floating")) {
+    window.dispatchEvent(new CustomEvent("bob-open-settings", { detail: { tab: "memory" } }));
+    return;
+  }
+  showControlView("memory");
+});
 
 // A page of his pressed from outside the control center opens it on that page (the tab's own handler then shows the view).
 tabs.addEventListener("click", (event) => {

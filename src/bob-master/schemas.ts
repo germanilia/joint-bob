@@ -1,6 +1,6 @@
 import { ModelOutput } from "./output.js";
 
-export type PlannerSchema = "interact" | "guide" | "plan" | "memory" | "learn" | "selectLinks" | "readPage" | "export" | "reply";
+export type PlannerSchema = "interact" | "guide" | "plan" | "memory" | "learn" | "selectLinks" | "readPage" | "export" | "reply" | "appStep";
 
 const interactKinds = [
   "press", "set", "add", "done", "blocked", "wait", "look", "collect", "find", "report",
@@ -109,6 +109,41 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
       reply: { type: "string" },
     }),
   },
+  appStep: {
+    description: "Return the next Joint Bob web UI steps (open, press, type, choose, scroll, key, read), or set finished=true with a concise answer in say.",
+    parameters: {
+      type: "object",
+      properties: {
+        steps: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              do: { type: "string", enum: ["open", "press", "type", "choose", "scroll", "key", "read"] },
+              place: { type: ["string", "null"] },
+              control: { type: ["string", "null"] },
+              text: { type: ["string", "null"] },
+              option: { type: ["string", "null"] },
+              direction: { type: ["string", "null"], enum: ["down", "up", "top", "bottom", null] },
+              find: { type: ["string", "null"] },
+              key: { type: ["string", "null"], enum: ["Enter", "Escape", "Tab", null] },
+              submit: { type: ["boolean", "null"] },
+              append: { type: ["boolean", "null"] },
+              dangerous: { type: ["boolean", "null"] },
+              unsure: { type: ["boolean", "null"] },
+              reason: { type: ["string", "null"] },
+            },
+            required: ["do"],
+            additionalProperties: false,
+          },
+        },
+        finished: { type: "boolean" },
+        say: { type: "string" },
+      },
+      required: ["steps", "finished", "say"],
+      additionalProperties: false,
+    },
+  },
 };
 
 export function openAiToolFor(schema?: PlannerSchema) {
@@ -159,7 +194,11 @@ export function normalizeStructuredArgs(value: unknown, schema?: PlannerSchema):
   for (const [key, entry] of Object.entries(record)) {
     if (entry === null) continue;
     if (allowed && !allowed.has(key)) continue;
-    cleaned[key] = schema === "interact" && key === "then" && Array.isArray(entry) ? entry.map(item => normalizeStructuredArgs(item, schema)) : entry;
+    cleaned[key] = schema === "interact" && key === "then" && Array.isArray(entry)
+      ? entry.map(item => normalizeStructuredArgs(item, schema))
+      : schema === "appStep" && key === "steps" && Array.isArray(entry)
+        ? entry.map(item => normalizeStructuredArgs(item))
+        : entry;
   }
   return cleaned;
 }
@@ -277,6 +316,40 @@ const geminiDeclarations = [
     },
   },
   {
+    name: "submit_app_step",
+    description: "Return the next Joint Bob web UI steps, or set finished=true with a concise answer in say.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        steps: {
+          type: "ARRAY",
+          items: {
+            type: "OBJECT",
+            required: ["do"],
+            properties: {
+              do: { type: "STRING", enum: ["open", "press", "type", "choose", "scroll", "key", "read"] },
+              place: { type: "STRING" },
+              control: { type: "STRING" },
+              text: { type: "STRING" },
+              option: { type: "STRING" },
+              direction: { type: "STRING", enum: ["down", "up", "top", "bottom"] },
+              find: { type: "STRING" },
+              key: { type: "STRING", enum: ["Enter", "Escape", "Tab"] },
+              submit: { type: "BOOLEAN" },
+              append: { type: "BOOLEAN" },
+              dangerous: { type: "BOOLEAN" },
+              unsure: { type: "BOOLEAN" },
+              reason: { type: "STRING" },
+            },
+          },
+        },
+        finished: { type: "BOOLEAN" },
+        say: { type: "STRING" },
+      },
+      required: ["finished"],
+    },
+  },
+  {
     name: "submit_json",
     description: "Return the requested JSON object encoded as a JSON string.",
     parameters: {
@@ -303,6 +376,7 @@ export function geminiToolNameFor(schema?: PlannerSchema): string {
     case "memory": return "submit_memory";
     case "selectLinks": return "submit_links";
     case "readPage": return "submit_page";
+    case "appStep": return "submit_app_step";
     default: return "submit_json";
   }
 }

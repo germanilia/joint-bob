@@ -112,23 +112,23 @@ function setupReady(socket: WebSocket, model: string) {
   return setup;
 }
 
-function connect(model: string, accountId: string): Line {
+function connect(model: string, accountId: string, apiKey?: string, scopeKey = ""): Line {
   const socket = new WebSocket(GEMINI_LIVE_URL, {
-    headers: { "x-goog-api-key": googleRealtimeCredential(accountId) },
+    headers: { "x-goog-api-key": apiKey ?? googleRealtimeCredential(accountId) },
     maxPayload: 4 * 1024 * 1024,
     handshakeTimeout: 8000,
   });
-  return { key: model + "\n" + accountId, socket, setup: setupReady(socket, model) };
+  return { key: model + "\n" + accountId + "\n" + scopeKey, socket, setup: setupReady(socket, model) };
 }
 
 // Only the chosen model gets a line in advance. Once Google has refused one, it refuses the second of two lines that open
 // together, and at times both: with a spare line each, the other models refused after five answers, and without one they
 // gave 34 in a row (measured).
-export function prepareGoogleRealtime(model: string, accountId: string) {
-  const key = model + "\n" + accountId;
+export function prepareGoogleRealtime(model: string, accountId: string, apiKey?: string, scopeKey = "") {
+  const key = model + "\n" + accountId + "\n" + scopeKey;
   if (inReach(model, accountId) !== model || prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN) return;
   closeGoogleRealtime();
-  prepared = connect(model, accountId);
+  prepared = connect(model, accountId, apiKey, scopeKey);
   idleTimer = setTimeout(() => {
     if (prepared?.key === key) closeGoogleRealtime();
   }, IDLE_MS);
@@ -145,17 +145,19 @@ export function askGoogleRealtime(
   schema?: PlannerSchema,
   autoWarm = false,
   silence?: number,
+  apiKey?: string,
+  scopeKey = "",
 ) {
   return withinLimits(chosen, accountId, async model => {
     signal?.throwIfAborted();
-    const key = model + "\n" + accountId;
+    const key = model + "\n" + accountId + "\n" + scopeKey;
     clearIdleTimer();
     const waiting = prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN ? prepared : undefined;
     if (!waiting) prepared?.socket.terminate();
     prepared = undefined;
-    const line = waiting ?? connect(model, accountId);
+    const line = waiting ?? connect(model, accountId, apiKey, scopeKey);
     // Pre-warm the next clean session immediately in persistent mode so back-to-back steps skip the handshake.
-    if (autoWarm && !signal?.aborted) prepareGoogleRealtime(chosen, accountId);
+    if (autoWarm && !signal?.aborted) prepareGoogleRealtime(chosen, accountId, apiKey, scopeKey);
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
     return googleRealtimeAnswer(line.socket, model, prompt, active, output, image, line.setup, schema, silence);

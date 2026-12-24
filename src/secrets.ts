@@ -280,6 +280,61 @@ export function systemSecretVariable(accountId: string, name: "TYPESAFE_AI_API_K
   return variable.value;
 }
 
+/** Whether a secret is usable for one signed-in account's own Bob models (personal, non-website, non-project, visible to that account). */
+function bobAccountSecretAllowed(row: AccountRow, account?: ActingAccount): boolean {
+  return !row.website_origin && !row.project_id && secretVisible(row, account);
+}
+
+export function bobRealtimeAccounts(account?: ActingAccount): Array<{ id: string; label: string }> {
+  const rows = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE provider IN ('openai-realtime','openai') ORDER BY label, id").all() as AccountRow[];
+  return rows.filter(row => bobAccountSecretAllowed(row, account)).map(publicAccount)
+    .filter(item => item.variables.some(v => v.name === realtimeVariable(item.provider) && v.kind === "value" && v.configured))
+    .map(({ id, label }) => ({ id, label }));
+}
+
+export function bobRealtimeCredential(secretAccountId: string, account?: ActingAccount): string {
+  const row = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE id = ? AND provider IN ('openai-realtime','openai')").get(secretAccountId) as AccountRow | undefined;
+  if (!row || !bobAccountSecretAllowed(row, account)) throw new Error("OpenAI Realtime secret unavailable for this account. Choose another in Bob settings.");
+  const variable = storedVariables(row).find(item => item.name === realtimeVariable(row.provider) && item.kind === "value");
+  if (!variable?.value) throw new Error("Realtime key unavailable. Check Settings → Secrets.");
+  return variable.value;
+}
+
+export function bobGoogleRealtimeAccounts(account?: ActingAccount): Array<{ id: string; label: string }> {
+  const rows = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE provider IN ('google-ai','google') ORDER BY label, id").all() as AccountRow[];
+  return rows.filter(row => bobAccountSecretAllowed(row, account)).map(publicAccount)
+    .filter(item => item.variables.some(v => v.kind === "value" && GOOGLE_REALTIME_VARIABLES.includes(v.name) && v.configured))
+    .map(({ id, label }) => ({ id, label }));
+}
+
+export function bobGoogleRealtimeCredential(secretAccountId: string, account?: ActingAccount): string {
+  const row = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE id = ? AND provider IN ('google-ai','google')").get(secretAccountId) as AccountRow | undefined;
+  if (!row || !bobAccountSecretAllowed(row, account)) throw new Error("Google Realtime secret unavailable for this account. Choose another in Bob settings.");
+  const variable = googleRealtimeVariable(storedVariables(row));
+  if (!variable?.value) throw new Error("Google AI Studio key unavailable. Check Settings → Secrets.");
+  return variable.value;
+}
+
+export function bobDecisionSecretAccounts(account?: ActingAccount): Array<{ id: string; label: string; hasTypesafe: boolean; hasLaya: boolean }> {
+  const rows = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts ORDER BY label, id").all() as AccountRow[];
+  return rows.filter(row => bobAccountSecretAllowed(row, account)).map(publicAccount)
+    .map(item => ({
+      id: item.id,
+      label: item.label,
+      hasTypesafe: item.variables.some(v => v.name === "TYPESAFE_AI_API_KEY" && v.kind === "value" && v.configured),
+      hasLaya: item.variables.some(v => v.name === "LAYA_API_KEY" && v.kind === "value" && v.configured),
+    }))
+    .filter(item => item.hasTypesafe || item.hasLaya);
+}
+
+export function bobDecisionSecretVariable(secretAccountId: string, name: "TYPESAFE_AI_API_KEY" | "LAYA_API_KEY", account?: ActingAccount): string {
+  const row = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE id = ?").get(secretAccountId) as AccountRow | undefined;
+  if (!row || !bobAccountSecretAllowed(row, account)) throw new Error("Selected decision secret account is not available for your account.");
+  const variable = storedVariables(row).find(item => item.name === name && item.kind === "value");
+  if (!variable?.value) throw new Error(`Selected secret has no ${name}. Check Settings → Secrets.`);
+  return variable.value;
+}
+
 function accountRow(id: string): AccountRow {
   assertAccountId(id);
   const row = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE id = ?").get(id) as AccountRow | undefined;

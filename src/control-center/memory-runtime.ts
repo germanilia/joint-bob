@@ -2,11 +2,10 @@ import { z } from "zod";
 import type { AuthSession } from "../auth.js";
 import { askSystemOneChoices } from "../classifiers/typesafe.js";
 import { bobDecisionModel } from "../server/bob.js";
-import { runGitReview } from "../server/git-review-run.js";
-import { agentFor } from "../background-agent.js";
 import { projectsWithSharedNames } from "../server/projects.js";
 import { BobActionError, bobSays, registerBobAction } from "./bob-actions.js";
 import { registerBobContextProvider, registerBobExchangeObserver, type BobTurn } from "./bob-hooks.js";
+import { askBobDecisionChoices, askBobMemoryAgent, resolveBobModels } from "./bob-models.js";
 import { bobDatabase } from "./bob-store.js";
 import { learnFromExchange, useMemory, type MemoryDeps } from "./memory.js";
 import { ensureMemorySchema, keepChange, MemoryError, memoryRoot, revertChange, type MemoryChange, type MemoryContext } from "./memory-store.js";
@@ -18,19 +17,36 @@ export async function memoryContextFor(accountId: string): Promise<MemoryContext
   return { db, accountId, root: memoryRoot(accountId) };
 }
 
-/** The decision model Bob uses, and a tool-less agent turn in the project the message is about (or the first one). */
+/** The decision model and memory model Bob uses (honoring node-local Bob model settings). */
 async function memoryDeps(turn: BobTurn): Promise<MemoryDeps> {
-  const projects = await projectsWithSharedNames({ includeSyncStatus: false, includeUsage: false });
-  const model = await bobDecisionModel(projects, turn.settings);
+  const [projects, db] = await Promise.all([
+    projectsWithSharedNames({ includeSyncStatus: false, includeUsage: false }),
+    bobDatabase(),
+  ]);
+  const effective = resolveBobModels(db, turn.session);
+  const hasConfiguredDecision = Boolean(effective.decisionModel && effective.decisionModel.provider !== "local");
+  const legacyModel = hasConfiguredDecision ? null : await bobDecisionModel(projects, turn.settings);
   const project = projects.find((candidate) => candidate.id === turn.project?.id) ?? projects[0];
   return {
-    stateCharacters: model?.target.stateCharacters ?? 3_500,
-    ask: async (state, questions) => model ? askSystemOneChoices(model.target, state, questions, model.apiKey) : null,
-    ...project ? {
-      agent: async (step) => (await runGitReview({
-        projectId: project.id, cwd: project.path, ...agentFor(turn.settings),
-        selection: { scope: "context", label: "Bob's memory" }, question: "", diff: step.material, instructions: step.instructions,
-      })).answer,
+    stateCharacters: hasConfiguredDecision ? 3_500 : (legacyModel?.target.stateCharacters ?? 3_500),
+    ask: async (state, questions) => hasConfiguredDecision
+      ? askBobDecisionChoices({ db, session: turn.session, state, questions })
+      : legacyModel
+        ? askSystemOneChoices(legacyModel.target, state, questions, legacyModel.apiKey)
+        : null,
+    ...effective.memoryModel !== "off" ? {
+      agent: async (step) => {
+        const answer = await askBobMemoryAgent({
+          db,
+          session: turn.session,
+          settings: turn.settings,
+          instructions: step.instructions,
+          material: step.material,
+          projectId: project?.id,
+          cwd: project?.path,
+        });
+        return answer ?? "";
+      },
     } : {},
   };
 }

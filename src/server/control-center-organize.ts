@@ -6,6 +6,7 @@ import { isTwinOrigin } from "../account-keys.js";
 import { actingAccountFromSession, runAsAccount, type ActingAccount } from "../account-context.js";
 import type { AuthSession } from "../auth.js";
 import { BobActionError, bobSays, registerBobAction } from "../control-center/bob-actions.js";
+import type { UiFlowStep } from "../control-center/bob-ui-flows.js";
 import { notifyBobExchange, type BobTurn } from "../control-center/bob-hooks.js";
 import { appendBobMessage, bobDatabase, readBobSettings, type BobAction, type BobMessage, type BobSettings } from "../control-center/bob-store.js";
 import { needsAgentDecision, type BobDecision } from "../control-center/decisions.js";
@@ -509,7 +510,9 @@ export async function handleBobOrganize(turn: BobTurn, decision: BobDecision | n
 }
 
 /** What the page does for the person after Bob's reply: opens something, or works its controls toward a goal (public/app/bob-hands.js). */
-export type ScreenWork = { open: { projectId: string; conversationId?: string; title: string } } | { goal: string };
+export type ScreenWork =
+  | { open: { projectId: string; conversationId?: string; title: string } }
+  | { goal: string; flowSteps?: UiFlowStep[]; flowName?: string };
 
 async function organize(turn: BobTurn, decision: BobDecision | null, attachments: BobAttachments, onScreen: ((work: ScreenWork) => void) | null): Promise<BobMessage | null> {
   // Whether the message is about a team is the decision model's answer (decision.team), not a word in it. Teams are looked up over

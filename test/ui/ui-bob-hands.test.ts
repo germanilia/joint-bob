@@ -161,3 +161,42 @@ test("talking with Bob: he listens, answers aloud and listens again, stops when 
   await page.getByTestId("bob-voice").waitFor({ state: "hidden" });
   assert.equal(await page.getByTestId("control-chat-input").isVisible(), true, "typing is there again");
 });
+
+test("floating Bob window exposes in-window model settings, memory, and learned UI flows", { timeout: 180_000 }, async (t) => {
+  const { page } = await signedIn(t);
+
+  // Move off Bob's full page so Bob floats over the app.
+  await tell(page, "open the costs page");
+  await page.locator("body.costs-page").waitFor();
+  await page.locator("body.bob-floating").waitFor();
+
+  // Both Settings and Memory buttons are visible directly in the floating Bob header.
+  await page.getByTestId("control-chat-settings-button").waitFor({ state: "visible" });
+  await page.getByTestId("bob-memory-button").waitFor({ state: "visible" });
+
+  // Open in-window Settings and verify all four model role cards render.
+  await page.getByTestId("control-chat-settings-button").click();
+  await page.getByTestId("control-chat-settings").waitFor({ state: "visible" });
+  for (const role of ["decision", "ui", "assistant", "memory"]) {
+    await page.getByTestId(`bob-model-card-${role}`).waitFor({ state: "visible" });
+  }
+
+  // Save node-local model choices inside the floating window and verify persistence.
+  await page.getByTestId("bob-model-provider-decision").selectOption("local");
+  await page.getByTestId("bob-model-provider-memory").selectOption("off");
+  await page.waitForFunction(async () => {
+    const res = await (await fetch("/api/control-center/bob/model-settings")).json();
+    return res.models?.decisionModel?.provider === "local" && res.models?.memoryModel === "off";
+  });
+
+  // Switch to Behavior tab and verify existing controls still live there.
+  await page.getByTestId("bob-settings-tab-behavior").click();
+  await page.getByTestId("control-bob-threshold").waitFor({ state: "visible" });
+
+  // Clicking Memory button while floating opens the inline Memory & Flows tab without leaving the Costs page.
+  await page.getByTestId("bob-memory-button").click();
+  await page.getByTestId("bob-settings-pane-memory").waitFor({ state: "visible" });
+  assert.equal(await page.locator("body.costs-page").count(), 1, "clicking Memory in floating mode stays on current page");
+  await page.getByTestId("bob-inline-memory-add").waitFor({ state: "visible" });
+  await page.getByText(/UI Flows \(\d+ learned · \d+ built-in\)/).waitFor({ state: "visible" });
+});

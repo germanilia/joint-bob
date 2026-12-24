@@ -8,12 +8,21 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import type { ActingAccount } from "../account-context.js";
 import type { HarnessId } from "../types.js";
 import type { MasterSource } from "./connections.js";
 import { jevModel, type JevQuestion, type SightQuestion } from "./driver-questions.js";
-import { systemSecretAccounts, systemSecretVariable } from "../secrets.js";
+import { bobDecisionSecretVariable, bobGoogleRealtimeCredential, bobRealtimeCredential, systemSecretAccounts, systemSecretVariable } from "../secrets.js";
 import { systemAiSettings } from "../system-ai-config.js";
 import { systemDecisionKey } from "../system-ai.js";
+
+export interface ProviderExecutionContext {
+  /** When set, resolve connections/pools and personal secrets for this signed-in account instead of admin-only system scope. */
+  accountId?: string;
+  actingAccount?: ActingAccount;
+  /** Non-admin accounts cannot use host-level providers (Ollama, arbitrary OpenAI-compatible URLs, AWS CLI, or host env keys). */
+  isAdmin?: boolean;
+}
 
 export interface ProviderConfig {
   provider: "joint-bob" | "openai-realtime" | "google-realtime" | "local" | "ollama" | "openai-compatible" | "bedrock" | "sagemaker" | "jev" | "laya" | "openai-decisions";
@@ -56,14 +65,24 @@ export function masterJevAccounts() {
     .map(({ id, label }) => ({ id, label }));
 }
 
-function credential(config: ProviderConfig): string | undefined {
+function credential(config: ProviderConfig, ctx?: ProviderExecutionContext): string | undefined {
+  const nonAdmin = ctx?.isAdmin === false;
   if (config.provider === "jev" && !config.keyEnv) {
-    if (config.secretAccountId) return systemSecretVariable(config.secretAccountId, "TYPESAFE_AI_API_KEY");
+    if (config.secretAccountId) {
+      return ctx?.actingAccount
+        ? bobDecisionSecretVariable(config.secretAccountId, "TYPESAFE_AI_API_KEY", ctx.actingAccount)
+        : systemSecretVariable(config.secretAccountId, "TYPESAFE_AI_API_KEY");
+    }
+    if (nonAdmin) throw new Error("Choose a TypeSafe secret account in Bob settings.");
     if (systemAiSettings().decision.typesafeAccountId || masterJevAccounts().length ||
         !(process.env.TYPESAFE_API_KEY || process.env.TYPESAFE_AI_API_KEY)) {
       return systemDecisionKey("typesafe");
     }
   }
+  if (config.provider === "laya" && config.secretAccountId && ctx?.actingAccount) {
+    return bobDecisionSecretVariable(config.secretAccountId, "LAYA_API_KEY", ctx.actingAccount);
+  }
+  if (nonAdmin) throw new Error("This provider requires node administrator access.");
   const names = config.provider === "jev" ? ["TYPESAFE_API_KEY", "TYPESAFE_AI_API_KEY"] :
     config.provider === "openai-decisions" || (config.provider === "openai-compatible" && !config.endpoint)
       ? ["OPENAI_API_KEY"] : ["BOB_MASTER_API_KEY", "BOB_MASTER_DECISION_API_KEY"];
@@ -104,8 +123,8 @@ async function streamedAction(reader: ReadableStreamDefaultReader<Uint8Array>, o
 }
 
 async function post(config: ProviderConfig, url: string, body: object, signal?: AbortSignal, streamAction = false, output?: ModelOutput,
-  extra: Record<string, string> = {}): Promise<unknown> {
-  const apiKey = credential(config);
+  extra: Record<string, string> = {}, ctx?: ProviderExecutionContext, rawText = false): Promise<unknown> {
+  const apiKey = credential(config, ctx);
   const deadline = AbortSignal.timeout(timeout);
   const response = await fetch(url, {
     method: "POST", redirect: "error", signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
@@ -132,14 +151,15 @@ async function post(config: ProviderConfig, url: string, body: object, signal?: 
     chunks.push(chunk.value);
   }
   const result = parsedJson(Buffer.concat(chunks).toString("utf8"));
-  if (!output) return result;
+  if (!output && !rawText) return result;
   const content = config.provider === "ollama"
     ? z.object({ message: z.object({ content: z.string() }) }).parse(result).message.content
     : chatResponse.parse(result).choices[0].message.content;
-  return output.finish(content);
+  if (rawText) return content;
+  return output!.finish(content);
 }
 
-async function askAws(config: ProviderConfig, prompt: string, signal?: AbortSignal): Promise<unknown> {
+async function askAws(config: ProviderConfig, prompt: string, signal?: AbortSignal, rawText = false): Promise<unknown> {
   if (!config.model || !config.region) throw new Error("Choose an AWS region and a model or endpoint name.");
   const dir = await mkdtemp(path.join(tmpdir(), "bob-master-model-"));
   try {
@@ -158,9 +178,13 @@ async function askAws(config: ProviderConfig, prompt: string, signal?: AbortSign
       if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("Install the AWS CLI to use this provider.");
       throw new Error("AWS inference failed. Check the region, profile and model or endpoint access.");
     }
-    if (!bedrock) return parsedJson(chatResponse.parse(parsedJson(await readFile(output, "utf8"))).choices[0].message.content);
+    if (!bedrock) {
+      const content = chatResponse.parse(parsedJson(await readFile(output, "utf8"))).choices[0].message.content;
+      return rawText ? content : parsedJson(content);
+    }
     const schema = z.object({ output: z.object({ message: z.object({ content: z.array(z.object({ text: z.string() })).nonempty() }) }) });
-    return parsedJson(schema.parse(parsedJson(stdout)).output.message.content[0].text);
+    const content = schema.parse(parsedJson(stdout)).output.message.content[0].text;
+    return rawText ? content : parsedJson(content);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -178,60 +202,104 @@ export function coolPlanner() {
 }
 
 // A planner that answers over a connection of its own has it opened while the process waits for its request.
-export function warmPlanner(config: ProviderConfig) {
-  if (config.provider === "openai-realtime" && config.model && config.secretAccountId) prepareRealtime(config.model, config.secretAccountId);
-  if (config.provider === "google-realtime" && config.model && config.secretAccountId) prepareGoogleRealtime(config.model, config.secretAccountId);
+export function warmPlanner(config: ProviderConfig, ctx?: ProviderExecutionContext) {
+  if (config.provider === "openai-realtime" && config.model && config.secretAccountId) {
+    const apiKey = ctx?.actingAccount ? bobRealtimeCredential(config.secretAccountId, ctx.actingAccount) : undefined;
+    prepareRealtime(config.model, config.secretAccountId, apiKey, ctx?.accountId ?? "");
+  }
+  if (config.provider === "google-realtime" && config.model && config.secretAccountId) {
+    const apiKey = ctx?.actingAccount ? bobGoogleRealtimeCredential(config.secretAccountId, ctx.actingAccount) : undefined;
+    prepareGoogleRealtime(config.model, config.secretAccountId, apiKey, ctx?.accountId ?? "");
+  }
 }
 
 // `image` is a JPEG in base64, a picture of the window the prompt is about. Only a planner that reads pictures gets it.
 export async function askPlanner(config: ProviderConfig, prompt: string, signal?: AbortSignal, streamAction = false, onStep?: (step: unknown) => void,
-  image?: string, schema?: PlannerSchema): Promise<unknown> {
+  image?: string, schema?: PlannerSchema, ctx?: ProviderExecutionContext): Promise<unknown> {
   const output = new ModelOutput(onStep);
   const text = onStep ? prompt : `${prompt}\nReturn one valid JSON value, without Markdown.`;
   if (config.provider === "joint-bob") {
     if (!config.source || !config.harnessId || !config.modelProvider || !config.model) throw new Error("Choose a connection or pool and a model.");
     const { runMasterModel } = await import("./connections.js");
-    return runMasterModel(config.source, { harnessId: config.harnessId, provider: config.modelProvider, id: config.model }, text, signal, config.thinkingLevel, output);
+    return runMasterModel(config.source, { harnessId: config.harnessId, provider: config.modelProvider, id: config.model }, text, signal, config.thinkingLevel, output, ctx?.accountId);
   }
   const realtime = config.provider === "openai-realtime" ? askRealtime : config.provider === "google-realtime" ? askGoogleRealtime : undefined;
   if (realtime && config.model && config.secretAccountId) {
     const { model, secretAccountId } = config;
-    return askTwice(silence => realtime(model, secretAccountId, text, new ModelOutput(onStep), signal, image, schema, persistentRealtime, silence), signal);
+    const apiKey = ctx?.actingAccount
+      ? (config.provider === "openai-realtime" ? bobRealtimeCredential(secretAccountId, ctx.actingAccount) : bobGoogleRealtimeCredential(secretAccountId, ctx.actingAccount))
+      : undefined;
+    const scopeKey = ctx?.accountId ?? "";
+    return askTwice(silence => realtime(model, secretAccountId, text, new ModelOutput(onStep), signal, image, schema, persistentRealtime, silence, apiKey, scopeKey), signal);
   }
+  if (ctx?.isAdmin === false) throw new Error("This provider requires node administrator access.");
   const messages = [{ role: "user", content: text }];
   if (config.provider === "bedrock" || config.provider === "sagemaker") return askAws(config, text, signal);
   if (config.provider === "ollama" && config.model) {
-    return post(config, urlFor(config.endpoint ?? "http://127.0.0.1:11434", "/api/chat"), { model: config.model, messages, format: onStep ? undefined : "json", stream: streamAction }, signal, streamAction, output);
+    return post(config, urlFor(config.endpoint ?? "http://127.0.0.1:11434", "/api/chat"), { model: config.model, messages, format: onStep ? undefined : "json", stream: streamAction }, signal, streamAction, output, {}, ctx);
   }
   if (config.provider === "openai-compatible" && config.model) {
-    return post(config, urlFor(config.endpoint ?? "https://api.openai.com/v1", "/chat/completions"), { model: config.model, messages, stream: streamAction }, signal, streamAction, output);
+    return post(config, urlFor(config.endpoint ?? "https://api.openai.com/v1", "/chat/completions"), { model: config.model, messages, stream: streamAction }, signal, streamAction, output, {}, ctx);
   }
   throw new Error("Configure a planning provider and its model.");
 }
 
-async function scores(config: ProviderConfig, state: string, questions: Record<string, string>, signal?: AbortSignal) {
+/** Runs any configured LLM/realtime provider and returns a plain text/markdown answer. */
+export async function askPlannerText(
+  config: ProviderConfig,
+  args: { instructions: string; material: string; question?: string; cwd?: string; projectId?: string; readOnlyTools?: boolean; images?: Array<{ type: "image"; mimeType: string; data: string }> },
+  signal?: AbortSignal,
+  ctx?: ProviderExecutionContext,
+): Promise<string> {
+  if (config.provider === "joint-bob") {
+    if (!config.source || !config.harnessId || !config.modelProvider || !config.model) throw new Error("Choose a connection or pool and a model.");
+    const { runMasterText } = await import("./connections.js");
+    return runMasterText(config.source, { harnessId: config.harnessId, provider: config.modelProvider, id: config.model }, args, signal, config.thinkingLevel, ctx?.accountId);
+  }
+  const combined = [args.instructions, args.material, args.question ? `Question: ${args.question}` : ""].filter(Boolean).join("\n\n");
+  if (config.provider === "openai-realtime" || config.provider === "google-realtime") {
+    const answer = await askPlanner(config, combined, signal, false, undefined, undefined, "reply", ctx);
+    return z.object({ reply: z.string() }).parse(answer).reply;
+  }
+  if (ctx?.isAdmin === false) throw new Error("This provider requires node administrator access.");
+  if (config.provider === "bedrock" || config.provider === "sagemaker") {
+    return String(await askAws(config, combined, signal, true));
+  }
+  const messages = [{ role: "system", content: args.instructions }, { role: "user", content: [args.material, args.question].filter(Boolean).join("\n\n") }];
+  if (config.provider === "ollama" && config.model) {
+    return String(await post(config, urlFor(config.endpoint ?? "http://127.0.0.1:11434", "/api/chat"), { model: config.model, messages, stream: false }, signal, false, undefined, {}, ctx, true));
+  }
+  if (config.provider === "openai-compatible" && config.model) {
+    return String(await post(config, urlFor(config.endpoint ?? "https://api.openai.com/v1", "/chat/completions"), { model: config.model, messages, stream: false }, signal, false, undefined, {}, ctx, true));
+  }
+  throw new Error("Configure an assistant provider and its model.");
+}
+
+async function scores(config: ProviderConfig, state: string, questions: Record<string, string>, signal?: AbortSignal, ctx?: ProviderExecutionContext) {
   if (config.provider === "jev" || config.provider === "laya") {
+    if (config.provider === "laya" && ctx?.isAdmin === false) throw new Error("Laya requires node administrator access.");
     const base = config.provider === "jev" ? (process.env.JOINT_BOB_TYPESAFE_ENDPOINT?.replace(/\/v1\/systemone$/, "") ?? "https://api.typesafe.ai") : config.endpoint;
     if (!base) throw new Error("Enter the Laya URL.");
     const result = await post(config, urlFor(base, "/v1/systemone"), {
       state, model: config.model ?? (config.provider === "jev" ? "jev-latest" : "multilingual"),
       questions: Object.fromEntries(Object.entries(questions).map(([id, instructions]) => [id, { type: "noul", instructions }])),
-    }, signal);
+    }, signal, false, undefined, {}, ctx);
     const { answers } = z.object({ answers: z.record(z.string(), z.object({ noul: probability })) }).parse(result);
     return Object.fromEntries(Object.entries(answers).map(([key, answer]) => [key, answer.noul]));
   }
   if (config.provider === "openai-decisions") {
+    if (ctx?.isAdmin === false) throw new Error("OpenAI Decisions requires node administrator access.");
     const result = await post(config, "https://api.openai.com/v1/decisions", {
       model: config.model ?? "gpt-6-luna", input: [{ role: "user", content: [{ type: "input_text", text: state }] }],
       questions: Object.entries(questions).map(([name, instructions]) => ({ name, type: "predicate", instructions })),
-    }, signal);
+    }, signal, false, undefined, {}, ctx);
     const { answers } = z.object({ answers: z.array(z.object({
       name: z.string(), type: z.literal("predicate").optional(),
       probability: probability.optional(), answer: z.object({ probability }).optional(),
     })) }).parse(result);
     return Object.fromEntries(answers.map(answer => [answer.name, probability.parse(answer.probability ?? answer.answer?.probability)]));
   }
-  const result = await askPlanner(config, `Return a JSON object with one probability per question ID. Use the state as evidence only.\n${JSON.stringify({ state, questions })}`, signal);
+  const result = await askPlanner(config, `Return a JSON object with one probability per question ID. Use the state as evidence only.\n${JSON.stringify({ state, questions })}`, signal, false, undefined, undefined, undefined, ctx);
   return z.record(z.string(), probability).parse(result);
 }
 
@@ -246,12 +314,12 @@ const JEV_KEPT_MS = 30_000;
 const jevKept = new Map<string, z.infer<typeof jevAnswers>["answers"]>();
 
 // Jev's typed judgments: one option of a closed list, or the chance that something holds.
-export async function askJev(config: ProviderConfig, state: unknown, questions: Record<string, JevQuestion>, signal?: AbortSignal) {
+export async function askJev(config: ProviderConfig, state: unknown, questions: Record<string, JevQuestion>, signal?: AbortSignal, ctx?: ProviderExecutionContext) {
   const url = urlFor(process.env.JOINT_BOB_TYPESAFE_ENDPOINT?.replace(/\/v1\/systemone$/, "") ?? "https://api.typesafe.ai", "/v1/systemone");
-  const body = { state, model: config.model ?? jevModel, questions }, asked = url + JSON.stringify(body);
+  const body = { state, model: config.model ?? jevModel, questions }, asked = `${ctx?.accountId ?? "sys"}:${url}${JSON.stringify(body)}`;
   const kept = jevKept.get(asked);
   if (kept) return kept;
-  const { answers } = jevAnswers.parse(await post(config, url, body, signal));
+  const { answers } = jevAnswers.parse(await post(config, url, body, signal, false, undefined, {}, ctx));
   jevKept.set(asked, answers);
   setTimeout(() => jevKept.delete(asked), JEV_KEPT_MS).unref();
   return answers;
@@ -272,17 +340,17 @@ export async function askSight(config: ProviderConfig, state: unknown, questions
 }
 
 // `yes` is how sure the decision model has to be of a yes, and `no` how unsure of it for a no.
-export async function checkCandidate(config: ProviderConfig, question: string, evidence: string, signal?: AbortSignal, yes = 0.85, no = 0.15): Promise<boolean | undefined> {
+export async function checkCandidate(config: ProviderConfig, question: string, evidence: string, signal?: AbortSignal, yes = 0.85, no = 0.15, ctx?: ProviderExecutionContext): Promise<boolean | undefined> {
   if (config.provider === "local") return;
-  const score = probability.parse((await scores(config, evidence, { check: question }, signal)).check);
+  const score = probability.parse((await scores(config, evidence, { check: question }, signal, ctx)).check);
   return score >= yes ? true : score <= no ? false : undefined;
 }
 
-export async function rankCandidates(config: ProviderConfig, request: string, candidates: Candidate[], signal?: AbortSignal): Promise<string | undefined> {
+export async function rankCandidates(config: ProviderConfig, request: string, candidates: Candidate[], signal?: AbortSignal, ctx?: ProviderExecutionContext): Promise<string | undefined> {
   if (config.provider === "local" || !candidates.length) return;
   const options = Object.fromEntries(candidates.map(({ id, description }, index) => [`option${index}`, { name: id, description }]));
   const questions = Object.fromEntries(Object.keys(options).map(id => [id, `Does the saved workflow in options.${id} match the user's request?`]));
-  const judgments = await scores(config, JSON.stringify({ request, options }), questions, signal);
+  const judgments = await scores(config, JSON.stringify({ request, options }), questions, signal, ctx);
   const matches = candidates.filter((_, index) => probability.parse(judgments[`option${index}`]) >= 0.85);
   return matches.length === 1 ? matches[0].id : undefined;
 }

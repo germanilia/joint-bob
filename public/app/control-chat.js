@@ -7,6 +7,7 @@ import { elements } from "./elements.js";
 import { focusProject, newConversation, openConversation, projectColor, refreshControlCenter, saveControlCenter } from "./control-center.js";
 import { takeControl } from "./control-lease.js";
 import { answerHands, handsNow, stopHands, undoHands, workOnScreen } from "./bob-hands.js";
+import { initBobSettingsUi } from "./bob-settings-ui.js";
 import { initBobVoice } from "./bob-voice.js";
 import { currentScreen } from "./current-screen.js";
 import { selectProject } from "./project-selection.js";
@@ -539,6 +540,7 @@ async function runAction(message, action, note = "") {
   if (action.id === "team.open" && action.data?.teamId) { window.dispatchEvent(new CustomEvent("open-team-workspace", { detail: { teamId: action.data.teamId, requestId: action.data.requestId ?? null } })); return; }
   if (action.data?.appearance) { applyAppearance(action.data.appearance); toast("Display settings put back"); return; }
   if (action.id === "app.undo") { toast(undoHands() ? "Put back as it was" : "That can only be put back in the window where it was done, before it is reloaded"); return; }
+  if (action.id === "bob.open-settings") { void openSettingsAt("models", action.data?.role).catch((error) => toast.error(error.message)); return; }
   if (action.data?.create) { newConversation(action.data.create.content).catch((error) => toast.error(error.message)); return; }
   // A secret an assistant's setup asks for is entered in its own box, never through the chat.
   if (action.data?.secretRequest) { window.dispatchEvent(new CustomEvent("control-secret-request", { detail: { messageId: message.id, request: action.data.secretRequest } })); return; }
@@ -679,7 +681,7 @@ async function send(text, sent, answerOnly, spoken = false) {
 
 /** What a message asked to see or to have done in the app, done in this page. */
 async function onScreen(work, said) {
-  if (work.goal) return handsResult(workOnScreen(work.goal));
+  if (work.goal) return handsResult(workOnScreen(work.goal, { flowSteps: work.flowSteps, flowName: work.flowName }));
   if (work.open.conversationId) await openConversation(work.open);
   else { await selectProject(work.open.projectId); window.dispatchEvent(new CustomEvent("workspace-place", { detail: { place: "project" } })); }
   return said;
@@ -741,6 +743,42 @@ elements.controlBobGuardButton.addEventListener("click", () => {
   api("/api/control-center/guardian/protect", { method: "POST", body: "{}" }).then(showGuard).catch((error) => toast.error(error.message));
 });
 
+const bobSettingsUi = initBobSettingsUi({
+  container: document.getElementById("bobModelsMount"),
+  memoryMount: document.getElementById("bobMemoryFlowsMount"),
+});
+
+function selectSettingsSection(tabName) {
+  for (const tab of elements.controlChatSettings.querySelectorAll("[data-bob-tab]")) {
+    const active = tab.dataset.bobTab === tabName;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", String(active));
+  }
+  for (const pane of elements.controlChatSettings.querySelectorAll("[data-bob-pane]")) {
+    pane.hidden = pane.dataset.bobPane !== tabName;
+  }
+  if (tabName === "models") void bobSettingsUi.renderModels().catch((error) => toast.error(error.message));
+  if (tabName === "memory") void bobSettingsUi.renderMemoryAndFlows();
+}
+
+for (const tab of elements.controlChatSettings.querySelectorAll("[data-bob-tab]")) {
+  tab.addEventListener("click", () => selectSettingsSection(tab.dataset.bobTab));
+}
+
+async function openSettingsAt(tabName = "models", highlightRole = null) {
+  if (elements.controlChatSettings.hidden) await openSettings();
+  selectSettingsSection(tabName);
+  if (highlightRole) {
+    await bobSettingsUi.renderModels();
+    bobSettingsUi.highlightRole(highlightRole);
+  }
+}
+
+window.addEventListener("bob-open-settings", (event) => {
+  const { tab = "models", role = null } = event.detail ?? {};
+  void openSettingsAt(tab, role).catch((error) => toast.error(error.message));
+});
+
 async function openSettings() {
   showGuard().catch((error) => toast.error(error.message));
   if (!settingsLoaded) {
@@ -751,8 +789,11 @@ async function openSettings() {
   }
   fillSettingsForm();
   elements.controlChatSettings.hidden = !elements.controlChatSettings.hidden;
-  // Rows other modules add to the panel (Telegram) read their own state when it opens.
-  if (!elements.controlChatSettings.hidden) window.dispatchEvent(new CustomEvent("control-settings-opened"));
+  if (!elements.controlChatSettings.hidden) {
+    void bobSettingsUi.renderModels().catch((error) => toast.error(error.message));
+    // Rows other modules add to the panel (Telegram) read their own state when it opens.
+    window.dispatchEvent(new CustomEvent("control-settings-opened"));
+  }
 }
 
 function chosenAgent() {

@@ -4,6 +4,7 @@
 
 import { isMacPlatform } from "../keymap.js";
 import { api } from "./api.js";
+import { isNodeAdmin } from "./node-admin.js";
 import { runChatShortcut, CHAT_SHORTCUT_CONTROLS } from "./chat-shortcuts.js";
 import { navDestinations, teamDestinations } from "./nav-destinations.js";
 import { elements } from "./elements.js";
@@ -27,19 +28,25 @@ const place = (name) => window.dispatchEvent(new CustomEvent("workspace-place", 
 
 const press = (selector) => () => document.querySelector(selector).click();
 
-const windows = [
+const baseWindows = [
   { kind: "destination", title: "Projects window", subtitle: "Workspace window", action: () => { place("projects"); setMobileView("projects"); } },
   { kind: "destination", title: "Conversations window", subtitle: "Workspace window", action: () => { place("project"); setMobileView("sessions"); } },
   { kind: "destination", title: "Messages window", subtitle: "Current conversation", action: () => setMobileView("chat") },
   { kind: "destination", title: "Control center", subtitle: "Every running conversation", action: () => setMobileView("control") },
   { kind: "destination", title: "Recent conversations", subtitle: "Recently opened conversations", action: press("[data-recent-sessions-open]") },
-  ...elements.settingsTabs.map((tab) => ({
-    kind: "settings",
-    title: (tab.querySelector(".settings-tab-label") ?? tab).textContent.trim(),
-    subtitle: "Settings tab",
-    action: () => openSettings(tab.dataset.settingsTab),
-  })),
 ];
+
+function settingsWindowPlaces() {
+  const admin = isNodeAdmin();
+  return elements.settingsTabs
+    .filter((tab) => !tab.hidden && (admin || !tab.hasAttribute("data-admin-only")))
+    .map((tab) => ({
+      kind: "settings",
+      title: (tab.querySelector(".settings-tab-label") ?? tab).textContent.trim(),
+      subtitle: "Settings tab",
+      action: () => openSettings(tab.dataset.settingsTab),
+    }));
+}
 
 const PLACE_DETAILS = {
   inbox: "Needs you, running and to review, in every project",
@@ -87,7 +94,7 @@ function actionResults() {
 }
 
 /** Every page, settings section and command, by its title: what Bob can open when he is asked to (bob-hands.js). */
-export const appPlaces = () => [...placeResults(), ...actionResults(), ...windows];
+export const appPlaces = () => [...placeResults(), ...actionResults(), ...baseWindows, ...settingsWindowPlaces()];
 
 const OPEN_WORDS = /^(?:(?:please|bob|hey|ok|okay|can you|could you)[\s,]+)*(?:open|show(?: me)?|go(?: back)? to|take me(?: back)? to)\s+(?:(?:the|my)\s+)?(.+?)[\s.!?]*$/i;
 const placeName = (text) => text.toLowerCase().replace(/\b(?:page|screen|window|tab|section|settings)\b/g, "").replace(/\s+/g, " ").trim();
