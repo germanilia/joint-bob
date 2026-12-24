@@ -307,8 +307,7 @@ extension Desktop {
         let models = [planner, exporting ? config?.verifier : nil].compactMap { $0 }.joined(separator: " + ")
         let consent = Step(kind: "readPage", target: host, control: models, value: step.target, ifMissing: nil, goal: key)
         guard await approve(consent) else { throw CancellationError() }
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
-        guard running.count == 1, let browser = running.first else { throw MasterError("Open one instance of the requested browser.") }
+        guard let browser = Self.running(id) else { throw MasterError("The browser with that page is not open. Open the page first.") }
         let app = AXUIElementCreateApplication(browser.processIdentifier)
         AXUIElementSetMessagingTimeout(app, 0.15)
         let delays = [0, 200, 450, 800, 1200]

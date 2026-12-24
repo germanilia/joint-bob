@@ -630,7 +630,7 @@ struct Part {
         case "volume":
             return try volume(step.value ?? "")
         case "folder":
-            return try openFolder(step.target)
+            return try await openFolder(step.target, approve: approve)
         case "quit", "hide":
             return try await leave(step)
         case "open":
@@ -717,11 +717,10 @@ struct Part {
     }
 
     // No tab titles, page text or addresses from other tabs go to a model or call history.
-    private func reusePage(_ url: URL, step: Step) async throws -> Step.Browser? {
+    private func reusePage(_ url: URL, step: Step) async throws -> (Step.Browser, NSRunningApplication)? {
         let site = step.goal == nil && Self.sameSite(url, destination: url)
         while true {
             try await checkpoint()
-            let running = NSWorkspace.shared.runningApplications
             if AXIsProcessTrusted(), let current = NSWorkspace.shared.frontmostApplication,
                let browser = Step.Browser.allCases.first(where: { $0.bundleID == current.bundleIdentifier }),
                (step.browser == nil || browser == step.browser), permits(browser.bundleID) {
@@ -729,31 +728,30 @@ struct Part {
                 AXUIElementSetMessagingTimeout(root, 0.15)
                 if let focused = try? attribute(root, kAXFocusedWindowAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID(),
                    let address = try? attribute(focused as! AXUIElement, kAXDocumentAttribute) as? String,
-                   address == url.absoluteString { return browser }
+                   address == url.absoluteString { return (browser, current) }
             }
             // Looking through a browser's tabs needs macOS Automation access. Without it the page
             // opens in a new tab: a system prompt must never interrupt a request.
             let browsers = Step.Browser.allCases.filter { browser in
                 browser != .firefox && (step.browser == nil || browser == step.browser) && permits(browser.bundleID)
-                    && running.contains { $0.bundleIdentifier == browser.bundleID && !$0.isTerminated }
-                    && MacActions.mayScript(browser.bundleID)
-            }
+            }.compactMap { browser in Self.running(browser.bundleID).map { (browser, $0) } }
+                .filter { MacActions.mayScript($0.0.bundleID) }
             if browsers.isEmpty { return nil }
-            let candidate = try await MacActions.tab(url, site: site, browsers: browsers, own: ownTab.address)
+            let open = browsers.map { (id: $0.0.bundleID, pid: $0.1.processIdentifier) }
+            let candidate = try await MacActions.tab(url, site: site, browsers: open, own: ownTab.address)
             if try await checkpoint() { continue }
             // No open tab shows the page, or a browser did not let its tabs be looked through: the page opens in a
             // tab of its own. Bob asks nothing here.
             if candidate == "missing" || candidate == "denied" { return nil }
-            let selected = try await MacActions.tab(url, site: site, browsers: browsers, own: ownTab.address, selected: candidate)
+            let selected = try await MacActions.tab(url, site: site, browsers: open, own: ownTab.address, selected: candidate)
             if try await checkpoint() {
                 throw MasterError("Control changed while selecting a tab. Check the selected tab before continuing.")
             }
-            guard let browser = browsers.first(where: { $0.bundleID == selected }),
-                  let app = running.first(where: { $0.bundleIdentifier == selected }) else {
+            guard let found = browsers.first(where: { $0.0.bundleID == selected }) else {
                 throw MasterError("The browser changed before I could verify the tab. Check it and try again.")
             }
-            try await Self.activate(app)
-            return browser
+            try await Self.activate(found.1)
+            return found
         }
     }
 
@@ -797,8 +795,7 @@ struct Part {
             let name = used.rawValue.capitalized
             return went ? "\(action) in the open \(name) tab." : "Switched to the open \(host) tab in \(name)."
         }
-        if let existing = try await reusePage(url, step: step),
-           let app = workspace.runningApplications.first(where: { $0.bundleIdentifier == existing.bundleID && !$0.isTerminated }) {
+        if let (existing, app) = try await reusePage(url, step: step) {
             let name = existing.rawValue.capitalized
             if try await pageAnswers(in: app) {
                 reused(existing)
@@ -816,10 +813,20 @@ struct Part {
         ownTab.opened = (url, Date())
         ownTab.address = url
         ownTab.browser = browser ?? Step.Browser.allCases.first { $0.bundleID == step.opensIn }
-        if let browser {
+        // macOS hands an address to the copy of a browser that was started first, a hidden one too, whichever is in
+        // front (measured on macOS 26). Then Bob opens the tab himself, in the copy the person sees.
+        let copies = (browser?.bundleID ?? step.opensIn).map { NSRunningApplication.runningApplications(withBundleIdentifier: $0) } ?? []
+        let shown = Self.seen(copies)
+        if let shown, shown != copies.first, try await openTab(url, in: shown) {
+            return "\(action) in \(shown.localizedName ?? "the browser")."
+        }
+        // With only hidden copies running, Bob starts one with a window, also when the request names no browser.
+        let hiddenOnly = shown == nil && !copies.isEmpty
+        if let browser = browser ?? (hiddenOnly ? ownTab.browser : nil) {
             let app = try browserApplication(browser)
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = true
+            configuration.createsNewApplicationInstance = hiddenOnly
             let opened = try await workspace.open([url], withApplicationAt: app, configuration: configuration)
             try Task.checkCancellation()
             guard opened.bundleIdentifier == browser.bundleID, !opened.isTerminated else {
@@ -862,20 +869,38 @@ struct Part {
         return match
     }
 
-    // Resolve again at execution, including on learned workflows. Never relaunch an
-    // existing instance or implicitly select one of several background copies.
+    // An app can run more than once: a test or a tool starts a browser of its own under the same name, without a
+    // window and for hours. macOS never lets such a hidden copy come forward, so it does not count. Of several others
+    // Bob takes the one in front, or else the one whose window lies nearest to the front.
+    static func seen(_ copies: [NSRunningApplication]) -> NSRunningApplication? {
+        let able = copies.filter { !$0.isTerminated && $0.activationPolicy != .prohibited }
+        guard able.count > 1 else { return able.first }
+        if let active = able.first(where: \.isActive) { return active }
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let owners = windows.filter { $0[kCGWindowLayer as String] as? Int == 0 }.compactMap { $0[kCGWindowOwnerPID as String] as? pid_t }
+        return owners.lazy.compactMap { owner in able.first { $0.processIdentifier == owner } }.first ?? able.first
+    }
+
+    // The open app with this bundle identifier, as the person sees it.
+    static func running(_ id: String) -> NSRunningApplication? {
+        seen(NSRunningApplication.runningApplications(withBundleIdentifier: id))
+    }
+
+    // Resolve again at execution, including on learned workflows. Never relaunch an app that is open.
     static func bringForward(_ url: URL) async throws -> NSRunningApplication {
         try Task.checkCancellation()
         let path = url.resolvingSymlinksInPath()
-        let matches = NSWorkspace.shared.runningApplications.filter {
+        let copies = NSWorkspace.shared.runningApplications.filter {
             !$0.isTerminated && $0.bundleURL?.resolvingSymlinksInPath() == path
         }
-        if let running = matches.first(where: \.isActive) ?? (matches.count == 1 ? matches[0] : nil) {
+        if let running = seen(copies) {
             try await activate(running)
             return running
         }
-        guard matches.isEmpty else { throw MasterError("Several copies are running. Bring the intended one forward and try again.") }
-        let opened = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        // With only a hidden copy running, macOS would hand the request to that copy and nothing would show.
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = !copies.isEmpty
+        let opened = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
         try Task.checkCancellation()
         guard !opened.isTerminated, opened.bundleURL?.resolvingSymlinksInPath() == path else {
             throw MasterError("Could not verify the opened application.")
@@ -917,15 +942,14 @@ struct Part {
     }
 
     private func open(_ name: String) async throws -> String {
-        let running = NSWorkspace.shared.runningApplications.filter { app in
-            guard !app.isTerminated, let url = app.bundleURL else { return false }
+        let running = Self.seen(NSWorkspace.shared.runningApplications.filter { app in
+            guard let url = app.bundleURL else { return false }
             return app.bundleIdentifier == name || Self.matches(name, app: url)
-        }
-        if let match = running.first(where: \.isActive) ?? (running.count == 1 ? running[0] : nil) {
-            try await Self.activate(match)
+        })
+        if let running {
+            try await Self.activate(running)
             return "Switched to \(name)."
         }
-        guard running.isEmpty else { throw MasterError("Several apps match \(name). Bring the intended one forward and try again.") }
         _ = try await Self.bringForward(findApp(name))
         return "Opened \(name)."
     }

@@ -101,10 +101,10 @@ extension Desktop {
     private func windowOwner(after previous: Step?) async throws -> NSRunningApplication {
         if let wanted = Self.opened(by: previous) {
             for _ in 0..<30 {
-                let running = NSWorkspace.shared.runningApplications.first { app in
-                    guard !app.isTerminated, app.activationPolicy == .regular, let url = app.bundleURL else { return false }
+                let running = Self.seen(NSWorkspace.shared.runningApplications.filter { app in
+                    guard app.activationPolicy == .regular, let url = app.bundleURL else { return false }
                     return app.bundleIdentifier == wanted || Self.matches(wanted, app: url)
-                }
+                })
                 if let running { return running }
                 try await Task.sleep(for: .milliseconds(100))
             }
@@ -232,20 +232,42 @@ extension Desktop {
             .min { ($0.split(separator: "/").count, $0) < ($1.split(separator: "/").count, $1) }
     }
 
-    func openFolder(_ name: String) throws -> String {
-        guard let folder = Self.folder(name), NSWorkspace.shared.open(folder) else { throw MasterError("Could not open the folder \(name).") }
+    // macOS guards these three. Asked by Bob to open one, it asks the person whether Bob may read what is in it, and Bob
+    // stands still until they answer. Finder needs no permission for them, so it opens them by its own command.
+    private static let guarded = ["Downloads": "opt+cmd+l", "Documents": "shift+cmd+o", "Desktop": "shift+cmd+d"]
+
+    func openFolder(_ name: String, approve: @MainActor (Step) async -> Bool) async throws -> String {
+        guard let folder = Self.folder(name) else { throw MasterError("Could not open the folder \(name).") }
+        guard let keys = Self.guarded[name] else {
+            guard NSWorkspace.shared.open(folder) else { throw MasterError("Could not open the folder \(name).") }
+            return "Opened \(name) in Finder."
+        }
+        let finder = "com.apple.finder", title = FileManager.default.displayName(atPath: folder.path)
+        let open = Self.running(finder).map { app in
+            (Self.value(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute) as? [AXUIElement] ?? []).filter {
+                Self.value($0, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole && Self.value($0, kAXMinimizedAttribute) as? Bool != true
+            }
+        } ?? []
+        if let shown = open.first(where: { Self.value($0, kAXTitleAttribute) as? String == title }) {
+            _ = try await front(finder)
+            guard AXUIElementPerformAction(shown, kAXRaiseAction as CFString) == .success else { throw MasterError("Finder did not bring \(name) forward.") }
+            return "Switched to \(name) in Finder."
+        }
+        // The windows the person has open keep what they show.
+        for (command, keys) in [("File → New Finder Window", "cmd+n"), ("Go → " + name, keys)].suffix(open.isEmpty ? 1 : 2) {
+            _ = try await chooseMenu(Step(kind: "menu", target: finder, control: command, value: keys, ifMissing: nil), approve: approve)
+        }
         return "Opened \(name) in Finder."
     }
 
     // Quitting asks the app to quit, as its own menu does: an app with unsaved work still asks the person about it.
     func leave(_ step: Step) async throws -> String {
         let name = step.target, quit = step.kind == "quit"
-        let running = NSWorkspace.shared.runningApplications.filter { app in
-            guard !app.isTerminated, app.activationPolicy == .regular, let url = app.bundleURL else { return false }
+        let running = Self.seen(NSWorkspace.shared.runningApplications.filter { app in
+            guard app.activationPolicy == .regular, let url = app.bundleURL else { return false }
             return app.bundleIdentifier == name || Self.matches(name, app: url)
-        }
-        guard let app = running.first else { return "\(name) is not open." }
-        guard running.count == 1 else { throw MasterError("Several apps match \(name). Bring the intended one forward and try again.") }
+        })
+        guard let app = running else { return "\(name) is not open." }
         guard app.processIdentifier != getpid(), app.bundleIdentifier != "com.apple.finder" else {
             throw MasterError("Bob does not \(step.kind) \(name).")
         }

@@ -16,7 +16,7 @@ extension Desktop {
     }
 
     func openForTask(_ id: String) async throws {
-        let started = NSRunningApplication.runningApplications(withBundleIdentifier: id).allSatisfy(\.isTerminated)
+        let started = Self.running(id) == nil
         let app = try await front(id)
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.15)
@@ -39,10 +39,7 @@ extension Desktop {
     func window(for bundleID: String) throws -> AXUIElement {
         guard permits(bundleID) else { throw MasterError("Allow \(bundleID) in Settings → Bob Master first.") }
         guard AXIsProcessTrusted() else { throw MasterError("Grant Bob Master Accessibility access in System Settings.") }
-        let applications = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-        guard applications.count == 1, let application = applications.first else {
-            throw MasterError("Open exactly one instance of \(bundleID) first.")
-        }
+        guard let application = Self.running(bundleID) else { throw MasterError("Open \(bundleID) first.") }
         try Self.checkApp(bundleID, url: application.bundleURL)
         let app = AXUIElementCreateApplication(application.processIdentifier)
         AXUIElementSetMessagingTimeout(app, 0.15)

@@ -79,8 +79,7 @@ extension Desktop {
         let known = { (id: String?) in Step.Browser.allCases.first { $0.bundleID == id } }
         guard let browser = step.browser ?? known(front) ?? ownTab.browser ?? known(usual), browser != .firefox,
               permits(browser.bundleID) else { return nil }
-        let running = workspace.runningApplications.filter { $0.bundleIdentifier == browser.bundleID && !$0.isTerminated }
-        return running.count == 1 ? (browser, running[0]) : nil
+        return Self.running(browser.bundleID).map { (browser, $0) }
     }
 
     // The window a browser has in front and the address of the page it shows.
@@ -192,6 +191,20 @@ extension Desktop {
             }
         }
         if let before { _ = AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, before as CFString) }
+        return false
+    }
+
+    // Opens a tab in one copy of a browser with the browser's own keys, which also give a browser without a window one,
+    // and takes it to an address. Says whether the tab went there.
+    func openTab(_ url: URL, in app: NSRunningApplication) async throws -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        try await Self.activate(app)
+        _ = try await pressKeys("cmd+t", in: app)
+        for _ in 0..<20 {
+            try await Task.sleep(for: .milliseconds(100))
+            guard let tab = try? frontTab(of: app), Self.blankTab(tab.address) else { continue }
+            return try await go(app, window: tab.window, from: tab.address, to: url)
+        }
         return false
     }
 
