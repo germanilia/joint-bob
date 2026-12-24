@@ -319,9 +319,6 @@ export function applyFocusUi() {
   syncMobileProjectControls();
   fab.hidden = !enabled;
   menu.hidden = true;
-  for (const [name, panel] of [["projects", elements.projectsPanel], ["chats", elements.chatsPanel]]) {
-    panel.classList.toggle("collapsed", !enabled && document.body.classList.contains(`${name}-collapsed`));
-  }
   if (enabled) {
     if (!toolbarHome.isConnected) elements.chatToolbar.before(toolbarHome);
     chatHost.append(elements.chatToolbar);

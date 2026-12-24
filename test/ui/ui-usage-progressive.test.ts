@@ -1,6 +1,7 @@
 // The Costs dashboard must not leave a person staring at an empty page: totals show as soon as
 // they are read, each grouping fills in when it arrives, one failed grouping does not blank the
 // rest, and a background refresh is watched with a cheap status poll rather than full reloads.
+import { reach } from "./workspace-menus.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -22,7 +23,7 @@ test("totals show while a slow grouping is still loading, and a failed grouping 
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByTestId("usage-open").waitFor();
+  await page.getByTestId("workspace-more-button").waitFor();
 
   const totals = (cost: number, requests = 2) => ({
     apiCostUsd: cost, partial: false, input: 100, output: 50, cacheRead: 10, cacheWrite5m: 0, cacheWrite1h: 0, cacheWriteUnknown: 0,
@@ -63,7 +64,7 @@ test("totals show while a slow grouping is still loading, and a failed grouping 
     await json(route, body);
   });
 
-  await page.getByTestId("usage-open").click();
+  await (await reach(page, "usage-open")).click();
   const dialog = page.getByTestId("usage-dialog");
   await dialog.waitFor({ state: "visible" });
   const firstStat = dialog.locator(".usage-stat strong").first();

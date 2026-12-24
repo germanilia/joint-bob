@@ -15,7 +15,7 @@ import { instructionsChanged } from "../realtime.js";
 import { isPeerUnreachable } from "../peer-availability.js";
 import { getRuntimePeer, runtimeFetch } from "../runtime-peers.js";
 import { app } from "../state.js";
-import { ProjectFileError, resolutionRoot } from "./project-files.js";
+import { ProjectFileError, resolutionRoot } from "../project-file-root.js";
 
 // The file editor sends the conversation it was opened from; instructions do not need one.
 const updateSchema = z.object({ content: z.string(), version: z.string().min(1).max(100), sessionId: z.string().max(300).optional() }).strict();

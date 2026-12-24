@@ -65,6 +65,7 @@ test("Bob's phone shortcuts open Automations, Scheduled and Done without clippin
   });
   assert.ok(paddingAboveChip >= 2, "the selected chip's 2px ring fits above the button");
 
+  await page.getByTestId("control-phone-filter").click();
   await page.getByTestId("control-phone-automations").click();
   await page.getByTestId("automations-list").waitFor({ state: "visible" });
   await page.getByTestId("control-phone-view-back").click();
@@ -362,6 +363,7 @@ test("on a phone the control center is Bob's chat, with chips, an agents sheet a
   await page.getByTestId("control-phone-sheet-close").click();
 
   // Needs me shows only what needs the person.
+  await page.getByTestId("control-phone-filter").click();
   await page.getByTestId("control-chat-importance-important").click();
   await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="control-chat-entry"]')].every((entry) => ["needs-ok", "needs-you", "urgent"].includes(entry.getAttribute("data-importance") ?? "")));
 
@@ -384,7 +386,7 @@ test("a screen between a phone and a desktop reaches the control center from the
   await page.locator("body.bob-chat-page").waitFor();
   assert.equal(await page.getByTestId("control-phone-strip").isVisible(), false, "the phone strip is not shown on a desktop");
   assert.equal(await page.getByTestId("control-phone-back").isVisible(), false);
-  assert.equal(await page.getByTestId("control-center-tabs").isVisible(), true);
+  assert.equal(await page.locator("#workspaceMoreMenu").getByTestId("control-center-tabs").count(), 1, "his pages are under More in the column");
 
   // Narrowing the window keeps the control center and turns it into Bob's chat.
   await page.setViewportSize({ width: 820, height: 900 });
@@ -408,7 +410,7 @@ test("a screen between a phone and a desktop reaches the control center from the
 
   // Back to a desktop: Bob's page, with his pages as a sub-menu in the column; "Bob" is his chat.
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.locator(".ws-places").getByTestId("control-tab-my-dashboard").waitFor({ state: "visible" });
+  await page.locator(".ws-more-places").getByTestId("control-tab-my-dashboard").waitFor({ state: "attached" });
   await openControlCenter(page);
   await page.locator("body.bob-chat-page").waitFor();
   assert.equal(await page.getByTestId("control-phone-strip").isVisible(), false);

@@ -80,6 +80,15 @@ for (const [id, label, show] of [
 }
 strip.after(shortcuts);
 
+// The views and the filters wait behind one button, so the chat has the screen; a dot on it says a filter is on.
+const filterButton = button("", "ghost compact phone-filter", "control-phone-filter", () => {
+  filterButton.setAttribute("aria-expanded", String(elements.controlChat.classList.toggle("phone-filters-open")));
+});
+filterButton.setAttribute("aria-label", "Views and filters");
+filterButton.setAttribute("aria-expanded", "false");
+filterButton.title = "Views and filters";
+head.querySelector(":scope > div").after(filterButton);
+
 const agentChip = button("Bob's agent", "phone-chip phone-agent", "control-phone-agent", () => elements.controlChatSettingsButton.click());
 agentChip.title = "Bob's agent, model and settings";
 elements.controlChatForm.querySelector(".control-chat-project").after(agentChip);

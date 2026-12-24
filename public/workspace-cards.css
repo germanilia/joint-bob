@@ -10,7 +10,7 @@
   /* ---------- the conversation list ---------- */
   body.ws-desktop:not(.focus-ui) #chatsPanel #projectName { font-size: 18px; }
   body.ws-desktop:not(.focus-ui) #chatsPanel .conversation-tabs button { font-size: 13px; }
-  body.ws-desktop:not(.focus-ui) #chatsPanel .new-chat-menu-button { display: inline-grid; place-items: center; flex: 0 0 28px; width: 28px; min-width: 28px; height: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--muted); font-size: 13px; }
+  body.ws-desktop:not(.focus-ui) #chatsPanel .new-chat-menu-button { position: relative; display: inline-grid; place-items: center; flex: 0 0 28px; width: 28px; min-width: 28px; height: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--muted); font-size: 13px; }
   body.ws-desktop:not(.focus-ui) #chatsPanel .new-chat-menu-button:hover { background: var(--field); color: var(--text); }
   body.ws-desktop:not(.focus-ui) #chatsPanel #sessionSearchInput { font-size: 13px; }
   body.ws-desktop:not(.focus-ui) #chatFilters > button > [data-filter-count] { min-width: 0; height: auto; padding: 0; border: 0; background: none; color: var(--muted); font: 600 12.5px/1 var(--sans); }
@@ -19,7 +19,7 @@
   body.ws-desktop:not(.focus-ui) #sessionList .worktree-subsection-title > span { font-size: 13px; }
   body.ws-desktop:not(.focus-ui) #sessionList .worktree-subsection-title button { font-size: 12.5px; }
   body.ws-desktop:not(.focus-ui) #conversationListPane .done-filter { font-size: 13px; }
-  /* The status counters stay in view with words; labels, clusters, Show done and Show scheduled stay behind "Filter". */
+  /* The status counters stay in view with words; labels, clusters, Show done and Show scheduled stay behind the filter button. */
   body.ws-desktop:not(.focus-ui) #conversationListPane:not(.filters-open) > .chat-filters { display: flex; }
   body.ws-desktop:not(.focus-ui) #conversationListPane .chat-filters { flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: 12px; background: var(--field); }
   body.ws-desktop:not(.focus-ui) #conversationListPane .chat-filters button { display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 4px; min-width: 0; padding: 0 5px; border: 0; border-radius: 9px; background: transparent; box-shadow: none; font: 600 12.5px/1 var(--sans); white-space: nowrap; }
@@ -29,8 +29,6 @@
   body.ws-desktop:not(.focus-ui) #conversationListPane .chat-filters button[data-filter="active"]::before { content: "Running"; }
   body.ws-desktop:not(.focus-ui) #conversationListPane .chat-filters button[data-filter="review"]::before { content: "Review"; }
   body.ws-desktop:not(.focus-ui) #conversationListPane .chat-filters button[data-filter="done"]::before { content: "Done"; }
-  body.ws-desktop:not(.focus-ui) #conversationListPane .conversation-filters-toggle { display: inline-flex; width: auto; gap: 6px; padding: 0 11px; font: 600 13.5px/1 var(--sans); }
-  body.ws-desktop:not(.focus-ui) #conversationListPane .conversation-filters-toggle::after { content: "Filter"; }
 
   /* ---------- the conversation ---------- */
   body.ws-desktop:not(.focus-ui) { --read: 15.5px; --read-leading: 1.65; }

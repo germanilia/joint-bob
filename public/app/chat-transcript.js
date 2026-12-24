@@ -884,6 +884,7 @@ function messageAuthor(author) {
   name.className = "message-author";
   name.dataset.testid = "message-author";
   name.textContent = author.email || author.username;
+  name.classList.toggle("own", name.textContent === (state.email || state.username));
   return name;
 }
 
@@ -891,6 +892,8 @@ export function appendMessage(role, text, timestamp = true, attachments = [], re
   elements.messages.querySelector(".empty-state")?.remove();
   if (role === "user") pendingRoutingConfidence = null;
   const presentation = role === "user" ? transcriptMessagePresentation(text, attachments) : { text, attachments: [] };
+  // A picture is shown under the text, so its file name is not repeated as a line.
+  if (presentation.attachments.length && presentation.attachments.every(({ kind }) => kind === "image")) presentation.text = queuedEditableText(presentation.text);
   const bubble = document.createElement("article");
   bubble.className = `message ${role}`;
   bubble.dataset.role = role;

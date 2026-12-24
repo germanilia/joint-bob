@@ -37,7 +37,7 @@ before(async () => {
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText(PROJECT_NAME, { exact: true }).waitFor({ timeout: 20_000 });
+  await page.locator(".project-card", { hasText: PROJECT_NAME }).first().waitFor({ timeout: 20_000 });
   await page.locator(".project-card", { hasText: PROJECT_NAME }).first().click();
   await page.locator(".session-card", { hasText: CONVERSATION_TITLE }).first().click();
   await page.getByText("Scroll reference turn 18 of 18", { exact: false }).waitFor({ timeout: 20_000 });

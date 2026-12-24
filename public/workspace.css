@@ -9,8 +9,6 @@
 :root {
   --ws-need: #8a4f00; --ws-need-fill: #e8a13a; --ws-run: var(--accent); --ws-rev: #5b5bd6;
   --ws-side-width: clamp(244px, 19vw, 288px);
-  /* The conversations column of the Projects place (app/workspace.js syncRail mirrors both widths). */
-  --ws-list-width: clamp(288px, 20vw, 336px);
   --ws-card-radius: 24px;
   --ws-gap: 14px;
 }
@@ -38,17 +36,16 @@
 
 @media (min-width: 701px) {
   /* ---------- the frame ---------- */
-  /* Columns: the left column (places, then the groups or the projects), in Projects the chosen project's
-     conversations, the middle, and the Browser beside it on a wide window. */
+  /* One bar on the left (the places, then the list of the open one), the middle, and the Browser beside it on a wide
+     window. */
   body:not(.focus-ui) .shell {
     /* Larger text widens the columns with it (a column's contents lay out in its width divided by the zoom, so a fixed
        column would truncate every label), but never past a quarter of the window and never below the normal width,
        so the conversation keeps its room. */
     --ws-default-col-side: max(var(--ws-side-width), min(calc(var(--ws-side-width) * var(--ui-zoom-projects, 1)), 25vw));
-    --ws-room-for-side: calc(100vw - 480px - 2 * var(--ws-gap));
-    --ws-col-side: clamp(232px, var(--ws-side-preferred, var(--ws-default-col-side)),
+    --ws-room-for-side: calc(100vw - 420px);
+    --ws-col-side: clamp(288px, var(--ws-side-preferred, var(--ws-default-col-side)),
       max(var(--ws-default-col-side), min(560px, 40vw, var(--ws-room-for-side))));
-    --ws-col-list: max(var(--ws-list-width), min(calc(var(--ws-list-width) * var(--ui-zoom-conversations, 1)), 25vw));
     display: grid;
     grid-template-columns: var(--ws-col-side) minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
@@ -58,22 +55,15 @@
     height: 100dvh;
     padding: var(--ws-gap) var(--ws-gap) var(--ws-gap) 0;
   }
-  /* The list column is there for Inbox and Projects. Home, Costs and Bob's pages take its width too. */
-  body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view) .shell {
-    --ws-room-for-side: calc(100vw - 480px - var(--ws-col-list) - 3 * var(--ws-gap));
-    grid-template-columns: var(--ws-col-side) var(--ws-col-list) minmax(0, 1fr);
-    grid-template-areas: "side-top list main" "side-body list main" "side-foot list main";
-  }
   @media (min-width: 1200px) {
     body:not(.focus-ui).browser-visible .shell {
       --ws-room-for-side: calc(100vw - 640px - 3 * var(--ws-gap));
       grid-template-columns: var(--ws-col-side) minmax(320px, 1fr) minmax(320px, 1.1fr);
       grid-template-areas: "side-top main browser" "side-body main browser" "side-foot main browser";
     }
-    body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view).browser-visible .shell {
-      --ws-room-for-side: calc(100vw - 640px - var(--ws-col-list) - 4 * var(--ws-gap));
-      grid-template-columns: var(--ws-col-side) var(--ws-col-list) minmax(320px, 1fr) minmax(320px, 1.1fr);
-      grid-template-areas: "side-top list main browser" "side-body list main browser" "side-foot list main browser";
+    /* Details opened beside the Browser take their room from it, not from the conversation. */
+    body:not(.focus-ui, .view-control, .ws-home, .costs-page).browser-visible .shell:has(#activityPanel:not([hidden])) {
+      grid-template-columns: var(--ws-col-side) minmax(660px, 2fr) minmax(320px, 1fr);
     }
     body:not(.focus-ui).browser-visible #browserPanel { grid-area: browser; position: static; height: 100%; border-radius: var(--ws-card-radius); }
   }
@@ -83,17 +73,18 @@
   body:not(.focus-ui) .ws-menu #projectNotesButton { display: flex; }
   body:not(.focus-ui) .ws-side { grid-area: side-top; display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 4px 0 6px var(--ws-gap); zoom: var(--ui-zoom-projects, 1); }
   body:not(.focus-ui) .ws-recent { grid-area: side-body; display: flex; flex-direction: column; gap: 1px; min-width: 0; min-height: 0; overflow: hidden auto; padding: 10px 0 0 var(--ws-gap); zoom: var(--ui-zoom-projects, 1); }
-  body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view).ws-column-inbox .ws-list { grid-area: list; display: flex; flex-direction: column; min-width: 0; min-height: 0; zoom: var(--ui-zoom-conversations, 1); }
+  body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view).ws-column-inbox .ws-list { grid-area: side-body; display: flex; flex-direction: column; min-width: 0; min-height: 0; zoom: var(--ui-zoom-conversations, 1); }
   body:not(.focus-ui) .ws-groups { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden auto; scrollbar-width: thin; }
   body:not(.focus-ui) .ws-foot { grid-area: side-foot; display: flex; align-items: center; gap: 2px; min-width: 0; padding: 8px 0 0 var(--ws-gap); zoom: var(--ui-zoom-projects, 1); }
 
   body:not(.focus-ui) :is(#chatPanel, #controlCenterPanel, #workspaceGroupPage) { grid-area: main; min-width: 0; min-height: 0; height: auto; }
 
-  /* What the left column's body holds: the groups (Inbox, the default) or the projects (Projects). In Projects the
-     chosen project's conversations have a column of their own beside it, the height of the window. Nothing in either
-     column scrolls: both lists are one long scroll (app/long-scroll.js). */
+  /* What the bar's body holds: the Inbox's groups, the projects, or the chosen project's conversations; each is one long
+     scroll (app/long-scroll.js). On Home, Costs and Bob's pages it holds the recent projects and the teams. */
   body:not(.focus-ui) .shell > :is(#projectsPanel, #chatsPanel) { display: none; min-width: 0; min-height: 0; max-height: none; animation: none; }
-  body:not(.focus-ui) .shell > :is(#projectsPanel, #chatsPanel) { grid-area: list; margin: 0; }
+  body:not(.focus-ui) .shell > :is(#projectsPanel, #chatsPanel) { grid-area: side-body; margin: 0; }
+  /* Where the bar holds a list, the recent projects give it their place. */
+  body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view) .shell > .ws-recent { display: none; }
   /* Projects drills down in one column: the projects, then the chosen project's conversations. */
   body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view).ws-column-projects.ws-picker .shell > #projectsPanel,
   body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view).ws-column-projects:not(.ws-picker) .shell > #chatsPanel { display: flex; }
@@ -141,8 +132,6 @@
   .ws-version { overflow: hidden; color: var(--muted); font: 400 11px/1.2 var(--mono); white-space: nowrap; text-overflow: ellipsis; }
   .ws-icon-button { width: 28px; min-width: 28px; min-height: 32px; color: var(--muted); }
   .ws-icon-button svg { width: 18px; height: 18px; }
-  .ws-new-button { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 11px 0 8px; border-radius: 10px; font-size: 13.5px; font-weight: 650; }
-  .ws-new-button svg { width: 15px; height: 15px; }
 
   body:not(.focus-ui) .ws-sidebar-toggle { display: inline-flex; flex: none; }
   .ws-sidebar-toggle[aria-expanded="false"] svg { transform: scaleX(-1); }
@@ -151,13 +140,6 @@
     width: var(--ws-gap); margin-right: calc(-1 * var(--ws-gap)); cursor: col-resize; touch-action: none;
   }
 
-  .ws-search { position: relative; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px 0 12px; border-radius: 12px; background: var(--field); color: var(--muted); cursor: text; }
-  .ws-search:focus-within { box-shadow: 0 0 0 2px var(--focus-ring); }
-  .ws-search svg { width: 16px; height: 16px; flex: none; }
-  .ws-search input { min-width: 0; flex: 1; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; box-shadow: none; color: var(--text); font-size: 13.5px; }
-  .ws-search input::placeholder { color: var(--muted); opacity: 0.85; }
-  .ws-search input::-webkit-search-cancel-button { display: none; }
-  .ws-search-key { flex: none; color: var(--muted); font: 500 11px/1 var(--mono); }
 
   .ws-places { display: grid; gap: 1px; }
   .ws-place, .ws-foot .ws-place {
@@ -288,13 +270,14 @@
   body:not(.focus-ui) #projectsPanel .project-search-row .icon-button,
   body:not(.focus-ui) .conversation-filters-toggle {
     position: relative; display: inline-grid; flex: none; place-items: center; width: 32px; min-width: 32px; height: 32px; min-height: 32px; margin: 0;
-    border: 0; border-radius: 10px; background: var(--field); box-shadow: none; color: var(--muted);
+    border: 0; border-radius: 8px; background: none; box-shadow: none; color: var(--muted);
   }
-  body:not(.focus-ui) #projectsPanel .project-search-row .icon-button.primary { background: var(--accent); color: var(--surface); font-size: 17px; font-weight: 500; line-height: 1; }
+  body:not(.focus-ui) #projectsPanel .project-search-row .icon-button.primary { font-size: 20px; font-weight: 400; line-height: 1; }
   body:not(.focus-ui) #projectsPanel .project-search-row .icon-button svg,
   body:not(.focus-ui) .conversation-filters-toggle svg { width: 16px; height: 16px; }
-  body:not(.focus-ui) :is(.conversation-filters-toggle, #allProjectIssuesButton):is(:hover, [aria-expanded="true"], .on) { color: var(--accent); }
-  body:not(.focus-ui) .conversation-filters-toggle[aria-expanded="true"] { background: color-mix(in srgb, var(--accent) 14%, var(--field)); }
+  body:not(.focus-ui) :is(.conversation-filters-toggle, #allProjectIssuesButton, #newProjectButton):hover { background: var(--field); color: var(--text); }
+  body:not(.focus-ui) :is(.conversation-filters-toggle, #allProjectIssuesButton):is([aria-expanded="true"], .on) { color: var(--accent); }
+  body:not(.focus-ui) .conversation-filters-toggle[aria-expanded="true"] { background: var(--field); }
   body:not(.focus-ui) .conversation-filters-toggle[hidden] { display: none; }
   body:not(.focus-ui) .conversation-filters-count {
     position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
@@ -356,7 +339,7 @@
 
   /* Workspace headings stay visible while their indented project rows scroll underneath. */
   body:not(.focus-ui) #projectList .project-group { gap: 2px; min-width: 0; }
-  body:not(.focus-ui) #projectList .project-group + .project-group { margin-block-start: 6px; padding-block-start: 6px; border-block-start: 1px solid var(--line); }
+  body:not(.focus-ui) #projectList .project-group + .project-group { margin-block-start: 10px; padding-block-start: 0; border-block-start: 0; }
   body:not(.focus-ui) #projectList .project-group > .list-row { margin-inline-start: 20px; }
   body:not(.focus-ui) #projectList .project-group > .list-row + .list-row { border-top: 0; }
   body:not(.focus-ui) #projectList .project-group-summary {
@@ -372,10 +355,6 @@
   }
   body:not(.focus-ui) #projectList .project-group-summary > span:first-of-type {
     display: block; min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  /* The workspace's own colour. */
-  body:not(.focus-ui) #projectList .project-group:not(.empty-workspaces) > .project-group-summary > span:first-of-type::before {
-    content: ""; display: inline-block; width: 8px; height: 8px; margin-inline-end: 8px; border-radius: 50%; background: var(--project-hue, var(--accent));
   }
   body:not(.focus-ui) #projectList .empty-workspaces .project-group-summary { color: var(--muted); }
   body:not(.focus-ui) #projectList .project-group-count {
@@ -423,7 +402,6 @@
   body:not(.focus-ui) #projectList .project-running-badge { color: color-mix(in srgb, var(--live) 50%, var(--text)); }
   body:not(.focus-ui) #projectList .project-card-heading { flex-wrap: nowrap; align-items: center; margin-bottom: 2px; }
   body:not(.focus-ui) #projectList .project-card-heading strong { flex: 0 1 auto; margin: 0; }
-  body:not(.focus-ui) #sessionList .session-card > span,
   body:not(.focus-ui) #projectList .project-card > span { display: block; overflow: hidden; font-size: 11.5px; line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; }
   body:not(.focus-ui) #projectList .project-card > span { font-family: var(--sans); }
   /* A project's second line: its folder, then what there is to say about it (syncing, locked, at home). "Not shared"
@@ -459,34 +437,27 @@
     body:not(.focus-ui) :is(#projectList, #sessionList) .pin-button:not(.pinned) { display: none; }
   }
   /* A conversation's sub-agent conversations open from the count at the end of its row; it never moves. */
-  body:not(.focus-ui) #sessionList .session-children-toggle { right: 4px; width: 30px; min-width: 30px; padding: 0; opacity: 1; color: var(--muted); font: 600 10.5px/1 var(--mono); }
+  body:not(.focus-ui) #sessionList .session-children-toggle { right: 4px; width: 30px; min-width: 30px; padding: 0; opacity: 1; color: var(--muted); font: 500 12px/1 var(--sans); }
   body:not(.focus-ui) #sessionList .list-row[data-session-depth="1"] .session-card { min-height: 0; }
   /* Its sub-agent steps are a line of their own under the card, so the card's second line (date, agent, status such as
      Running) is never shortened to make room for them. */
-  body:not(.focus-ui) #sessionList .agent-run-toggle[aria-expanded="false"] { margin-left: 12px; }
-  body:not(.focus-ui) #sessionList .agent-run-toggle[aria-expanded="true"] { margin-left: 10px; }
+  body:not(.focus-ui) #sessionList .agent-run-toggle { margin: -4px 8px 6px 10px; }
   body:not(.focus-ui) #sessionList .agent-run-list { margin-left: 10px; }
   /* Notes: the queue's explanation is one line until the pointer or the focus is on the queue, so the notes keep the column. */
   body:not(.focus-ui) #quickNotesQueue .quick-note-queue-hint { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   body:not(.focus-ui) #quickNotesQueue:is(:hover, :focus-within) .quick-note-queue-hint { white-space: normal; }
   /* Worktree actions wrap in a narrow conversation column. */
-  body:not(.focus-ui) #chatsPanel .worktree-subsection-title { flex-wrap: wrap; gap: 4px; margin: 2px 0 2px 10px; }
+  body:not(.focus-ui) #chatsPanel .worktree-subsection-title { flex-wrap: wrap; gap: 4px; margin: 2px 0 0 2px; }
   body:not(.focus-ui) #chatsPanel .worktree-subsection-title::after { display: none; }
   body:not(.focus-ui) #chatsPanel .worktree-subsection-title > span { flex: 0 0 auto; margin-right: auto; font-size: 13px; }
   body:not(.focus-ui) #chatsPanel .worktree-subsection-title > button { min-width: 0; min-height: 24px; padding: 0 5px; font: 600 11.5px/1 var(--sans); white-space: nowrap; }
 
-  /* Each column folds on its own chevron ([ and ]). The left column folds to a rail of icons with its expand button;
-     a window too narrow for both columns folds it by itself (.ws-auto-rail, app/workspace.js syncRail). The
-     conversations fold to a strip with theirs. */
+  /* The bar folds to a rail of icons ([ or its own button); a window too narrow for it and a readable conversation folds
+     it by itself (.ws-auto-rail, app/workspace.js syncRail). A place with a list opens it again. */
   body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .shell { --ws-col-side: 64px; }
-  body:not(.focus-ui).chats-collapsed.ws-column-projects:not(.ws-picker) .shell { --ws-col-list: 40px; }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) :is(.ws-title, .ws-search, .ws-place-label, .ws-place-note, .ws-me-copy, .ws-me > svg, .ws-recent) { display: none !important; }
-  .ws-search-rail { display: none; }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 36px; margin: 0 auto; padding: 0; border: 0; border-radius: 12px; background: transparent; box-shadow: none; color: var(--muted); }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail:hover { background: var(--field); color: var(--text); }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail svg { width: 18px; height: 18px; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) :is(.ws-title, .ws-places .ws-place-label, .ws-place-note, .ws-me-copy, .ws-me > svg, .ws-recent) { display: none !important; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .shell > :is(.ws-recent, .ws-list, #projectsPanel, #chatsPanel) { display: none !important; }
   body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-brand { flex-direction: column; justify-content: center; padding-inline: 0; }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-new-button { width: 32px; padding: 0; justify-content: center; font-size: 0; }
   body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) :is(.ws-place, .ws-me) { justify-content: center; padding: 0; }
   /* Folded, the foot stacks: the person (themes) over the Settings gear, both still one click away. */
   body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-foot { flex-direction: column; }
@@ -533,7 +504,7 @@
   body:not(.focus-ui) #chatPanel::before {
     content: ""; grid-area: 1 / 1 / -1 / 2; border-radius: var(--ws-card-radius); background: var(--panel); box-shadow: var(--shadow-soft); pointer-events: none;
   }
-  body:not(.focus-ui) #chatPanel:has(> .messages-wrap > #activityPanel:not([hidden])):not(:has(> .messages-wrap.activity-floating)) {
+  body:not(.focus-ui) #chatPanel:has(> .messages-wrap > #activityPanel:not([hidden])) {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "popup details" "head details" "lease details" "msgs details" "reconnect details" "routing details" "strip details" "lock details" "done details" "login details" "composer details";
   }
@@ -602,21 +573,18 @@
   body:not(.focus-ui) .ws-head-actions #activityOverviewButton {
     display: inline-flex; align-items: center; gap: 6px; width: auto; min-width: 0; padding: 0 12px;
     border: 0; border-radius: 999px;
-    background: color-mix(in srgb, var(--accent) 12%, var(--panel));
-    box-shadow: inset 0 0 0 1px var(--line-strong);
+    background: transparent;
     color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap;
   }
-  body:not(.focus-ui) .ws-head-actions #activityOverviewButton:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 20%, var(--panel)); }
   body:not(.focus-ui) .ws-head-actions #activityOverviewButton svg { width: 15px; height: 15px; flex: none; }
   body:not(.focus-ui) .ws-head-actions #activityOverviewButton[aria-busy="true"] {
-    box-shadow: inset 0 0 0 1px var(--amber);
     background: color-mix(in srgb, var(--amber) 14%, var(--panel));
   }
-  body:not(.focus-ui) .ws-head-actions #abortButton { display: inline-flex; align-items: center; gap: 6px; width: auto; min-width: 0; padding: 0 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); color: var(--danger); font-size: 13.5px; font-weight: 600; }
+  body:not(.focus-ui) .ws-head-actions #abortButton { display: inline-flex; align-items: center; gap: 6px; width: auto; min-width: 0; padding: 0 12px; border-radius: 10px; color: var(--danger); font-size: 13.5px; font-weight: 600; }
   body:not(.focus-ui) .ws-head-actions #abortButton:disabled { display: none; }
   body:not(.focus-ui) .ws-head-actions #abortButton svg { width: 15px; height: 15px; }
   body:not(.focus-ui) .ws-head-actions .ws-label { display: inline; }
-  body:not(.focus-ui) .ws-head-actions :is(#chatDoneButton, #chatMarkReviewedButton) { display: inline-flex; width: auto; gap: 6px; padding: 0 12px; border-radius: 10px; background: transparent; box-shadow: inset 0 0 0 1px var(--line); font-size: 13.5px; font-weight: 600; }
+  body:not(.focus-ui) .ws-head-actions :is(#chatDoneButton, #chatMarkReviewedButton) { display: inline-flex; width: auto; gap: 6px; padding: 0 12px; border-radius: 10px; background: transparent; box-shadow: none; font-size: 13.5px; font-weight: 600; }
   body:not(.focus-ui) .ws-head-actions :is(#chatDoneButton, #chatMarkReviewedButton) .chat-action-label { display: inline; }
   body:not(.focus-ui) .ws-head-actions :is(#chatDoneButton, #chatMarkReviewedButton) svg { width: 16px; height: 16px; }
   body:not(.focus-ui) .ws-head-actions #activityToggleButton { display: inline-grid; place-items: center; width: 34px; min-width: 34px; padding: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--muted); }
@@ -724,30 +692,21 @@
     width: clamp(280px, var(--activity-preferred-width, clamp(300px, 24vw, 360px)), 42vw);
     /* Larger text (the conversation's and the column's own size) must not squeeze the conversation: the column never
        takes more than about a third of the window, whatever the zoom. */
-    max-width: calc(36vw / var(--ui-zoom-chat, 1) / var(--ui-zoom-activity, 1));
+    max-width: max(280px, calc(36vw / var(--ui-zoom-chat, 1) / var(--ui-zoom-activity, 1)));
     border: 0; border-radius: var(--ws-card-radius); background: var(--panel); box-shadow: var(--shadow-soft); overflow: hidden;
   }
-  /* Narrow windows, or beside the Browser: it floats over the thread, between the header and the message box, so
-     Mark done, ⋯ and the composer stay in reach. */
-  body:not(.focus-ui) #chatPanel > .messages-wrap.activity-floating > #activityPanel,
-  body:not(.focus-ui) #chatPanel:has(> .messages-wrap.activity-floating) > .messages-wrap > #activityPanel {
-    grid-area: msgs; position: absolute; z-index: 6; inset: 0 0 0 auto; width: min(92%, var(--activity-preferred-width, 360px)); max-width: none; box-shadow: var(--shadow);
-  }
   /* The column's controls are drawn from the theme's ink over its panel, so every theme gives them the same contrast
-     (measured, test/ui/ui-workspace-layout.test.ts): labels at least 7:1 on their fill, the outlines of the segments'
-     track, the lit segment and the buttons at least 3:1 against what is around them. */
+     (measured, test/ui/ui-workspace-layout.test.ts): labels at least 7:1 on their fill. Fills set them apart, not lines. */
   body:not(.focus-ui) #activityPanel {
-    --ctl-fill: color-mix(in srgb, var(--text) 8%, var(--panel));
-    --ctl-fill-hover: color-mix(in srgb, var(--text) 15%, var(--panel));
-    --ctl-edge: color-mix(in srgb, var(--text) 56%, var(--panel));
+    --ctl-fill: color-mix(in srgb, var(--text) 7%, var(--panel));
+    --ctl-fill-hover: color-mix(in srgb, var(--text) 13%, var(--panel));
     --ctl-ink: color-mix(in srgb, var(--text) 88%, var(--panel));
-    --ctl-on: color-mix(in srgb, var(--accent) 20%, var(--panel));
+    --ctl-on: color-mix(in srgb, var(--text) 16%, var(--panel));
+    --ctl-knob: color-mix(in srgb, var(--text) 62%, var(--panel));
   }
-  /* Light ink on a dark panel reaches the same contrast with less of it. */
-  :root[data-theme="dark"] body:not(.focus-ui) #activityPanel { --ctl-edge: color-mix(in srgb, var(--text) 42%, var(--panel)); }
   /* First line: the segments. Second line: Browser, Terminal, Share, Schedule. */
   body:not(.focus-ui) #activityPanel > .activity-panel-header { flex-wrap: wrap; gap: 8px 6px; padding: 16px 14px 10px 16px; border-bottom: 1px solid var(--line); }
-  body:not(.focus-ui) #activityPanel .activity-tabs { flex: 1; display: flex; gap: 2px; min-width: 0; padding: 3px; border-radius: 12px; background: var(--ctl-fill); box-shadow: inset 0 0 0 1px var(--ctl-edge); }
+  body:not(.focus-ui) #activityPanel .activity-tabs { flex: 1; display: flex; gap: 2px; min-width: 0; padding: 3px; border-radius: 12px; background: var(--ctl-fill); }
   body:not(.focus-ui) #activityPanel .activity-tabs > button {
     display: flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 4px; min-width: 0; min-height: 30px; height: 30px; padding: 0 4px;
     border: 0; border-radius: 9px; background: transparent; color: var(--ctl-ink); font-size: 12.5px; font-weight: 600; white-space: nowrap;
@@ -755,9 +714,9 @@
   body:not(.focus-ui) #activityPanel .activity-tabs > button > svg { display: none; }
   body:not(.focus-ui) #activityPanel .activity-tabs > button > span { display: inline; }
   body:not(.focus-ui) #activityPanel .activity-tabs > button:hover:not([aria-selected="true"]) { background: var(--ctl-fill-hover); color: var(--text); }
-  /* The selected segment gets a tinted fill and neutral outline. */
+  /* The selected segment is the one with a fill. */
   body:not(.focus-ui) #activityPanel .activity-tabs > button[aria-selected="true"] {
-    border: 0; background: var(--ctl-on); box-shadow: inset 0 0 0 1.5px var(--muted); color: var(--text); font-weight: 700;
+    border: 0; background: var(--ctl-on); color: var(--text); font-weight: 600;
   }
   body:not(.focus-ui) #activityPanel .ws-seg-count { color: inherit; font-size: 11px; font-weight: 700; }
   body:not(.focus-ui) #activityPanel .ws-seg-count[hidden] { display: none; }
@@ -767,7 +726,7 @@
   body:not(.focus-ui) #activityPanel > .activity-panel-header { container: details-head / inline-size; }
   /* The quiet buttons inside the cards (View, Edit, Update summary, the summary's model, Add to knowledge, Dismiss). */
   body:not(.focus-ui) #activityPanel :is(.activity-summary-actions, .activity-instructions-actions, .activity-rule-actions) > button {
-    min-height: 28px; padding: 2px 10px; border: 0; border-radius: 8px; background: var(--ctl-fill); box-shadow: inset 0 0 0 1px var(--ctl-edge); color: var(--text);
+    min-height: 28px; padding: 2px 10px; border: 0; border-radius: 8px; background: var(--ctl-fill); color: var(--text);
   }
   body:not(.focus-ui) #activityPanel :is(.activity-summary-actions, .activity-instructions-actions, .activity-rule-actions) > button:hover:not(:disabled) { background: var(--ctl-fill-hover); }
   body:not(.focus-ui) #activityPanel .activity-rule-actions > button:not(.ghost) { background: var(--btn-bg); box-shadow: none; color: var(--btn-fg); }
@@ -803,7 +762,7 @@
   .ws-card-head-actions > button {
     display: inline-flex !important; align-items: center; gap: 5px; width: auto !important; min-width: 0 !important;
     min-height: 26px !important; height: 26px; padding: 0 9px !important;
-    border: 0; border-radius: 8px; background: var(--ctl-fill) !important; box-shadow: inset 0 0 0 1px var(--ctl-edge) !important;
+    border: 0; border-radius: 8px; background: var(--ctl-fill) !important;
     color: var(--text); font-size: 11.5px; font-weight: 600; line-height: normal !important;
   }
   .ws-card-head-actions > button svg { width: 13px; height: 13px; }
@@ -840,7 +799,7 @@
   .ws-btn-sm {
     display: inline-flex; align-items: center; justify-content: center; gap: 5px;
     min-height: 26px; height: 26px; padding: 0 9px; border: 0; border-radius: 8px;
-    background: var(--ctl-fill); box-shadow: inset 0 0 0 1px var(--ctl-edge);
+    background: var(--ctl-fill);
     color: var(--text); font-size: 11.5px; font-weight: 600; white-space: nowrap; text-decoration: none;
   }
   .ws-btn-sm:hover:not(:disabled) { background: var(--ctl-fill-hover); }
@@ -961,7 +920,7 @@
   .ws-pane-actions > button {
     display: inline-flex !important; align-items: center; gap: 5px; width: auto !important; min-width: 0 !important;
     min-height: 26px !important; height: 26px; padding: 0 9px !important;
-    border: 0; border-radius: 8px; background: var(--ctl-fill) !important; box-shadow: inset 0 0 0 1px var(--ctl-edge) !important;
+    border: 0; border-radius: 8px; background: var(--ctl-fill) !important;
     color: var(--text); font-size: 12px; font-weight: 600; line-height: normal !important;
   }
   .ws-pane-actions > button svg { width: 14px; height: 14px; }
@@ -977,37 +936,15 @@
   .ws-switch-row + .ws-switch-row { box-shadow: inset 0 1px 0 var(--line); }
   .ws-switch-row > span { min-width: 0; flex: 1; }
   .ws-switch-row:disabled { opacity: 0.5; }
-  /* Off: an outlined track with an ink knob; on: the accent with the panel's colour for the knob. Both read in every theme. */
-  .ws-switch { position: relative; flex: none; width: 40px; height: 24px; border-radius: 12px; background: var(--ctl-fill, var(--paper-raised)); box-shadow: inset 0 0 0 1.5px var(--ctl-edge, var(--line-strong)); transition: background 0.2s; }
-  .ws-switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 16px; height: 16px; border-radius: 50%; background: var(--ctl-edge, var(--muted)); transition: left 0.2s, background 0.2s; }
-  .ws-switch-row[aria-checked="true"] .ws-switch { background: var(--accent); box-shadow: none; }
+  /* Off: a grey track with an ink knob; on: the accent with the panel's colour for the knob. Both read in every theme. */
+  .ws-switch { position: relative; flex: none; width: 40px; height: 24px; border-radius: 12px; background: var(--ctl-on, var(--paper-raised)); transition: background 0.2s; }
+  .ws-switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 16px; height: 16px; border-radius: 50%; background: var(--ctl-knob, var(--muted)); transition: left 0.2s, background 0.2s; }
+  .ws-switch-row[aria-checked="true"] .ws-switch { background: var(--accent); }
   .ws-switch-row[aria-checked="true"] .ws-switch::after { left: 20px; background: var(--panel); }
-
-  /* Large text on a window that is not wide enough for both: the details float over the thread, as below 1024 px, so
-     the conversation keeps a readable width (app/workspace.js sets the class). */
-  body:not(.focus-ui).ws-details-float #chatPanel:has(> .messages-wrap > #activityPanel:not([hidden])):not(:has(> .messages-wrap.activity-floating)) {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "popup" "head" "lease" "msgs" "reconnect" "routing" "strip" "lock" "done" "login" "composer";
-  }
-  body:not(.focus-ui).ws-details-tucked #chatPanel > .messages-wrap > #activityPanel { display: none; }
-  body:not(.focus-ui).ws-details-tucked .ws-head-actions #activityToggleButton.active { background: transparent; color: var(--muted); }
-  body:not(.focus-ui).ws-details-float #chatPanel > .messages-wrap > #activityPanel {
-    grid-area: msgs; position: absolute; z-index: 6; inset: 0 8px 0 auto; width: min(92%, var(--activity-preferred-width, 360px)); max-width: none; box-shadow: var(--shadow);
-  }
-
-  /* Below 1200 px the column is at its narrowest width: New keeps its icon so the name fits beside it. */
-  @media (max-width: 1199px) {
-    .ws-new-button { width: 32px; padding: 0; justify-content: center; font-size: 0; }
-    .ws-new-button svg { width: 17px; height: 17px; }
-  }
-  /* While the column is narrow (under about 250 px) the search box keeps its words, not the key. */
-  @media (max-width: 1320px) {
-    .ws-search-key { display: none; }
-  }
 
   /* ---------- 701–1023 px: a narrower column; the details float over the conversation ---------- */
   @media (max-width: 1023px) {
-    :root { --ws-side-width: 232px; --ws-gap: 10px; }
+    :root { --ws-side-width: 288px; --ws-gap: 10px; }
     body:not(.focus-ui) #chatPanel > .chat-topbar { padding: 18px 16px 0 20px; }
     body:not(.focus-ui) #chatPanel .chat-project-name { display: none; }
     body:not(.focus-ui) .ws-head-actions :is(#chatDoneButton, #chatMarkReviewedButton) .chat-action-label { display: none; }
@@ -1016,18 +953,7 @@
     body:not(.focus-ui) .ws-head-actions #activityOverviewButton { width: 34px; padding: 0; justify-content: center; }
     body:not(.focus-ui) .ws-group-page { padding: 22px 20px 14px; }
     .ws-name { font-size: 17px; }
-    .ws-new-button { width: 32px; padding: 0; justify-content: center; font-size: 0; }
-    .ws-new-button svg { width: 17px; height: 17px; }
-    /* The details float over the thread, as the activity pane did on a narrow window; the header and the message box
-       stay in reach. */
-    body:not(.focus-ui) #chatPanel:has(> .messages-wrap > #activityPanel:not([hidden])):not(:has(> .messages-wrap.activity-floating)) {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-areas: "popup" "head" "lease" "msgs" "reconnect" "routing" "strip" "lock" "done" "login" "composer";
-    }
-    body:not(.focus-ui) #chatPanel > .messages-wrap > #activityPanel {
-      grid-area: msgs; position: absolute; z-index: 6; inset: 0 8px 0 auto; width: min(92%, var(--activity-preferred-width, 360px)); max-width: none; box-shadow: var(--shadow);
-    }
-    /* The control center keeps its own narrow layout (control-phone.js) inside the middle. */
+        /* The control center keeps its own narrow layout (control-phone.js) inside the middle. */
     body:not(.focus-ui).view-control .shell > #controlCenterPanel { position: relative; }
   }
 }
@@ -1131,7 +1057,7 @@ body:not(.focus-ui) .ws-state-heading {
   }
   body.costs-page:not(.focus-ui) #usageDialog[open] > .usage-card { width: 100%; height: 100%; max-height: none; }
   /* The page is Costs: the column lights it, not the control center's view under it. */
-  body.costs-page:not(.focus-ui) .ws-places > #controlTabs .control-tab.active { background: transparent; color: var(--muted); }
+  body.costs-page:not(.focus-ui) .ws-more-places > #controlTabs .control-tab.active { background: transparent; color: var(--muted); }
 }
 
 /* The Inbox's own groups and rows: Scheduled and Done, row tags and menu, the grouping bar, project sections and folders. */

@@ -4,6 +4,7 @@
 // The board is answered by the test, so the cards are known. Spec: docs/superpowers/specs/2026-11-10-ui-redo-paper-design.md.
 import assert from "node:assert/strict";
 import { openControlCenter } from "./open-control-center.js";
+import { reach } from "./workspace-menus.js";
 import { type ChildProcess } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -356,14 +357,15 @@ test("Bob's page: his chat is his own place, the head carries his switch and set
   assert.equal(await page.getByTestId("workspace-groups").isVisible(), false);
   // Bob is not a place of the column: his floating button is the way to him, and it steps aside on his own page.
   assert.equal(await page.getByTestId("projects-open-control-center-button").isVisible(), false);
-  assert.equal(await page.locator('[data-testid="workspace-places"] .ws-place').first().getAttribute("data-testid"), "workspace-nav-home-button");
-  // Dashboards and Assistants are places of their own; his memory opens from his chat.
-  const stage = page.locator(".ws-places");
+  assert.equal(await page.locator('[data-testid="workspace-places"] .ws-place').first().getAttribute("data-testid"), "workspace-new-button");
+  // Dashboards and Assistants open from More; his memory opens from his chat.
+  const stage = page.locator(".ws-more-places");
+  await page.getByTestId("workspace-more-button").click();
   for (const testid of ["control-tab-my-dashboard", "control-tab-assistants"]) {
     assert.equal(await stage.getByTestId(testid).isVisible(), true, testid);
-    assert.equal((await stage.getByTestId(testid).boundingBox())!.x, (await page.getByTestId("workspace-projects-button").boundingBox())!.x, `${testid} is not indented under Bob`);
   }
   for (const testid of ["control-tab-live", "control-tab-automations", "control-tab-memory", "control-tab-dashboards"]) assert.equal(await stage.getByTestId(testid).isVisible(), false, `${testid} is not a place`);
+  await page.keyboard.press("Escape");
   await page.getByTestId("bob-memory-button").click();
   await page.locator("#controlView-memory").waitFor({ state: "visible" });
   await openControlCenter(page);
@@ -388,7 +390,7 @@ test("Bob's page: his chat is his own place, the head carries his switch and set
   if (process.env.BOB_PAGE_SHOT) await page.screenshot({ path: process.env.BOB_PAGE_SHOT });
 
   // Another of his pages hides the chat; the column and the place stay.
-  await stage.getByTestId("control-tab-my-dashboard").click();
+  await (await reach(page, "control-tab-my-dashboard")).click();
   await page.locator("#controlView-my-dashboard").waitFor({ state: "visible" });
   assert.equal(await stage.getByTestId("control-tab-my-dashboard").getAttribute("aria-selected"), "true");
   // Dashboards is one place with two lists: the person's own, and the projects'.
@@ -411,7 +413,7 @@ test("Bob's page: his chat is his own place, the head carries his switch and set
   await page.locator("body.bob-chat-page").waitFor();
 
   // The view opened last opens again after a reload.
-  await stage.getByTestId("control-tab-my-dashboard").click();
+  await (await reach(page, "control-tab-my-dashboard")).click();
   await savedView("my-dashboard");
   await page.reload();
   await page.locator("body.view-control.bob-desk").waitFor();

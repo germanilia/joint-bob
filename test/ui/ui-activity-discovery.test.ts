@@ -65,13 +65,15 @@ test("steps and btw are discoverable and markers reveal steps from other panes",
       assert.equal(await page.getByTestId("details-story-tab").getAttribute("aria-selected"), "false");
     });
 
-    await t.test("a marker reveals steps even when the details were tucked with another pane open", async () => {
+    await t.test("the steps of a turn are revealed when another pane is open", async () => {
       await page.getByTestId("details-story-tab").click();
-      await page.evaluate(() => document.body.classList.add("ws-details-tucked"));
-      await page.getByTestId("discovery-marker").click();
+      await page.evaluate(async () => {
+        // @ts-expect-error browser module URL
+        const activity = await import("/app/activity-panel.js");
+        activity.revealActivityGroup(document.querySelector("[data-testid=discovery-group]"));
+      });
       await page.getByTestId("activity-list").waitFor();
       assert.equal(await page.getByTestId("details-story").isVisible(), false);
-      assert.equal(await page.locator("body.ws-details-tucked").count(), 0);
       const inView = await page.getByTestId("discovery-group").evaluate((group) => {
         const box = group.getBoundingClientRect();
         const panel = document.querySelector("#activityPanel")!.getBoundingClientRect();

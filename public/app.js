@@ -11,7 +11,7 @@ import { focusTopmostInput } from "./app/focus-input.js";
 import { openSpotlight } from "./app/spotlight.js";
 import { openPendingReviews } from "./app/reviews.js";
 import { elements } from "./app/elements.js";
-import { toggleControlView, togglePanel } from "./app/layout.js";
+import { toggleControlView, toggleSidebar } from "./app/layout.js";
 import { openRecentSessions } from "./app/recents.js";
 import { openRunningConversationsDialog } from "./app/running.js";
 import { startNewHarnessConversation, startGlobalConversation } from "./app/new-session.js";
@@ -149,8 +149,8 @@ installShortcuts({
   runningConversations: () => { void openRunningConversationsDialog().catch((error) => toast(error.message)); },
   settings: () => { void openSettings().catch((error) => toast(error.message)); },
   focusInput: focusTopmostInput,
-  toggleProjects: () => togglePanel("projects"),
-  toggleChats: () => togglePanel("chats"),
+  toggleProjects: () => toggleSidebar(),
+  toggleChats: () => elements.activityToggleButton.click(),
   newProject: () => elements.newProjectButton.click(),
   newConversation: () => { void startGlobalConversation().catch((error) => toast(error.message)); },
   newPiChat: () => { void startNewHarnessConversation("pi").catch((error) => toast(error.message)); },

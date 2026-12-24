@@ -139,13 +139,13 @@ test("the sidebar and the conversations have independent collapse and expand sho
 
   await showProjects(page);
   await page.locator(".project-card", { hasText: "Internal Assistant" }).click();
-  await page.getByTestId("chats-panel-collapse-button").waitFor();
+  // ] opens and closes the details beside a conversation.
+  const details = page.getByTestId("chat-activity-toggle");
+  const open = await details.getAttribute("aria-expanded");
   await page.keyboard.press("Control+Alt+]");
-  await page.getByTestId("chats-panel-expand-button").waitFor();
-  assert.equal(await collapsed("chats"), true);
+  assert.notEqual(await details.getAttribute("aria-expanded"), open);
   await page.keyboard.press("Control+Alt+]");
-  await page.getByTestId("chats-panel-expand-button").waitFor({ state: "hidden" });
-  assert.equal(await collapsed("chats"), false);
+  assert.equal(await details.getAttribute("aria-expanded"), open);
   await page.getByTestId("chats-back-button").click();
 });
 
@@ -493,6 +493,8 @@ test("a phone reloads conversations missed while its watch socket was disconnect
     // 720px is the desktop workspace now: the project list is in its left column, without the old bottom bar.
     await waitForAppStarted(mobilePage);
     if (await mobilePage.getByTestId("nav-projects-button").isVisible()) await mobilePage.getByTestId("nav-projects-button").click();
+    // The bar is folded beside the content at this width: Projects opens it.
+    else await mobilePage.getByTestId("workspace-projects-button").click();
     await showProjects(mobilePage);
     await mobilePage.locator("#projectsPanel").waitFor();
     await mobilePage.locator(".project-card", { hasText: project.name }).first().click();

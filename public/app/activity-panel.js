@@ -15,7 +15,7 @@ import { state } from "./state.js";
 
 // Below this width the panel floats over the transcript instead of sharing the row (workspace.css floats the details
 // column there; styles.css's own float starts at 900px, for the layouts the workspace does not cover).
-const OVERLAY_QUERY = window.matchMedia("(max-width: 1023px)");
+const OVERLAY_QUERY = window.matchMedia("(max-width: 700px)");
 // The thread keeps at least this width beside the panel while the Browser panel shares the row.
 const THREAD_MIN_WIDTH = 400;
 // On a phone the whole panel scrolls as one page, so it, not the steps list, follows new steps.
@@ -102,7 +102,7 @@ export function activityPanelOpen() {
 }
 
 function panelFloats() {
-  return OVERLAY_QUERY.matches || elements.messagesWrap.classList.contains("activity-floating");
+  return OVERLAY_QUERY.matches;
 }
 
 // Whether the panel, at the width `--activity-width` in styles.css gives it, leaves the thread
@@ -116,7 +116,7 @@ function crowdsThread() {
 // The Browser panel takes half the row, which leaves the conversation column too narrow to share
 // with this panel: the thread wrapped a word or a syllable a line. Opening the browser there
 // collapses the panel and closing it brings the panel back; opened beside the browser, the panel
-// floats over the thread as it does on a narrow window.
+// takes its room from the browser's column (workspace.css).
 function fitBesideBrowser() {
   const shown = document.body.classList.contains("browser-visible");
   const crowded = shown && !OVERLAY_QUERY.matches && crowdsThread();
@@ -128,7 +128,6 @@ function fitBesideBrowser() {
     setActivityPanelOpen(true, false);
   }
   browserShown = shown;
-  elements.messagesWrap.classList.toggle("activity-floating", crowded);
 }
 
 /** `remember` marks the person's own open or collapse, which also asks for an up-to-date summary. */

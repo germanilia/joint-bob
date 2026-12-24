@@ -680,7 +680,9 @@ export function handleSocketPayload(payload, scrollOnReady = false, replay = [])
   }
   if (payload.type === "poolAttempts") {
     const header = [...elements.messages.querySelectorAll(".message-meta")].at(-1);
-    if (header) {
+    // Worth a line only when more than one connection or model was tried.
+    const tried = new Set(payload.attempts.map((attempt) => `${attempt.pool} ${attempt.provider}/${attempt.model}`));
+    if (header && tried.size > 1) {
       const detail=document.createElement("small");
       detail.textContent=" · "+payload.attempts.map(a=>a.pool+" · "+a.provider+"/"+a.model+" ("+a.reason+")").join(" → ");
       detail.title="Effective order · "+JSON.parse(payload.attempts[0]?.preferences ?? "[]").map(entry=>entry.provider+"/"+entry.modelId).join(" → ");

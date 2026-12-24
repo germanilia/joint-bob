@@ -54,17 +54,15 @@ dialog::backdrop { background: rgb(0 0 0 / 32%); backdrop-filter: none; }
 .message.user:not(.queued) { background: var(--paper-raised); border-color: transparent; }
 
 @media (min-width: 701px) {
-  /* ---------- the frame: a floating sidebar, the list, the content ---------- */
-  :root { --ws-gap: 8px; --ws-side-width: clamp(224px, 16vw, 252px); --ws-list-width: clamp(296px, 22vw, 348px); --ws-card-radius: 0px; }
+  /* ---------- the frame: one floating bar and the content ---------- */
+  :root { --ws-gap: 8px; --ws-side-width: clamp(288px, 20vw, 312px); --ws-card-radius: 0px; }
   body:not(.focus-ui) { background: var(--bg); }
   body:not(.focus-ui) .shell { padding: 0; column-gap: 0; isolation: isolate; }
-  /* The sidebar's plate, under its three parts. */
-  body:not(.focus-ui) .shell::before {
-    content: ""; grid-area: 1 / 1 / -1 / 2; z-index: -1; margin: 8px 0 8px 8px; border-radius: 14px; background: var(--sidebar); box-shadow: var(--shadow-soft);
-  }
-  body:not(.focus-ui) :is(.ws-side, .ws-recent, .ws-foot) { margin-left: 8px; padding-inline: 10px; }
-  body:not(.focus-ui) .ws-side { gap: 10px; margin-top: 8px; padding-top: 8px; padding-bottom: 2px; }
-  body:not(.focus-ui) .ws-foot { margin-bottom: 8px; padding-block: 6px 8px; }
+  /* The bar is a flat column with one hairline; nothing floats. */
+  body:not(.focus-ui) .shell::before { content: ""; grid-area: 1 / 1 / -1 / 2; z-index: -1; border-right: 1px solid var(--line); background: var(--sidebar); }
+  body:not(.focus-ui) :is(.ws-side, .ws-recent, .ws-foot) { padding-inline: 10px; }
+  body:not(.focus-ui) .ws-side { gap: 10px; padding-top: 14px; padding-bottom: 2px; }
+  body:not(.focus-ui) .ws-foot { padding-block: 6px 8px; }
   body:not(.focus-ui) .ws-sidebar-resize { width: 8px; margin-right: -4px; }
 
   .ws-brand { padding: 4px 0 0 6px; }
@@ -74,22 +72,17 @@ dialog::backdrop { background: rgb(0 0 0 / 32%); backdrop-filter: none; }
   .ws-version { font: 400 11px/1.3 var(--sans); }
   .ws-brand .ws-icon-button { color: var(--muted); }
   .ws-home-button { flex: 1; min-width: 0; }
-  body:not(.focus-ui) .ws-new-button { gap: 0; width: 28px; min-width: 28px; min-height: 28px; padding: 0; justify-content: center; border-radius: 8px; background: transparent; color: var(--muted); font-size: 0; }
-  body:not(.focus-ui) :is(.ws-new-button, .ws-brand .ws-icon-button):hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--text); }
-  .ws-new-button svg { width: 17px; height: 17px; }
+  body:not(.focus-ui) .ws-brand .ws-icon-button:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--text); }
   .ws-brand { gap: 0; }
-  .ws-search { height: 30px; padding-inline: 9px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
-  .ws-search input { font-size: 13px; }
-  .ws-search-key { font-family: var(--sans); }
 
   .ws-places { gap: 1px; }
-  body:not(.focus-ui) .ws-place, body:not(.focus-ui) .ws-place .ws-place-label, body.bob-desk .ws-places > #controlTabs .control-tab {
+  body:not(.focus-ui) .ws-place, body:not(.focus-ui) .ws-place .ws-place-label, body.bob-desk .ws-more-places > #controlTabs .control-tab {
     color: var(--text); font: 500 13.5px/1.2 var(--sans);
   }
-  body:not(.focus-ui) .ws-place, body.bob-desk .ws-places > #controlTabs .control-tab { gap: 10px; height: 32px; min-height: 32px; padding: 0 9px; border-radius: 8px; }
+  body:not(.focus-ui) .ws-place, body.bob-desk .ws-more-places > #controlTabs .control-tab { gap: 10px; height: 32px; min-height: 32px; padding: 0 9px; border-radius: 8px; }
   .ws-place > svg, body.bob-desk #controlTabs .bob-tab-icon { width: 16px; height: 16px; color: var(--muted); }
-  .ws-place:hover:not(:disabled), body.bob-desk .ws-places > #controlTabs .control-tab:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
-  .ws-place.on, body.bob-desk.view-control:not(.costs-page) .ws-places > #controlTabs .control-tab.active { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--text); }
+  .ws-place:hover:not(:disabled), body.bob-desk .ws-more-places > #controlTabs .control-tab:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  .ws-place.on, body.bob-desk.view-control:not(.costs-page) .ws-more-places > #controlTabs .control-tab.active { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--text); }
   body.bob-desk #controlTabs .control-tab.active .bob-tab-icon, .ws-place.on > svg { stroke: currentColor; color: var(--text); }
   .ws-place-note, .ws-place-note.needs { color: var(--muted); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
   body.bob-desk #controlTabs .control-tab-badge { padding: 0; background: none; color: var(--muted); font-size: 12px; font-weight: 500; }
@@ -123,15 +116,15 @@ dialog::backdrop { background: rgb(0 0 0 / 32%); backdrop-filter: none; }
   .inbox-system-fix { color: var(--accent); font-weight: 600; }
 
   /* ---------- the list column ---------- */
-  body:not(.focus-ui) .shell > :is(.ws-list, #projectsPanel, #chatsPanel) { padding: 14px 12px 0 16px; border-right: 1px solid var(--line); }
+  body:not(.focus-ui) .shell > :is(.ws-list, #projectsPanel, #chatsPanel) { padding: 14px 10px 0; }
   .ws-list-head { flex: none; padding: 4px 6px 10px; }
-  .ws-list-head h1 { margin: 0; color: var(--heading); font: 700 24px/1.2 var(--sans); letter-spacing: -0.022em; }
+  .ws-list-head h1 { margin: 0; color: var(--heading); font: 700 18px/1.2 var(--sans); letter-spacing: -0.018em; }
   .ws-list-head p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
   .ws-list-head p:empty { display: none; }
   .ws-column-tools { flex: none; padding: 0 2px 6px; }
   body:not(.focus-ui) :is(#projectsPanel, #chatsPanel) > .panel-bar,
   body:not(.focus-ui) #chatsPanel > .panel-bar { height: auto; min-height: 36px; margin: 0; padding: 0 0 6px 4px; }
-  body:not(.focus-ui) :is(#projectsPanel, #chatsPanel) .panel-title h1 { color: var(--heading); font: 700 24px/1.2 var(--sans); letter-spacing: -0.022em; }
+  body:not(.focus-ui) :is(#projectsPanel, #chatsPanel) .panel-title h1 { color: var(--heading); font: 700 18px/1.2 var(--sans); letter-spacing: -0.022em; }
   body:not(.focus-ui) #chatsPanel .panel-title h1 { font-size: 18px; }
   #projectsSectionToggle { font: inherit; }
   #projectsSectionToggle::after { display: none; }
@@ -182,7 +175,7 @@ dialog::backdrop { background: rgb(0 0 0 / 32%); backdrop-filter: none; }
 @media (min-width: 701px) {
   body.bob-desk.view-control:not(.bob-chat-page, .team-context-active) #controlCenterPanel > .panel-bar { display: none; }
   body.bob-desk:not(.focus-ui) #controlTabs .control-tab-second { display: none; }
-  body.bob-desk.view-control:not(.costs-page) .ws-places > #controlTabs .control-tab.holds-current { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--text); }
+  body.bob-desk.view-control:not(.costs-page) .ws-more-places > #controlTabs .control-tab.holds-current { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--text); }
   .dashboard-places-head:not([hidden]) { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 14px 10px; }
   .dashboard-places-head h1 { margin: 0; font: 700 26px/1.2 var(--sans); letter-spacing: -0.022em; }
   .dashboard-switch { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--field); }
@@ -198,7 +191,7 @@ body.focus-ui .dashboard-places-head { display: none; }
   #settingsForm .settings-panel, :root[data-theme="dark"] #settingsForm .settings-panel { border-radius: 0; background: none; box-shadow: none; }
 }
 #settingsForm .settings-panel :is(.settings-subtabs[role="tablist"], .resources-tabs) { width: fit-content; gap: 2px; padding: 2px; border-radius: 9px; background: var(--field); box-shadow: none; }
-#settingsForm .settings-panel :is(.settings-subtabs[role="tablist"] .settings-subtab, .resources-tabs > button) { min-height: 28px; padding: 0 12px; border-radius: 7px; font-size: 13px; font-weight: 550; }
+#settingsForm .settings-panel :is(.settings-subtabs[role="tablist"] .settings-subtab, .resources-tabs > button) { min-height: 28px; padding: 0 12px; border-radius: 7px; font-size: 13px; font-weight: 600; }
 #settingsForm .settings-panel :is(.settings-subtabs[role="tablist"] .settings-subtab, .resources-tabs > button)[aria-selected="true"] { background: var(--panel); box-shadow: 0 1px 2px rgba(0, 0, 0, .14); }
 :root[data-theme="dark"] #settingsForm .settings-panel :is(.settings-subtabs[role="tablist"] .settings-subtab, .resources-tabs > button)[aria-selected="true"] { background: var(--paper-raised); }
 
@@ -216,10 +209,33 @@ body.focus-ui .spotlight-goto { display: none; }
 /* ---------- the conversation ---------- */
 :root, :root[data-theme="dark"] { --claude: var(--text); --kiro: var(--text); }
 .new-chat-harness-icon:is(.pi, .antigravity, .codex), .resources-harness-icon.pi, .resources-activation.is-on.pi { color: var(--text); }
-.message.assistant:not(.pending-review), .message.assistant { padding: 4px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.message.assistant { padding: 4px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .message.user:not(.queued) { padding: 9px 14px; border-radius: 18px; border-end-end-radius: 6px; }
 .message-time, .conversation-start, .message-attribution { font-family: var(--sans); font-size: 11.5px; letter-spacing: 0; }
 .message.assistant + .message-actions { margin-left: -4px; }
+.message.user:not(.queued) .message-content.md > :last-child { margin-bottom: 0; }
+.message-meta { margin-top: 4px; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+.message.user .message-meta { gap: 2px 8px; }
+.message-author.message-author.message-author { margin: 0; color: var(--muted); font-size: 11.5px; font-weight: 550; }
+.message-author.own { display: none; }
+.message-receipt { font-size: 10px; letter-spacing: -.25em; margin-right: .25em; }
+.message.assistant > .message-meta small { min-width: 0; overflow: hidden; font-size: inherit; text-overflow: ellipsis; white-space: nowrap; }
+.message-image-thumbnail { border-color: var(--line); border-radius: 12px; }
+.message-actions { gap: 2px; margin-top: -6px; }
+.message.assistant + .message-actions { margin-top: -8px; }
+.message-actions :is(.message-copy, .message-delete) { opacity: .45; }
+.message:hover + .message-actions :is(.message-copy, .message-delete), .message-actions:hover :is(.message-copy, .message-delete), .message-actions :is(.message-copy, .message-delete):focus-visible { opacity: 1; }
+/* What Bob said of an answer: a quiet line that opens. */
+.message.assistant:not(.quiet-answer) > .message-meta { display: inline-flex; max-width: 100%; margin-right: 12px; vertical-align: top; }
+.message.assistant:not(.quiet-answer) > .review-check-note:not([open]) { display: inline-block; }
+.message.assistant + .message-actions .message-attribution { padding-left: 4px; }
+.review-check-note { margin-top: 4px; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+.review-check-note summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; }
+.review-check-note summary::-webkit-details-marker { display: none; }
+.review-check-note summary::before { content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); transition: transform .16s ease; }
+.review-check-note[open] summary::before { transform: rotate(135deg); }
+.review-check-note summary:hover { color: var(--text); }
+.review-check-note > div { margin: 4px 0 0 11px; }
 .message-attribution { border: 0; background: none; box-shadow: none; color: var(--muted); }
 .activity-marker { font: 500 13px/1.3 var(--sans); letter-spacing: 0; color: var(--muted); }
 .activity-marker .activity-marker-dot { display: none; }
@@ -245,11 +261,12 @@ body.focus-ui .spotlight-goto { display: none; }
   body:not(.focus-ui) #chatHeadActions > :is(button, details > summary), body:not(.focus-ui) #chatHeadActions > details > summary { min-height: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; color: var(--text); font-size: 13px; font-weight: 500; }
   body:not(.focus-ui) #chatHeadActions > button:not(#abortButton):hover:not(:disabled), body:not(.focus-ui) #chatHeadActions > details > summary:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
   body:not(.focus-ui) #chatHeadActions > button:disabled { opacity: 0.4; }
+  body:not(.focus-ui) #chatHeadActions > #activityOverviewButton { border-radius: 8px; box-shadow: none; }
   body:not(.focus-ui) .ws-chat-meta { font-size: 12px; }
 
   /* One message box: the words, then its buttons inside the same edge. */
   body:not(.focus-ui) #chatPanel .composer-row { gap: 2px; align-items: flex-end; padding: 5px; border-radius: 22px; background: var(--panel); box-shadow: 0 0 0 1px var(--line-strong), 0 1px 3px rgb(0 0 0 / 5%); }
-  body:not(.focus-ui) #chatPanel .composer-row:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 60%, var(--line-strong)), 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); }
+  body:not(.focus-ui) #chatPanel .composer-row:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 34%, transparent), 0 1px 3px rgb(0 0 0 / 5%); }
   body:not(.focus-ui) #chatPanel .composer-row :is(#messageInput, #messageInput:focus) { border: 0; background: transparent; box-shadow: none; outline: 0; }
   body:not(.focus-ui) #chatPanel .composer-row > button { flex: none; width: 34px; min-width: 34px; height: 34px; min-height: 34px; margin-bottom: 3px; padding: 0; border: 0; border-radius: 50%; box-shadow: none; }
   body:not(.focus-ui) #chatPanel .composer-row > button:not(.send) { background: transparent; color: var(--muted); }
@@ -263,13 +280,13 @@ body.focus-ui .spotlight-goto { display: none; }
 /* ---------- costs: a page like the others, not a card ---------- */
 @media (min-width: 701px) {
   body.costs-page:not(.focus-ui) #usageDialog[open], body.costs-page:not(.focus-ui) #usageDialog[open] > .usage-card { border: 0; border-radius: 0; background: var(--bg); box-shadow: none; }
-  body.costs-page:not(.focus-ui) .ws-places > #controlTabs .control-tab.active { color: var(--text); }
+  body.costs-page:not(.focus-ui) .ws-more-places > #controlTabs .control-tab.active { color: var(--text); }
   body.costs-page #usageDialog .eyebrow { display: none; }
   body.costs-page #usageDialog .usage-card { padding: 22px 24px 14px; }
 }
 .control-mydash-stage { border: 0; background: none; box-shadow: none; }
 .usage-tabs { align-self: center; gap: 2px; padding: 2px; border-radius: 9px; background: var(--field); }
-.usage-tabs button { margin: 0; min-height: 28px; padding: 0 12px; border: 0; border-radius: 7px; font-size: 13px; font-weight: 550; }
+.usage-tabs button { margin: 0; min-height: 28px; padding: 0 12px; border: 0; border-radius: 7px; font-size: 13px; font-weight: 600; }
 .usage-tabs button[aria-pressed="true"] { background: var(--panel); box-shadow: 0 1px 2px rgba(0, 0, 0, .14); font-weight: 550; }
 :root[data-theme="dark"] .usage-tabs button[aria-pressed="true"] { background: var(--paper-raised); }
 
@@ -318,9 +335,8 @@ body.focus-ui .spotlight-goto { display: none; }
 .inbox-select-toggle, .inbox-bar-button { border: 0; background: none; color: var(--muted); font-weight: 550; }
 .inbox-select-toggle:hover, .inbox-bar-button:hover { background: var(--field); color: var(--text); }
 .new-chat-menu-button.new-chat-menu-button.new-chat-menu-button { font-size: 0 !important; }
-.new-chat-menu-button::after { content: ""; width: 6px; height: 6px; margin-top: -3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.new-chat-menu-button::after { content: ""; position: absolute; inset: 0; width: 6px; height: 6px; margin: auto; translate: 0 -2px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 #activityOverviewButton { background: none; }
-.ws-search input:focus-visible { outline: none; }
 .session-card :is(.harness-icon, .session-harness) svg { color: var(--muted); }
 
 /* A pin drawn like the other icons, not an emoji. */
@@ -417,8 +433,6 @@ body.focus-ui .project-list .list-row { border-color: var(--line); }
 .ws-row-line:empty { display: none; }
 .ws-row .agent-tile { margin-top: 1px; --tile-edge: var(--bg); }
 @media (min-width: 701px) {
-  body:not(.focus-ui) .ws-group .ws-row + .ws-row::before { content: ""; position: absolute; inset: 0 8px auto 52px; border-top: 1px solid var(--line); }
-  body:not(.focus-ui) .ws-group .ws-row:is(:hover, .sel)::before, body:not(.focus-ui) .ws-group .ws-row:is(:hover, .sel) + .ws-row::before { border-color: transparent; }
 }
 
 /* ---------- the Inbox column's head ---------- */
@@ -430,7 +444,7 @@ body.focus-ui .project-list .list-row { border-color: var(--line); }
 .ws-column-filters { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }
 .ws-column-filters[hidden] { display: none; }
 @media (min-width: 701px) {
-  .ws-list-head { display: flex; align-items: flex-start; gap: 2px; padding: 8px 8px 12px 10px; }
+  .ws-list-head { display: flex; align-items: center; gap: 2px; padding: 0 0 8px 8px; }
   .ws-list-head .inbox-select-toggle { min-height: 30px; height: 30px; padding: 0 8px; border: 0; background: transparent; box-shadow: none; color: var(--text); font-size: 12.5px; font-weight: 500; }
   body:not(.focus-ui) .ws-column-tools .ws-mode { flex: 1 0 100%; }
   body:not(.focus-ui) .ws-column-tools .ws-mode button { flex: 1; }
@@ -439,6 +453,8 @@ body.focus-ui .project-list .list-row { border-color: var(--line); }
 /* ---------- a conversation: a title with one quiet line, tools as one group, choices in the message box ---------- */
 @media (min-width: 701px) {
   body:not(.focus-ui) #chatPanel > .chat-topbar { align-items: center; min-height: 60px; padding: 8px 14px 8px 24px; }
+  /* The line under the header runs across the gap to the details beside it. */
+  body:not(.focus-ui) #chatPanel:has(> .messages-wrap > #activityPanel:not([hidden])) > .chat-topbar { margin-right: calc(-1 * var(--ws-gap)); padding-right: calc(14px + var(--ws-gap)); }
   body:not(.focus-ui) #chatPanel .chat-title-block { flex: 1 1 0; flex-wrap: wrap; align-content: flex-start; gap: 1px 9px; max-height: 42px; overflow: hidden; }
   body:not(.focus-ui) #chatPanel .chat-topbar h2 { flex: 1 0 100%; max-width: 100%; overflow: hidden; font-size: 15px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
   body:not(.focus-ui) #chatPanel .chat-project-name { display: block; font-size: 12px; line-height: 20px; }
@@ -446,17 +462,17 @@ body.focus-ui .project-list .list-row { border-color: var(--line); }
   body:not(.focus-ui) #chatPanel #connectionStatus::before { top: 7px; left: 7px; width: 6px; height: 6px; }
   body:not(.focus-ui) #chatPanel #connectionStatus.live:not(.working, .background) { width: 20px; height: 20px; min-height: 20px; background: none; }
   body:not(.focus-ui) .ws-chat-meta { flex: 0 1 auto; gap: 10px; height: 20px; }
-  .ws-head-tools { display: flex; flex: none; align-items: center; height: 32px; padding: 0 3px; border-radius: 16px; background: var(--panel); box-shadow: 0 0 0 1px var(--line), 0 1px 3px rgba(0, 0, 0, .05); }
-  body:not(.focus-ui) .ws-head-tools > button { display: grid; width: 32px; min-width: 32px; height: 26px; min-height: 26px; padding: 0; place-items: center; border: 0; border-radius: 13px; background: transparent; box-shadow: none; color: var(--text); }
+  .ws-head-tools { display: flex; flex: none; align-items: center; gap: 2px; }
+  body:not(.focus-ui) .ws-head-tools > button { display: grid; width: 32px; min-width: 32px; height: 30px; min-height: 30px; padding: 0; place-items: center; border: 0; border-radius: 8px; background: transparent; box-shadow: none; color: var(--text); }
   body:not(.focus-ui) .ws-head-tools > button:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 7%, transparent); }
   body:not(.focus-ui) .ws-head-tools > button:disabled { opacity: .35; }
   body:not(.focus-ui) .ws-head-tools > button svg { width: 16px; height: 16px; }
   body:not(.focus-ui) .ws-head-tools .chat-action-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   body:not(.focus-ui) .ws-head-actions .chat-more-group[data-group="open"] { display: none; }
   /* The one main thing to do with a finished conversation. */
-  body:not(.focus-ui) #chatHeadActions > #chatDoneButton { padding: 0 13px; border-radius: 15px; background: var(--btn-bg); color: var(--btn-fg); font-size: 12.5px; }
-  body:not(.focus-ui) #chatHeadActions > #chatDoneButton:hover:not(:disabled) { background: var(--btn-bg-hover); }
-  body:not(.focus-ui) #chatHeadActions > :is(#activityOverviewButton, #chatMarkReviewedButton, #abortButton) { padding: 0 12px; border-radius: 15px; background: var(--field); font-size: 12.5px; }
+  body:not(.focus-ui) #chatHeadActions > #chatDoneButton { padding: 0 12px; background: color-mix(in srgb, var(--ink) 9%, transparent); font-weight: 600; }
+  body:not(.focus-ui) #chatHeadActions > #chatDoneButton:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 15%, transparent); }
+  body:not(.focus-ui) #chatHeadActions > :is(#activityOverviewButton, #chatMarkReviewedButton, #abortButton) { padding: 0 10px; }
   @container chatpanel (max-width: 820px) {
     body:not(.focus-ui) #chatHeadActions > :is(#activityOverviewButton, #chatMarkReviewedButton, #abortButton, #chatDoneButton) { width: 32px; min-width: 32px; padding: 0; justify-content: center; }
     body:not(.focus-ui) #chatHeadActions > button > :is(span, .ws-label, .chat-action-label) { display: none; }
@@ -567,6 +583,8 @@ button.bob-fab.bob-fab:active { transform: scale(.95); }
 .bob-fab > .control-icon-badge { position: absolute; top: -3px; right: -4px; display: grid; min-width: 20px; height: 20px; padding: 0 5px; place-items: center; border: 2px solid var(--bg); border-radius: 11px; background: #c8372d; color: #fff; font-size: 11px; font-weight: 700; }
 .bob-fab > .control-icon-badge[hidden] { display: none; }
 body:is(.booting, .bob-floating, .bob-chat-page) button.bob-fab.bob-fab, body:has(#loginDialog[open]) button.bob-fab.bob-fab { display: none; }
+/* The way down to the newest message stays beside his button, not under it. */
+body:not(.focus-ui, .bob-floating) .messages-wrap:not(.activity-open) .jump-to-bottom { right: 92px; }
 .bob-sees { margin: 0; padding: 0 6px; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .bob-sees[hidden] { display: none; }
 #controlChat .bob-whole-page { display: none; }
@@ -733,3 +751,227 @@ html:is([data-motion="playful"], [data-motion="calm"]) .bob-voice[data-state="sp
 #settingsForm .retention-scope > :is(.settings-hint, label) { margin-block: 0; padding: 0; }
 #settingsForm .retention-scope > .checkbox-row { min-height: 0; }
 #settingsForm .retention-scope > .retention-scope-dependent { margin-left: 26px; }
+
+/* ---------- the phone: Projects and Bob ---------- */
+.phone-filter { display: none; }
+body.focus-ui #focusControlsButton .focus-pending-badge { top: 8px; right: 7px; width: 9px; min-width: 9px; height: 9px; padding: 0; border-width: 1.5px; font-size: 0; }
+.ph-tabs.ph-tabs button, .ph-tabs.ph-tabs button:is(:hover, :focus, :active) { background: transparent; }
+body.focus-ui :is(#projectsPanel, #chatsPanel) > .panel-bar { background: transparent; }
+body.focus-ui #projectsPanel > .panel-bar { padding-left: 16px; }
+body.focus-ui .ph-fab { top: calc(10px + env(safe-area-inset-top, 0px)); }
+/* One button makes new things: the + at the top, which also adds a project. */
+body.focus-ui #projectsPanel #newProjectButton { display: none; }
+body.focus-ui #projectsPanel .project-search-row { gap: 2px; margin: 4px 10px 6px 16px; }
+body.focus-ui #projectsPanel .project-search-row .icon-button { color: var(--muted); }
+body.focus-ui #projectsPanel #projectFiltersToggle:not([hidden]) { position: relative; display: grid; place-items: center; }
+body.focus-ui #projectsPanel #projectFiltersToggle:is([aria-expanded="true"], .on) { color: var(--accent); }
+body.focus-ui #projectsPanel #projectFiltersCount { position: absolute; top: 4px; right: 2px; font-size: 11px; }
+body.focus-ui #projectsPanel:not(.filters-open) > #projectFilterRow { display: none; }
+body.focus-ui #projectsPanel .project-group-count { margin-left: 8px; margin-right: auto; background: none; }
+body.focus-ui .project-list .list-row { align-items: center; border-bottom-width: 1px; }
+body.focus-ui .list-row :is(.pin-button, .row-menu-button) { align-self: center; align-content: center; justify-content: center; margin: 0; line-height: 1; }
+body.focus-ui .list-row .row-menu-button { color: var(--muted); }
+body.focus-ui .project-card :is(.project-review-badge, .project-running-badge) { padding: 0; background: none; font: 500 13px/1.3 var(--sans); }
+/* The last rows can be scrolled out from under Bob's button. */
+body.focus-ui :is(.project-list, .session-list) { padding-bottom: 84px; }
+
+body.focus-ui #controlChat, body.focus-ui #controlCenterPanel, body.focus-ui #controlChat .control-chat-form { background: var(--bg); }
+body.focus-ui #controlChat .phone-filter { position: relative; display: grid; flex: none; place-items: center; width: 44px; min-width: 44px; height: 44px; margin-left: auto; padding: 0; border: 0; background: none; box-shadow: none; color: var(--text); }
+body.focus-ui #controlChat .phone-filter::before {
+  content: ""; width: 21px; height: 21px; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round'%3E%3Cpath d='M4 7h16M7 12h10M10 17h4'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+body.focus-ui #controlChat .phone-filter[aria-expanded="true"] { color: var(--accent); }
+body.focus-ui #controlChat:has(#controlChatFilters :is(.control-chip.active:not([data-importance=""]), option:checked:not([value=""]))) .phone-filter::after { content: ""; position: absolute; top: 9px; right: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+body.focus-ui #controlChat:not(.phone-filters-open) > :is(.phone-control-shortcuts, #controlChatFilters) { display: none; }
+body.focus-ui #controlCenterPanel .phone-strip { padding: 3px 16px 10px; border: 0; }
+body.focus-ui #controlCenterPanel :is(.phone-strip .phone-chip, .phone-control-shortcuts .phone-chip, #controlChatFilters > .control-chip) { min-height: 44px; font-size: 13.5px; }
+body.focus-ui #controlChatFilters .searchable-select-trigger { min-height: 40px; padding-inline: 14px; border: 0; background: var(--field); }
+body.focus-ui #controlChatFilters { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+/* His words are the page and yours a bubble, as in every conversation; a card about a conversation is one plain block. */
+body.focus-ui #controlChatMessages .control-entry.user .control-msg { padding: 9px 14px; border: 0; border-radius: 18px; border-end-end-radius: 6px; background: var(--paper-raised); }
+body.focus-ui #controlChatMessages .control-entry.about { padding: 14px 16px; border: 0; border-radius: 16px; background: var(--field); }
+body.focus-ui #controlChatMessages .control-entry.about [data-testid="control-chat-about"] { min-height: 32px; font: 650 16px/1.3 var(--sans); }
+body.focus-ui #controlChatMessages .control-label.importance { padding: 0; border: 0; background: none; font-weight: 600; }
+body.focus-ui #controlChatMessages .control-action { min-height: 40px; padding: 0 14px; border-color: transparent; border-radius: 11px; background: var(--paper-raised); font-size: 14px; font-weight: 550; }
+body.focus-ui #controlChatMessages .control-action.quiet:not([data-testid="control-item-reply"]) { padding-inline: 8px; background: none; color: var(--muted); }
+body.focus-ui #controlChatForm #controlChatAttach { font-size: 24px; font-weight: 400; }
+body.focus-ui #controlChatForm .control-chat-box .primary { align-content: center; }
+body.focus-ui #controlChatMessages .control-entry.bob:not(.about) .control-msg:not(.error) { max-width: 100%; padding: 2px 0; border: 0; border-radius: 0; background: none; }
+body.focus-ui #controlChatMessages .control-label.importance:is(.needs-you, .needs-ok, .urgent) { color: var(--ws-need, var(--amber)); }
+body.focus-ui #controlCenterPanel .phone-chip.phone-agent { background: none; color: var(--muted); }
+body.focus-ui #controlChat #controlChatFilters :is(select, .searchable-select-trigger) { border-color: transparent; background-color: var(--field); }
+body.focus-ui .project-list .list-row > .project-card:not(.active) { border: 0; box-shadow: none; }
+body.focus-ui #controlChat .bob-talk { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+
+/* ---------- a project's conversations, and the projects: quiet rows, colour only for what waits ---------- */
+#sessionList .session-card > span:not(.usage-cost) { display: flex; flex-wrap: nowrap; align-items: center; gap: 7px; overflow: hidden; color: var(--muted); font: 400 12px/1.4 var(--sans); white-space: nowrap; }
+#sessionList .session-card time { flex: none; }
+#sessionList .session-card .session-agent-label { flex: none; order: -1; display: inline-grid; margin: 0; }
+#sessionList .session-card .session-agent-label svg { color: var(--muted); }
+#sessionList .session-card .chat-badge { flex: none; gap: 5px; padding: 0; background: none; font: 500 12px/1.4 var(--sans); }
+#sessionList .session-card .chat-badge .chat-status-dot { margin: 0; }
+#sessionList .session-card .chat-badge-done { display: none; }
+#sessionList .session-card .session-worktree-badge { flex: 0 1 auto; min-width: 14px; max-width: 140px; padding: 0; background: none; color: var(--muted); font: inherit; overflow: hidden; }
+#sessionList .session-card .session-worktree-badge .worktree-glyph { flex: none; color: var(--muted); }
+#sessionList .session-card .worktree-badge-name { overflow: hidden; text-overflow: ellipsis; }
+#sessionList .session-classification-icon { font-size: 12px; opacity: .8; }
+.list-row.done .session-card strong { text-decoration: none; }
+.agent-run-toggle, .session-children-toggle.session-children-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--muted); font: 400 12px/1.4 var(--sans); }
+.agent-run-toggle { margin: 0 8px 6px 10px; padding: 0; text-align: start; }
+.agent-run-toggle b { color: var(--danger); font-weight: 500; white-space: nowrap; }
+.agent-run-toggle::before, .session-children-toggle::before, .other-worktrees > summary::before { content: ""; flex: none; width: 5px; height: 5px; margin: 0 2px 0 1px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); transition: transform .14s ease; }
+:is(.agent-run-toggle, .session-children-toggle)[aria-expanded="true"]::before, .other-worktrees[open] > summary::before { transform: rotate(135deg); }
+.agent-run-list { margin-inline-start: 12px; }
+.agent-run-list :is(.agent-run-task, .agent-run-task-reason, .agent-run-task-output) { font-family: var(--sans); font-size: 12px; }
+.agent-run-list .agent-run-task:not(.agent-run-task-failed) { color: var(--muted); }
+
+.worktree-subsection-title { gap: 4px; margin: 2px 0 0 2px; }
+.worktree-subsection-title::after, .worktree-subsection-title > span { display: none; }
+.worktree-subsection-title > button { order: 0; min-height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: none; box-shadow: none; color: var(--muted); font: 500 12.5px/1.2 var(--sans); }
+.worktree-subsection-title > button:hover { background: var(--field); color: var(--text); }
+.other-worktrees > summary { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border-radius: 7px; list-style: none; font: 500 12.5px/1.2 var(--sans); }
+.other-worktrees > summary::-webkit-details-marker { display: none; }
+.other-worktrees > summary:hover { background: var(--field); color: var(--text); }
+
+.project-group + .project-group { margin-top: 10px; padding-top: 0; border-top: 0; }
+.project-group > .list-row + .list-row { border-top: 0; }
+.project-card .project-cluster-badge { overflow: hidden; font: 400 12px/1.4 var(--sans); text-overflow: ellipsis; white-space: nowrap; }
+.project-card :is(.project-running-badge, .project-review-badge), .project-group-summary :is(.project-group-running-badge, .project-group-review-badge) { display: inline-flex; align-items: center; gap: 5px; padding: 0; background: none; color: var(--muted); font: 500 12px/1.4 var(--sans); letter-spacing: 0; }
+.project-card :is(.project-running-badge, .project-review-badge)::before, .project-group-summary :is(.project-group-running-badge, .project-group-review-badge)::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
+.project-card .project-running-badge::before, .project-group-summary .project-group-running-badge::before { background: var(--live); }
+@media (min-width: 700px) {
+  /* The bar over the conversations: one row of agents, one of tabs, one to search. Nothing in it is louder than the rows. */
+  body:not(.focus-ui) #chatsPanel .new-chat-harness-button { background: none; }
+  body:not(.focus-ui) #chatsPanel .new-chat-harness-button:hover:not(:disabled) { background: var(--field); }
+  body:not(.focus-ui) #chatsPanel .new-chat-harnesses:not(:empty)::before { color: var(--text); }
+  body:not(.focus-ui) #projectFilterRow .searchable-select-trigger { border-color: transparent; background-color: var(--field); }
+
+  /* A row's ⋮ is always there, quiet until the pointer or the keyboard is on the row. */
+  body:not(.focus-ui) :is(#sessionList, #projectList) .row-menu-button { color: var(--muted); }
+  body:not(.focus-ui) :is(#projectList, #sessionList) .list-row:is(:hover, :focus-within, .active) .row-menu-button { color: var(--text); }
+  body:not(.focus-ui) :is(#sessionList, #projectList) .pin-button.pinned { color: var(--muted); }
+  body:not(.focus-ui) #projectList .project-group-dashboard { color: var(--muted); }
+  body:not(.focus-ui) #projectList .project-group-summary:is(:hover, :focus-within) .project-group-dashboard { color: var(--text); }
+}
+/* The page's head has the plus; one beside the search would do the same. */
+body.focus-ui #conversationSearchCreateButton { display: none; }
+
+/* ---------- one bar: a few rows, the rest behind More, then one plain list ---------- */
+@media (min-width: 701px) {
+  .ws-brand { padding: 0 0 0 8px; }
+  .ws-brand .ws-mark { display: none; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-brand .ws-mark { display: grid; }
+  .ws-title { display: flex; align-items: baseline; gap: 7px; }
+  .ws-name { flex: none; font: 650 17px/1.2 var(--sans); }
+  .ws-brand .ws-icon-button { width: 32px; min-width: 32px; height: 32px; }
+  body:not(.focus-ui) .ws-places { gap: 2px; }
+  body:not(.focus-ui) .ws-places .ws-place { height: 34px; min-height: 34px; padding-inline: 8px; border-radius: 9px; }
+  body:not(.focus-ui) .ws-places .ws-place, body:not(.focus-ui) .ws-places .ws-place .ws-place-label { font: 450 14px/1.3 var(--sans); }
+  body:not(.focus-ui) .ws-places .ws-place > svg { width: 17px; height: 17px; color: var(--text); }
+  .ws-places #workspaceProjectNote { display: none; }
+  /* A page opened from More is marked on More. */
+  .ws-places #workspaceMoreButton[aria-expanded="true"],
+  body.costs-page .ws-places #workspaceMoreButton,
+  body.bob-desk.view-control:not(.bob-chat-page):not(:has(#workspaceAutomationsButton.on)) .ws-places #workspaceMoreButton { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+  .ws-more-places { display: grid; gap: 2px; margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+  .ws-more-places .ws-place-label, .ws-more-places .ws-place-note { display: block; }
+  body:not(.focus-ui) .ws-more-places .ws-place, body.bob-desk .ws-more-places > #controlTabs .control-tab,
+  body.bob-desk:is(.projects-collapsed, .ws-auto-rail) .ws-more-places > #controlTabs .control-tab { justify-content: flex-start; height: 38px; min-height: 38px; padding: 0 10px; font-size: 13.5px; }
+  .ws-more-places .shortcut-hint { margin-left: auto; }
+  .ws-menu > :is(button, a), .ws-menu .ws-menu-item, .ws-menu-harnesses > button, .ws-menu .ws-item-label { font-weight: 450; }
+
+  /* The list's own head is a quiet label, as a section of the bar. */
+  .ws-list-head h1 { color: var(--muted); font: 500 13px/1.3 var(--sans); letter-spacing: 0; }
+  .ws-recent h2, .ws-lab { font-weight: 500; font-size: 13px; }
+  .ws-recent-row > svg { display: none; }
+  body:not(.focus-ui) .ws-recent-row[data-testid="workspace-recent-all"] { padding-left: 9px; }
+  #workspaceListNew { display: none; }
+  body:not(.focus-ui) :is(#projectsPanel, #chatsPanel) .panel-title h1 { font-size: 15px; font-weight: 600; }
+
+  /* The Inbox reads the same way: a title and its project. The dot is there while the conversation needs, runs or waits;
+     what it says is there where the person has to act on it. */
+  .ws-list .ws-group > .ws-empty { display: none; }
+  .ws-list .ws-row:not(.wide) { gap: 8px; padding: 7px 10px; }
+  .ws-list .ws-row:not(.wide) .ws-row-top b { font-size: 14px; font-weight: 450; }
+  .ws-list .ws-row.sel .ws-row-top b { font-weight: 550; }
+  .ws-list .ws-row:not(.wide) .agent-tile { width: 7px; min-width: 7px; height: 20px; margin: 0; border: 0; background: none; box-shadow: none; }
+  .ws-list .ws-row:not(.wide) .agent-tile > svg, .ws-list .ws-row:not(.wide) .agent-tile:has(> .ws-dot.old) { display: none; }
+  .ws-list .ws-row:not(.wide) .agent-tile > .ws-dot { position: static; margin: 7px 0 0; }
+  .ws-list .ws-group:is([data-group="earlier"], [data-group="review"], [data-group="scheduled"]) .ws-row-line { display: none; }
+
+  /* A conversation is its title. A second line is there only when there is more to say than who answered and when. */
+  body:not(.focus-ui) #sessionList .session-card > span:not(.usage-cost):not(:has(> :not(time, .session-agent-label, .chat-badge-done))) { display: none; }
+  body:not(.focus-ui) #sessionList .session-card strong { font-weight: 450; font-size: 14px; }
+  body:not(.focus-ui) #sessionList .session-card.active strong { font-weight: 550; }
+}
+
+/* ---------- the details: one left edge, plain headings, fills instead of outlines ---------- */
+@media (min-width: 701px) {
+  body:not(.focus-ui) #activityPanel > .activity-panel-header { min-height: 60px; align-items: center; padding: 8px 16px; }
+  body:not(.focus-ui) #activityPanel .activity-tabs { padding: 2px; border-radius: 9px; }
+  body.ws-desktop:not(.focus-ui) #activityPanel .activity-tabs > button { min-height: 28px; height: 28px; border-radius: 7px; font-size: 13px; font-weight: 600; }
+  /* The figures are one line, not four cards. */
+  body:not(.focus-ui) #activityPanel .ws-monitor-strip { grid-template-columns: auto auto auto auto; justify-content: space-between; gap: 12px; padding: 14px 16px; }
+  #activityPanel .ws-stat-tile { padding: 0; border-radius: 0; background: none; box-shadow: none; }
+  #activityPanel .ws-stat-tile b { font-size: 15px; font-weight: 600; }
+  #activityPanel .ws-stat-tile span { font-size: 11.5px; }
+  /* The strip above has them already. */
+  body:not(.focus-ui) #activityPanel .activity-stats-figures { display: none; }
+
+  body:not(.focus-ui) #activityPanel .ws-tasks-card { margin: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; }
+  #activityPanel .ws-card-head { min-height: 44px; padding: 6px 16px; border: 0; }
+  #activityPanel .ws-card-title { font: 600 13.5px/1.3 var(--sans); }
+  #activityPanel .ws-card-head .ws-badge { padding: 0; background: none; font-size: 12.5px; font-weight: 450; }
+  #activityPanel .ws-task-row { padding: 6px 16px 8px; border: 0; }
+  #activityPanel .ws-task-cmd { font: 500 13px/1.4 var(--sans); }
+
+  body:not(.focus-ui) #activityPanel .activity-steps-heading,
+  body.ws-desktop:not(.focus-ui) #activityPanel .activity-section > summary { align-items: center; min-height: 44px; margin: 0; padding: 6px 16px; border: 0; border-radius: 0; background: none; color: var(--heading); font: 600 13.5px/1.3 var(--sans); }
+  body:not(.focus-ui) #activityPanel .activity-steps-heading { border-top: 1px solid var(--line); }
+  #activityPanel .activity-overview { gap: 0; padding: 0 0 88px; }
+  /* Every heading starts at the same edge; its chevron closes the line. */
+  #activityPanel .activity-section-chevron { order: 9; margin-left: 2px; }
+  #activityPanel :is(.activity-steps-count, .activity-section-status) { margin-left: auto; font: 400 12.5px/1.3 var(--sans); }
+  #activityPanel .activity-section > summary > .activity-section-chevron:first-child:nth-last-child(2) { margin-left: auto; }
+  body.ws-desktop:not(.focus-ui) #activityPanel .activity-section-body { padding: 0 16px 16px; }
+  body.ws-desktop:not(.focus-ui) #activityPanel .activity-summary-text { font-size: 13.5px; line-height: 1.55; }
+  #activityPanel .ws-switches { border-radius: 0; background: none; }
+  #activityPanel .ws-switch-row { min-height: 36px; padding: 0; }
+  #activityPanel .ws-switch-row + .ws-switch-row { box-shadow: none; }
+  #activityPanel .ws-switch { width: 36px; height: 22px; }
+  #activityPanel .ws-switch::after { top: 3px; left: 3px; }
+  #activityPanel .ws-switch-row[aria-checked="true"] .ws-switch::after { left: 17px; }
+
+  /* Instructions: a name, its first lines, its buttons. */
+  #activityPanel .activity-instructions-row { padding: 0; border-radius: 0; background: none; }
+  #activityPanel .activity-instructions-row + .activity-instructions-row { margin-top: 8px; }
+  #activityPanel .activity-instructions-name { font: 550 13px/1.4 var(--sans); }
+  #activityPanel .activity-instructions-preview { -webkit-line-clamp: 2; }
+  #activityPanel .activity-instructions-preview.placeholder { font-style: normal; }
+  #activityPanel .activity-instructions-actions { margin-top: 4px; }
+  body.ws-desktop:not(.focus-ui) #activityPanel :is(.activity-summary-actions, .activity-instructions-actions) > button { min-height: 28px; padding: 0 10px; font: 500 12.5px/1 var(--sans); }
+  body.ws-desktop:not(.focus-ui) #activityPanel .activity-summary-model { background: none; color: var(--muted); }
+  #activityPanel .activity-usage-fold > summary { display: flex; align-items: center; justify-content: space-between; list-style: none; }
+  #activityPanel .activity-usage-fold > summary::-webkit-details-marker { display: none; }
+  #activityPanel .activity-usage-fold > summary::after { content: ""; width: 6px; height: 6px; margin-right: 4px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+  #activityPanel .activity-usage-fold[open] > summary::after { transform: rotate(135deg); }
+
+  /* Steps: rows, not boxes; the bin comes with the pointer and leaves the room to the words until then. */
+  #activityPanel .activity-list { gap: 14px; padding: 0 8px 12px; }
+  #activityPanel .activity-group { gap: 0; padding: 0; }
+  #activityPanel .activity-empty { margin: 0 8px 4px; font-size: 13px; }
+  #activityPanel :is(.activity-group-heading, .activity-group-prompt) { padding: 0 8px; }
+  #activityPanel .activity-group-heading { font: 400 11.5px/1.5 var(--sans); }
+  #activityPanel .activity-group-prompt { margin-bottom: 4px; font-size: 13px; font-weight: 600; }
+  #activityPanel .message.tool-output { border: 0; border-radius: 8px; background: none; box-shadow: none; }
+  #activityPanel .message.tool-output:is(:hover, [open]) { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+  #activityPanel .message.tool-output summary { min-height: 32px; padding: 4px 8px; }
+  #activityPanel .message.tool-output .tool-name { font: 500 13px/1.4 var(--sans); }
+  #activityPanel .message.tool-output .tool-target { flex: 1; font-size: 11.5px; }
+  #activityPanel .message.tool-output .tool-status { font: 400 11.5px/1.4 var(--sans); }
+  #activityPanel .message.tool-output[data-status="done"] .tool-indicator { background: var(--line-strong); }
+  @media (hover: hover) {
+    #activityPanel .message.tool-output:not(:hover, :focus-within) .tool-delete { display: none; }
+  }
+}

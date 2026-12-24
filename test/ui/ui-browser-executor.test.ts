@@ -555,7 +555,6 @@ test("browser viewer UI", { timeout: 1_800_000 }, async (t) => {
         await openConversation(f.page);
         await f.page.getByTestId("browser-close-viewer").click();
         await f.page.getByTestId("workspace-sidebar-toggle").click();
-        await f.page.getByTestId("chats-panel-collapse-button").click();
         await f.page.keyboard.press("Control+Alt+B");
         await f.page.locator("#browserPanel").waitFor();
 
@@ -563,14 +562,11 @@ test("browser viewer UI", { timeout: 1_800_000 }, async (t) => {
         assert.equal(await f.page.locator("#browserPanel").count(), 1, "expanding projects must not close browser viewer");
         assert.equal(await f.page.locator("#workspaceSide").isVisible(), true);
 
-        await f.page.getByTestId("chats-panel-expand-button").click();
-        assert.equal(await f.page.locator("#browserPanel").count(), 1, "expanding conversations must not close browser viewer");
         assert.equal(await f.page.locator("#chatsPanel .panel-bar").isVisible(), true);
       } finally {
         await f.page.evaluate(async () => {
-          const { setPanelCollapsed } = await import("/app/layout.js" as string);
-          setPanelCollapsed("projects", false);
-          setPanelCollapsed("chats", false);
+          const { setSidebarCollapsed } = await import("/app/layout.js" as string);
+          setSidebarCollapsed(false);
         });
         await f.page.close();
       }

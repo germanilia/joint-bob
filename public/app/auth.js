@@ -8,7 +8,7 @@ import { setComposerEnabled } from "./chat-controls.js";
 import { clearChat } from "./chat-transcript.js";
 import { elements } from "./elements.js";
 import { applyFocusUi } from "./focus-ui.js";
-import { setMobileView, setPanelCollapsed } from "./layout.js";
+import { setMobileView, setSidebarCollapsed } from "./layout.js";
 import { clearMfaSecrets } from "./mfa.js";
 import { renderProjects } from "./project-list.js";
 import { renderQuickNotes } from "./quick-notes.js";
@@ -243,8 +243,7 @@ export async function initializeApplication() {
   state.replicatedPinnedProjectIds = pins.projectIds || [];
   state.pinnedConversations = pins.conversations || [];
   state.recentSessions = recents.recentSessions || [];
-  setPanelCollapsed("projects", Boolean(preferences.projectsPanelCollapsed));
-  setPanelCollapsed("chats", Boolean(preferences.chatsPanelCollapsed));
+  setSidebarCollapsed(Boolean(preferences.projectsPanelCollapsed));
   applyFocusUi();
   syncNotifyButton();
   updateInstallButton();

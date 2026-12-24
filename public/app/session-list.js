@@ -253,6 +253,14 @@ function showOpenConversation(list) {
   if (row && list.getClientRects().length) queueMicrotask(() => row.scrollIntoView({ block: "nearest" }));
 }
 
+/** A list says when in one word: the time today, else the day, with the year only when it is not this one. The full date is its tooltip. */
+function listTime(value) {
+  if (!value) return "recent";
+  const date = new Date(value), now = new Date();
+  if (date.toDateString() === now.toDateString()) return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(date);
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) }).format(date);
+}
+
 function sessionCard(session, sessionActive, sessionPinned) {
   const button = document.createElement("button");
   button.type = "button";
@@ -263,7 +271,10 @@ function sessionCard(session, sessionActive, sessionPinned) {
   const title = sessionDisplayTitle(session);
   sessionName.textContent = title;
   const meta = document.createElement("span");
-  meta.textContent = formatDate(session.updatedAt || session.createdAt);
+  const time = document.createElement("time");
+  time.textContent = listTime(session.updatedAt || session.createdAt);
+  time.title = formatDate(session.updatedAt || session.createdAt);
+  meta.append(time);
   const agentId = sessionAgentId(session);
   const agent = document.createElement("em");
   agent.className = "session-agent-label";
@@ -358,7 +369,7 @@ function sessionRow({ session, depth, childCount }, sessionActive) {
     childToggle.dataset.testid = "session-children-toggle";
     childToggle.setAttribute("aria-expanded", String(expanded));
     childToggle.setAttribute("aria-label", `${expanded ? "Hide" : "Show"} ${childCount} sub-agent conversation${childCount === 1 ? "" : "s"}`);
-    childToggle.textContent = `${expanded ? "▾" : "▸"} ${childCount}`;
+    childToggle.textContent = String(childCount);
     childToggle.addEventListener("click", (event) => {
       event.stopPropagation();
       if (expanded) state.expandedSessionParents.delete(session.path);
@@ -390,15 +401,18 @@ function sessionRow({ session, depth, childCount }, sessionActive) {
 function agentRunToggle(session, tasks, collapsed) {
   const running = tasks.filter((task) => task.status === "running").length;
   const failed = tasks.filter((task) => task.status === "failed").length;
-  const parts = [`${tasks.length} sub-agent step${tasks.length === 1 ? "" : "s"}`];
-  if (running) parts.push(`${running} running`);
-  if (failed) parts.push(`${failed} failed`);
   const toggle = document.createElement("button");
   toggle.type = "button";
-  toggle.className = `agent-run-toggle${failed ? " has-failed" : ""}`;
+  toggle.className = "agent-run-toggle";
   toggle.dataset.testid = "agent-run-toggle";
   toggle.setAttribute("aria-expanded", String(!collapsed));
-  toggle.textContent = `${collapsed ? "▸" : "▾"} ${parts.join(" · ")}`;
+  toggle.append(`${tasks.length.toLocaleString()} sub-agent step${tasks.length === 1 ? "" : "s"}`);
+  if (running) toggle.append(` · ${running} running`);
+  if (failed) {
+    const failures = document.createElement("b");
+    failures.textContent = `${failed} failed`;
+    toggle.append(" · ", failures);
+  }
   toggle.addEventListener("click", (event) => {
     event.stopPropagation();
     if (collapsed) state.expandedAgentRuns.add(session.path);

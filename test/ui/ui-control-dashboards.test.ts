@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { openControlCenter } from "./open-control-center.js";
+import { reach } from "./workspace-menus.js";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -110,7 +111,7 @@ async function mockBoard(page: Page, boardBody: unknown): Promise<void> {
 
 /** Dashboards is one place with two lists; this is the projects' and workspaces' one. */
 async function openProjectDashboards(page: Page) {
-  await page.getByTestId("control-tab-my-dashboard").click();
+  await (await reach(page, "control-tab-my-dashboard")).click();
   await page.getByTestId("dashboard-switch-dashboards").click();
 }
 
@@ -352,7 +353,7 @@ test("dashboard review reads live GitHub content and posts only a person's expli
     }
   });
   await page.getByTestId("projects-open-control-center-button").click();
-  await page.getByTestId("control-tab-dashboards").click();
+  await openProjectDashboards(page);
   await page.locator(`[data-testid="control-dashboard-card"][data-id="${id}"]`).click();
   const frame = page.frameLocator('[data-testid="control-dashboard-frame"]');
   const panel = page.getByTestId("dashboard-github");
@@ -448,7 +449,7 @@ test("both dashboard viewers fetch shared results without offering a local AI ru
     return route.fulfill({ json: body });
   });
   await page.getByTestId("projects-open-control-center-button").click();
-  await page.getByTestId("control-tab-dashboards").click();
+  await openProjectDashboards(page);
   await page.locator(`[data-testid="control-dashboard-card"][data-id="${id}"]`).click();
   for (const prefix of ["control-dashboard", "dashboard"]) {
     const frame = page.frameLocator(`[data-testid="${prefix}-frame"]`);

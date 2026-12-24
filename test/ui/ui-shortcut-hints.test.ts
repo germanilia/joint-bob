@@ -78,7 +78,7 @@ test("the control center shares the top toolbar with larger icons and readable s
   const places = page.getByTestId("workspace-places");
   assert.equal(await places.locator("#openControlCenterButton").count(), 1, "the control center is the first place, Bob");
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  for (const button of [places.locator("#openControlCenterButton"), places.getByTestId("usage-open"), page.getByTestId("settings-open-button")]) {
+  for (const button of [places.locator("#openControlCenterButton"), page.getByTestId("settings-open-button")]) {
     const icon = await button.locator("svg").boundingBox();
     assert.ok(icon && icon.width >= 16, `a place's icon must be at least 16px, got ${icon?.width}`);
     const font = await holdingModifiers(() => button.locator(".shortcut-hint").evaluate((badge) => parseFloat(getComputedStyle(badge).fontSize)));

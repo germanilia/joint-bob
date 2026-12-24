@@ -29,7 +29,7 @@ import { announceConversationsChanged, broadcastSessionsChangedToAllProjects, in
 import { replicationReceiptSchema } from "./schemas.js";
 import { dropZombieHarnessSessions, harnessSessions, harnessTurnBusy, harnessTurnWorking, reapInactiveHarnessSessions } from "./harness-sessions.js";
 import { assertProjectEditable } from "./projects.js";
-import { resolutionRoot } from "./routes/project-files.js";
+import { resolutionRoot } from "./project-file-root.js";
 import { flags } from "./state.js";
 import { measureOperation } from "./performance-diagnostics.js";
 

@@ -31,23 +31,16 @@ export function syncChatTitleFromSessions(engineName) {
   elements.sessionTitle.textContent = session ? sessionDisplayTitle(session) : engineName;
 }
 
-/**
- * Desktop-only: the mobile layout already shows a single panel at a time, so the
- * body class simply narrows one grid column down to the rail width.
- */
-export function setPanelCollapsed(panel, collapsed) {
-  const panelElement = panel === "projects" ? elements.projectsPanel : elements.chatsPanel;
-  document.body.classList.toggle(`${panel}-collapsed`, collapsed);
-  panelElement.classList.toggle("collapsed", collapsed && !document.body.classList.contains("focus-ui"));
+/** The desktop's left bar folds to a rail of icons (workspace.css); the phone shows one screen at a time. */
+export function setSidebarCollapsed(collapsed) {
+  document.body.classList.toggle("projects-collapsed", collapsed);
   if (!state.preferencesLoaded) return;
-  if (panel === "projects") savePreferencesInBackground({ projectsPanelCollapsed: collapsed });
-  else savePreferencesInBackground({ chatsPanelCollapsed: collapsed });
+  savePreferencesInBackground({ projectsPanelCollapsed: collapsed });
 }
 
-export function togglePanel(panel) {
-  // Above the phone width the workspace's left column folds to a rail of icons (workspace.css).
+export function toggleSidebar() {
   if (matchMedia("(max-width: 700px)").matches) return;
-  setPanelCollapsed(panel, !document.body.classList.contains(`${panel}-collapsed`));
+  document.querySelector("#workspaceSidebarToggle").click();
 }
 
 const MOBILE_VIEWS = ["projects", "sessions", "chat", "control"];
@@ -359,8 +352,6 @@ document.addEventListener("keydown", (event) => {
   clearTimeout(exitPromptTimer);
   exitPromptTimer = setTimeout(hideExitPrompt, EXIT_PROMPT_MS);
 });
-elements.collapseProjectsButton.addEventListener("click", () => setPanelCollapsed("projects", true));
+elements.collapseProjectsButton.addEventListener("click", () => setSidebarCollapsed(true));
 
-elements.expandProjectsButton.addEventListener("click", () => setPanelCollapsed("projects", false));
-elements.collapseChatsButton.addEventListener("click", () => setPanelCollapsed("chats", true));
-elements.expandChatsButton.addEventListener("click", () => setPanelCollapsed("chats", false));
+elements.expandProjectsButton.addEventListener("click", () => setSidebarCollapsed(false));

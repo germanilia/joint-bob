@@ -32,29 +32,21 @@ function row(label, title, onClick, testid) {
   return button;
 }
 
-/** A project is the open place only beside its list; Home, Costs and the control center's pages are places of their own. */
-function showsProject() {
-  const { classList } = document.body;
-  return classList.contains("ws-column-projects") && !["view-control", "ws-home", "costs-page"].some((name) => classList.contains(name));
-}
-
 let drawn = "";
 function render({ open, all }) {
   const projects = recentProjects();
   const listed = projects.slice(0, SHOWN).map((project) => ({
     project,
     waiting: cards.filter((card) => card.projectId === project.id && card.column === "needs-you").length,
-    active: project.id === state.activeProjectId && showsProject(),
   }));
-  const signature = JSON.stringify([projects.length, listed.map((item) => [item.project.id, item.project.name, item.waiting, item.active])]);
+  const signature = JSON.stringify([projects.length, listed.map((item) => [item.project.id, item.project.name, item.waiting])]);
   if (signature === drawn) return;
   drawn = signature;
   const heading = document.createElement("h2");
   heading.textContent = "Recent projects";
-  host.replaceChildren(...(projects.length ? [heading] : []), ...listed.map(({ project, waiting, active }) => {
+  host.replaceChildren(...(projects.length ? [heading] : []), ...listed.map(({ project, waiting }) => {
     const button = row(project.name, project.path ?? project.name, () => open(project), "workspace-recent-project");
     button.dataset.projectId = project.id;
-    button.classList.toggle("on", active);
     button.insertAdjacentHTML("afterbegin", FOLDER);
     if (waiting) {
       const count = document.createElement("i");

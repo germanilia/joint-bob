@@ -13,7 +13,7 @@ import { type Browser, type Page } from "playwright-core";
 import { launchChrome, WORKSPACE_COLUMN_KEY } from "./launch-chrome.js";
 import { api, projectNamed, seedDevEnvironment, signIn, startDevNode, stopDevNode, type DevEnvironment, type SeededNode } from "../dev-nodes.js";
 import { auditContrast, auditFit, pagerLeftovers, setTheme, THEMES } from "./left-column-audit.js";
-import { showProjects } from "./workspace-menus.js";
+import { reach, showProjects } from "./workspace-menus.js";
 
 let root: string;
 let environment: DevEnvironment;
@@ -83,12 +83,12 @@ test("the app is a sidebar of places, a list and the content: Inbox lists Needs 
   assert.equal(await page.getByTestId("workspace-nav-home-button").getAttribute("aria-pressed"), "true");
   assert.equal(await visible("workspace-nav-home-button"), true);
   assert.equal(await visible("workspace-inbox-button"), true);
-  for (const id of ["projects-open-control-center-button", "workspace-nav-home-button", "workspace-projects-button", "workspace-automations-button", "usage-open", "settings-open-button", "workspace-person-button", "workspace-new-button", "workspace-search-input"]) {
+  for (const id of ["projects-open-control-center-button", "workspace-nav-home-button", "workspace-projects-button", "workspace-automations-button", "workspace-more-button", "settings-open-button", "workspace-person-button", "workspace-new-button", "workspace-search-rail-button"]) {
     assert.equal(await visible(id), true, `${id} is in the column`);
   }
   assert.deepEqual(
     await page.locator('[data-testid="workspace-places"] .ws-place-label').allInnerTexts(),
-    ["Home", "Inbox", "Projects", "Automations", "Costs"],
+    ["New", "Home", "Inbox", "Projects", "Automations", "More"],
   );
   assert.equal(await visible("workspace-groups"), false, "Home has no list beside it");
   await page.getByTestId("workspace-inbox-button").click();
@@ -103,9 +103,17 @@ test("the app is a sidebar of places, a list and the content: Inbox lists Needs 
   // The project panels wait behind Projects.
   assert.equal(await page.locator("#projectsPanel").isVisible(), false);
   assert.equal(await page.locator("#chatsPanel").isVisible(), false);
-  // Bob floats over the page instead of having a place; his pages are places after Automations, and Dashboards is one of them.
+  // Bob floats over the page instead of having a place; his pages and Costs open from More, beside the bar.
   assert.equal(await page.getByTestId("projects-open-control-center-button").evaluate((node) => Boolean(node.closest("[data-testid=workspace-places]"))), false);
-  assert.deepEqual(await page.locator('[data-testid="workspace-places"] .control-tab:visible').allInnerTexts(), ["Dashboards", "Assistants"]);
+  await page.getByTestId("workspace-more-button").click();
+  const more = page.getByTestId("workspace-more-menu");
+  assert.deepEqual(await more.locator(".control-tab:visible").allInnerTexts(), ["Dashboards", "Assistants"]);
+  assert.equal(await more.getByTestId("usage-open").isVisible(), true);
+  // The menu is placed after it opens, and takes the focus once it is in its place.
+  await more.locator(":focus").waitFor();
+  const [bar, flyout] = [(await page.getByTestId("workspace-side").boundingBox())!, (await more.boundingBox())!];
+  assert.ok(flyout.x >= bar.x + bar.width - 16, "the menu opens beside the bar, not over its rows");
+  await page.keyboard.press("Escape");
   // The column never scrolls: it is exactly the window's height.
   const scroll = await page.evaluate(() => ({ document: document.scrollingElement!.scrollHeight, window: innerHeight, groups: [document.querySelector("#workspaceGroups")!.scrollHeight, document.querySelector("#workspaceGroups")!.clientHeight] }));
   assert.ok(scroll.document <= scroll.window, `the page does not scroll (${scroll.document} > ${scroll.window})`);
@@ -368,8 +376,8 @@ test("the details column is tabs and content only, keyboard arrows walk all four
   assert.equal(await visible("activity-body"), true, "Left from Ask opens Activity");
   await page.getByTestId("details-git-tab").click();
 
-  // Contrast, measured: every label at least 4.5:1 on its own fill, and the outline of the segments' track, of the lit
-  // segment and of each action button at least 3:1 against the column, in every theme.
+  // Contrast, measured: every label at least 4.5:1 on its own fill, and the knob of a switch at least 3:1 on its track, in
+  // every theme.
   const themes: Array<[string, string]> = [["light", ""], ["light", "sepia"], ["dark", ""], ["dark", "midnight"], ["dark", "graphite"]];
   const before = await page.evaluate(() => [document.documentElement.dataset.theme ?? "", document.documentElement.dataset.palette ?? ""]);
   for (const [theme, palette] of themes) {
@@ -401,23 +409,18 @@ test("the details column is tabs and content only, keyboard arrows walk all four
           if (value < 4.5) found.push(`${selector} text ${value.toFixed(2)}`);
         }
       };
-      const edge = (selector: string) => {
+      // Fills set the controls apart, not outlines: the knob of a switch that is off is what has to show.
+      const knob = (selector: string) => {
         for (const element of document.querySelectorAll<HTMLElement>(selector)) {
-          if (!element.getClientRects().length || element.matches(":disabled")) continue;
-          const around = fillOf(element.parentElement);
-          const shadow = getComputedStyle(element).boxShadow;
-          const colour = shadow.includes("inset") ? shadow.match(/(rgba?\([^)]*\)|color\([^)]*\))/)?.[1] : undefined;
-          const value = colour ? ratio(over(rgba(colour), around), around) : 1;
-          if (value < 3) found.push(`${selector} outline ${value.toFixed(2)}`);
+          const track = fillOf(element);
+          const value = ratio(over(rgba(getComputedStyle(element, "::after").backgroundColor), track), track);
+          if (value < 3) found.push(`${selector} knob ${value.toFixed(2)}`);
         }
       };
       text("#activityPanel .activity-tabs > button");
       text("#activityPanel .ws-pane-actions > button");
       text("#activityWhenStops .ws-switch-row");
-      edge("#activityPanel .activity-tabs");
-      edge("#activityPanel .activity-tabs > button[aria-selected=true]");
-      edge("#activityPanel .ws-pane-actions > button");
-      edge("#activityWhenStops .ws-switch-row[aria-checked=false] .ws-switch");
+      knob("#activityWhenStops .ws-switch-row[aria-checked=false] .ws-switch");
       return found;
     });
     assert.deepEqual(weak, [], `${palette || theme}: the column's controls are readable`);
@@ -441,8 +444,8 @@ test("Projects lists the projects, and the chosen project's conversations take t
   const side = await box("#workspaceSide");
   const projects = await box("#projectsPanel");
   const chat = await box("#chatPanel");
-  assert.ok(projects.width >= 288 && projects.width <= 348, `the list is ${projects.width}px wide`);
-  assert.ok(side.right <= projects.left + 1 && projects.right <= chat.left + 1, "sidebar, list, conversation: side by side, none over another");
+  assert.ok(projects.width >= 280 && projects.width <= 348, `the list is ${projects.width}px wide`);
+  assert.ok(side.bottom <= projects.top + 1 && projects.right <= side.right + 1 && side.right <= chat.left + 1, "one bar: the list under the places, the conversation beside them");
   for (const id of ["project-list-search-input", "all-project-issues-button", "project-create-button"]) assert.equal(await visible(id), true, `${id} is in the list`);
   await page.locator(".project-card", { hasText: "Internal Assistant" }).click();
   await page.locator("#chatsPanel").waitFor();
@@ -473,7 +476,8 @@ test("Projects lists the projects, and the chosen project's conversations take t
         .map((rect) => ({ whole: rect.top >= frame.top - 1 && rect.bottom <= frame.bottom - clip + 1, height: Math.round(rect.height), top: Math.round(rect.top - frame.top), room: Math.round(frame.height - clip) }));
     }, list);
     assert.ok(rows.length >= 2, `${list}: several rows fit (${rows.length})`);
-    assert.equal(new Set(rows.map((row) => row.height)).size, 1, `${list}: rows share one height: ${rows.map((row) => row.height)}`);
+    // A title alone, or a title and a second line when there is more to say than who answered and when.
+    assert.ok(new Set(rows.map((row) => row.height)).size <= 2 && Math.min(...rows.map((row) => row.height)) <= 44, `${list}: rows are one line or two: ${rows.map((row) => row.height)}`);
     assert.equal(await page.locator(list).evaluate((host) => getComputedStyle(host).overflowY), "auto", `${list} scrolls`);
     assert.equal(await page.getByTestId("session-list-pager").count(), 0, `${list} has no pager`);
   }
@@ -520,27 +524,30 @@ test("Projects lists the projects, and the chosen project's conversations take t
   await page.getByTestId("notes-tab").click();
   await page.getByTestId("quick-notes-section").waitFor();
   await page.getByTestId("conversations-tab").click();
-  // Back shows the projects again, and a recent project in the sidebar is one click away.
+  // Back shows the projects again. The recent projects take the list's place on Home, one click away.
   await page.getByTestId("chats-back-button").click();
   await page.locator(".project-card", { hasText: "Joint Bob" }).click();
   await page.locator("#projectName", { hasText: "Joint Bob" }).waitFor();
   const recent = page.getByTestId("workspace-recent-project");
-  assert.equal(await recent.filter({ hasText: "Joint Bob" }).evaluate((row) => row.classList.contains("on")), true, "the open project is marked");
+  assert.equal(await recent.first().isVisible(), false, "one list at a time");
+  await page.getByTestId("workspace-nav-home-button").click();
+  await recent.filter({ hasText: "Joint Bob" }).waitFor();
   await recent.filter({ hasText: "Internal Assistant" }).click();
   await page.locator("#projectName", { hasText: "Internal Assistant" }).waitFor();
   await page.locator("#sessionList .session-card", { hasText: "Thread-Based Agent Builder" }).waitFor();
   assert.equal(await page.evaluate((key) => localStorage.getItem(key), WORKSPACE_COLUMN_KEY), "projects", "the column remembers the choice");
 
-  // The list folds to a strip on its own chevron, and the sidebar to a rail on its own.
-  await page.getByTestId("chats-panel-collapse-button").click();
-  await page.getByTestId("chats-panel-expand-button").waitFor();
-  assert.ok((await box("#chatsPanel")).width <= 48, "the conversations fold to a strip");
-  await page.getByTestId("chats-panel-expand-button").click();
+  // The bar and its list fold together to the rail; the place opens them again.
+  await page.getByTestId("workspace-sidebar-toggle").click();
+  assert.ok((await box("#workspaceSide")).width < 80, "the bar folds to the rail");
+  assert.equal(await visible("conversation-list-search-input"), false, "with its list");
+  await page.getByTestId("workspace-projects-button").click();
+  assert.ok((await box("#workspaceSide")).width > 240, "a place with a list opens the bar");
+  await page.locator(".project-card", { hasText: "Internal Assistant" }).click();
   await page.getByTestId("conversation-list-search-input").waitFor();
-  await page.getByTestId("workspace-sidebar-toggle").click();
-  assert.ok((await box("#workspaceSide")).width < 80, "the sidebar folds to the rail");
-  assert.equal(await visible("conversation-list-search-input"), true, "the conversations stay");
-  await page.getByTestId("workspace-sidebar-toggle").click();
+  const [bar, list, middle] = [await box("#workspaceSide"), await box("#chatsPanel"), await page.locator("main:visible, #homePage:visible").first().boundingBox()];
+  assert.ok(list.top >= bar.bottom && list.right <= bar.right + 1, "the list is under the places, in the same bar");
+  assert.ok(middle!.x <= bar.right + 24, "nothing stands between the bar and the content");
 
   // Inbox brings its groups back into the same column.
   await page.getByTestId("workspace-inbox-button").click();
@@ -643,7 +650,7 @@ test("New, ⋯ and the places reach every action the old panels had", async () =
   await page.locator("body").press("Escape");
   await page.waitForFunction(() => !document.body.classList.contains("view-control"));
 
-  await page.getByTestId("usage-open").click();
+  await (await reach(page, "usage-open")).click();
   await page.locator("#usageDialog[open]").waitFor();
   await page.getByTestId("usage-close").click();
   // Settings is the gear at the end of the person's row, beside the palette: an icon with a name for readers, no row of its own.
@@ -689,8 +696,9 @@ test("a place is a page of its own: Automations gives way to Inbox and comes bac
   await page.getByTestId("workspace-groups").waitFor();
 });
 
-test("the workspace search opens with what was typed, and can hand it to Bob", async () => {
-  await page.getByTestId("workspace-search-input").pressSequentially("terra");
+test("the search icon opens the workspace search, and it can hand the words to Bob", async () => {
+  await page.getByTestId("workspace-search-rail-button").click();
+  await page.getByTestId("spotlight-input").pressSequentially("terra");
   await page.getByTestId("spotlight-dialog").waitFor();
   assert.equal(await page.getByTestId("spotlight-input").inputValue(), "terra");
   await page.getByTestId("spotlight-option").filter({ hasText: "Terraform state locking" }).first().waitFor();
@@ -716,7 +724,7 @@ test("[ folds the column to a rail of icons and back", async () => {
   await page.getByTestId("workspace-groups").waitFor();
 });
 
-test("between 701 and 1023 px the column stays and the details float; the phone keeps its own layout", async () => {
+test("between 701 and 1023 px the details push the conversation and the bar folds; the phone keeps its own layout", async () => {
   // Inbox brings its list back.
   await page.getByTestId("workspace-inbox-button").click();
   // Choosing another project closed the conversation, so the middle is Home: a row of the column opens one again.
@@ -728,7 +736,18 @@ test("between 701 and 1023 px the column stays and the details float; the phone 
   assert.equal(await visible("workspace-side"), true);
   assert.equal(await page.locator(".mobile-nav").isVisible(), false);
   if (!(await page.locator("#activityPanel").isVisible())) await page.getByTestId("chat-activity-toggle").click();
-  assert.equal(await page.locator("#activityPanel").evaluate((panel) => getComputedStyle(panel).position), "absolute", "the details float over the conversation");
+  for (const width of [1200, 1024, 820, 701]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.waitForTimeout(200);
+    const [thread, composer, details] = [await box("#messages"), await box(".composer"), await box("#activityPanel")];
+    assert.ok(details.left >= thread.right && details.left >= composer.right, `${width}px: the details push the conversation, they never cover it (${thread.right}, ${composer.right} → ${details.left})`);
+    assert.ok(thread.width >= 320, `${width}px: the conversation stays readable (${thread.width}px)`);
+  }
+  assert.equal(await page.locator("body.ws-auto-rail").count(), 1, "the bar gives them its room");
+  // Opening the bar again on a window without the room closes the details instead of covering anything.
+  await page.getByTestId("workspace-inbox-button").click();
+  await page.getByTestId("workspace-groups").waitFor();
+  assert.equal(await page.locator("#activityPanel").isVisible(), false, "the details give way to the list");
   const overflow = await page.evaluate(() => document.scrollingElement!.scrollWidth - innerWidth);
   assert.ok(overflow <= 0, `nothing runs off the side (${overflow}px)`);
 
@@ -746,7 +765,7 @@ test("between 701 and 1023 px the column stays and the details float; the phone 
   assert.equal(await page.getByTestId("chat-head-actions").locator("#chatDoneButton").count(), 1, "and move back on the desktop");
 });
 
-test("the left column never clips: full above 1385 px, a real icon rail below, every place reachable, the conversation keeps its room", async () => {
+test("the left bar never clips and stays whole at every width while there is room, every place reachable, the conversation keeps its room", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await frames();
   await page.getByTestId("workspace-projects-button").click();
@@ -779,19 +798,18 @@ test("the left column never clips: full above 1385 px, a real icon rail below, e
     assert.deepEqual(state.crossing, [], `${width}px: nothing crosses the column's right edge`);
     // Inbox, Projects, Automations and Costs: Bob left the places to head the conversation list.
     assert.ok(state.places.length >= 4 && state.places.every((place) => place.whole), `${width}px: every place is whole and in view: ${JSON.stringify(state.places)}`);
-    if (width >= 1385) assert.equal(state.rail, false, `${width}px: the full column is back`);
-    if (width <= 1000) {
-      assert.equal(state.rail, true, `${width}px: the column is a rail`);
-      assert.ok(state.right <= 64, `${width}px: the rail is narrow (${state.right})`);
-      assert.equal(state.searchIcon, true, `${width}px: the rail has a search icon`);
-    }
-    // Below about 875 px two columns and a 480 px conversation do not fit together; the lists keep their width there.
-    if (width >= 900) assert.ok(state.chat >= 480, `${width}px: the conversation keeps its room (${state.chat})`);
+    if (width >= 800) assert.equal(state.rail, false, `${width}px: one bar fits beside the conversation`);
+    assert.ok(state.chat >= 420, `${width}px: the conversation keeps its room (${state.chat})`);
   }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await frames();
+  await page.getByTestId("workspace-sidebar-toggle").click();
+  await page.waitForFunction(() => document.body.classList.contains("projects-collapsed"));
   // The rail's search opens the workspace search.
   await page.getByTestId("workspace-search-rail-button").click();
   await page.getByTestId("spotlight-dialog").waitFor();
   await page.keyboard.press("Escape");
+  await page.getByTestId("workspace-sidebar-toggle").click();
   await page.setViewportSize({ width: 1440, height: 900 });
   await frames();
 });
@@ -839,6 +857,8 @@ test("the left columns hold their width at every window width and in every theme
   for (const width of [701, 800, 1000, 1100, 1280, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
     await page.waitForTimeout(300);
+    // A window with no room for both folded the bar; it opens on its button.
+    if (await page.locator("body.ws-auto-rail").count()) await page.getByTestId("workspace-sidebar-toggle").click();
     assert.deepEqual(await auditFit(page), [], `${width} px: every row, chip and bar stays inside its column`);
     assert.deepEqual(await pagerLeftovers(page), [], `${width} px: no pager`);
     const chips = await page.locator("#chatFilters button").evaluateAll((buttons) => buttons.map((button) => { const rect = button.getBoundingClientRect(); return { height: Math.round(rect.height), right: rect.right }; }));
@@ -851,23 +871,25 @@ test("the left columns hold their width at every window width and in every theme
   }
   // Folded, the button counts the filters that are on; its badge overhangs the button's corner and stays in the column.
   await page.setViewportSize({ width: 701, height: 900 });
+  await page.waitForTimeout(300);
+  if (await page.locator("body.ws-auto-rail").count()) await page.getByTestId("workspace-sidebar-toggle").click();
   await page.getByTestId("conversation-filters-toggle").click();
   await page.getByTestId("conversation-filters-count").waitFor();
   assert.deepEqual(await auditFit(page), [], "701 px, filters folded: the badge stays in the column");
   await page.getByTestId("conversation-filters-toggle").click();
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  // Each workspace is headed like the Inbox's groups: a quiet 12.5 px label with its colour dot, its count in plain text
-  // and a chevron with a hit area of 20 px, set off from the one above by a divider.
+  // Each workspace is headed like the Inbox's groups: a quiet 12.5 px label, its count in plain text
+  // and a chevron with a hit area of 20 px, set off from the one above by space.
   await showProjects(page);
   assert.deepEqual(await auditFit(page), [], "the projects stay inside the same column");
   const bars = await page.locator("#projectList .project-group").evaluateAll((groups) => groups.map((group, index) => {
     const bar = group.querySelector<HTMLElement>(":scope > summary")!, label = bar.querySelector<HTMLElement>("span")!, count = bar.querySelector<HTMLElement>(".project-group-count")!;
     const style = getComputedStyle(bar), chevron = getComputedStyle(bar, "::before"), dot = getComputedStyle(label, "::before"), column = getComputedStyle(document.querySelector("#projectsPanel")!);
-    const previous = group.previousElementSibling ? getComputedStyle(group).borderTopWidth : "0px";
+    const previous = group.previousElementSibling ? getComputedStyle(group).marginTop : "0px";
     return {
       fill: style.backgroundColor, page: getComputedStyle(document.body).backgroundColor, size: style.fontSize, weight: Number(getComputedStyle(label).fontWeight), width: bar.getBoundingClientRect().width, listWidth: group.getBoundingClientRect().width,
-      pill: count.getBoundingClientRect().height >= 18 && getComputedStyle(count).borderTopLeftRadius !== "0px", chevron: [parseFloat(chevron.width), parseFloat(chevron.height)], dot: dot.backgroundColor, hue: group.getAttribute("data-color"), previous, index, panel: column.backgroundColor,
+      pill: count.getBoundingClientRect().height >= 18 && getComputedStyle(count).borderTopLeftRadius !== "0px", chevron: [parseFloat(chevron.width), parseFloat(chevron.height)], dot: dot.content, hue: group.getAttribute("data-color"), previous, index, panel: column.backgroundColor,
     };
   }));
   for (const bar of bars) {
@@ -877,8 +899,8 @@ test("the left columns hold their width at every window width and in every theme
     assert.ok(Math.abs(bar.width - bar.listWidth) <= 1, "the label is as wide as the list");
     assert.equal(bar.pill, false, "the count is plain text, as in the Inbox");
     assert.ok(bar.chevron[0] >= 20 && bar.chevron[1] >= 20, `the chevron has a 20 px hit area (${bar.chevron})`);
-    assert.notEqual(bar.dot, "rgba(0, 0, 0, 0)", "the workspace's colour dot");
-    if (bar.index > 0) assert.equal(bar.previous, "1px", "a divider sets one workspace off from the one above");
+    assert.equal(bar.dot, "none", "colour is left to the projects under it");
+    if (bar.index > 0) assert.equal(bar.previous, "10px", "space, not a line, sets one workspace off from the one above");
   }
   assert.equal(new Set(bars.map((bar) => bar.hue)).size, bars.length, "each workspace has its own colour");
   // A group folds on its bar; the bar is a button to the keyboard (a native summary).

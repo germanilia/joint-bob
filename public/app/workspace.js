@@ -14,7 +14,6 @@
 import { api } from "./api.js";
 import { addMasterInbox } from "./inbox-master.js";
 import { AUTOMATION_GROUPS } from "./automation-groups.js";
-import { chordLabel, normalizeKeymap } from "../keymap.js";
 import { openAppearance, themeLabel } from "./appearance.js";
 import { currentControlView, showControlView } from "./control-views.js";
 import { cardActionList, projectActionList } from "./control-cards.js";
@@ -135,40 +134,19 @@ function placeChipRow() {
   document.querySelector("#chatTopbar .chat-title-block").append(byId("chatMeta"));
 }
 
-/* ---------- large text: the details are put away when the conversation would get too narrow ---------- */
+/* ---------- the details push the conversation; the left bar gives them room ---------- */
 
-/** Below this many of the conversation's own (zoomed) pixels beside the details, the details are put away. */
+/** The conversation keeps at least this many of its own (zoomed) pixels: below it the left bar folds to its rail. */
 const READABLE_MIDDLE = 420;
+/** What is left of the conversation when the person opens the bar again on a narrow window: below it the details close. */
+const SMALLEST_MIDDLE = 320;
 const chatPanel = byId("chatPanel");
-let lastPreferredWidth = 0;
-function syncDetailsFloat() {
-  const zoom = parseFloat(getComputedStyle(chatPanel).zoom) || 1;
-  const activityZoom = parseFloat(getComputedStyle(elements.activityPanel).zoom) || 1;
-  const preferred = parseFloat(getComputedStyle(elements.activityPanel).getPropertyValue("--activity-preferred-width")) || 360;
-  // A person dragging the details wider changes this width; they keep the details in sight, so those float.
-  const dragged = lastPreferredWidth !== 0 && preferred !== lastPreferredWidth;
-  lastPreferredWidth = preferred;
-  // The docked column's width on screen (styles cap it at 36% of the window).
-  const details = Math.min(innerWidth * 0.36, preferred * zoom * activityZoom);
-  const middle = (chatPanel.getBoundingClientRect().width - details) / zoom;
-  const float = desktop.matches && innerWidth > 1023 && chatPanel.getBoundingClientRect().width > 0 && middle < READABLE_MIDDLE;
-  const floated = body.classList.contains("ws-details-float");
-  body.classList.toggle("ws-details-float", float);
-  // When they stop fitting they are put away, not laid over the conversation. Their button in the header brings
-  // them back, floating, until they fit again.
-  if (!float) body.classList.remove("ws-details-tucked");
-  // Larger text puts them away too, in Inbox as well: laid over the thread they would cover half the conversation.
-  else if (!floated && !dragged) body.classList.add("ws-details-tucked");
-}
-elements.activityToggleButton.addEventListener("click", (event) => {
-  if (!body.classList.contains("ws-details-tucked")) return;
-  body.classList.remove("ws-details-tucked");
-  // The panel is open already (only put away): the press shows it and must not close it.
-  if (!elements.activityPanel.hidden) { event.stopImmediatePropagation(); event.preventDefault(); }
-}, true);
-document.addEventListener("activity-show-steps", () => body.classList.remove("ws-details-tucked"));
-new ResizeObserver(() => syncDetailsFloat()).observe(chatPanel);
-new MutationObserver(() => { syncDetailsFloat(); syncRail(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+new ResizeObserver(() => syncRail()).observe(chatPanel);
+new MutationObserver(() => syncRail()).observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+new MutationObserver(() => {
+  if (!elements.activityPanel.hidden) railOpened = false;
+  syncRail();
+}).observe(elements.activityPanel, { attributes: true, attributeFilter: ["hidden"] });
 
 /* ---------- the column's mode: Inbox or Projects ---------- */
 
@@ -201,7 +179,6 @@ function syncColumn() {
   body.classList.toggle("ws-column-projects", column === "projects");
   body.classList.toggle("ws-picker", column === "projects" && (choosingProject || !state.activeProjectId));
   syncRail();
-  requestAnimationFrame(() => syncDetailsFloat());
   syncPlaces();
   if (column === "inbox") renderGroups();
 }
@@ -222,6 +199,7 @@ function syncPlaces() {
 }
 
 byId("workspaceInboxButton").addEventListener("click", () => {
+  openSidebar();
   closeGroupPage();
   setColumn("inbox");
   // From Bob's pages the Inbox is the way back: the person leaves the control center by choosing it.
@@ -241,38 +219,46 @@ elements.projectList.addEventListener("click", (event) => {
   syncColumn();
 });
 byId("workspaceProjectsButton").addEventListener("click", () => {
+  openSidebar();
   chooseProject();
   if (currentMobileView() === "control") elements.controlCenterCloseButton.click();
   if (body.classList.contains("ws-picker")) elements.projectSearchInput.focus({ preventScroll: true });
 });
 
-/* ---------- the Projects place: a column of projects, a column of the chosen project's conversations ---------- */
+/* ---------- the left bar: the places, and under them the list of the open one ---------- */
 
-// Each column folds on its own chevron ([ and ]): the first to the rail of icons, the conversations to a strip. A
-// window too narrow for both columns and a readable conversation folds the first column by itself (the details
-// column gives way before that: see syncDetailsFloat); its expand button opens it over that for as long as the
-// window stays narrow.
-/** The conversation's own width, without the details, under which the first column folds. */
-const READABLE_WITH_LISTS = 480;
+// The bar folds to a rail of icons on its own button and with [. A window too narrow for the bar, a readable
+// conversation and its details folds it by itself; its button opens it over that for as long as the window stays narrow.
 let railOpened = false;
+/** The bar's and the details' widths as the styles set them; measured only while they are drawn whole. */
+function detailsWidth() {
+  const conversation = !["view-control", "ws-home", "costs-page", "teams-view", "ws-page-open"].some((name) => body.classList.contains(name));
+  return conversation && !elements.activityPanel.hidden ? elements.activityPanel.getBoundingClientRect().width : 0;
+}
+let wholeSidebar = 300;
+function sidebarCollapsed() {
+  return body.classList.contains("projects-collapsed") || body.classList.contains("ws-auto-rail");
+}
 function syncRail() {
-  const two = desktop.matches && !["view-control", "ws-home", "costs-page", "teams-view"].some((name) => body.classList.contains(name));
-  // The two columns' widths, as the styles set them (--ws-side-width, --ws-list-width).
-  // Larger text widens them (styles: --ws-col-side, --ws-col-list), up to a quarter of the window.
-  const zoomOf = (name) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 1;
-  const wide = (width, zoom) => innerWidth < 1024 ? width : Math.max(width, Math.min(width * zoom, innerWidth * 0.25));
-  const side = innerWidth < 1024 ? 232 : wide(Math.min(288, Math.max(244, innerWidth * 0.19)), zoomOf("--ui-zoom-projects"));
-  const list = column === "projects" && body.classList.contains("chats-collapsed") ? 44 : wide(Math.min(336, Math.max(288, innerWidth * 0.2)), zoomOf("--ui-zoom-conversations"));
-  const narrow = two && innerWidth - side - list - 3 * 14 < READABLE_WITH_LISTS;
+  if (!sidebarCollapsed()) wholeSidebar = byId("workspaceSide").getBoundingClientRect().width || wholeSidebar;
+  const zoom = parseFloat(getComputedStyle(chatPanel).zoom) || 1;
+  const browser = body.classList.contains("browser-visible") && innerWidth >= 1200 ? 480 : 0;
+  const middle = innerWidth - wholeSidebar - detailsWidth() - browser;
+  const narrow = desktop.matches && middle < Math.min(READABLE_MIDDLE * zoom, 640);
   if (!narrow) railOpened = false;
-  const auto = narrow && !railOpened && !body.classList.contains("projects-collapsed");
-  body.classList.toggle("ws-auto-rail", auto);
-  // Folding is the sidebar's; the project list is in the list column and stays whole.
+  body.classList.toggle("ws-auto-rail", narrow && !railOpened && !body.classList.contains("projects-collapsed"));
+  // Folding is the bar's; the lists in it stay whole.
   elements.projectsPanel.classList.remove("collapsed");
+}
+/** The person opens the bar; on a window with no room for it, the conversation and the details, the details close. */
+function openSidebar() {
+  if (!desktop.matches || !sidebarCollapsed()) return;
+  byId("expandProjectsButton").click();
 }
 addEventListener("resize", () => requestAnimationFrame(syncRail));
 byId("expandProjectsButton").addEventListener("click", () => {
-  if (body.classList.contains("ws-auto-rail")) railOpened = true;
+  railOpened = true;
+  if (detailsWidth() && innerWidth - wholeSidebar - detailsWidth() < SMALLEST_MIDDLE) elements.activityToggleButton.click();
   queueMicrotask(syncRail);
 });
 byId("collapseProjectsButton").addEventListener("click", () => { railOpened = false; queueMicrotask(syncRail); });
@@ -299,10 +285,9 @@ for (const [id, section] of [["teamSidebarToggle", "teams"], ["projectsSectionTo
 }
 
 const SIDEBAR_WIDTH_KEY = "joint-bob-workspace-sidebar-width";
-const SIDEBAR_MIN = 232;
+const SIDEBAR_MIN = 288;
 const SIDEBAR_MAX = 560;
 const sidebarWidth = () => Math.round(sidebar.getBoundingClientRect().width);
-const sidebarCollapsed = () => body.classList.contains("projects-collapsed") || body.classList.contains("ws-auto-rail");
 function syncSidebarToggle() {
   const collapsed = sidebarCollapsed();
   const label = collapsed ? "Expand sidebar" : "Collapse sidebar";
@@ -427,7 +412,7 @@ window.addEventListener("workspace-place", (event) => {
 
 /* ---------- New and More ---------- */
 
-/** A popover menu opens under its button, inside the window. */
+/** A popover menu opens under its button, or beside it when the button is a row of the bar, inside the window. */
 function anchorMenu(menu, button) {
   menu.addEventListener("toggle", (event) => {
     button.setAttribute("aria-expanded", String(event.newState === "open"));
@@ -437,11 +422,13 @@ function anchorMenu(menu, button) {
     // coordinates are not. Unscaled, a menu far from the corner opened beside its button or outside the window.
     const zoom = menu.currentCSSZoom || 1;
     const box = menu.getBoundingClientRect();
-    const left = Math.max(8, Math.min(anchor.left, innerWidth - box.width - 8));
-    const below = anchor.bottom + 6;
-    const top = below + box.height > innerHeight - 8 ? Math.max(8, anchor.top - box.height - 6) : below;
+    const beside = button.matches(".ws-place");
+    const left = Math.max(8, Math.min(beside ? anchor.right + 6 : anchor.left, innerWidth - box.width - 8));
+    const below = beside ? anchor.top - 6 : anchor.bottom + 6;
+    const above = beside ? innerHeight - box.height - 8 : anchor.top - box.height - 6;
+    const top = below + box.height > innerHeight - 8 ? Math.max(8, above) : below;
     Object.assign(menu.style, { left: `${left / zoom}px`, top: `${top / zoom}px` });
-    menu.querySelector("button:not(:disabled), a")?.focus({ preventScroll: true });
+    [...menu.querySelectorAll("button:not(:disabled), a")].find((item) => item.checkVisibility())?.focus({ preventScroll: true });
   });
   // A chosen item closes the menu; what it opens takes over. Focus moves to the menu's button first, so a dialog the
   // item opens gives focus back there when it closes (the item itself is hidden by then).
@@ -510,28 +497,6 @@ byId("workspaceNewMenu").addEventListener("beforetoggle", (event) => { if (event
 
 /* ---------- search ---------- */
 
-const search = byId("workspaceSearchInput");
-function syncSearchKey() {
-  const chord = normalizeKeymap(state.keymap).commands.spotlight;
-  byId("workspaceSearchKey").textContent = chord ? chordLabel(chord) : "";
-}
-// The column's box is the way into the workspace search: it opens with what was typed and finds as you go.
-search.addEventListener("input", () => {
-  const typed = search.value;
-  search.value = "";
-  openSpotlight(typed);
-});
-search.addEventListener("pointerdown", (event) => {
-  event.preventDefault();
-  openSpotlight("");
-});
-search.addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" && event.key !== "ArrowDown") return;
-  event.preventDefault();
-  openSpotlight(search.value);
-});
-window.addEventListener("shortcut-targets-changed", syncSearchKey);
-// The folded rail has no box to type in: its search icon opens the same search.
 byId("workspaceSearchRailButton").addEventListener("click", () => openSpotlight(""));
 
 /* ---------- the groups: Needs you, Running, To review ---------- */
@@ -1620,7 +1585,6 @@ function applyLayout() {
 }
 desktop.addEventListener("change", applyLayout);
 applyLayout();
-syncSearchKey();
 syncPerson();
 
 // The page opens on the board this browser last read for this account, until the machine answers (board-snapshot.js).

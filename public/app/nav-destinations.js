@@ -8,7 +8,7 @@ const PLACES = [
   { id: "bob", label: "Bob", source: "#openControlCenterButton", badge: "#openControlCenterButton .control-icon-badge" },
   { id: "automations", label: "Automations", source: "#workspaceAutomationsButton" },
   { id: "project-knowledge", label: "Project knowledge", source: "#workspaceProjectKnowledgeButton" },
-  { id: "costs", label: "Costs", source: ".ws-places > [data-usage-open]" },
+  { id: "costs", label: "Costs", source: "#workspaceMorePlaces > [data-usage-open]" },
   { id: "settings", label: "Settings", source: "#settingsButton" },
 ];
 

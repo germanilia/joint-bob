@@ -19,14 +19,8 @@ test("mobile creation works through visible controls and C/N gestures", { timeou
   await page.getByTestId("conversation-list-search-input").waitFor();
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
-  const search = await page.getByTestId("conversation-list-search-input").boundingBox();
-  const plus = await page.getByTestId("conversation-search-create-button").boundingBox();
-  assert.ok(search && plus && Math.abs(search.y + search.height / 2 - plus.y - plus.height / 2) <= 4 && plus.x >= search.x + search.width, `plus sits beside search: ${JSON.stringify({ search, plus })}`);
-  await page.getByTestId("conversation-search-create-button").tap();
-  await page.getByTestId("new-session-name-dialog").waitFor();
-  assert.equal(await page.getByTestId("new-session-project-select").textContent(), "Internal Assistant");
-  await page.getByTestId("new-session-name-cancel-button").tap();
-  // The floating New also shows over a project's conversations and starts one there.
+  assert.equal(await page.getByTestId("conversation-search-create-button").isVisible(), false, "one plus on the page: the one in its head");
+  // New in the page's head starts a conversation in the open project.
   await page.getByTestId("phone-new-button").waitFor({ state: "visible" });
   await page.getByTestId("phone-new-button").tap();
   await page.getByTestId("new-session-name-dialog").waitFor();

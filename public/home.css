@@ -189,6 +189,7 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
 
   .ws-home-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
   .ws-home-cards > .ws-empty, .ws-home-table > .ws-empty { height: auto; padding: 4px 0; }
+  .ws-home-table:has(> .ws-empty) { border-radius: 0; background: none; box-shadow: none; }
 
   .ws-home-table { border-radius: 14px; background: var(--panel); box-shadow: var(--shadow-soft); overflow: hidden; }
   .ws-home-row { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 58px; padding: 0 16px 0 0; }

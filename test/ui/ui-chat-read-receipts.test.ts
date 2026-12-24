@@ -70,7 +70,8 @@ async function waitFor(predicate: () => Promise<boolean> | boolean, label: strin
 
 async function openConversation(): Promise<void> {
   await page.goto(node.url, { waitUntil: "domcontentloaded" });
-  await page.locator("#loginDialog[open], .project-card").first().waitFor({ timeout: 20_000 });
+  // A restored conversation leaves the project list closed, so its cards only have to exist.
+  await page.locator("#loginDialog[open], .project-card").first().waitFor({ state: "attached", timeout: 20_000 });
   if (await page.locator("#loginDialog[open]").isVisible().catch(() => false)) {
     await page.getByTestId("login-username-input").fill(environment.username);
     await page.getByTestId("login-password-input").fill(environment.password);

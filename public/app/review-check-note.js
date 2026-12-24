@@ -30,9 +30,7 @@ function noteElement(summaryText) {
   const note = document.createElement("details");
   note.className = "review-check-note";
   note.dataset.testid = "review-check-note";
-  note.style.cssText = "margin-top:6px;font-size:12px;opacity:.8";
   const summary = document.createElement("summary");
-  summary.style.cursor = "pointer";
   summary.textContent = summaryText;
   note.append(summary);
   return note;

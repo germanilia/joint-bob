@@ -1,5 +1,3 @@
-import { multiUserEnabled } from "../../account-runtime.js";
-import { projectFolderConfined, runtimeForProject } from "../../project-runtime.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream, type Dirent } from "node:fs";
 import { copyFile, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
@@ -19,14 +17,11 @@ import { TICKET_BASELINE_DIR, TICKET_MERGE_DIR } from "../../task-workspaces.js"
 import { worktreeHeavyDirectories, worktreeLinkedDirectories } from "../../worktree-filters.js";
 import type { ProjectRecord } from "../../types.js";
 import { sendError } from "../http-auth.js";
+import { ProjectFileError, resolutionRoot } from "../project-file-root.js";
 import { assertProjectEditable } from "../projects.js";
 import { projectFileCopySchema, projectFileDeleteSchema, projectFileUpdateSchema, TEXT_FILE_LIMIT } from "../schemas.js";
 import { requireLocalConversationOwner } from "../sessions-helpers.js";
 import { app } from "../state.js";
-
-export class ProjectFileError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
-}
 
 interface ProjectFileResolution {
   path: string;
@@ -234,12 +229,6 @@ async function resolveProjectFile(projectId: string, requestedPath: string, dead
   }
   const match = await searchProjectFile(projectRoot, pathValue, deadline);
   return { project, resolved: match.resolved, relativePath: match.relativePath, info: match.info };
-}
-
-export async function resolutionRoot(projectId: string, projectPath: string): Promise<string> {
-  // In multi-user mode the service serves a folder only while it stays in its owner's home.
-  if (multiUserEnabled() && !await projectFolderConfined(await runtimeForProject(projectId), projectPath, projectId)) throw new ProjectFileError(409, "This project's folder is outside its owner's home");
-  return await realpath(projectPath);
 }
 
 async function projectFileResolution(projectId: string, requestedPath: string, worktreeId: string): Promise<{ path: string }> {

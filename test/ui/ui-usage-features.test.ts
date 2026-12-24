@@ -1,3 +1,4 @@
+import { reach } from "./workspace-menus.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -19,7 +20,7 @@ test("Cluster and Repeated work use local selectors, not conflicting global filt
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByTestId("usage-open").click();
+  await (await reach(page, "usage-open")).click();
   await page.getByTestId("usage-filter-add").click();
   await page.locator('#usageFilters [name="projectId"]').selectOption(node.projects[1].id);
   await page.locator('#usageFilters [name="difficulty"]').selectOption("10");
@@ -120,7 +121,7 @@ test("Cluster and Repeated work use local selectors, not conflicting global filt
 
   // Local selections survive closing, while old previews and results do not.
   await page.getByTestId("usage-close").click();
-  await page.getByTestId("usage-open").click();
+  await (await reach(page, "usage-open")).click();
   await page.getByTestId("usage-tab-insights").click();
   assert.equal(await page.getByTestId("usage-flows-project").inputValue(), node.projects[1].id);
   assert.equal(await page.getByTestId("usage-analysis-results").textContent(), "");
@@ -154,7 +155,7 @@ test("Clusters lists every cluster with what its shared projects cost, and a row
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByTestId("usage-open").click();
+  await (await reach(page, "usage-open")).click();
   await page.getByTestId("usage-tab-insights").click();
   const view = page.getByTestId("usage-insight-view-cluster");
   assert.equal(await view.textContent(), "Clusters2", "the view counts the clusters");

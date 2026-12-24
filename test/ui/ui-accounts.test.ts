@@ -154,7 +154,9 @@ test("a user message shows who wrote it, live and after a reload", { timeout: 15
   await page.setViewportSize({ width: 360, height: 800 });
   for (const email of ["iliagerman@gmail.com", `${"very.long.address.".repeat(4)}@example.test`]) {
     const outside = await reloaded.evaluate((element, text) => {
-      element.querySelector(".message-author")!.textContent = text;
+      const author = element.querySelector(".message-author")!;
+      author.textContent = text;
+      author.classList.remove("own"); // your own name is not repeated on your messages; another person's is shown
       const box = element.getBoundingClientRect();
       return [...element.querySelectorAll(".message-meta > *")]
         .filter((child) => { const rect = child.getBoundingClientRect(); return rect.left < box.left || rect.right > box.right; })

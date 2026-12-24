@@ -356,11 +356,13 @@ test("tool calls live in the activity panel, the thread keeps a marker, and the 
   await stats.scrollIntoViewIfNeeded();
   await waitFrames();
   const covered = await stats.evaluate((box) => [...box.querySelectorAll(".activity-stat, .activity-usage-row")].filter((item) => {
+    // The panel starts with the figures, so the copy among the statistics is left out there.
+    if (!item.checkVisibility()) return false;
     const rect = item.getBoundingClientRect();
     const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
     return !hit || !item.contains(hit);
   }).map((item) => item.textContent));
-  assert.deepEqual(covered, [], "every figure and row of the statistics shows, uncovered");
+  assert.deepEqual(covered, [], "every shown figure and row of the statistics is uncovered");
   await body.evaluate((box) => { box.scrollTop = 0; });
   const widths = await page.getByTestId("activity-summary").evaluate((box) => ({ box: [box.scrollWidth, box.clientWidth], text: [box.querySelector(".activity-summary-text").scrollWidth, box.querySelector(".activity-summary-text").clientWidth] }));
   assert.ok(widths.box[0] <= widths.box[1] && widths.text[0] <= widths.text[1] + 1, `the summary does not scroll sideways (${JSON.stringify(widths)})`);

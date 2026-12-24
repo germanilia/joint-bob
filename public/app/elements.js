@@ -98,8 +98,6 @@ export const elements = {
   chatsPanel: document.querySelector("#chatsPanel"),
   collapseProjectsButton: document.querySelector("#collapseProjectsButton"),
   expandProjectsButton: document.querySelector("#expandProjectsButton"),
-  collapseChatsButton: document.querySelector("#collapseChatsButton"),
-  expandChatsButton: document.querySelector("#expandChatsButton"),
   skillsDialog: document.querySelector("#skillsDialog"),
   resourcesPanel: document.querySelector("#settingsPanel-resources"),
   resourcesSummary: document.querySelector("#resourcesSummary"),

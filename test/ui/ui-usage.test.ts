@@ -1,3 +1,4 @@
+import { reach } from "./workspace-menus.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -22,7 +23,7 @@ async function login(page: any, environment: any, url: string): Promise<void> {
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByTestId("usage-open").waitFor();
+  await page.getByTestId("workspace-more-button").waitFor();
   await waitInPage(page, async () => {
     const { state } = await import("/app/state.js");
     return state.preferencesLoaded && state.harnesses.some((harness) => harness.id === "pi" && harness.label === "Pi");
@@ -34,7 +35,7 @@ test("usage dashboard edits subscription price and manual quota on desktop and m
   const errors: string[] = [];
   page.on("pageerror", (error: Error) => errors.push(error.message));
   await login(page, environment, node.url);
-  await page.getByTestId("usage-open").click();
+  await (await reach(page, "usage-open")).click();
   await page.getByTestId("usage-dialog").waitFor({ state: "visible" });
   await page.getByTestId("usage-summary").waitFor();
   await page.getByTestId("usage-breakdowns").getByRole("table").first().waitFor();
@@ -86,7 +87,7 @@ test("usage dashboard edits subscription price and manual quota on desktop and m
     assert.notEqual(await classificationFilter.inputValue(), "", "existing classification scopes usage");
   }
   await page.getByTestId("usage-close").click();
-  await page.getByTestId("usage-open").click();
+  await (await reach(page, "usage-open")).click();
   await page.getByTestId("usage-tab-subscriptions").click();
   await card.getByText("$210/month", { exact: true }).waitFor();
 
@@ -412,7 +413,7 @@ test("skills and time reads the seeded node's reports, by day and hour, and asks
   const errors: string[] = [];
   page.on("pageerror", (error: Error) => errors.push(error.message));
   await login(page, environment, node.url);
-  await page.getByTestId("usage-open").click();
+  await (await reach(page, "usage-open")).click();
   const dialog = page.getByTestId("usage-dialog");
   await dialog.getByTestId("usage-tab-insights").click();
   await dialog.getByTestId("usage-insight-stats").getByText("Skills used").waitFor();
@@ -493,7 +494,7 @@ test("skills and time lists one row per skill, says what stands out, and pages i
       : [{ key: "2026-10-11", totals: day(113.93, 1345, true) }, { key: "2026-10-12", totals: day(254.46, 1965) }] } });
   });
 
-  await page.getByTestId("usage-open").click();
+  await (await reach(page, "usage-open")).click();
   const dialog = page.getByTestId("usage-dialog");
   await dialog.getByTestId("usage-tab-insights").click();
   const body = dialog.getByTestId("usage-insight-body");
@@ -629,7 +630,7 @@ test("suggestions are read when the view opens, ranked in one list, and drafts a
     } });
   });
   await page.route("**/api/usage/analysis/drafts", (route: any) => { drafts.push(route.request().postDataJSON()); return route.fulfill({ status: 201, json: { id: "d1", ...drafts.at(-1), reviewedSha256: "f".repeat(64), status: "draft" } }); });
-  await page.getByTestId("usage-open").click();
+  await (await reach(page, "usage-open")).click();
   const dialog = page.getByTestId("usage-dialog");
   await dialog.getByTestId("usage-tab-insights").click();
   assert.equal(suggestionRequests, 0, "nothing is read before the view opens");
@@ -698,7 +699,7 @@ test("the comparison says what changed against the previous period, by totals, p
   await page.route("**/api/usage?*", (route: any) => new URL(route.request().url()).searchParams.get("sections") === "summary,projects,models" ? route.fulfill({ json: side(isCurrent(route)) }) : route.fallback());
   await page.route("**/api/usage/skills?*", (route: any) => route.fulfill({ json: { skills: [{ name: "ponytail", associatedTurns: isCurrent(route) ? 40 : 10 }], withSkill: { turns: isCurrent(route) ? 40 : 10 }, coverage: { missing: 0 } } }));
   await page.route("**/api/usage/timing?*", (route: any) => route.fulfill({ json: { days: [], totals: { turns: isCurrent(route) ? 60 : 50, failed: isCurrent(route) ? 4 : 1, medianAgentMs: 60_000, medianQueueMs: null, medianToolMs: null }, unknownHistoricalTiming: 0 } }));
-  await page.getByTestId("usage-open").click();
+  await (await reach(page, "usage-open")).click();
   const dialog = page.getByTestId("usage-dialog");
   await dialog.getByTestId("usage-tab-compare").click();
   const changes = dialog.getByTestId("usage-changes");
@@ -739,7 +740,7 @@ test("comparison cancels stale scope response without overwriting newer chart", 
     try { await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ days: [{ key: today, totals: { apiCostUsd: requests === 1 ? 1 : 9, partial: false } }], coverage: { missing: 0, refreshedAt: null, refreshing: false } }) }); }
     catch { /* canceled first request */ }
   });
-  await page.getByTestId("usage-open").click();
+  await (await reach(page, "usage-open")).click();
   const dialog = page.getByTestId("usage-dialog");
   await dialog.getByTestId("usage-tab-compare").click();
   await until(async () => requests === 1, "first comparison request");
@@ -766,7 +767,7 @@ test("subscription prices save while a real usage read is blocked", { timeout: 2
   });
 
   try {
-    await page.getByTestId("usage-open").click();
+    await (await reach(page, "usage-open")).click();
     await page.getByTestId("usage-dialog").waitFor({ state: "visible" });
     await page.getByTestId("usage-tab-subscriptions").click();
     await page.getByTestId("subscription-add").click();

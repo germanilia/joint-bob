@@ -324,8 +324,8 @@ function apply() {
   body.classList.toggle("bob-desk", page);
   if (changed) window.dispatchEvent(new CustomEvent("bob-desk-changed"));
   if (page) {
-    // His pages are places of their own, after Automations; Bob himself comes before it.
-    moveInto(tabs, document.querySelector(".ws-places"), { before: document.querySelector(".ws-places > [data-usage-open]") });
+    // His pages are places of their own, first under More; Bob himself comes before it.
+    moveInto(tabs, document.getElementById("workspaceMorePlaces"), { before: document.querySelector("#workspaceMorePlaces > [data-usage-open]") });
     if (!memoryButton.isConnected) elements.controlChatSettingsButton.before(memoryButton);
     // The teams page has its teams alone in the column; elsewhere they follow the recent projects and scroll with them.
     moveInto(document.querySelector(".team-sidebar-section"), document.getElementById(state.teamsPage ? "workspaceSide" : "workspaceRecent"));

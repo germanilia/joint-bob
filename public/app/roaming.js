@@ -2,7 +2,7 @@ import { DEFAULT_KEYMAP, normalizeKeymap } from "../keymap.js";
 import { setShortcutKeymap } from "./shortcuts.js";
 import { api } from "./api.js";
 import { applyTerminalDockPreference } from "./terminal.js";
-import { setPanelCollapsed } from "./layout.js";
+import { setSidebarCollapsed } from "./layout.js";
 import { toast } from "./shell.js";
 import { syncShortcutHints } from "./shortcut-hints.js";
 import { state } from "./state.js";
@@ -17,8 +17,7 @@ export async function reloadTravellingPreferences() {
     state.completionSound = preferences.completionSound;
     state.notifyOnlyMine = preferences.notifyOnlyMine;
     state.gitReviewer = preferences.gitReviewer;
-    setPanelCollapsed("projects", Boolean(preferences.projectsPanelCollapsed));
-    setPanelCollapsed("chats", Boolean(preferences.chatsPanelCollapsed));
+    setSidebarCollapsed(Boolean(preferences.projectsPanelCollapsed));
     state.keymap = normalizeKeymap(preferences.canvasKeymap || DEFAULT_KEYMAP);
     setShortcutKeymap(state.keymap);
     syncShortcutHints();
