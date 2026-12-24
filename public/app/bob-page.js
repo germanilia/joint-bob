@@ -135,6 +135,7 @@ elements.controlChat.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || !body.classList.contains("bob-floating")) return;
   event.stopPropagation();
   event.preventDefault(); // over Settings, Esc in his window closes only his window
+  if (!elements.controlChatSettings.hidden) { elements.controlChatSettings.hidden = true; elements.controlChatInput.focus(); return; }
   openChat(false);
   fab.focus();
 });
@@ -176,13 +177,13 @@ const float = initFloatingChat({ chat: elements.controlChat });
 // Code that writes into Bob's chat (Spotlight's "Ask Bob", "Ask Bob for a dashboard", a trigger's triage) opens it first.
 window.addEventListener("bob-chat-wanted", () => { openChat(true); });
 
-// On a phone Bob's settings are a screen of their own (phone.css): its head says so and goes back to the chat.
+// On a phone or floating window, Bob's settings take the window body cleanly with a back button to return to the chat.
 const settingsHead = element("div", "bob-settings-head");
-const settingsBack = element("button", "ghost compact", "‹");
+const settingsBack = element("button", "ghost compact", "‹ Back to chat");
 settingsBack.type = "button";
 settingsBack.setAttribute("aria-label", "Back to Bob's chat");
 settingsBack.dataset.testid = "bob-settings-back";
-settingsBack.addEventListener("click", () => { if (!elements.controlChatSettings.hidden) elements.controlChatSettingsButton.click(); });
+settingsBack.addEventListener("click", () => { if (!elements.controlChatSettings.hidden) elements.controlChatSettings.hidden = true; });
 settingsHead.append(settingsBack, element("b", "", "Bob's settings"));
 elements.controlChatSettings.prepend(settingsHead);
 

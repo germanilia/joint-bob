@@ -776,6 +776,9 @@ for (const tab of elements.controlChatSettings.querySelectorAll("[data-bob-tab]"
 }
 
 async function openSettingsAt(tabName = "models", highlightRole = null) {
+  const alreadyOpenOnTab = !elements.controlChatSettings.hidden && !highlightRole
+    && elements.controlChatSettings.querySelector(`[data-bob-tab="${tabName}"]`)?.classList.contains("active");
+  if (alreadyOpenOnTab) { elements.controlChatSettings.hidden = true; return; }
   if (elements.controlChatSettings.hidden) await openSettings();
   selectSettingsSection(tabName);
   if (highlightRole) {
