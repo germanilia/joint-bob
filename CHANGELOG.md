@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.411.0 — 2026-12-24
+
+- Bob defaults to **Bob Auto** with the active project's subscription pool (with automatic failover) for Assistant, UI operator, and Memory, and preserves the project on every reply so replies never vanish.
+- Switching the project picker in Bob's floating chat clears the view and loads that project's own chat history, and a new **Clear** button in the header clears the current chat.
+- Redesigned the floating Bob header into a clean aligned icon row, clarified the "Bob sees" screen label, and simplified Bob's model dropdowns to one-click picks.
+
 ## 2.410.3 — 2026-12-24
 
 - When no account of a subscription pool can run Bob's model, Bob now says so in the chat, with a button that opens his settings. He used to fail with "No signed-in models for this profile", and your message came back to the box.
