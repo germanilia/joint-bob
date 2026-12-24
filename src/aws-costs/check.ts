@@ -11,11 +11,11 @@ import type { AwsCostSettings } from "./config.js";
 import { assumedSamples } from "./costs.js";
 import { credentialsFrom } from "./credentials.js";
 import { addDays, DAY_MS, dayOf, daysBetween, dayStart, HOUR_MS, monthOf, monthStart, settledThrough } from "./days.js";
-import { byRegion, enabledRegions, readInventory, type InventoryFailure, type Meter } from "./inventory.js";
+import { byRegion, enabledRegions, readInventory, type InventoryFailure, type Meter, type Resource } from "./inventory.js";
 import { liveRate, priceResources, resourceChanges, type LiveRate, type ResourceChange } from "./live.js";
 import { billedUsage, priceKey, publicPrice, type BilledUsage } from "./prices.js";
 import { knownDays } from "./snapshot.js";
-import { forgetHistory, getMonitor, NO_LIMIT, putEntry, readBilled, readEntries, readLive, readPrice, readSamples, replaceBilled, saveLive, savePrice, saveSample, saveState, severalAccounts, tidyHistory, type Monitor, type MonitorState, type Source } from "./store.js";
+import { forgetHistory, getMonitor, NO_LIMIT, putEntry, readBilled, readEntries, readEntry, readLive, readPrice, readSamples, replaceBilled, saveLive, savePrice, saveSample, saveState, severalAccounts, tidyHistory, type Monitor, type MonitorState, type Source } from "./store.js";
 import { CHANGES_MADE, costEvents, eventBehind, readTrail, type TrailEvent } from "./trail.js";
 import { calibrateUnits, driversIn, readMeteredUsage, typicalCost, WORTH_FOLLOWING_USD, type MeteredUsage, type UnitCost } from "./usage.js";
 
@@ -53,7 +53,7 @@ export async function part<T>({ state, now }: Check, source: Source, work: () =>
 /** Reads a source region by region. One that is refused or does not answer is told about until it is read again, and the others count. */
 async function acrossRegions<T>({ state, now }: Check, source: "usage" | "activity", regions: string[], read: (region: string) => Promise<T[]>): Promise<T[]> {
   const failures = state.unread[source].filter((failure) => !regions.includes(failure.region));
-  const found = await mapWithConcurrency(regions, 10, async (region) => {
+  const found = await mapWithConcurrency(regions, 20, async (region) => {
     try { return await read(region); }
     catch (error) { failures.push({ region, error: (error as Error).message }); return []; }
   });
@@ -159,13 +159,14 @@ async function refreshUnitCosts(check: Check): Promise<void> {
 
 interface Regions { /** Read now. */ read: string[]; /** Read now or within the last hour. */ known: string[]; every: boolean }
 
-/** The regions to list now. Reading only those in use keeps a check quick; once an hour `every` region is looked at, so that something started elsewhere is found. */
+/** The regions to list now. Reading only those in use, and where something was just done, keeps a check quick; once an hour `every` region is looked at, so that whatever else runs is found. */
 async function chooseRegions(check: Check, billed: BilledUsage[], previous: LiveRate | null): Promise<Regions> {
-  const { settings: { regions }, state, aws, now } = check;
+  const { db, projectId, settings: { regions }, state, aws, now } = check;
   if (!ownInScope(check)) return { read: [], known: [], every: false };
   if (now - state.closed.at >= DAY_MS) state.closed = { at: now, regions: [] };
   if (regions.mode === "chosen") return { read: regions.chosen, known: regions.chosen, every: true };
-  const active = [...new Set([HOME_REGION, ...billed.filter((line) => line.usd > 0).map((line) => line.region), ...(previous?.resources ?? []).map((resource) => resource.region)])];
+  const moved = readEntries<TrailEvent>(db, projectId, "event", { since: now - HOUR_MS, limit: NO_LIMIT });
+  const active = [...new Set([HOME_REGION, ...billed.filter((line) => line.usd > 0).map((line) => line.region), ...[...(previous?.resources ?? []), ...moved].map((item) => item.region)])];
   if (regions.mode === "active" && state.sweptAt && now - state.sweptAt < HOUR_MS) return { read: active, known: [...new Set([...active, ...state.sweptRegions])], every: false };
   state.sweptAt = now;
   try {
@@ -251,19 +252,27 @@ async function readLiveRate(check: Check, previous: LiveRate | null): Promise<{ 
   return { live: liveRate({ at: now, resources, regions: known, failures, usage, billed: own, elsewhere }), regions: read };
 }
 
-/** The changes people and services made, and which of them is behind what started and stopped. */
+/** Keeps the events that move the bill and were not known yet, and answers them. */
+export function keepEvents(db: DatabaseSync, { projectId, settings }: Pick<Monitor, "projectId" | "settings">, events: TrailEvent[], resources: Array<Pick<Resource, "id" | "name">>): TrailEvent[] {
+  // With a tag, only what was done to the project's own resources is its business.
+  const names = new Set(resources.flatMap((resource) => [resource.id, resource.name])), concerns = (event: TrailEvent): boolean => !settings.tag || event.resources.some((name) => names.has(name));
+  return events.filter((event) => {
+    if (readEntry(db, projectId, "event", event.id) || !concerns(event)) return false;
+    putEntry(db, projectId, "event", event.id, event.at, event);
+    return true;
+  });
+}
+
+/** The changes people and services made, unless the watch reads them (watch.ts): CloudTrail answers only twice a second. And which of them is behind what started and stopped. */
 async function readActivity(check: Check, regions: string[], changes: ResourceChange[], live: LiveRate, previous: LiveRate | null): Promise<TrailEvent[]> {
   const { db, projectId, settings, state, aws, now } = check;
-  const read = await acrossRegions(check, "activity", regions, async (region) => {
+  if (settings.security.enabled) { delete state.sources.activity; state.unread.activity = []; }
+  const read = settings.security.enabled ? [] : await acrossRegions(check, "activity", regions, async (region) => {
     const { records, position } = await readTrail(aws, region, CHANGES_MADE, state.trail[region], now);
     state.trail[region] = position;
     return costEvents(records);
   });
-  const names = new Set([...live.resources, ...(previous?.resources ?? [])].flatMap((resource) => [resource.id, resource.name]));
-  // With a tag, only what was done to the project's own resources is its business.
-  const known = new Set(readEntries<TrailEvent>(db, projectId, "event", { since: now - 2 * DAY_MS, limit: 5000 }).map((event) => event.id));
-  const events = read.filter((event) => !known.has(event.id) && (!settings.tag || event.resources.some((name) => names.has(name))));
-  for (const event of events) putEntry(db, projectId, "event", event.id, event.at, event);
+  const events = keepEvents(db, check, read, [...live.resources, ...(previous?.resources ?? [])]);
   const recent = readEntries<TrailEvent>(db, projectId, "event", { since: now - 3 * HOUR_MS });
   for (const change of [...changes, ...readEntries<ResourceChange>(db, projectId, "change", { since: now - 2 * HOUR_MS }).filter((item) => !item.actor)]) {
     const event = eventBehind(change, recent);

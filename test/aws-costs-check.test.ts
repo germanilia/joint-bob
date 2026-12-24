@@ -6,7 +6,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import test, { after, beforeEach } from "node:test";
 import { analysisFacts } from "../src/aws-costs/analysis.js";
-import { readAwsCosts, type Reading } from "../src/aws-costs/check.js";
+import { keepEvents, readAwsCosts, type Reading } from "../src/aws-costs/check.js";
 import { defaultSettings, type AwsCostSettings } from "../src/aws-costs/config.js";
 import { UNBILLED } from "../src/aws-costs/costs.js";
 import { forgetInstanceRole } from "../src/aws-costs/credentials.js";
@@ -47,7 +47,8 @@ function shop(): FakeAccount {
 }
 
 function setUp(changes: Partial<AwsCostSettings> = {}): void {
-  saveSettings(db, PROJECT, null, { ...defaultSettings("UTC"), credentials: { kind: "instance-role" }, ...changes }, NOW);
+  // Without the watch (aws-costs-watch.test.ts) a check reads itself what was done.
+  saveSettings(db, PROJECT, null, { ...defaultSettings("UTC"), credentials: { kind: "instance-role" }, security: { enabled: false, instant: false, expected: [] }, ...changes }, NOW);
 }
 const monitor = (): Monitor => getMonitor(db, PROJECT)!;
 const check = (at: number, billing = false): Promise<Reading> => readAwsCosts(db, monitor(), billing, at);
@@ -247,6 +248,21 @@ test("an event that CloudTrail delivers late still names who did it", async () =
   fake.account.events.push({ id: "late", at: NOW + 20_000, name: "RunInstances", source: "ec2", region: "eu-central-1", user: "dana", resources: ["i-0big"] });
   await check(NOW + 6 * MINUTE);
   assert.deepEqual(readEntries<{ actor?: string }>(db, PROJECT, "change").map((change) => change.actor), ["dana"]);
+});
+
+test("where the watch reads what was done, a check does not ask CloudTrail for it, and still names who did it", async () => {
+  setUp({ security: { enabled: true, instant: false, expected: [] } });
+  await check(NOW);
+  fake.account.instances.push({ region: "eu-central-1", id: "i-0big", type: "p5.48xlarge", name: "training" });
+  keepEvents(db, monitor(), [{ id: "watched", at: NOW + 20_000, name: "RunInstances", source: "ec2", region: "eu-central-1", actor: "engineer / dana", from: "", resources: ["i-0big"] }], []);
+  const { changes, events } = await check(NOW + MINUTE);
+  assert.deepEqual(changes.map((change) => [change.resource.name, change.actor]), [["training", "engineer / dana"]]);
+  assert.deepEqual([events.length, asked("LookupEvents").length, monitor().state.sources.activity], [0, 0, undefined]);
+  // Nothing ran in that region so far, and every region is only looked at once an hour.
+  fake.account.instances.push({ region: "us-west-2", id: "i-0far", type: "p5.48xlarge", name: "miner" });
+  assert.deepEqual((await check(NOW + 2 * MINUTE)).changes, []);
+  keepEvents(db, monitor(), [{ id: "far", at: NOW + 130_000, name: "RunInstances", source: "ec2", region: "us-west-2", actor: "mallory", from: "", resources: ["i-0far"] }], []);
+  assert.deepEqual((await check(NOW + 3 * MINUTE)).changes.map((change) => [change.resource.name, change.actor]), [["miner", "mallory"]]);
 });
 
 test("what the credentials may not read is said, and everything else is still read", async () => {

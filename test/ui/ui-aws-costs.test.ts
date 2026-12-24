@@ -145,7 +145,7 @@ test("the look for suspicious activity is told whom to expect, and says when it 
   await rested(page);
   await page.getByTestId("aws-settings-save").click();
   await saved.waitFor();
-  assert.deepEqual(await security(), { enabled: true, expected: ["terraform", "203.0.113.0/24"] });
+  assert.deepEqual(await security(), { enabled: true, instant: false, expected: ["terraform", "203.0.113.0/24"] });
   await saved.waitFor({ state: "detached" });
   await page.getByTestId("aws-security-on").uncheck();
   await page.getByTestId("aws-settings-save").click();
@@ -159,6 +159,33 @@ test("the look for suspicious activity is told whom to expect, and says when it 
   await tab("anomalies");
   await page.getByTestId("aws-security-off").waitFor({ state: "hidden" });
   assert.equal((await security()).enabled, true);
+});
+
+test("what happens can be told within seconds: Settings say how well that works, and what stays in AWS when it is switched off", async () => {
+  const save = async () => { await rested(page); await page.getByTestId("aws-settings-save").click(); await page.locator(".toast", { hasText: "Settings saved" }).waitFor(); }, state = page.getByTestId("aws-instant-state");
+  await tab("anomalies");
+  assert.match(await text("aws-security-delay"), /one to three minutes after it happened/);
+  await page.getByTestId("aws-security-instant-settings").click();
+  await page.getByTestId("aws-security-instant").check();
+  assert.equal(await state.isVisible(), false, "nothing is set up before it is saved");
+  app.fake.refused.add("sqs:* in eu-west-1");
+  await save();
+  await state.filter({ hasText: /What happens in \d+ regions arrives, mostly within ten seconds\./ }).waitFor(READING);
+  assert.match(await state.innerText(), /From 1 region it comes later\. eu-west-1: .*not authorized to perform: sqs:/);
+  app.fake.refused.clear();
+  await page.getByTestId("aws-instant-again").click();
+  await page.getByTestId("aws-instant-again").waitFor({ state: "hidden" });
+  await tab("anomalies");
+  assert.equal(await text("aws-security-delay"), "What people and programs do is here mostly within ten seconds.");
+
+  await tab("settings");
+  await page.getByTestId("aws-security-instant").uncheck();
+  app.fake.refused.add("events:DeleteRule in eu-west-1");
+  await save();
+  await page.locator(".toast", { hasText: /This is still in AWS\. joint-bob-events-[0-9a-f]{8} in AWS account 111122223333: the rule and the queue in eu-west-1/ }).waitFor();
+  app.fake.refused.clear();
+  await app.save({ monthlyBudgetUsd: 1500 });
+  assert.equal(app.fake.made.empty(), true, "the next save removes the rest");
 });
 
 test("a service leads to what it is made of, and the bill opens up by region too", async () => {
@@ -208,7 +235,7 @@ const VIEWS: Record<string, (on: Page) => Promise<void>> = {
   anomalies: async (on) => { await on.getByTestId("aws-found").locator("summary").first().click(); await on.getByTestId("aws-looked").click(); },
   alerts: async (on) => { await on.getByTestId("aws-rules-edit").nth(1).click(); },
   reports: async (on) => { await on.getByTestId("aws-plans-add").click(); },
-  settings: async (on) => { await on.getByTestId("aws-policy").click(); },
+  settings: async (on) => { await on.getByTestId("aws-policy").click(); await on.getByTestId("aws-security-instant").check(); await on.getByTestId("aws-instant-policy").click(); },
 };
 
 /** A busy machine takes longer to change its colours than setTheme waits. */

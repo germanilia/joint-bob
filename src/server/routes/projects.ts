@@ -34,6 +34,7 @@ import { conversationBelongsElsewhere, getConversationRecord } from "../../conve
 import { addProject, getProject, listProjects, listWorkspaces, removeProject, renameProject, updateProjectColor, updateProjectMacPath, WorkspaceError } from "../../store.js";
 import { conversationFilesStatus, ProjectFilesUnavailableError, ProjectNotSynchronizedError, rescanProjectFiles } from "../../file-sync/facade.js";
 import { warnOnChange } from "../quiet-log.js";
+import { leaveAwsAccount } from "../aws-costs.js";
 import { sessionWatcher } from "../chat.js";
 import { clusterPeerMayAccessProject, mappedPathInsideHome, peerMayOpenTerminal, peerMayRunHere } from "../cluster-helpers.js";
 import { sendError } from "../http-auth.js";
@@ -373,6 +374,7 @@ export async function deleteProjectAsActor(projectId: string): Promise<void> {
   if (!project) throw new NotFoundError("Project not found");
   await assertProjectEditable(project);
   const tellAudience = await projectAudience(project.id);
+  await leaveAwsAccount(project.id);
   await removeProject(project.id);
   revokeAgentCapabilities(project.id);
   sessionWatcher.removeProject(project.id);

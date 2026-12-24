@@ -57,6 +57,7 @@
 .aws-panel p { margin: 0; }
 .aws-note, .aws-none { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .aws-none { padding: 6px 0; }
+.aws-note + .aws-events { margin-top: 10px; }
 .aws-link { align-self: flex-start; padding: 4px 0; border: 0; background: none; color: var(--accent); font-size: 13px; font-weight: 600; text-align: left; }
 .aws-link:hover { text-decoration: underline; }
 .aws-arrange { display: grid; gap: 10px; padding: 14px 16px; border: 1px dashed var(--line-strong); border-radius: var(--radius-card); font-size: 13px; }

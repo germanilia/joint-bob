@@ -2,7 +2,7 @@
 // what the AI does. The same form sets the costs up. Alerts, reports and the panels are changed where they are shown.
 import { dollars } from "./aws-cost-charts.js";
 import { FROM_ZERO, listIn, MONEY, needed, numberIn, partsOf, scheduleField, wholeTo } from "./aws-costs-fields.js";
-import { el, SOURCE_NAMES } from "./aws-costs-format.js";
+import { count, el, SOURCE_NAMES } from "./aws-costs-format.js";
 import { stateIcon } from "./aws-costs-panels.js";
 import { card, field, input, segmented, select, switchRow, textarea } from "./automation-trigger.js";
 import { copyText, makeButton, makeTwoStepButton } from "./relay-ui.js";
@@ -22,11 +22,12 @@ function accessResults({ account, region, sources }) {
     hint(`Resources, usage and activity were tried in ${region}.`)];
 }
 
-function policyPart(policy) {
+function policyPart(policy, testid, title, words) {
   const text = JSON.stringify(policy, null, 2);
-  return el("details", { className: "aws-policy" }, el("summary", { testid: "aws-policy" }, "The permissions it needs"), hint("An IAM policy for the user or the role. It only reads: costs, activity, and what runs. Parts you leave out are marked on the page and the rest still works."),
-    el("pre", {}, text), makeButton("Copy the policy", "aws-policy-copy", () => copyText(text, "Policy copied")));
+  return el("details", { className: "aws-policy" }, el("summary", { testid }, title), hint(words), el("pre", {}, text), makeButton("Copy the policy", `${testid}-copy`, () => copyText(text, "Policy copied")));
 }
+const readingPolicy = ({ policy }) => policyPart(policy, "aws-policy", "The permissions it needs", "An IAM policy for the user or the role. It only reads: costs, activity, and what runs. Parts you leave out are marked on the page and the rest still works.");
+const instantPolicy = ({ instantPolicy: policy }) => policyPart(policy, "aws-instant-policy", "The permissions this needs as well", "A second IAM policy for the user or the role. It can only make, use and delete what is named joint-bob-events-….");
 
 /** `region` answers the region an access test asks about, or null to leave it to the test. */
 function accessCard(ctx, region) {
@@ -63,7 +64,7 @@ function accessCard(ctx, region) {
     restricted.hidden = machineCredentials;
   }
   return {
-    element: card("AWS access", "Joint Bob only reads. An access key, the role of the instance it runs on, or a profile of the AWS CLI.", kind.element, restricted, accountPart, rolePart, profilePart, policyPart(ctx.options().policy), el("div", { className: "aws-actions" }, test, el("small", {}, "Asks AWS about twenty times; Cost Explorer charges about $0.03 for it.")), results),
+    element: card("AWS access", "Joint Bob only reads. An access key, the role of the instance it runs on, or a profile of the AWS CLI.", kind.element, restricted, accountPart, rolePart, profilePart, readingPolicy(ctx.options()), el("div", { className: "aws-actions" }, test, el("small", {}, "Asks AWS about twenty times; Cost Explorer charges about $0.03 for it.")), results),
     offer, read,
     fill({ credentials }) {
       offer();
@@ -85,7 +86,7 @@ function timesCard(ctx, tags) {
   const estimate = () => { price.textContent = hours.checkValidity() && hours.value ? `Reading the bill costs about ${dollars(charge(Number(hours.value), tags()))} a month: AWS charges $0.01 for each Cost Explorer request. CloudWatch usually adds $1 to $3.` : ""; };
   hours.addEventListener("input", estimate);
   return {
-    element: card("How often", "What runs, what is used and what happened is read on your schedule. The bill itself changes a few times a day at most, so it has its own pace.", schedule.element, live.row, short(field("Read the bill every … hours", hours, "aws-billing-hours")), price),
+    element: card("How often", "What runs and what is used is read on your schedule, and about a minute after something was started or stopped. The bill itself changes a few times a day at most, so it has its own pace.", schedule.element, live.row, short(field("Read the bill every … hours", hours, "aws-billing-hours")), price),
     fill(settings) { schedule.fill(settings.schedule); live.input.checked = settings.live; hours.value = settings.billingHours; estimate(); },
     read: () => ({ schedule: schedule.read(), live: live.input.checked, billingHours: needed(hours) }), estimate,
   };
@@ -127,14 +128,34 @@ function limitsCard() {
   };
 }
 
-function securityCard() {
-  const on = switchRow("Look for suspicious activity", "With every reading. CloudTrail is free, and the use of the databases costs a few cents a month.", "aws-security-on", true), expected = input("text", { placeholder: "terraform, 203.0.113.0/24" });
-  const rest = field("Expected people and addresses", expected, "aws-security-expected", "Users, roles, IP addresses and ranges that are never told about, with commas between them."), sync = () => { rest.hidden = !on.input.checked; };
-  on.input.addEventListener("change", sync);
+/** How instant events are doing: a state for the icon and its words. */
+function instantStates(instant) {
+  if (!instant) return [["info", "Being set up. This takes a minute or two."]];
+  const { works, regions, coming, error, failures } = instant, [first] = failures;
+  return [
+    error ? ["critical", `It could not be set up: ${error}`] : works ? ["good", `What happens in ${count(regions, "region")} arrives, mostly within ten seconds.`] : ["info", `Events come from ${coming} of ${count(regions, "region")} so far. The others can take some minutes.`],
+    ...(first ? [["warning", `From ${count(failures.length, "region")} it comes later. ${first.region}: ${first.error}`]] : []),
+  ];
+}
+
+function securityCard(ctx) {
+  const on = switchRow("Look for suspicious activity", "CloudTrail is read twice a minute, for free. It has an event one to three minutes after it happened. The use of the databases costs a few cents a month.", "aws-security-on", true), expected = input("text", { placeholder: "terraform, 203.0.113.0/24" });
+  const instant = switchRow("Tell me within seconds", "Makes a rule and a queue in every region of the AWS account, and a CloudTrail trail if none records everything yet. About $1 to $2 a month. Switched off, all of it is deleted again.", "aws-security-instant");
+  const states = el("div", { attrs: { role: "status" }, testid: "aws-instant-state" }), again = el("div", { className: "aws-actions" }, makeButton("Set up again", "aws-instant-again", () => ctx.ask("set-up-instant"))), more = el("div", { className: "atab-stack" }, states, again, instantPolicy(ctx.options()));
+  const rest = el("div", { className: "atab-stack" }, instant.row, more, field("Expected people and addresses", expected, "aws-security-expected", "Users, roles, IP addresses and ranges that are never told about, with commas between them."));
+  function sync() {
+    const costs = ctx.costs(), saved = Boolean(costs?.settings.enabled && costs.settings.security.enabled && costs.settings.security.instant);
+    rest.hidden = !on.input.checked;
+    more.hidden = !instant.input.checked;
+    states.hidden = !saved;
+    if (saved) states.replaceChildren(...instantStates(costs.instant).map(([state, words]) => el("p", { className: "aws-state" }, stateIcon(state), words)));
+    again.hidden = !saved || !costs.instant?.error && !costs.instant?.failures.length;
+  }
+  for (const { input: box } of [on, instant]) box.addEventListener("change", sync);
   return {
     element: card("Security", "Unknown IP addresses, secrets and databases that are used in an unusual way, new users, keys and rights, protection switched off, things opened to the internet, and what GuardDuty finds.", on.row, rest),
-    fill({ security }) { on.input.checked = security.enabled; expected.value = security.expected.join(", "); sync(); },
-    read: () => ({ security: { enabled: on.input.checked, expected: listIn(expected, 100, 200) } }),
+    fill({ security }) { on.input.checked = security.enabled; instant.input.checked = security.instant; expected.value = security.expected.join(", "); sync(); },
+    read: () => ({ security: { enabled: on.input.checked, instant: instant.input.checked, expected: listIn(expected, 100, 200) } }), sync,
   };
 }
 
@@ -152,13 +173,18 @@ function analysisCard(ctx) {
   };
 }
 
+/** What could not be deleted in AWS after instant events were switched off or got other credentials. A machine with an earlier version does not have them. */
+export function tellLeft(left = []) {
+  if (left.length) toast.error(`This is still in AWS. ${left[0]}${left.length > 1 ? ` (and ${left.length - 1} more)` : ""}`);
+}
+
 /** What a project starts with: the default settings and the first credentials there are. */
 function firstSettings({ defaults, accounts, machineCredentials }) {
   return { ...defaults, credentials: accounts.length || !machineCredentials ? { kind: "account", accountId: accounts[0]?.id ?? "" } : { kind: "instance-role" } };
 }
 
 export function createCostSettings(ctx) {
-  const scope = scopeCard(), access = accessCard(ctx, scope.region), times = timesCard(ctx, scope.tags), limits = limitsCard(), security = securityCard(), analysis = analysisCard(ctx), cards = [access, times, scope, limits, security, analysis];
+  const scope = scopeCard(), access = accessCard(ctx, scope.region), times = timesCard(ctx, scope.tags), limits = limitsCard(), security = securityCard(ctx), analysis = analysisCard(ctx), cards = [access, times, scope, limits, security, analysis];
   scope.breakdownTags.addEventListener("input", times.estimate);
   const enabled = switchRow("Follow these costs", "Off keeps what was read and reads nothing more.", "aws-enabled"), problem = el("p", { className: "aws-error", attrs: { role: "alert" }, testid: "aws-settings-problem" }), save = makeButton("Save", "aws-settings-save", () => store(), "primary");
   const stop = makeTwoStepButton({ label: "Stop and forget everything read", armedLabel: "Forget it all?", testid: "aws-remove", onConfirm: () => ctx.remove() });
@@ -192,6 +218,7 @@ export function createCostSettings(ctx) {
     known = next;
     update();
     toast("Settings saved");
+    tellLeft(saved.left);
   }
 
   function update() {
@@ -200,6 +227,7 @@ export function createCostSettings(ctx) {
     intro.hidden = costs !== null;
     state.hidden = end.hidden = costs === null;
     save.textContent = costs ? "Save" : "Start";
+    security.sync();
     if (costs) paid.textContent = `Reading them cost ${dollars(costs.paid.usd)} this month: ${costs.paid.costExplorer} requests to Cost Explorer and ${costs.paid.metrics} CloudWatch metrics.`;
   }
 

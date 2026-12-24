@@ -1,5 +1,5 @@
 // Who changed what, from CloudTrail's event history. It is free, covers the last 90 days in every account without any
-// setup, and has an event within minutes. AWS allows two requests a second for each region, so each check reads a
+// setup, and has an event after a minute or two (instant.ts is quicker). AWS allows two requests a second for each region, so each check reads a
 // limited number of pages, newest first; what it did not get to is remembered and read by the next checks.
 import { setTimeout as wait } from "node:timers/promises";
 import type { AwsClient } from "./aws-client.js";
@@ -36,8 +36,8 @@ export interface TrailRecord {
 export type Lookup = [attribute: "ReadOnly" | "EventSource" | "EventName" | "Username", value: string];
 export const CHANGES_MADE: Lookup = ["ReadOnly", "false"];
 
-/** How far a region's events were read: everything up to `readTo`, but for one stretch still to read. */
-export interface TrailPosition { readTo: number; gap: { from: number; to: number } | null }
+/** How far a region's events were read: everything up to `readTo`, but for one stretch still to read. `settled` is when it was last read thoroughly. */
+export interface TrailPosition { readTo: number; settled?: number; gap: { from: number; to: number } | null }
 
 /** Services whose changes can move the bill. */
 const SOURCES = new Set(["ec2", "rds", "elasticache", "es", "aoss", "redshift", "redshift-serverless", "eks", "ecs", "lambda", "dynamodb", "sagemaker", "bedrock", "bedrock-agentcore", "elasticloadbalancing", "autoscaling",
@@ -50,12 +50,15 @@ const NOISE = /^(CreateTags|DeleteTags|CreateNetworkInterface|DeleteNetworkInter
 const PAGES_PER_CHECK = 12;
 /** AWS allows two requests a second for each region. */
 export const PAUSE_MS = 500;
-/** An event can take this long to arrive, so the last stretch is always read again. */
-const LATE_MS = 20 * 60_000;
+/** An event can take this long to arrive, so what is that new is read again. Nearly all arrive within the shorter time, which is enough for the brief readings in between. */
+const LATE_MS = 20 * 60_000, MOSTLY_LATE_MS = 3 * 60_000;
 const FIRST_READ_MS = 24 * 3_600_000;
 
-interface LookupPage { NextToken?: string; Events: Array<{ EventId: string; EventName: string; EventTime: number; EventSource: string; Username?: string; Resources?: Array<{ ResourceName?: string }>; CloudTrailEvent: string }> }
+interface Listed { EventId: string; EventName: string; EventTime: number; EventSource: string; Username?: string; Resources?: Array<{ ResourceName?: string }> }
+interface LookupPage { NextToken?: string; Events: Array<Listed & { CloudTrailEvent: string }> }
 interface EventDetail { errorCode?: string; sourceIPAddress?: string; userIdentity?: { type?: string; arn?: string; userName?: string; invokedBy?: string; sessionContext?: { sessionIssuer?: { userName?: string } } }; requestParameters?: unknown; responseElements?: unknown; additionalEventData?: unknown }
+/** An event as EventBridge brings it (instant.ts). */
+export type ArrivedEvent = EventDetail & { eventID: string; eventName: string; eventTime: string; eventSource: string };
 
 /** The person or role behind an event: "deploy-role / ilia" for a person who took a role. */
 function actorOf(identity: EventDetail["userIdentity"], username: string | undefined): string {
@@ -67,20 +70,27 @@ function actorOf(identity: EventDetail["userIdentity"], username: string | undef
 }
 
 /** The ids an event names: those CloudTrail lists, and any AWS id or name in what was asked and answered. */
-function resourcesOf(event: LookupPage["Events"][number], detail: EventDetail): string[] {
-  const named = (event.Resources ?? []).map((resource) => resource.ResourceName).filter((name): name is string => Boolean(name));
+function resourcesOf(listed: Listed["Resources"], detail: EventDetail): string[] {
+  const named = (listed ?? []).map((resource) => resource.ResourceName).filter((name): name is string => Boolean(name));
   const text = JSON.stringify([detail.requestParameters, detail.responseElements]);
   const found = [...text.matchAll(/"(?:instanceId|volumeId|natGatewayId|vpcEndpointId|publicIp|allocationId|dBInstanceIdentifier|cacheClusterId|clusterIdentifier|clusterName|name|loadBalancerName|endpointName|notebookInstanceName|domainName|service|functionName|tableName)":"([^"]{1,200})"/gi)].map((match) => match[1]);
   return [...new Set([...named, ...found])].slice(0, 20);
 }
 
-function recordOf(event: LookupPage["Events"][number], region: string): TrailRecord {
-  const detail = JSON.parse(event.CloudTrailEvent) as EventDetail, { userIdentity, errorCode, requestParameters, responseElements, additionalEventData } = detail;
+function recordOf(event: Listed, detail: EventDetail, region: string): TrailRecord {
+  const { userIdentity, errorCode, requestParameters, responseElements, additionalEventData } = detail;
   return {
-    event: { id: event.EventId, at: Math.round(event.EventTime * 1000), name: event.EventName, source: event.EventSource.replace(/\.amazonaws\.com$/, ""), region, actor: actorOf(userIdentity, event.Username), from: detail.sourceIPAddress ?? "", resources: resourcesOf(event, detail) },
+    event: { id: event.EventId, at: Math.round(event.EventTime * 1000), name: event.EventName, source: event.EventSource.replace(/\.amazonaws\.com$/, ""), region, actor: actorOf(userIdentity, event.Username), from: detail.sourceIPAddress ?? "", resources: resourcesOf(event.Resources, detail) },
     username: event.Username ?? "", identity: userIdentity?.type ?? "", error: errorCode ?? null, request: requestParameters, response: responseElements, extra: additionalEventData,
   };
 }
+
+/** What the event history finds the other events of the same user or session by; an event itself does not say it. */
+const usernameOf = (identity: EventDetail["userIdentity"]): string | undefined => identity?.userName ?? (identity?.type === "Root" ? "root" : identity?.arn?.split("/").at(-1));
+
+/** The same record from an event that EventBridge brought. */
+export const arrivedRecord = (detail: ArrivedEvent, region: string): TrailRecord =>
+  recordOf({ EventId: detail.eventID, EventName: detail.eventName, EventTime: Date.parse(detail.eventTime) / 1000, EventSource: detail.eventSource, Username: usernameOf(detail.userIdentity) }, detail, region);
 
 /** What moves the bill, out of everything an account does. A refused request changed nothing. */
 export const costEvents = (records: TrailRecord[]): TrailEvent[] =>
@@ -98,7 +108,7 @@ export async function readStretch(aws: AwsClient, region: string, lookup: Lookup
   while (used < pages) {
     const page: LookupPage = await lookupEvents(aws, region, lookup, from, to, NextToken);
     used += 1;
-    records.push(...page.Events.map((event) => recordOf(event, region)));
+    records.push(...page.Events.map((event) => recordOf(event, JSON.parse(event.CloudTrailEvent) as EventDetail, region)));
     if (page.Events.length) reached = page.Events[page.Events.length - 1].EventTime * 1000;
     NextToken = page.NextToken;
     if (!NextToken) return { records, reached: from, pages: used };
@@ -107,15 +117,15 @@ export async function readStretch(aws: AwsClient, region: string, lookup: Lookup
   return { records, reached, pages: used };
 }
 
-/** The events of a region since the last check, and as much of an unread older stretch as this check has room for. */
-export async function readTrail(aws: AwsClient, region: string, lookup: Lookup, position: TrailPosition | undefined, now: number, pages = PAGES_PER_CHECK): Promise<{ records: TrailRecord[]; position: TrailPosition }> {
-  const from = position ? position.readTo - LATE_MS : now - FIRST_READ_MS;
+/** The events of a region since the last reading, and as much of an unread older stretch as this one has room for. */
+export async function readTrail(aws: AwsClient, region: string, lookup: Lookup, position: TrailPosition | undefined, now: number, { pages = PAGES_PER_CHECK, thorough = true } = {}): Promise<{ records: TrailRecord[]; position: TrailPosition }> {
+  const from = !position ? now - FIRST_READ_MS : thorough ? (position.settled ?? position.readTo) - LATE_MS : position.readTo - MOSTLY_LATE_MS, settled = thorough || !position ? now : position.settled;
   const fresh = await readStretch(aws, region, lookup, from, now, pages);
   // What is left of this stretch joins what was left before; reading a little twice is harmless, an event is kept by its id.
   const left = fresh.reached > from ? { from: position?.gap?.from ?? from, to: fresh.reached } : position?.gap ?? null;
-  if (!left || fresh.pages >= pages) return { records: fresh.records, position: { readTo: now, gap: left } };
+  if (!left || fresh.pages >= pages) return { records: fresh.records, position: { readTo: now, settled, gap: left } };
   const older = await readStretch(aws, region, lookup, left.from, left.to, pages - fresh.pages);
-  return { records: [...fresh.records, ...older.records], position: { readTo: now, gap: older.reached > left.from ? { from: left.from, to: older.reached } : null } };
+  return { records: [...fresh.records, ...older.records], position: { readTo: now, settled, gap: older.reached > left.from ? { from: left.from, to: older.reached } : null } };
 }
 
 const MATCH_WINDOW_MS = 45 * 60_000;

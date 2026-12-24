@@ -4,6 +4,9 @@ export interface XmlNode { name: string; text: string; children: XmlNode[] }
 
 const ENTITIES: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'", "&amp;": "&" };
 const decode = (value: string): string => value.replace(/&(?:lt|gt|quot|apos|amp);/g, (entity) => ENTITIES[entity]);
+const SIGNS = Object.fromEntries(Object.entries(ENTITIES).map(([entity, sign]) => [sign, entity]));
+/** A text the way it is written inside an element. */
+export const encodeXml = (value: string): string => value.replace(/[<>"'&]/g, (sign) => SIGNS[sign]);
 
 export function parseXml(source: string): XmlNode {
   const root: XmlNode = { name: "", text: "", children: [] };

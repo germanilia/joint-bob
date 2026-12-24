@@ -409,11 +409,14 @@ async function taggedArns(aws: AwsClient, region: string, tag: { key: string; va
 /** What a resource can be called by the end of its ARN: everything after each / and :. */
 const arnEnds = (arn: string): string[] => [...arn.matchAll(/[/:]/g)].map(({ index }) => arn.slice(index + 1));
 
+/** Every service of every region is a server of its own, with its own limits, so many can be asked at the same time. */
+const LISTS_AT_ONCE = 40;
+
 /** Lists everything in the regions. A kind the credentials may not read, or that fails, is reported and the rest is still read. */
 export async function readInventory(aws: AwsClient, regions: string[], tag: { key: string; values: string[] } | null): Promise<Inventory> {
   const failures: InventoryFailure[] = [], read = new Set<string>();
   const jobs = regions.flatMap((region) => COLLECTORS.map((collector) => ({ region, collector })));
-  const found = await mapWithConcurrency(jobs, 10, async ({ region, collector }) => {
+  const found = await mapWithConcurrency(jobs, LISTS_AT_ONCE, async ({ region, collector }) => {
     try {
       const list = await collector.list(aws, region);
       read.add(region);

@@ -3,6 +3,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ACCESS_POLICY, testAccess, type AccessResult } from "../aws-costs/access.js";
+import { INSTANT_POLICY } from "../aws-costs/instant.js";
 import { awsCostSettingsSchema, channelsSchema, defaultSettings, PERIODS, reportContentSchema, type AwsCostSettings, type Channels } from "../aws-costs/config.js";
 import { credentialSourceSchema, type CredentialSource } from "../aws-costs/credentials.js";
 import { regionSchema } from "../aws-costs/regions.js";
@@ -16,6 +17,7 @@ import { awsCostDatabase } from "./aws-cost-database.js";
 import { deliverCostMessage } from "./aws-cost-delivery.js";
 import { deleteReport, makeAskedReport, readReport, reportInWork } from "./aws-cost-reports.js";
 import { costActivity, costBreakdown, costOverview, costStatus } from "./aws-cost-view.js";
+import { setUpInstant } from "./aws-cost-watch.js";
 import { checkAwsCosts, checkForViewer, removeAwsCosts, saveAwsCosts } from "./aws-costs.js";
 import { destinations } from "./telegram-delivery.js";
 
@@ -40,6 +42,7 @@ export const costCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("save"), projectId, settings: awsCostSettingsSchema, replaces: z.number().int().nullable() }).strict(),
   z.object({ action: z.literal("remove"), projectId }).strict(),
   z.object({ action: z.literal("check"), projectId, billing: z.boolean() }).strict(),
+  z.object({ action: z.literal("set-up-instant"), projectId }).strict(),
   z.object({ action: z.literal("analyse"), projectId }).strict(),
   z.object({ action: z.literal("ask"), projectId, question: words }).strict(),
   z.object({ action: z.literal("create-report"), projectId, content: reportContentSchema }).strict(),
@@ -88,7 +91,7 @@ async function assertUsable(settings: AwsCostSettings, project: string, caller: 
 async function costOptions(project: string, caller: Caller, timezone: string) {
   const accounts = (await listSecretAccounts()).filter((account) => account.provider === "aws" && !account.websiteOrigin && isSecretAccountAllowedForProject(account.id, project));
   return { accounts: accounts.map(({ id, label }) => ({ id, label })), machineCredentials: caller.admin, ntfy: listNtfyServices().map(({ id, name }) => ({ id, name })), telegram: await telegramGroups(caller),
-    defaults: defaultSettings(timezone), policy: ACCESS_POLICY };
+    defaults: defaultSettings(timezone), policy: ACCESS_POLICY, instantPolicy: INSTANT_POLICY };
 }
 
 async function tryAccess(credentials: CredentialSource, region: string | null): Promise<AccessResult> {
@@ -111,7 +114,11 @@ async function onMonitor(command: CostCommand, db: DatabaseSync, monitor: Monito
       if (!report) throw new AwsCostError(404, "This report was deleted");
       return report;
     }
-    case "remove": await removeAwsCosts(project.id); break;
+    case "remove": return { ok: true, left: await removeAwsCosts(project.id) };
+    case "set-up-instant":
+      if (!checked(monitor).settings.security.instant) throw new AwsCostError(409, "Instant events are switched off");
+      void setUpInstant(project.id);
+      break;
     case "check": void checkAwsCosts(project.id, command.billing); break;
     case "analyse": checked(monitor); void analyseCosts(project.id, "asked"); break;
     case "ask":
@@ -150,10 +157,12 @@ export async function runCostCommand(command: CostCommand, caller: Caller): Prom
     case "draft":
       try { return await draftFromWords(project.id, command.what, command.words, command.timezone); }
       catch (error) { throw new AwsCostError(502, (error as Error).message); }
-    case "save":
+    case "save": {
       await assertUsable(command.settings, project.id, caller);
-      if (!await saveAwsCosts(project.id, caller.accountId, command.settings, command.replaces)) throw new AwsCostError(409, "These settings were changed somewhere else in the meantime. The page has them now, so make your change again.");
-      return { ok: true };
+      const left = await saveAwsCosts(project.id, caller.accountId, command.settings, command.replaces);
+      if (!left) throw new AwsCostError(409, "These settings were changed somewhere else in the meantime. The page has them now, so make your change again.");
+      return { ok: true, left };
+    }
   }
   if (!monitor) throw new AwsCostError(404, "AWS costs are not set up for this project");
   return onMonitor(command, db, monitor, project);

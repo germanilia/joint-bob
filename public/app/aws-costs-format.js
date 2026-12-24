@@ -26,7 +26,7 @@ export const resourceWords = ({ kind, detail, region }) => [KINDS[kind], detail,
 
 export const SOURCE_NAMES = {
   billing: "The bill (Cost Explorer)", forecast: "AWS's forecast", detector: "AWS Cost Anomaly Detection", resources: "Running resources", prices: "Public prices", usage: "Usage (CloudWatch)", activity: "Activity (CloudTrail)",
-  security: "Unusual activity (CloudTrail and CloudWatch)", guardduty: "GuardDuty",
+  security: "What people and programs do (CloudTrail)", databases: "Use of the databases (CloudWatch)", guardduty: "GuardDuty",
 };
 
 /** What can look suspicious, as src/aws-costs/config.ts SUSPICION_KINDS has it. */

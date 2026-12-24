@@ -98,8 +98,8 @@ export const awsCostSettingsSchema = z.object({
   /** Tags to break the cost down by. AWS bills by a tag only once it is activated as a cost allocation tag. */
   breakdownTags: z.array(z.string().trim().min(1).max(128)).max(3),
   anomalies: z.object({ minUsdPerDay: z.number().min(0).max(1_000_000), minPercent: z.number().int().min(1).max(10_000) }).strict(),
-  /** Whether what people and programs do in the account is watched, and who and what is expected there: names, addresses and ranges of addresses. */
-  security: z.object({ enabled: z.boolean(), expected: z.array(z.string().trim().min(1).max(200).refine(isNameOrAddress, "A range of addresses looks like 203.0.113.0/24")).max(100) }).strict(),
+  /** Whether what people and programs do in the account is watched, whether AWS brings it at once (instant.ts), and who and what is expected there: names, addresses and ranges of addresses. */
+  security: z.object({ enabled: z.boolean(), instant: z.boolean().default(false), expected: z.array(z.string().trim().min(1).max(200).refine(isNameOrAddress, "A range of addresses looks like 203.0.113.0/24")).max(100) }).strict(),
   analysis: z.object({ enabled: z.boolean(), schedule: scheduleSchema, onAnomaly: z.boolean(), instructions: z.string().max(4000) }).strict(),
   rules: z.array(ruleSchema).max(50).refine(uniqueIds, "Two alerts have the same id"),
   reports: z.array(reportPlanSchema).max(20).refine(uniqueIds, "Two reports have the same id"),
@@ -115,7 +115,7 @@ export function defaultSettings(timezone: string): Omit<AwsCostSettings, "creden
   const channels: Channels = { inApp: true, push: true, ntfy: null, telegram: null };
   return {
     enabled: true, regions: { mode: "active", chosen: [] }, tag: null, accounts: [], schedule: everyMinutes(5, timezone), live: true, billingHours: 8,
-    costBasis: "unblended", includeCredits: false, monthlyBudgetUsd: null, breakdownTags: [], anomalies: { minUsdPerDay: 5, minPercent: 40 }, security: { enabled: true, expected: [] },
+    costBasis: "unblended", includeCredits: false, monthlyBudgetUsd: null, breakdownTags: [], anomalies: { minUsdPerDay: 5, minPercent: 40 }, security: { enabled: true, instant: false, expected: [] },
     analysis: { enabled: true, schedule: dailyAt(8, timezone), onAnomaly: true, instructions: "" },
     rules: [
       { id: randomUUID(), name: "Unusual spending", enabled: true, condition: { kind: "anomaly", minUsd: 5 }, channels, repeatHours: null },

@@ -1,10 +1,11 @@
 // What does not look right in an AWS account. An event can be a sign by itself, because it does not fit whoever did it or
-// because it is always worth a word, or only together with others like it within an hour. Signs of one kind about one
-// subject within a day are one incident.
+// because it is always worth a word, or only together with others like it within an hour. Signs about the same thing are
+// one incident, which is told when it begins and when it gets worse. Each different thing that somebody does is an incident
+// of its own, so it is told at once whatever was told before; when there are many within an hour they are told together.
 import { SEVERITIES, type Severity, type SuspicionKind } from "./config.js";
 import { DAY_MS, HOUR_MS } from "./days.js";
 import { deedName, deedOf, NEW_IDENTITY, textOf } from "./deeds.js";
-import { asksSecret, byAws, isFamiliar, isPerson, learn, networkOf, onInstance, secretsRead, see, seenBefore, whoOf, type Habits, type Person } from "./habits.js";
+import { asksSecret, byAws, isFamiliar, isPerson, learn, onInstance, secretsRead, see, seenBefore, whoOf, workedFrom, type Habits, type Person } from "./habits.js";
 import { CHANGES, type TrailEvent, type TrailRecord } from "./trail.js";
 
 export interface Suspicion {
@@ -30,10 +31,19 @@ export interface Suspicion {
 }
 
 /** From how many like it within an hour on a sign means something, how bad it is then, what it is called (`{n}` is how many there are), and why it is told when that is more than what one of them says. */
-interface Level { from: number; severity: Severity; title: string; text?: string }
+interface Level {
+  from: number;
+  severity: Severity;
+  title: string;
+  text?: string;
+  /** What the incident is about, when that is more than whoever did it. */
+  subject?: string;
+  /** How long nothing like it happened when the next one begins another incident; a day when it is not given. */
+  quiet?: number;
+}
 export interface Sign { kind: SuspicionKind; subject: string; levels: Level[]; text: string; /** What happened. */ detail: string; event: TrailEvent }
 
-const alone = (severity: Severity, title: string): Level[] => [{ from: 1, severity, title }];
+const alone = (severity: Severity, title: string, subject?: string): Level[] => [{ from: 1, severity, title, subject }];
 const others = (names: string[]): string => names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
 
 // ---- what one event is a sign of ----
@@ -45,14 +55,14 @@ const MANY_NETWORKS = 5;
 
 /** Somebody acts from where they never were. What they do there in the first hour belongs to it. */
 function addressSigns({ record, who, person, habits }: Scene): Sign[] {
-  const { event } = record, network = networkOf(event.from), earlier = event.at - HOUR_MS;
+  const { event } = record, network = workedFrom(event), earlier = event.at - HOUR_MS, stolen = onInstance(event.actor);
   if (!network || seenBefore(person.networks, network, earlier)) return [];
   const usual = Object.keys(person.networks).filter((name) => seenBefore(person.networks, name, earlier)), everyone = Object.entries(habits.people).filter(([name]) => name !== who).flatMap(([, other]) => Object.keys(other.networks));
-  // Of someone new it only means something when nobody else is known there either.
-  const strange = isFamiliar(person, event.at) ? usual.length > 0 && usual.length <= MANY_NETWORKS : isPerson(record) && everyone.length > 0 && !everyone.includes(network);
+  // Of someone new it only means something when nobody else is known there either. The credentials of an instance belong in AWS.
+  const strange = isFamiliar(person, event.at) ? (stolen || usual.length > 0) && usual.length <= MANY_NETWORKS : isPerson(record) && everyone.length > 0 && !everyone.includes(network);
   if (!strange) return [];
-  const text = usual.length ? `${event.from} is in a network ${who} was never seen in. Until now: ${others(usual)}.` : `${who} is new here, and nobody else works from the network of ${event.from}.`;
-  return [{ kind: "address", subject: `${who}|${network}`, levels: alone(onInstance(event.actor) ? "high" : "medium", `${who} acts from an unknown address, ${event.from}`), text, detail: `${event.source}: ${event.name}${record.error ? ` (refused: ${record.error})` : ""}`, event }];
+  const text = usual.length ? `${event.from} is in a network ${who} was never seen in. Until now: ${others(usual)}.` : stolen ? `These are the credentials of an instance, and ${event.from} is not an address of AWS.` : `${who} is new here, and nobody else works from the network of ${event.from}.`;
+  return [{ kind: "address", subject: `${who}|${network}`, levels: alone(stolen ? "high" : "medium", `${who} acts from an unknown address, ${event.from}`), text, detail: `${event.source}: ${event.name}${record.error ? ` (refused: ${record.error})` : ""}`, event }];
 }
 
 const MANY_SECRETS = 5;
@@ -62,24 +72,35 @@ function secretSigns({ record, who, person, habits }: Scene): Sign[] {
   const { event } = record, certain = isPerson(record);
   if (!certain && !isFamiliar(person, event.at)) return [];
   return secretsRead(record).filter((secret) => !seenBefore(person.secrets, secret, event.at)).flatMap((secret): Sign[] => {
-    const readers = Object.entries(habits.people).filter(([name, other]) => name !== who && seenBefore(other.secrets, secret, event.at)).map(([name]) => name), several = { title: `${who} read {n} secrets for the first time`, text: "Somebody may be collecting what this user or role can read." };
-    const few: Level[] = certain || readers.length ? [...alone("medium", `${who} read a secret for the first time: ${secret}`), { from: 2, severity: "medium", ...several }] : [];
+    const readers = Object.entries(habits.people).filter(([name, other]) => name !== who && seenBefore(other.secrets, secret, event.at)).map(([name]) => name), several = { title: `${who} read {n} secrets for the first time`, text: "Somebody may be collecting what this user or role can read.", quiet: HOUR_MS };
+    const few: Level[] = certain || readers.length ? [...alone("medium", `${who} read a secret for the first time: ${secret}`, `${who}|${secret}`), { from: 2, severity: "medium", ...several }] : [];
     return [{ kind: "secrets", subject: who, detail: `${event.name} ${secret}`, event, levels: [...few, { from: MANY_SECRETS, severity: "high", ...several }],
       text: readers.length ? `Until now ${secret} was read by ${others(readers)}.` : `Nobody else was seen reading ${secret}.` }];
   });
 }
 
-/** Protection and openness are told whoever changes them; the rest only when it is new for whoever does it. */
+/** Protection and openness are told whoever changes them. */
 const ALWAYS = new Set<SuspicionKind>(["protection", "public"]);
-const MANY_IDENTITIES = 3;
+/** Whether it is nothing to tell once it is a habit: what programs do with users and rights, and what anybody does with a database without giving it away. */
+const canBeUsual = (record: TrailRecord, kind: SuspicionKind, severity: Severity): boolean => !ALWAYS.has(kind) && (!isPerson(record) || kind === "database" && severity !== "high");
+const MANY_DEEDS = 3, WAY_IN = "Many at once can mean that somebody keeps a way in for later.";
+const NEW_ONES = ["created {n} users, keys or passwords", WAY_IN];
+/** What many of a kind are called, and why they are told. */
+const MANY: Partial<Record<SuspicionKind, string[]>> = {
+  identity: ["changed rights or sign-ins {n} times", WAY_IN],
+  public: ["opened {n} things to outsiders", "Each stays open until somebody closes it."],
+  protection: ["took protection away {n} times", "Attackers do it early, to act unseen."],
+  database: ["copied, changed or deleted {n} databases or tables", "Many at once can mean that somebody takes or destroys data."],
+};
 
 function deedSigns({ record, who, person, own }: Scene): Sign[] {
   const deed = deedOf(record, own), { event } = record, name = deedName(record)!;
   if (!deed) return [];
-  const [kind, severity, words] = deed, usual = !ALWAYS.has(kind) && seenBefore(person.deeds, name, event.at - DAY_MS);
-  const levels = [...(usual ? [] : alone(severity, `${who} ${words}`)), ...(NEW_IDENTITY.has(name) ? [{ from: MANY_IDENTITIES, severity: "high" as const, title: `${who} created {n} users, keys or passwords within an hour`, text: "Many at once can mean that somebody keeps a way in for later." }] : [])];
-  if (!levels.length) return [];
-  const text = ALWAYS.has(kind) ? "This is always worth checking: attackers do it early." : `${who} was not seen doing this before.`;
+  const [kind, severity, words] = deed, isNew = NEW_IDENTITY.has(name), before = seenBefore(person.deeds, name, event.at - DAY_MS), usual = before && canBeUsual(record, kind, severity);
+  if (usual && !isNew) return [];
+  const [many, why] = isNew ? NEW_ONES : MANY[kind]!;
+  const levels: Level[] = [...(usual ? [] : alone(severity, `${who} ${words}`, `${who}|${words}`)), { from: MANY_DEEDS, severity: "high", title: `${who} ${many} within an hour`, text: why, quiet: HOUR_MS }];
+  const text = ALWAYS.has(kind) ? "This is always worth checking: attackers do it early." : before ? "This is always worth a look when a person does it." : `${who} was not seen doing this before.`;
   return [{ kind, subject: who, levels, detail: `${event.actor} ${words}`, event, text }];
 }
 
@@ -169,17 +190,24 @@ function join(incident: Suspicion, signs: Sign[], { severity, title, text }: Lev
   return { ...incident, ...named, events: distinct, at: Math.min(incident.at, distinct[0].at), last: Math.max(incident.last, distinct.at(-1)!.at) };
 }
 
-function begin({ kind, subject, text, event }: Sign, { severity, title }: Level): Suspicion {
+function begin({ kind, subject: who, text, event }: Sign, { severity, title, subject = who }: Level): Suspicion {
   return { id: `${kind}|${subject}|${event.at}`, kind, subject, severity, title, text, at: event.at, last: event.at, actor: event.actor, from: event.from, region: event.region, service: event.source, events: [] };
 }
 
 /** The incidents that signs make, or go on with. Answers those that are new or have changed. */
 export function incidentsOf(signs: Sign[], known: Suspicion[]): Suspicion[] {
   const incidents = new Map(known.map((item) => [item.id, item])), before = new Map(known.map((item) => [item.id, JSON.stringify(item)]));
-  for (const sign of [...signs].sort((left, right) => left.event.at - right.event.at)) {
+  const judged = [...signs].sort((left, right) => left.event.at - right.event.at).flatMap((sign) => {
     const { at } = sign.event, alike = signs.filter((other) => sameSign(other, sign) && other.event.at <= at && other.event.at > at - HOUR_MS), level = sign.levels.filter((item) => item.from <= alike.length).at(-1);
-    if (!level) continue;
-    const going = [...incidents.values()].find((item) => item.kind === sign.kind && item.subject === sign.subject && item.last > at - DAY_MS && item.at < at + DAY_MS), incident = going ?? begin(alike[0], level);
+    return level ? [{ sign, alike, level }] : [];
+  });
+  // What is one of many that are told now, or was told already, does not begin an incident by itself.
+  const together = new Set(judged.filter(({ level }) => level.from > 1).flatMap(({ alike }) => alike));
+  const isTold = ({ kind, detail, event }: Sign): boolean => known.some((item) => item.kind === kind && item.events.some(({ id, text }) => id === event.id && text === detail));
+  for (const { sign, alike, level } of judged) {
+    if (level.from === 1 && (together.has(sign) || isTold(sign))) continue;
+    const { at } = sign.event, { subject = sign.subject, quiet = DAY_MS } = level;
+    const going = [...incidents.values()].find((item) => item.kind === sign.kind && item.subject === subject && item.last > at - quiet && item.at < at + quiet), incident = going ?? begin(alike[0], level);
     incidents.set(incident.id, join(incident, level.from === 1 ? [sign] : alike, { ...level, title: level.title.replace("{n}", String(alike.length)) }));
   }
   return [...incidents.values()].filter((item) => JSON.stringify(item) !== before.get(item.id));

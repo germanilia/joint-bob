@@ -11,7 +11,7 @@ import { ago, ahead, count, drawn, el, nothing, PERIODS, refill, SOURCE_NAMES } 
 import { createOverview } from "./aws-costs-overview.js";
 import { stateIcon } from "./aws-costs-panels.js";
 import { createReports } from "./aws-costs-reports.js";
-import { createCostSettings } from "./aws-costs-settings.js";
+import { createCostSettings, tellLeft } from "./aws-costs-settings.js";
 import { elements } from "./elements.js";
 import { onPageWake, pageActive } from "./paced.js";
 import { makeButton } from "./relay-ui.js";
@@ -28,9 +28,10 @@ const TOLD = [403, 404, 503];
 /** What is tried without anything being kept. Whatever else is asked is followed by reading the costs again. */
 const TRIES = new Set(["draft", "test-access", "test-alert"]);
 const WATCH_MS = 60_000;
-/** Another machine's page events do not reach this one, so its costs are asked for more often. */
-const REMOTE_MS = 30_000;
-/** While a machine reads or thinks, the page asks for the outcome: without an open project, or with another machine's costs, nothing tells it. */
+/** Without an open project or conversation, and with another machine's costs, nothing tells the page that something happened, so it asks more often. */
+const UNTOLD_MS = 10_000;
+const isTold = () => view.machine.local && [state.watchSocket, state.socket].some((socket) => socket?.readyState === WebSocket.OPEN);
+/** While a machine reads or thinks, the page asks for the outcome. */
 const BUSY_MS = 3_000;
 
 /** A project's costs on one machine, for one person. It stays when the page closes, so what was typed is there when it opens again. */
@@ -88,7 +89,9 @@ function contextOf(mine) {
       return mine.saving;
     },
     async remove() {
-      if (!await ctx.ask("remove")) return;
+      const removed = await ctx.ask("remove");
+      if (!removed) return;
+      tellLeft(removed.left);
       forget(mine);
       await recount(mine);
     },
@@ -131,8 +134,8 @@ const current = () => dialog.open && view.machine && document.visibilityState ==
 function plan() {
   clearTimeout(timer);
   if (!dialog.open || !view.machine) return;
-  const { machine, costs } = view, working = costs?.working, busy = working && (working.check || working.analysis || working.question || working.report);
-  timer = setTimeout(() => { if (current()) void refresh(view); }, busy ? BUSY_MS : machine.local ? WATCH_MS : REMOTE_MS);
+  const working = view.costs?.working, busy = working && (working.check || working.analysis || working.question || working.report);
+  timer = setTimeout(() => { if (current()) void refresh(view); }, busy ? BUSY_MS : isTold() ? WATCH_MS : UNTOLD_MS);
 }
 onPageWake(() => { if (current()) void refresh(view); });
 window.addEventListener("aws-costs-changed", (event) => { if (current() && view.machine.local && event.detail === view.project.id) void refresh(view); });

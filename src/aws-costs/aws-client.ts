@@ -1,5 +1,5 @@
-// Requests to the AWS services a cost check reads. Signed here instead of taking the AWS SDK as a dependency,
-// for the reason given in ../s3-client.ts: a handful of read-only requests against several hundred packages.
+// Requests to the AWS services this feature uses. Signed here instead of taking the AWS SDK as a dependency,
+// for the reason given in ../s3-client.ts: a handful of requests against several hundred packages.
 import { createHash } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { signAwsRequest, type S3Credentials } from "../s3-client.js";
@@ -19,10 +19,14 @@ export interface AwsClient {
   query(service: string, region: string, action: string, version: string, parameters?: Record<string, string>): Promise<XmlNode>;
   /** A request to a service with a REST address. */
   rest<T>(service: string, region: string, method: "GET" | "POST", path: string, body?: object): Promise<T>;
+  /** A request to a bucket. Answers what S3 says as it is. */
+  s3(region: string, method: "GET" | "PUT" | "POST" | "DELETE", path: string, body?: string): Promise<string>;
 }
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const ATTEMPTS = 5;
+/** An address that does not answer is given up sooner, so that it does not hold up everything else. */
+const UNANSWERED_ATTEMPTS = 3;
 const THROTTLED = /Throttl|TooManyRequests|RequestLimitExceeded|LimitExceededException|SlowDown/;
 /** The code of a service that has no address in a region: it is not offered there. */
 export const NO_SUCH_HOST = "ENOTFOUND";
@@ -78,15 +82,17 @@ export function awsClient(credentials: () => Promise<AwsCredentials>): AwsClient
     for (let attempt = 1; ; attempt += 1) {
       const signed = signAwsRequest({ method, url, headers, payloadHash, credentials: await credentials(), region, service });
       try { return await exchange(service, url, { method, headers: signed, ...(method === "GET" ? {} : { body }) }); }
-      catch (error) { if (attempt === ATTEMPTS || !worthRetrying(error as AwsError)) throw error; }
+      catch (error) { if (attempt >= ((error as AwsError).status ? ATTEMPTS : UNANSWERED_ATTEMPTS) || !worthRetrying(error as AwsError)) throw error; }
       await wait(250 * 2 ** attempt * (0.75 + Math.random() / 2));
     }
   }
   return {
     async json<T>(service: string, region: string, target: string, body: object) {
-      // CloudWatch ("GraniteService") is the one that wants version 1.0.
-      const version = target.startsWith("GraniteService") ? "1.0" : "1.1";
-      return JSON.parse(await send(service, region, "POST", "/", { "content-type": `application/x-amz-json-${version}`, "x-amz-target": target }, JSON.stringify(body))) as T;
+      // CloudWatch ("GraniteService") and SQS want version 1.0.
+      const version = /^(GraniteService|AmazonSQS)/.test(target) ? "1.0" : "1.1";
+      const answer = await send(service, region, "POST", "/", { "content-type": `application/x-amz-json-${version}`, "x-amz-target": target }, JSON.stringify(body));
+      // An action that only does something may answer nothing.
+      return (answer ? JSON.parse(answer) : {}) as T;
     },
     async query(service, region, action, version, parameters = {}) {
       const form = new URLSearchParams({ Action: action, Version: version, ...parameters });
@@ -95,5 +101,7 @@ export function awsClient(credentials: () => Promise<AwsCredentials>): AwsClient
     async rest<T>(service: string, region: string, method: "GET" | "POST", path: string, body?: object) {
       return JSON.parse(await send(service, region, method, path, { "content-type": "application/json" }, body ? JSON.stringify(body) : "")) as T;
     },
+    // S3 wants to know that what is written arrived whole.
+    s3: (region, method, path, body = "") => send("s3", region, method, path, body ? { "content-type": "text/plain", "content-md5": createHash("md5").update(body).digest("base64") } : {}, body),
   };
 }

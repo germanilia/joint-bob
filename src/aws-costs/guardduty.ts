@@ -5,12 +5,12 @@ import type { Severity } from "./config.js";
 import { textOf } from "./deeds.js";
 import type { Suspicion } from "./suspicions.js";
 
-interface Finding { id: string; type: string; title: string; description: string; severity: number; region: string; createdAt: string; updatedAt: string; resource: unknown; service: { eventFirstSeen?: string; eventLastSeen?: string } }
+export interface Finding { id: string; type: string; title: string; description: string; severity: number; region: string; createdAt: string; updatedAt: string; resource: unknown; service: { eventFirstSeen?: string; eventLastSeen?: string } }
 
 /** GuardDuty rates from 1 to 10. */
 const severityOf = (rating: number): Severity => rating >= 7 ? "high" : rating >= 4 ? "medium" : "low";
 
-function suspicionOf({ id, type, title, description, severity, region, createdAt, updatedAt, resource, service }: Finding): Suspicion {
+export function findingOf({ id, type, title, description, severity, region, createdAt, updatedAt, resource, service }: Finding): Suspicion {
   return { id: `guardduty|${id}`, kind: "guardduty", subject: id, severity: severityOf(severity), title, text: `${description} (${type})`, at: Date.parse(service.eventFirstSeen ?? createdAt), last: Date.parse(service.eventLastSeen ?? updatedAt),
     actor: textOf(resource, "userName"), from: textOf(service, "ipAddressV4"), region, service: "guardduty", events: [] };
 }
@@ -22,7 +22,7 @@ async function readFindings(aws: AwsClient, region: string, since: number): Prom
     const { findingIds } = await aws.rest<{ findingIds: string[] }>("guardduty", region, "POST", `/detector/${detector}/findings`, {
       findingCriteria: { criterion: { updatedAt: { greaterThanOrEqual: since }, "service.archived": { equals: ["false"] } } }, sortCriteria: { attributeName: "updatedAt", orderBy: "DESC" }, maxResults: 50 });
     if (!findingIds.length) continue;
-    found.push(...(await aws.rest<{ findings: Finding[] }>("guardduty", region, "POST", `/detector/${detector}/findings/get`, { findingIds })).findings.map(suspicionOf));
+    found.push(...(await aws.rest<{ findings: Finding[] }>("guardduty", region, "POST", `/detector/${detector}/findings/get`, { findingIds })).findings.map(findingOf));
   }
   return found;
 }

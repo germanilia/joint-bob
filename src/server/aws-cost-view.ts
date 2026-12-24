@@ -13,6 +13,7 @@ import type { TrailEvent } from "../aws-costs/trail.js";
 import { CLOUDWATCH_METRIC_USD } from "../aws-costs/usage.js";
 import { costAiWork } from "./aws-cost-ai.js";
 import { reportInWork } from "./aws-cost-reports.js";
+import { instantStatus } from "./aws-cost-watch.js";
 import { checkRunning, nextRun } from "./aws-costs.js";
 
 export interface CostStatus { enabled: boolean; account: string | null; checkedAt: number | null; error: string | null; spent: number; forecast: number; budget: number | null }
@@ -45,16 +46,16 @@ function nextRuns(monitor: Monitor, now: number) {
 const SUSPICION_DAYS = 30, EVENTS_SHOWN = 20;
 
 /** The settings for someone who may only look: without the credentials, who is expected in the account, where alerts and reports go, and what the AI is asked. */
-function forViewer({ credentials, security: { enabled }, rules, reports, analysis: { instructions, ...analysis }, ...shown }: AwsCostSettings) {
-  return { ...shown, security: { enabled }, analysis, rules: rules.map(({ channels, ...rule }) => rule), reports: reports.map(({ channels, ...plan }) => plan) };
+function forViewer({ credentials, security: { enabled, instant }, rules, reports, analysis: { instructions, ...analysis }, ...shown }: AwsCostSettings) {
+  return { ...shown, security: { enabled, instant }, analysis, rules: rules.map(({ channels, ...rule }) => rule), reports: reports.map(({ channels, ...plan }) => plan) };
 }
 
 /** `canChange`: whether the person who asks may change the settings. */
 export function costOverview(db: DatabaseSync, monitor: Monitor, period: Period, canChange: boolean, now = Date.now()) {
-  const { projectId, settings, state, runs } = monitor, { from, to } = periodDays(period, dayOf(now)), { days, live, forecast } = snapshot(db, monitor, now);
+  const { projectId, settings, state, runs: { watch, instant, ...runs } } = monitor, { from, to } = periodDays(period, dayOf(now)), { days, live, forecast } = snapshot(db, monitor, now);
   const by = (dimension: string) => breakdownOf(db, monitor, days, dimension, from, to, false), { paid } = state;
   return {
-    settings: canChange ? settings : forViewer(settings), /** Named by whoever saves others in their place. */ savedAt: monitor.updatedAt, account: state.account ?? null, accountNames: state.accountNames, sources: state.sources, check: state.check ?? null, billedAt: state.billedAt ?? null, runs, next: nextRuns(monitor, now),
+    settings: canChange ? settings : forViewer(settings), /** Named by whoever saves others in their place. */ savedAt: monitor.updatedAt, account: state.account ?? null, accountNames: state.accountNames, sources: { ...state.sources, ...(settings.security.enabled && watch ? { security: watch } : {}) }, instant: canChange ? instantStatus(monitor) : null, check: state.check ?? null, billedAt: state.billedAt ?? null, runs, next: nextRuns(monitor, now),
     working: { check: checkRunning(projectId), ...costAiWork(projectId), report: reportInWork(projectId) },
     paid: { ...paid, usd: paid.costExplorer * COST_EXPLORER_REQUEST_USD + paid.metrics * CLOUDWATCH_METRIC_USD },
     period, services: by("usage"), regions: by("region"), accounts: by("account"), ranked: rankedNames(db, monitor, days, "usage", now),

@@ -2,6 +2,7 @@
 // away, a database copied or handed out. Each is read from what CloudTrail says was asked for. AWS writes field names in
 // more than one way ("fromPort", "FromPort") and nests them differently in each service, so a field is looked for by its name.
 import type { Severity, SuspicionKind } from "./config.js";
+import { INSTANT_PREFIX } from "./instant.js";
 import type { TrailRecord } from "./trail.js";
 
 type Fields = Record<string, unknown>;
@@ -94,7 +95,11 @@ const guardRemoved: Look = (request) => ["public", "medium", `removed what keeps
 const guardChanged: Look = (request, own) => having(request, "BlockPublicPolicy").some((rules) => Object.values(rules).includes(false)) ? guardRemoved(request, own) : null;
 const publicFunction: Look = (request) => textOf(request, "authType") === "NONE" || textOf(request, "principal") === "*" ? ["public", "medium", `let everyone call the function ${textOf(request, "functionName")}`] : null;
 
+/** Whoever takes these away wants to act unseen for the next minutes. */
+const blinded: Look = (request) => has(request, INSTANT_PREFIX) ? ["protection", "high", "took away what brings Joint Bob the events of this account"] : null;
+
 const LOOKS: Record<string, Look> = {
+  "events:DeleteRule": blinded, "events:DisableRule": blinded, "events:RemoveTargets": blinded, "sqs:DeleteQueue": blinded, "sqs:PurgeQueue": blinded,
   "cloudtrail:StopLogging": switchedOff("stopped the CloudTrail trail", "name"), "cloudtrail:DeleteTrail": switchedOff("deleted the CloudTrail trail", "name"),
   "guardduty:DeleteDetector": switchedOff("switched off GuardDuty"), "guardduty:UpdateDetector": (request, own) => fieldOf(request, "enable") === false ? switchedOff("switched off GuardDuty")(request, own) : null,
   "guardduty:DisassociateFromAdministratorAccount": switchedOff("took this account out of the company's GuardDuty"), "securityhub:DisableSecurityHub": switchedOff("switched off Security Hub"),

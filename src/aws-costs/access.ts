@@ -2,6 +2,7 @@
 import { awsClient, type AwsClient } from "./aws-client.js";
 import { readAwsAnomalies, readAwsForecast, readBilledCosts, type BilledRow } from "./billing.js";
 import { credentialsFrom, type CredentialSource } from "./credentials.js";
+import { readDatabaseUse } from "./database-use.js";
 import { addDays, dayOf, HOUR_MS } from "./days.js";
 import { readGuardDuty } from "./guardduty.js";
 import { COLLECTORS, enabledRegions, readInventory } from "./inventory.js";
@@ -53,6 +54,7 @@ export async function testAccess(credentials: CredentialSource, chosen: string |
     prices: () => publicPrice(aws, region, { usage: "NatGateway-Hours", offer: "AmazonEC2", quantity: 1, per: "hour" }),
     usage: () => readUnits(aws, region, [DRIVERS.find((driver) => driver.id === "lambda")!], now - HOUR_MS, now, 300),
     activity: () => lookupEvents(aws, region, CHANGES_MADE, now - HOUR_MS, now, undefined),
+    databases: () => readDatabaseUse(aws, region, now),
     security: () => lookupEvents(aws, region, ["EventSource", "secretsmanager.amazonaws.com"], now - HOUR_MS, now, undefined),
     guardduty: () => readGuardDuty(aws, region, now - HOUR_MS),
   };

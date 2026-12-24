@@ -11,7 +11,7 @@ import type { TrailPosition } from "./trail.js";
 import type { UnitCost } from "./usage.js";
 
 /** The kinds of data a check reads. Each succeeds or fails on its own. */
-export const SOURCES = ["billing", "forecast", "detector", "resources", "prices", "usage", "activity", "security", "guardduty"] as const;
+export const SOURCES = ["billing", "forecast", "detector", "resources", "prices", "usage", "activity", "security", "databases", "guardduty"] as const;
 export type Source = typeof SOURCES[number];
 export interface SourceStatus { at: number; error: string | null }
 
@@ -34,6 +34,8 @@ export interface MonitorState {
   /** When usage was last read, and when the cheap services and those that are not on the bill were last looked at, with the metrics each took. */
   usageRead?: { at: number; metrics: number };
   probed?: { at: number; metrics: number };
+  /** The same of how much the databases are used. */
+  databasesRead?: { at: number; metrics: number };
   /** When every region that is switched on was last listed, which those were, and why they could not be told. */
   sweptAt?: number;
   sweptRegions: string[];
@@ -51,8 +53,32 @@ export const emptyState = (): MonitorState => ({ sources: {}, billedBy: {}, acco
 /** Whether the bill is an organization's. Of its other accounts only the bill is known: nothing in them can be listed. */
 export const severalAccounts = (state: MonitorState): boolean => Object.keys(state.accountNames).length > 1;
 
+/** What was made in the account so that its events come at once (instant.ts), and how well that works. */
+export interface Instant {
+  /** What all of it is called. */
+  name: string;
+  accountId: string;
+  /** Where there is a rule and a queue, and why there is none elsewhere. */
+  regions: string[];
+  failures: RegionFailure[];
+  /** Whether the trail is Joint Bob's too, because the account had none that records everything. */
+  ownTrail: boolean;
+  /** When it was last set up or put in order, and why that failed. */
+  at: number;
+  error: string | null;
+  /** The last try: how long a change of Joint Bob's own took to arrive from the last region; null when it did not from one of them. */
+  tried?: { at: number; ms: number | null };
+}
+
 /** The last runs of what is not a check. They are kept apart from the state, which a check that runs at the same time writes as a whole. */
-export interface MonitorRuns { analysis?: { at: number; error: string | null }; /** By the report's id. */ reports: Record<string, { at: number; error: string | null }> }
+export interface MonitorRuns {
+  analysis?: SourceStatus;
+  /** By the report's id. */
+  reports: Record<string, SourceStatus>;
+  /** The last reading of what people and programs do. */
+  watch?: SourceStatus;
+  instant?: Instant;
+}
 
 export interface Monitor { projectId: string; ownerAccountId: string | null; settings: AwsCostSettings; state: MonitorState; runs: MonitorRuns; createdAt: number; updatedAt: number }
 

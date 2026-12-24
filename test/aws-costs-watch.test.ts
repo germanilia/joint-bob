@@ -10,9 +10,9 @@ import { defaultSettings, type AwsCostSettings } from "../src/aws-costs/config.j
 import { forgetInstanceRole } from "../src/aws-costs/credentials.js";
 import { DAY_MS, HOUR_MS } from "../src/aws-costs/days.js";
 import { deedOf } from "../src/aws-costs/deeds.js";
-import { ensureAwsCostSchema, getMonitor, readEntries, saveSettings, type Monitor } from "../src/aws-costs/store.js";
+import { ensureAwsCostSchema, getMonitor, readEntries, readLive, saveSettings, type Monitor } from "../src/aws-costs/store.js";
 import type { Suspicion } from "../src/aws-costs/suspicions.js";
-import { watchAccount } from "../src/aws-costs/watch.js";
+import { judgeEvents, readHistory, watchUse, type History } from "../src/aws-costs/watch.js";
 import { openNodeDatabase } from "../src/node-database.js";
 import { emptyAccount, startFakeAws, type BillLine, type FakeAccount, type FakeEvent } from "./fake-aws.js";
 
@@ -47,11 +47,18 @@ const company = (events: FakeEvent[] = [], more: (day: string) => BillLine[] = (
   ...emptyAccount(), role: { name: "joint-bob", accessKeyId: "ASIAROLE", token: "session" }, keys: { ASIAROLE: { token: "session" } }, regions: [US, HOME, "us-west-2"], events,
   bill: (day) => day < "2026-12-22" ? [{ service: EC2, usage: "EUC1-BoxUsage:m6i.large", region: HOME, usd: 4.8, quantity: 48 }, ...more(day)] : [],
 });
-const setUp = (security: AwsCostSettings["security"] = { enabled: true, expected: [] }): void => saveSettings(db, PROJECT, null, { ...defaultSettings("UTC"), credentials: { kind: "instance-role" }, security }, NOW);
+const setUp = (security: Partial<AwsCostSettings["security"]> = {}): void => saveSettings(db, PROJECT, null, { ...defaultSettings("UTC"), credentials: { kind: "instance-role" }, security: { enabled: true, instant: false, expected: [], ...security } }, NOW);
 const monitor = (): Monitor => getMonitor(db, PROJECT)!;
+let history: History;
+/** What has happened since the last time. */
+async function look(at: number, thorough = true): Promise<Suspicion[]> {
+  history = await readHistory(db, monitor(), readLive(db, PROJECT)!, thorough, at);
+  return judgeEvents(db, monitor(), history.records, at, history);
+}
+/** A check, and a look at what has happened. */
 async function watch(at = NOW, billing = false): Promise<Suspicion[]> {
   const { regions } = await readAwsCosts(db, monitor(), billing, at);
-  return watchAccount(db, monitor(), regions, at);
+  return [...await watchUse(db, monitor(), regions, at), ...await look(at)];
 }
 const told = (found: Suspicion[]): string[] => found.map(({ kind, severity, title }) => `${kind} ${severity}: ${title}`).sort();
 const kept = (): Suspicion[] => readEntries<Suspicion>(db, PROJECT, "suspicion");
@@ -122,16 +129,21 @@ const SCENES: Array<{ what: string; events: FakeEvent[]; told: string[] }> = [
   { what: "a person in another network", events: [...usual("engineer / omer"), event("engineer / omer", "ec2:StopInstances", 20 * MINUTE, { from: STRANGE })], told: [`address medium: engineer / omer acts from an unknown address, ${STRANGE}`] },
   { what: "someone new where nobody works", events: [event("engineer / kim@example.com", "ec2:StopInstances", 20 * MINUTE, { from: "91.1.2.3" })], told: ["address medium: engineer / kim@example.com acts from an unknown address, 91.1.2.3"] },
   { what: "the credentials of a machine used elsewhere", events: [...usual(`web / ${MACHINE}`, "dynamodb:UpdateTable", { from: "3.120.4.5" }), event(`web / ${MACHINE}`, "dynamodb:UpdateTable", 20 * MINUTE, { from: "45.9.148.3" })], told: ["address high: web acts from an unknown address, 45.9.148.3"] },
+  { what: "a machine that got another address of AWS", events: [...usual(`runner / ${MACHINE}`, "dynamodb:UpdateTable", { from: "3.120.4.5" }), event(`runner / ${MACHINE}`, "dynamodb:UpdateTable", 20 * MINUTE, { from: "18.184.9.9" })], told: [] },
   { what: "a service that did not begin with this", events: [...usual("engineer / tom", "polly:PutLexicon"), event("engineer / tom", "polly:PutLexicon", 20 * MINUTE)], told: [] },
   { what: "a new service", events: [...usual("engineer / rina"), event("engineer / rina", "bedrock:CreateProvisionedModelThroughput", 20 * MINUTE)], told: ["new medium: First use of bedrock: CreateProvisionedModelThroughput by engineer / rina"] },
-  { what: "a new region", events: [...usual("engineer / ron"), event("engineer / ron", "ec2:RunInstances", 20 * MINUTE, { region: "us-west-2" })], told: ["new medium: First use of the region us-west-2: ec2 RunInstances by engineer / ron"] },
+  { what: "a new region, where AWS itself has made its first network", events: [...usual("engineer / ron"), event("ec2.amazonaws.com", "ec2:CreateDefaultVpcResourceCreation", 40 * DAY_MS, { identity: "", from: "ec2.amazonaws.com", region: "us-west-2" }), event("engineer / ron", "ec2:RunInstances", 20 * MINUTE, { region: "us-west-2" })], told: ["new medium: First use of the region us-west-2: ec2 RunInstances by engineer / ron"] },
   { what: "a program and its own secret", events: [...usual("orders-api / 5f3e9a77c1d2b4e60", "secretsmanager:GetSecretValue", secret("prod/orders")), event("orders-api / 5f3e9a77c1d2b4e60", "secretsmanager:GetSecretValue", 20 * MINUTE, secret("prod/orders")), event("orders-api / 5f3e9a77c1d2b4e60", "secretsmanager:GetSecretValue", 19 * MINUTE, secret("prod/orders-2"))], told: [] },
   { what: "a person and the secret of a program", events: [...usual("noam"), event("noam", "secretsmanager:GetSecretValue", 10 * MINUTE, secret(`arn:aws:secretsmanager:${HOME}:${OWN}:secret:prod/orders-AbCdEf`))], told: ["secrets medium: noam read a secret for the first time: prod/orders"] },
   { what: "many secrets", events: [...usual("lior"), ...times(5, (index) => event("lior", "secretsmanager:GetSecretValue", (20 - index) * MINUTE, secret(`prod/key-${index}`)))], told: ["secrets high: lior read 5 secrets for the first time"] },
   { what: "a role and many secrets that nobody else reads", events: [...usual("engineer / adi"), ...times(5, (index) => event("engineer / adi", "secretsmanager:GetSecretValue", (20 - index) * MINUTE, secret(`staging/key-${index}`)))], told: ["secrets high: engineer / adi read 5 secrets for the first time"] },
   { what: "someone busy, at home as last week", events: [...times(60, (index) => event("dor", "ec2:StopInstances", DAY_MS + index * HOUR_MS)), ...times(3, (index) => event("dor", "ec2:StopInstances", (8 + index) * DAY_MS, { from: "84.20.1.2" })), event("dor", "ec2:StopInstances", 20 * MINUTE, { from: "84.20.9.9" })], told: [] },
-  { what: "an administrator and one more user", events: [...usual("admin", "iam:CreateUser", { region: US }), event("admin", "iam:CreateUser", 20 * MINUTE, { region: US, request: { userName: "new" } })], told: [] },
+  { what: "an administrator and one more user", events: [...usual("admin", "iam:CreateUser", { region: US }), event("admin", "iam:CreateUser", 20 * MINUTE, { region: US, request: { userName: "new" } })], told: ["identity medium: admin created the user new"] },
+  { what: "a program that makes users all the time", events: [...usual("onboarding / 5f3e9a77c1d2b4e60", "iam:CreateUser", { region: US }), event("onboarding / 5f3e9a77c1d2b4e60", "iam:CreateUser", 20 * MINUTE, { region: US, request: { userName: "customer-7" } })], told: [] },
+  { what: "a program that suddenly makes many", events: [...usual("signup / 5f3e9a77c1d2b4e60", "iam:CreateAccessKey", { region: US }), ...times(3, (index) => event("signup / 5f3e9a77c1d2b4e60", "iam:CreateAccessKey", (20 - index) * MINUTE, { region: US, request: { userName: `customer-${index}` } }))], told: ["identity high: signup created 3 users, keys or passwords within an hour"] },
   { what: "many users", events: [...usual("ana"), ...times(3, (index) => event("ana", "iam:CreateUser", (20 - index) * MINUTE, { region: US, request: { userName: `backup-${index}` } }))], told: ["identity high: ana created 3 users, keys or passwords within an hour"] },
+  { what: "a developer whose tests clean up after themselves", events: [...usual("yael", "dynamodb:DeleteTable", { request: { tableName: "test-1" } }), ...times(4, (index) => event("yael", "dynamodb:DeleteTable", (20 - index) * MINUTE, { request: { tableName: `test-${index}` } }))], told: [] },
+  { what: "a database given away, as before", events: [...usual("omri", "rds:ModifyDBSnapshotAttribute", { request: { dBSnapshotIdentifier: "orders-0", valuesToAdd: [THEIRS] } }), event("omri", "rds:ModifyDBSnapshotAttribute", 20 * MINUTE, { request: { dBSnapshotIdentifier: "orders-1", valuesToAdd: [THEIRS] } })], told: [`database high: omri gave AWS account ${THEIRS} the database snapshot orders-1`] },
   { what: "logging switched off", events: [...usual("engineer / tal", "cloudtrail:StopLogging", { request: { name: "main" } }), event("engineer / tal", "cloudtrail:StopLogging", 20 * MINUTE, { request: { name: "main" } })], told: ["protection high: engineer / tal stopped the CloudTrail trail main"] },
   { what: "the root user", events: [signIn("root", 20 * MINUTE, "Success", { identity: "Root" })], told: ["signin high: The root user was used"] },
   { what: "a guessed password", events: [...usual("gil"), ...times(5, (index) => signIn("gil", (30 - index) * MINUTE, "Failure", { from: "91.200.1.1" })), signIn("gil", 20 * MINUTE, "Success", { from: "91.200.1.1" })],
@@ -144,7 +156,7 @@ test("what does not fit whoever did it is told from the first check on, and what
   fake.account = company(SCENES.flatMap(({ events }) => events));
   const found = await watch();
   assert.deepEqual(told(found), SCENES.flatMap((scene) => scene.told).sort());
-  assert.deepEqual(monitor().state.sources.security, { at: NOW, error: null });
+  assert.equal(history.error, null);
   assert.deepEqual(kept().length, found.length);
   const spied = found.find((item) => item.actor === "noam")!;
   assert.deepEqual([spied.text, spied.from, spied.region, spied.service, spied.events.map((item) => item.text)], ["Until now prod/orders was read by orders-api.", OFFICE, HOME, "secretsmanager", ["GetSecretValue prod/orders"]]);
@@ -157,11 +169,23 @@ test("what belongs together is one incident, and is told again when it gets wors
   const [first] = await watch();
   assert.equal(first.title, "noam read a secret for the first time: prod/key-0");
   fake.account.events.push(...reads.slice(1));
-  const [second, ...others] = await watch(NOW + 30 * MINUTE);
-  assert.deepEqual(others, []);
-  assert.deepEqual([second.id, second.severity, second.title, second.text, second.events.length], [first.id, "high", "noam read 7 secrets for the first time", "Somebody may be collecting what this user or role can read.", 7]);
+  const [many, ...others] = await watch(NOW + 30 * MINUTE);
+  assert.deepEqual(others, [], "each of them is told with the others and not by itself");
+  assert.deepEqual([many.severity, many.title, many.text, many.events.length], ["high", "noam read 7 secrets for the first time", "Somebody may be collecting what this user or role can read.", 7]);
   for (const later of [126, 127]) assert.deepEqual(told(await watch(NOW + later * MINUTE)), [], "the number stays when the first of them are long ago");
-  assert.equal(kept().length, 1);
+  assert.deepEqual(kept().map((item) => item.id).sort(), [first.id, many.id].sort());
+});
+
+test("each new thing somebody does is told whatever was told before, and many within an hour together", async () => {
+  const open = (group: string, minutes: number): FakeEvent => event("engineer / tal", "ec2:AuthorizeSecurityGroupIngress", -minutes * MINUTE, { request: { ...firewall(22, 22, "0.0.0.0/0"), groupId: group } });
+  const one = (group: string): string[] => [`public high: engineer / tal opened SSH (22) to the whole internet in ${group}`], many = (howMany: number): string[] => [`public high: engineer / tal opened ${howMany} things to outsiders within an hour`];
+  fake.account = company(usual("engineer / tal"));
+  for (const [group, minutes, expected] of [["sg-1", 0, one("sg-1")], ["sg-2", 10, one("sg-2")], ["sg-3", 20, many(3)], ["sg-4", 30, many(4)], ["sg-5", 100, one("sg-5")], ["sg-5", 200, one("sg-5")]] as Array<[string, number, string[]]>) {
+    fake.account.events.push(open(group, minutes));
+    assert.deepEqual(told(await watch(NOW + (minutes + 1) * MINUTE)), expected, `${group} after ${minutes} minutes`);
+  }
+  const all = kept().map(({ title, events }) => `${title.slice(22)}: ${events.length}`).sort();
+  assert.deepEqual(all, ["SSH (22) to the whole internet in sg-1: 1", "SSH (22) to the whole internet in sg-2: 1", "SSH (22) to the whole internet in sg-5: 2", "4 things to outsiders within an hour: 4"].sort(), "the same thing again belongs to the same incident");
 });
 
 test("a program that does more than can be looked up is known after three days", async () => {
@@ -179,15 +203,15 @@ test("what could not be read is judged when it can be", async () => {
   // One of the requests about a region is enough to read all of it again.
   fake.refused.add("cloudtrail:LookupEvents of secretsmanager.amazonaws.com");
   assert.deepEqual(await watch(NOW + HOUR_MS), []);
-  assert.match(monitor().state.sources.security!.error!, /^\d+ regions could not be read\. .*not authorized to perform: cloudtrail:LookupEvents/);
+  assert.match(history.error!, /^\d+ regions could not be read\. .*not authorized to perform: cloudtrail:LookupEvents/);
   fake.refused.clear();
   assert.deepEqual(told(await watch(NOW + 2 * HOUR_MS)), [`address medium: engineer / omer acts from an unknown address, ${STRANGE}`]);
-  assert.equal(monitor().state.sources.security!.error, null);
+  assert.equal(history.error, null);
 });
 
 test("nothing is told about people and addresses the person expects", async () => {
   const events = [...usual("engineer / omer"), event("engineer / omer", "ec2:StopInstances", 20 * MINUTE, { from: STRANGE }), ...usual("gil"), event("gil", "ec2:StopInstances", 20 * MINUTE, { from: "91.200.1.1" }), ...usual("noam"), event("noam", "ec2:StopInstances", 20 * MINUTE, { from: "45.9.148.3" })];
-  setUp({ enabled: true, expected: ["Omer", "91.200.0.0/16"] });
+  setUp({ expected: ["Omer", "91.200.0.0/16"] });
   fake.account = company(events);
   assert.deepEqual(told(await watch()), ["address medium: noam acts from an unknown address, 45.9.148.3"]);
 });
@@ -230,7 +254,7 @@ test("what GuardDuty found is told, and again when it changes, also when a regio
   fake.refused.add("guardduty:* in us-west-2");
   const [found, ...others] = await watch();
   assert.match(monitor().state.sources.guardduty!.error!, /^One region could not be read\. us-west-2: .*not authorized to perform: guardduty/);
-  assert.equal(monitor().state.sources.security!.error, null);
+  assert.equal(monitor().state.sources.databases!.error, null);
   assert.deepEqual(others, []);
   assert.deepEqual([found.kind, found.severity, found.title, found.actor, found.from, found.text], ["guardduty", "medium", "An instance asks for a mining pool.", "eve", STRANGE, "The instance i-1 asks for a name of a mining pool. (CryptoCurrency:EC2/BitcoinTool.B!DNS)"]);
   assert.deepEqual(await watch(NOW + 10 * MINUTE), []);
@@ -238,10 +262,11 @@ test("what GuardDuty found is told, and again when it changes, also when a regio
   assert.deepEqual(told(await watch(NOW + 20 * MINUTE)), ["guardduty high: An instance asks for a mining pool."]);
 });
 
-test("with the look at the account switched off only the bill is judged", async () => {
-  setUp({ enabled: false, expected: [] });
+test("with the look at the account switched off a check only judges the bill", async () => {
+  setUp({ enabled: false });
   fake.account = company(SCENES.flatMap(({ events }) => events), (day) => day >= "2026-12-20" ? [{ service: POLLY, usage: "EUC1-SynthesizeSpeech-Chars", region: HOME, usd: 0.02, quantity: 5_000 }] : []);
-  assert.deepEqual(told(await watch()), ["new medium: New on the bill: Amazon Polly"]);
-  assert.deepEqual([monitor().state.sources.security, monitor().state.sources.guardduty], [undefined, undefined]);
+  const { regions } = await readAwsCosts(db, monitor(), false, NOW);
+  assert.deepEqual(told(await watchUse(db, monitor(), regions, NOW)), ["new medium: New on the bill: Amazon Polly"]);
+  assert.deepEqual([monitor().state.sources.databases, monitor().state.sources.guardduty], [undefined, undefined]);
   assert.equal(fake.requests.some((request) => request.service === "guardduty" || request.action === "LookupEvents" && request.body.LookupAttributes[0].AttributeKey !== "ReadOnly"), false);
 });
