@@ -50,11 +50,10 @@ periods.setAttribute("aria-label", "Period");
 periods.dataset.testid = "aws-period";
 const tools = el("div", { className: "aws-tools" }), toolbar = el("div", { className: "aws-toolbar" }, periods, tools), content = el("div", { className: "aws-content" });
 const tabs = new Map(TABS.map(([id, label]) => [id, makeButton(label, `aws-tab-${id}`, () => show(id), "")])), tabRow = el("nav", { className: "usage-tabs", attrs: { "aria-label": "Views of the AWS costs" } }, ...tabs.values());
-const dialog = el("dialog", { id: "awsCosts", testid: "aws-costs", attrs: { "aria-labelledby": "awsCostsTitle" } },
-  el("div", { className: "aws-card" },
-    el("header", { className: "usage-heading" }, el("div", { className: "usage-title" }, el("span", { className: "eyebrow" }, "AWS costs"), title), tabRow, el("div", { className: "usage-head-actions" }, status, machines, check, iconButton("Close", "aws-close", "M6 6l12 12M18 6L6 18", () => dialog.close()))),
-    el("div", { className: "aws-body atab" }, notices, toolbar, content)));
-document.body.append(dialog);
+const dialog = document.querySelector("#awsCosts");
+dialog.append(el("div", { className: "aws-card" },
+  el("header", { className: "usage-heading" }, el("div", { className: "usage-title" }, el("span", { className: "eyebrow" }, "AWS costs"), title), tabRow, el("div", { className: "usage-head-actions" }, status, machines, check, iconButton("Close", "aws-close", "M6 6l12 12M18 6L6 18", () => dialog.close()))),
+  el("div", { className: "aws-body atab" }, notices, toolbar, content)));
 
 // ---- asking ----
 
@@ -290,7 +289,11 @@ function showPage() {
 }
 dialog.addEventListener("close", () => { document.body.classList.remove("aws-costs-page"); clearTimeout(timer); });
 new ResizeObserver(measure).observe(side);
-for (const column of document.querySelectorAll(".shell > :is(.ws-side, .ws-groups, .ws-foot)")) column.addEventListener("click", (event) => { if (document.body.classList.contains("aws-costs-page") && event.target.closest("button")) dialog.close(); });
+// Another place takes the middle, whether it was chosen in the column, in the search or by Bob.
+const makeRoom = () => { if (document.body.classList.contains("aws-costs-page")) dialog.close(); };
+for (const column of document.querySelectorAll(".shell > :is(.ws-side, .ws-recent, .ws-foot)")) column.addEventListener("click", (event) => { if (event.target.closest("button")) makeRoom(); });
+window.addEventListener("app-view-changed", makeRoom);
+window.addEventListener("workspace-places-changed", () => { if (usage.open) makeRoom(); });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.defaultPrevented || !document.body.classList.contains("aws-costs-page") || document.querySelector("dialog[open]:modal, [popover]:not([popover=manual]):popover-open")) return;
   event.preventDefault();

@@ -14,6 +14,8 @@ export function currentScreen() {
     const section = settings.querySelector('.settings-tab[aria-selected="true"]').textContent.trim();
     return { label: `Settings, ${section}`, text: `Settings, the ${section} section` };
   }
+  const costs = document.querySelector("#awsCosts[open] h2");
+  if (costs) return { label: `AWS costs, ${costs.textContent}`, text: `the AWS costs page of the project ${quoted(costs.textContent)}` };
   const place = (label) => ({ label, text: `the ${label} page` });
   if (body.classList.contains("costs-page")) return place("Costs");
   const overView = body.classList.contains("control-popup");

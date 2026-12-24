@@ -939,6 +939,8 @@
       </div>
     </dialog>
 
+    <!-- A project's AWS costs: filled by app/aws-costs.js when it is first opened. -->
+    <dialog id="awsCosts" data-testid="aws-costs" aria-labelledby="awsCostsTitle"></dialog>
     <dialog id="usageDialog" data-testid="usage-dialog" aria-labelledby="usageTitle">
       <div class="dialog-card usage-card">
         <header class="usage-heading"><div class="usage-title"><span class="eyebrow">Costs</span><h2 id="usageTitle">Costs &amp; subscriptions</h2></div><nav class="usage-tabs" aria-label="Costs views"><button type="button" aria-pressed="true" data-testid="usage-tab-overview">Overview</button><button type="button" aria-pressed="false" data-testid="usage-tab-compare">Compare periods</button><button type="button" aria-pressed="false" data-testid="usage-tab-insights">Skills &amp; time</button><button type="button" aria-pressed="false" data-testid="usage-tab-subscriptions">Subscriptions</button></nav><div class="usage-head-actions"><div id="usageStatus" class="usage-updated" role="status" aria-live="polite">Loading usage…</div><div id="usageProgress" data-testid="usage-progress"></div><div id="usageCompareProgress" data-testid="usage-compare-progress"></div><div id="usageInsightProgress" data-testid="usage-insight-progress"></div><button type="button" class="usage-icon-button" id="usageRefresh" data-testid="usage-refresh" aria-label="Refresh usage" title="Refresh usage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" /></svg></button><button type="button" class="usage-icon-button usage-close" data-testid="usage-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div></header>

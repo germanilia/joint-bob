@@ -95,7 +95,7 @@ chatFold.title = "Close Bob's chat window";
 elements.controlChatSide.after(chatFold);
 
 /** An open dialog covers the page and takes every press, so Bob moves into it: he stays in reach in Settings too. */
-const BOB_DIALOGS = ["settingsDialog", "usageDialog"].map((id) => document.getElementById(id));
+const BOB_DIALOGS = ["settingsDialog", "usageDialog", "awsCosts"].map((id) => document.getElementById(id));
 const layer = () => BOB_DIALOGS.filter((dialog) => dialog.open && dialog.matches(":modal")).at(-1) ?? body;
 for (const dialog of BOB_DIALOGS) new MutationObserver(() => {
   layer().append(elements.openControlCenterButton);

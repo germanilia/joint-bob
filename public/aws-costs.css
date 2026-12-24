@@ -1,18 +1,24 @@
 /* A project's AWS costs (app/aws-costs*.js): the page, its panels, lists and forms. The charts have their own file. */
 #awsCosts {
-  width: min(1320px, calc(100vw - 24px)); height: calc(100dvh - 24px); max-width: none; max-height: none; margin: auto; padding: 0; border: 0; overflow: hidden; border-radius: 24px; background: var(--panel); color: var(--text);
+  width: min(1320px, calc(100vw - 24px)); height: calc(100dvh - 24px); max-width: none; max-height: none; margin: auto; padding: 0; border: 0; overflow: hidden; border-radius: 24px; background: var(--bg); color: var(--text);
   /* States, never used for a series. Each comes with its sign and its words. */
   --aws-good: #0aac23; --aws-warning: #fbb315; --aws-serious: #f18a59; --aws-critical: #d63435;
 }
 #awsCosts::backdrop { background: rgba(10, 12, 14, 0.55); }
 #awsCosts [hidden] { display: none !important; }
 
-/* Beside the left column, like Costs (workspace.css). */
+/* Beside the left column: a flat page like Costs (native.css). */
 @media (min-width: 701px) {
   body.aws-costs-page:not(.focus-ui) #awsCosts[open] {
-    position: fixed; inset: var(--ws-gap, 14px) var(--ws-gap, 14px) var(--ws-gap, 14px) calc(var(--aws-left, 300px) + var(--ws-gap, 14px));
-    z-index: 30; width: auto; height: auto; margin: 0; border-radius: var(--ws-card-radius, 24px); box-shadow: var(--shadow-soft);
+    --aws-in: max(32px, calc((100% - 1240px) / 2));
+    position: fixed; inset: 0 0 0 var(--aws-left, 252px); z-index: 30; width: auto; height: auto; margin: 0; border-radius: 0;
   }
+  /* There is no message box under it, so Bob's button sits in the corner, whatever view is behind. */
+  body.aws-costs-page.aws-costs-page:not(.focus-ui) { --bob-fab-bottom: 24px; }
+  .aws-costs-page .aws-card { padding-top: 44px; }
+  .aws-costs-page .aws-card > .usage-heading { padding-inline: var(--aws-in); border-bottom: 0; }
+  .aws-costs-page .aws-card .usage-title h2 { font: 650 32px/1.15 var(--sans); letter-spacing: -0.028em; }
+  .aws-costs-page .aws-body { padding-inline: var(--aws-in); }
 }
 
 .aws-card { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 100%; padding-top: 14px; }
@@ -20,6 +26,9 @@
 .aws-card .usage-title h2 { overflow: hidden; max-width: 28ch; text-overflow: ellipsis; white-space: nowrap; }
 .aws-card .usage-head-actions select { width: auto; max-width: 220px; min-height: 30px; padding-block: 3px; font-size: 12.5px; }
 .aws-body { container: aws / inline-size; overflow-y: auto; padding: 14px 18px 22px; overscroll-behavior: contain; }
+/* The last line can be scrolled clear of Bob's button, which on a phone is in this page and not over a tab bar. */
+#awsCosts { --bob-fab-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+.aws-body:not(:has(.aws-save)) { padding-bottom: 96px; }
 /* Buttons on the page's own surface need their outline. */
 .aws-body .ghost { border-color: var(--line-strong); }
 .aws-notices { display: grid; gap: 8px; }
@@ -211,7 +220,7 @@
 .aws-checks { display: grid; gap: 7px; margin-block: 10px; font-size: 13px; }
 .aws-checks li { display: flex; gap: 8px; }
 .aws-checks small { display: block; color: var(--muted); overflow-wrap: anywhere; }
-.aws-save { position: sticky; bottom: -22px; z-index: 1; display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin: 0 -18px -22px; padding: 12px 18px; background: var(--panel); }
+.aws-save { position: sticky; bottom: -22px; z-index: 1; display: flex; flex-direction: row-reverse; align-items: center; justify-content: flex-end; gap: 14px; margin: 0 -18px -22px; padding: 12px 18px; background: var(--bg); }
 .aws-save .primary { min-width: 110px; min-height: 40px; }
 
 /* ---------- Settings → AWS costs ---------- */
@@ -241,7 +250,8 @@
   .aws-panel { padding: 13px 14px 15px; }
   .aws-panel .aws-hero { font-size: 48px; }
   .aws-list > .aws-editor { padding: 12px; }
-  .aws-save { bottom: calc(-20px - env(safe-area-inset-bottom)); margin: 0 -12px calc(-20px - env(safe-area-inset-bottom)); padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
+  /* Save ends before Bob's button. */
+  .aws-save { bottom: calc(-20px - env(safe-area-inset-bottom)); margin: 0 -12px calc(-20px - env(safe-area-inset-bottom)); padding: 10px 84px calc(10px + env(safe-area-inset-bottom)) 12px; }
   .aws-save .primary { flex: 1; }
   /* The phone's floor, as in phone.css: text of at least 13 px and controls of at least 44 px; fields have 16 px, or the
      phone zooms in when one is tapped. */

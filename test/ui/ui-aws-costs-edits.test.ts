@@ -6,7 +6,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { Page, Request, Route } from "playwright-core";
 import { projectNamed } from "../dev-nodes.js";
-import { openTab, PHONE, READING, rested, startCostsApp, type CostsApp } from "./aws-costs-app.js";
+import { arrived, openTab, PHONE, READING, rested, startCostsApp, type CostsApp } from "./aws-costs-app.js";
 
 /** The costs of `first` and `second` are followed; `third` is not set up. */
 let app: CostsApp, page: Page, first: string, second: string, third: string;
@@ -262,6 +262,7 @@ test("a phone that is turned upright with the page open shows the page alone", a
   await phone.getByTestId("aws-forecast-total").waitFor();
   await phone.setViewportSize(PHONE.viewport);
   await phone.waitForFunction((width) => document.querySelector("#awsCosts")!.getBoundingClientRect().width === width, PHONE.viewport.width);
+  await arrived(phone);
   const over = await phone.evaluate(() => {
     const found = new Set<string>();
     for (let y = 4; y < innerHeight; y += 12) for (let x = 4; x < innerWidth; x += 12) {

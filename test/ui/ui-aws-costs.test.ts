@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 import type { Page } from "playwright-core";
-import { openTab, PHONE, READING, rested, startCostsApp, type CostsApp } from "./aws-costs-app.js";
+import { arrived, openTab, PHONE, READING, rested, startCostsApp, type CostsApp } from "./aws-costs-app.js";
 import { auditContrast, auditFit, setTheme, THEMES } from "./left-column-audit.js";
 
 let app: CostsApp, page: Page;
@@ -211,10 +211,32 @@ const VIEWS: Record<string, (on: Page) => Promise<void>> = {
   settings: async (on) => { await on.getByTestId("aws-policy").click(); },
 };
 
+/** A busy machine takes longer to change its colours than setTheme waits. */
+const coloured = (on: Page) => on.waitForFunction(() => !document.getAnimations().some((animation) => animation instanceof CSSTransition));
+
+test("Bob knows the page and is in reach on it, and another place takes its room", async () => {
+  await tab("overview");
+  await page.getByRole("button", { name: "Ask Bob" }).click();
+  assert.equal(await text("bob-sees"), "Bob sees: AWS costs, Internal Assistant");
+  await page.getByTestId("control-chat-input").fill("open the costs page");
+  await page.keyboard.press("Enter");
+  await page.getByTestId("usage-dialog").waitFor();
+  await page.getByTestId("aws-costs").waitFor({ state: "hidden" });
+  await page.goto(`${app.node.url}/?projectId=${app.project.id}&awsCosts=overview`);
+  await page.getByTestId("aws-forecast-total").waitFor();
+
+  const phone = await app.enter(`/?projectId=${app.project.id}&awsCosts=overview`, PHONE);
+  await phone.getByTestId("aws-forecast-total").waitFor();
+  await tab("settings", phone);
+  const [save, bob] = await Promise.all([phone.getByTestId("aws-settings-save"), phone.getByTestId("aws-costs").getByRole("button", { name: "Ask Bob" })].map(async (control) => (await control.boundingBox())!));
+  assert.ok(save.x + save.width <= bob.x, "Bob's button does not cover Save");
+  await phone.context().close();
+});
+
 test("everything fits and can be read on a phone and a desktop, in every theme", async () => {
   const phone = await app.enter(`/?projectId=${app.project.id}&awsCosts=overview`, PHONE);
   await phone.getByTestId("aws-forecast-total").waitFor();
-  await phone.getByTestId("aws-costs").evaluate((dialog) => Promise.all(dialog.getAnimations().map((animation) => animation.finished)));
+  await arrived(phone);
   const { x, y, width, height } = (await phone.getByTestId("aws-costs").boundingBox())!;
   assert.deepEqual([x, y, width, height], [0, 0, PHONE.viewport.width, PHONE.viewport.height], "a phone gets the whole screen");
   for (const [view, open] of Object.entries(VIEWS)) {
@@ -222,7 +244,7 @@ test("everything fits and can be read on a phone and a desktop, in every theme",
     const small = await phone.evaluate(() => [...document.querySelectorAll<HTMLElement>("#awsCosts :is(button, a, select, summary, input:not([type=checkbox]))")].filter((control) => control.checkVisibility() && control.getBoundingClientRect().height < 43.5).map((control) => control.dataset.testid ?? control.textContent));
     assert.deepEqual(small, [], `${view}: controls a finger cannot hit`);
     for (const [name, theme, palette] of view === "overview" ? THEMES : THEMES.filter(([id]) => id === "light" || id === "dark")) {
-      const found = await Promise.all([page, phone].map(async (on) => { await setTheme(on, theme, palette); return [...await auditFit(on, ["#awsCosts .aws-body"]), ...await auditContrast(on, ["#awsCosts"])]; }));
+      const found = await Promise.all([page, phone].map(async (on) => { await setTheme(on, theme, palette); await coloured(on); return [...await auditFit(on, ["#awsCosts .aws-body"]), ...await auditContrast(on, ["#awsCosts"])]; }));
       assert.deepEqual(found, [[], []], `${view} in ${name}`);
     }
   }

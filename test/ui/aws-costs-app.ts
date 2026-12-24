@@ -47,7 +47,7 @@ export async function startCostsApp() {
     const context = await browser.newContext({ serviceWorkers: "block", timezoneId: TIMEZONE, ...options }), opened = await context.newPage();
     // An alert can lie over what is clicked next, for fifteen seconds.
     context.setDefaultTimeout(20_000);
-    await context.addInitScript(() => { localStorage.setItem("joint-bob-nav-layout", "classic"); localStorage.setItem("joint-bob-start-view", "last"); localStorage.setItem("joint-bob-workspace-column", "projects"); });
+    await context.addInitScript(() => { localStorage.setItem("joint-bob-start-view", "last"); localStorage.setItem("joint-bob-workspace-column", "projects"); });
     opened.on("pageerror", (error) => errors.push(error.message));
     opened.on("response", (response) => { if (response.status() >= 400 && !response.url().includes("/fonts/")) refusals.push(`${response.status()} ${response.url()}`); });
     await opened.goto(`${node.url}${address}`);
@@ -94,6 +94,9 @@ export async function rested(page: Page): Promise<void> {
   await page.waitForTimeout(500);
   await page.waitForFunction(() => !document.querySelector(".action-busy"));
 }
+
+/** The page slides in when it is shown. */
+export const arrived = (page: Page) => page.waitForFunction(() => document.querySelector("#awsCosts")!.getAnimations().length === 0);
 
 /** Opens a view of the page and waits until it has what it shows. */
 export async function openTab(page: Page, id: string): Promise<void> {
