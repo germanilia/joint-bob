@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.404.0 — 2026-12-24
 
 - Follow what a project costs in AWS. **AWS costs** in a project's menu shows the bill, the forecast for the month, the cost right now, a breakdown by service, region, account or tag, and who changed what.
 - New instances and databases show their cost an hour within minutes, before AWS bills them. Unusual spending is found on its own.
