@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.419.1 — 2026-12-25
+
+- **Blender works on a Mac.** We have now tried **Build a small house**, **Make the house bigger and add a new wing**, **Add a yard and a sidewalk**, **Push the wing back a little bit** and **Add a mailbox** there. Blender heeds a key held with **Shift**, a click or a typed word only when it comes the way it does from a real keyboard and mouse. Before, it took **Shift+A** for a plain **A**, missed clicks on its own questions and kept only the first letter of a word.
+- The same goes for every app that draws its own window: keys, clicks and words arrive as if you had pressed and typed them.
+- Asked for colours in Blender, Bob Master says that it cannot choose them yet. It used to hit another button and report the colours as done.
+
 ## 2.419.0 — 2026-12-25
 
 - **Bob Master works in apps that draw their own window**, such as slicers for 3D printing, 3D programs and film editors. macOS says next to nothing about what such a window shows, and Bob Master used to give up there. Now it looks at the window the way you do, clicks, drags, presses keys and fills in numbers, several moves at a time, and looks again. Try **Slice the plate**, **Set the layer height to 0.12** or **Go back to the prepare tab** in Bambu Studio. This needs a planning model that reads pictures, such as Gemini 4 Live or GPT Realtime.
