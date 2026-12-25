@@ -3051,13 +3051,7 @@ extension Desktop {
             throw MasterError("Bring \(name) forward and ask again.")
         }
         try Task.checkCancellation()
-        for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: keys.code, keyDown: down) else {
-                throw MasterError("Could not create the key press.")
-            }
-            event.flags = keys.flags
-            post(event, to: app.processIdentifier)
-        }
+        try pressKey(keys.code, keys.flags, to: app.processIdentifier)
         // Bob cannot see what a shortcut did, so it says what it pressed.
         return "Pressed \(Step.shortcutName(chord)) in \(name)."
     }

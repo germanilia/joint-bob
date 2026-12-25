@@ -51,7 +51,7 @@ function moves({ goal, completed }: { goal: string; completed: { moves: string; 
     assert.match(prompt, /The second picture shows its place, enlarged/);
     return done;
   }
-  if (goal.includes("turn the board")) return completed.length ? done : act({ do: "drag", what: "the board", x: 200, y: 768, toX: 600, toY: 768, value: "" });
+  if (goal.includes("turn the board")) return completed.length ? done : act({ do: "keys", what: "add a shape", value: "shift+a" }, { do: "drag", what: "the board", x: 200, y: 768, toX: 600, toY: 768, value: "" });
   if (goal.includes("round the edges")) {
     if (!completed.length) return act(click("Edges", 450, 375), click("Cut the board", 750, 375));
     // The list lies over the second place now, so that click was left out.

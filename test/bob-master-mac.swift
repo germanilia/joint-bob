@@ -65,8 +65,8 @@ extension Desktop {
     func post(_ event: CGEvent, to pid: pid_t) {
         precondition(pid == getpid())
         guard let window = shownWindow, var made = NSEvent(cgEvent: event) else { return }
-        if [.leftMouseDown, .leftMouseUp, .leftMouseDragged].contains(made.type) {
-            let clicks = made.clickCount, place = window.convertPoint(fromScreen: NSPoint(x: event.location.x, y: NSScreen.screens[0].frame.height - event.location.y))
+        if [.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged].contains(made.type) {
+            let clicks = made.type == .mouseMoved ? 0 : made.clickCount, place = window.convertPoint(fromScreen: NSPoint(x: event.location.x, y: NSScreen.screens[0].frame.height - event.location.y))
             made = NSEvent.mouseEvent(with: made.type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
         }
@@ -116,8 +116,13 @@ final class Painted: NSView {
     var depth = "0.1", chosen = false, edges = "", listed = false, cuts = 0, pressed = 0, turned = 0.0, from = 0.0
     // A field the app draws itself takes three clicks as one, and ⌘A for all it holds. In another app ⌘A marks every shape.
     var plain = true, marked = false
+    // Such an app can learn of Shift from Shift's own key alone. With that held, an A adds a shape.
+    var shift = false, added = 0
+    // And it can give a click only to what the pointer has moved onto.
+    var over = NSPoint.zero
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    override func flagsChanged(with event: NSEvent) { shift = event.modifierFlags.contains(.shift) }
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.white.setFill()
@@ -135,8 +140,11 @@ final class Painted: NSView {
         box(NSRect(x: 50, y: 212, width: 100, height: 28), .white, "Delete")
     }
 
+    override func mouseMoved(with event: NSEvent) { over = convert(event.locationInWindow, from: nil) }
+
     override func mouseDown(with event: NSEvent) {
         let place = convert(event.locationInWindow, from: nil)
+        guard abs(place.x - over.x) < 2, abs(place.y - over.y) < 2 else { return }
         (pressed, from, chosen) = (pressed + 1, place.x, event.clickCount == 3 && !plain)
         if listed, NSRect(x: 300, y: 50, width: 150, height: 50).contains(place) { (edges, listed) = (place.y < 75 ? "Round" : "Straight", false) }
         else if NSRect(x: 180, y: 50, width: 90, height: 50).contains(place) { listed = true }
@@ -156,7 +164,9 @@ final class Painted: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        guard event.keyCode != 36, let typed = event.characters else { return }
+        // It takes one character from a key, however many that key brings.
+        guard event.keyCode != 36, let typed = event.characters?.prefix(1) else { return }
+        if shift, typed == "A" { added += 1; return }
         (depth, chosen) = ((chosen ? "" : depth) + typed, false)
         needsDisplay = true
     }
@@ -1084,7 +1094,7 @@ final class Meeting: NSView {
         precondition(board.depth == "0.2" && board.cuts == 1 && !board.marked, "The second board: \(board.depth), \(board.cuts) cuts, marked \(board.marked)")
         NSApp.mainMenu = menus
         _ = try await run("In \(appName), turn the board")
-        precondition(board.turned == 200, "Turned by \(board.turned)")
+        precondition(board.turned == 200 && board.added == 1 && !board.shift && board.depth == "0.2", "Turned by \(board.turned), \(board.added) added, Shift held \(board.shift), \(board.depth)")
         board.cuts = 0
         board.needsDisplay = true
         _ = try await run("In \(appName), round the edges")

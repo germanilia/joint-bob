@@ -243,6 +243,7 @@ enum InProcess {
     @MainActor static func deliver(_ event: NSEvent, to window: NSWindow) {
         let content = window.contentView!, editor = window.firstResponder as? NSTextView, field = editor?.isFieldEditor == true ? editor!.delegate as? NSControl : nil
         switch event.type {
+        case .mouseMoved: content.hitTest(content.superview!.convert(event.locationInWindow, from: nil))?.mouseMoved(with: event)
         case .leftMouseDown:
             pressed = content.hitTest(content.superview!.convert(event.locationInWindow, from: nil))
             if pressed?.acceptsFirstResponder == true { window.makeFirstResponder(pressed) }
@@ -261,6 +262,7 @@ enum InProcess {
         case .keyDown where event.keyCode == 51 && editor != nil: editor!.deleteBackward(nil)
         case .keyDown: window.firstResponder?.keyDown(with: event)
         case .keyUp: window.firstResponder?.keyUp(with: event)
+        case .flagsChanged: window.firstResponder?.flagsChanged(with: event)
         default: break
         }
     }

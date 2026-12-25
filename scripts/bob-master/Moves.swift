@@ -207,6 +207,7 @@ extension Desktop {
             try await typeAnywhere(move.value ?? "", pid: pid)
         case "fill":
             guard let place, let all = Shortcut.key("cmd+a") else { return }
+            try await arrive(at: place, pid: pid)
             // Three clicks choose what a field holds. One that the app draws itself takes ⌘A.
             for click in 1...3 {
                 try mouse(.leftMouseDown, at: place, clicks: click, pid: pid)
@@ -236,6 +237,7 @@ extension Desktop {
             }
         case "drag":
             guard let place, let end = Move.point(move.toX, move.toY, in: frame) else { return }
+            try await arrive(at: place, pid: pid)
             try mouse(.leftMouseDown, at: place, pid: pid)
             for part in 1...12 {
                 let share = Double(part) / 12
@@ -245,6 +247,7 @@ extension Desktop {
             try mouse(.leftMouseUp, at: end, pid: pid)
         default:
             guard let place else { return }
+            try await arrive(at: place, pid: pid)
             let right = move.kind == "rightClick"
             for click in 1...(move.kind == "doubleClick" ? 2 : 1) {
                 try mouse(right ? .rightMouseDown : .leftMouseDown, at: place, clicks: click, pid: pid)
@@ -282,6 +285,13 @@ extension Desktop {
         throw MasterError("\(cover) lies over “\(what)”. Move it out of the way and say “go on”.")
     }
 
+    // The pointer comes to a place before it clicks there, as a person's does. Blender gives a click to the button that the pointer has moved onto, and
+    // its box "Save changes?" took none without that.
+    private func arrive(at place: CGPoint, pid: pid_t) async throws {
+        try mouse(.mouseMoved, at: place, pid: pid)
+        try await Task.sleep(for: .milliseconds(40))
+    }
+
     private func mouse(_ type: CGEventType, at place: CGPoint, clicks: Int = 1, pid: pid_t) throws {
         try Task.checkCancellation()
         let right = [.rightMouseDown, .rightMouseUp].contains(type)
@@ -293,25 +303,34 @@ extension Desktop {
         post(event, to: pid)
     }
 
-    private func press(_ key: (code: CGKeyCode, flags: CGEventFlags, character: Character?), pid: pid_t) throws {
-        try Task.checkCancellation()
-        for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key.code, keyDown: down) else { throw MasterError("Could not create the key press.") }
-            event.flags = key.flags
-            // A plain letter is that letter, whichever keyboard layout is on.
-            if key.flags.isSubset(of: .maskShift), let letter = key.character, key.flags.isEmpty || letter.isLetter {
-                let units = Array((key.flags.isEmpty ? String(letter) : letter.uppercased()).utf16)
-                event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-            }
+    // Presses a key together with the ones held for it, each as a key of its own, the way a keyboard does. Blender learns of Shift from Shift's own key
+    // alone: with nothing but the mark on the A, Shift+A, which adds a shape, was a plain A, which chooses all of them.
+    func pressKey(_ code: CGKeyCode, _ flags: CGEventFlags, writing units: [UniChar] = [], to pid: pid_t) throws {
+        func send(_ code: CGKeyCode, down: Bool, _ flags: CGEventFlags, _ units: [UniChar] = []) throws {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { throw MasterError("Could not create the key press.") }
+            event.flags = flags
+            if !units.isEmpty { event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units) }
             post(event, to: pid)
         }
+        let held = ([(55, .maskCommand), (59, .maskControl), (58, .maskAlternate), (56, .maskShift)] as [(CGKeyCode, CGEventFlags)]).filter { flags.contains($0.1) }
+        var marks: CGEventFlags = []
+        for (key, mark) in held { marks.insert(mark); try send(key, down: true, marks) }
+        try send(code, down: true, flags, units)
+        try send(code, down: false, flags, units)
+        for (key, mark) in held.reversed() { marks.remove(mark); try send(key, down: false, marks) }
     }
 
-    // Types where the text cursor is. Bob cannot ask such an app which field that is.
+    private func press(_ key: (code: CGKeyCode, flags: CGEventFlags, character: Character?), pid: pid_t) throws {
+        try Task.checkCancellation()
+        // A plain letter is that letter, whichever keyboard layout is on.
+        let letter = key.flags.isSubset(of: .maskShift) ? key.character.flatMap { key.flags.isEmpty ? String($0) : $0.isLetter ? $0.uppercased() : nil } : nil
+        try pressKey(key.code, key.flags, writing: Array((letter ?? "").utf16), to: pid)
+    }
+
+    // Types where the text cursor is. Bob cannot ask such an app which field that is. Every character gets a key of its own: Blender takes only the first
+    // one of a key, and for "cube" it found the cone.
     private func typeAnywhere(_ text: String, pid: pid_t) async throws {
-        let units = Array(text.utf16)
-        for start in stride(from: 0, to: units.count, by: 16) {
-            let part = Array(units[start..<min(start + 16, units.count)])
+        for part in text.map({ Array(String($0).utf16) }) {
             for down in [true, false] {
                 try Task.checkCancellation()
                 guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { throw MasterError("Could not create the key press.") }
@@ -319,7 +338,7 @@ extension Desktop {
                 event.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part)
                 post(event, to: pid)
             }
-            try await Task.sleep(for: .milliseconds(15))
+            try await Task.sleep(for: .milliseconds(5))
         }
     }
 }

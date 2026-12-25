@@ -65,7 +65,7 @@ extension Desktop {
     // there (measured on macOS 26, with and without the window fields set). So the caller checks first that the
     // window at that place is the one it means.
     func post(_ event: CGEvent, to pid: pid_t) {
-        if [.keyDown, .keyUp].contains(event.type) { event.postToPid(pid) } else { event.post(tap: .cgSessionEventTap) }
+        if [.keyDown, .keyUp, .flagsChanged].contains(event.type) { event.postToPid(pid) } else { event.post(tap: .cgSessionEventTap) }
     }
 
     // A picture of one window of an app. Fails on a Mac that has not allowed Bob to take pictures of windows.
