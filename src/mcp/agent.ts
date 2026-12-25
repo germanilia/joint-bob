@@ -9,6 +9,7 @@ import { JOINT_BOB_TOOL_SERVER, reservedMcpServerName } from "../assistant-colla
 import { resolveDataDirectory } from "../data-directory.js";
 import type { HarnessId } from "../types.js";
 import { ManagedMcpStore, type ManagedMcpServer } from "./store.js";
+import { ReusedAgentTokens } from "../agent-token-reuse.js";
 
 export interface McpAgentIdentity { account: ActingAccount; projectId: string; conversationId: string; engine: HarnessId }
 let database: DatabaseSync | undefined;
@@ -21,12 +22,17 @@ function db() {
   return database;
 }
 export function managedMcpStore(accountId: string) { return new ManagedMcpStore(resolveDataDirectory(), accountId); }
+const reusedTokens = new ReusedAgentTokens();
 export function mcpAgentEnvironment(projectId: string, engine: HarnessId, conversationId: string): NodeJS.ProcessEnv {
   const account = actingAccount();
   if (!account) return {};
-  const token = randomBytes(32).toString("hex"), identity: McpAgentIdentity = { account, projectId, engine, conversationId };
-  db().prepare("DELETE FROM mcp_agent_tokens WHERE expires <= ?").run(Date.now());
-  db().prepare("INSERT INTO mcp_agent_tokens VALUES (?,?,?)").run(createHash("sha256").update(token).digest("hex"), JSON.stringify(identity), Date.now() + 30 * 86400_000);
+  const identity: McpAgentIdentity = { account, projectId, engine, conversationId };
+  const token = reusedTokens.token(projectId, conversationId, JSON.stringify(identity), () => {
+    const minted = randomBytes(32).toString("hex");
+    db().prepare("DELETE FROM mcp_agent_tokens WHERE expires <= ?").run(Date.now());
+    db().prepare("INSERT INTO mcp_agent_tokens VALUES (?,?,?)").run(createHash("sha256").update(minted).digest("hex"), JSON.stringify(identity), Date.now() + 30 * 86400_000);
+    return minted;
+  });
   return { JOINT_BOB_MCP_API: `http://127.0.0.1:${process.env.PORT ?? "8790"}/api/mcp/agent`, JOINT_BOB_MCP_TOKEN: token };
 }
 export function mcpAgentIdentity(token: string): McpAgentIdentity | undefined {
@@ -35,6 +41,7 @@ export function mcpAgentIdentity(token: string): McpAgentIdentity | undefined {
   return row ? JSON.parse(row.identity) as McpAgentIdentity : undefined;
 }
 export function revokeMcpAgentTokens(projectId: string, conversationId?: string) {
+  reusedTokens.forget(projectId, conversationId);
   const query = "DELETE FROM mcp_agent_tokens WHERE json_extract(identity,'$.projectId')=?";
   if (conversationId) db().prepare(`${query} AND json_extract(identity,'$.conversationId')=?`).run(projectId, conversationId);
   else db().prepare(query).run(projectId);
