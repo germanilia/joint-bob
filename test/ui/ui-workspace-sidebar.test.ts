@@ -205,3 +205,34 @@ test("New creates empty workspaces and shows them in the Projects sidebar", { ti
   await emptyWorkspaces.getByText("Desktop workspace", { exact: true }).waitFor();
   await emptyWorkspaces.getByText("Phone workspace", { exact: true }).waitFor();
 });
+
+test("Recents in the left bar lists the conversations opened last, in every project, and opens them", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await page.goto(node.url, { waitUntil: "domcontentloaded" });
+  await page.getByTestId("login-username-input").fill(environment.username);
+  await page.getByTestId("login-password-input").fill(environment.password);
+  await page.getByTestId("login-submit-button").click();
+  const rows = page.getByTestId("sidebar-recent"), section = page.getByTestId("sidebar-recents");
+  await page.getByTestId("workspace-projects-button").waitFor();
+  assert.equal(await section.isVisible(), false, "nothing was opened yet");
+  for (const [index, name] of ["Internal Assistant", "Joint Bob"].entries()) {
+    await page.getByTestId("workspace-projects-button").click();
+    await page.locator(".project-card", { hasText: name }).first().click();
+    await page.locator("#projectName", { hasText: name }).waitFor();
+    await page.locator("#sessionList .session-card").first().click();
+    await rows.nth(index).waitFor();
+  }
+  const shown = await rows.allTextContents();
+  assert.deepEqual([/Joint Bob$/.test(shown[0]), /Internal Assistant$/.test(shown[1])], [true, true], shown.join(" | "));
+  await rows.nth(1).click();
+  await page.locator("#projectName", { hasText: "Internal Assistant" }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll(".sidebar-recent")[1]?.classList.contains("on"));
+  assert.deepEqual(await rows.allTextContents(), shown, "opening a listed conversation moves no row");
+  await page.getByTestId("sidebar-recents-toggle").click();
+  assert.equal(await rows.first().isVisible(), false);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await section.waitFor();
+  assert.equal(await rows.first().isVisible(), false, "it stays folded");
+  await page.getByTestId("sidebar-recents-all").click();
+  await page.getByTestId("recent-sessions-dialog").waitFor();
+});

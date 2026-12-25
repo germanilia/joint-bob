@@ -64,7 +64,7 @@ const tools = el("div", { className: "aws-tools" }), toolbar = el("div", { class
 const tabs = new Map(TABS.map(([id, label]) => [id, makeButton(label, `aws-tab-${id}`, () => show(id), "")])), tabRow = el("nav", { className: "usage-tabs", attrs: { "aria-label": "Views of the AWS costs" } }, ...tabs.values());
 const dialog = document.querySelector("#awsCosts");
 dialog.append(el("div", { className: "aws-card" },
-  el("header", { className: "usage-heading" }, el("div", { className: "usage-title" }, el("span", { className: "eyebrow" }, "AWS costs", status), title), tabRow, el("div", { className: "usage-head-actions" }, pace, machines, check, iconButton("Close", "aws-close", "M6 6l12 12M18 6L6 18", () => dialog.close()))),
+  el("header", { className: "usage-heading" }, el("div", { className: "usage-title" }, el("span", { className: "eyebrow" }, "Control plane", status), title), tabRow, el("div", { className: "usage-head-actions" }, pace, machines, check, iconButton("Close", "aws-close", "M6 6l12 12M18 6L6 18", () => dialog.close()))),
   el("div", { className: "aws-body atab" }, filter, notices, toolbar, content)));
 
 // ---- asking ----
@@ -334,6 +334,7 @@ export async function openAwsCosts(project, tab = null) {
   if (tab && tabs.has(tab)) view.tab = tab;
   window.dispatchEvent(new CustomEvent("bob-project-context", { detail: { projectId: project.id } }));
   showPage();
+  window.dispatchEvent(new CustomEvent("aws-costs-page", { detail: project.id }));
   if (known) { draw(); await refresh(view); return; }
   const mine = view;
   machines.hidden = true;
@@ -358,11 +359,11 @@ function showPage() {
   measure();
   dialog.show();
 }
-dialog.addEventListener("close", () => { document.body.classList.remove("aws-costs-page"); clearTimeout(timer); });
+dialog.addEventListener("close", () => { document.body.classList.remove("aws-costs-page"); clearTimeout(timer); window.dispatchEvent(new CustomEvent("aws-costs-page", { detail: null })); });
 new ResizeObserver(measure).observe(side);
 // Another place takes the middle, whether it was chosen in the column, in the search or by Bob.
 const makeRoom = () => { if (document.body.classList.contains("aws-costs-page")) dialog.close(); };
-for (const column of document.querySelectorAll(".shell > :is(.ws-side, .ws-recent, .ws-foot)")) column.addEventListener("click", (event) => { if (event.target.closest("button")) makeRoom(); });
+for (const column of document.querySelectorAll(".shell > :is(.ws-side, .ws-recent, .ws-foot)")) column.addEventListener("click", (event) => { if (event.target.closest("button") && !event.target.closest("#controlPlane")) makeRoom(); });
 window.addEventListener("app-view-changed", makeRoom);
 window.addEventListener("workspace-places-changed", () => { if (usage.open) makeRoom(); });
 document.addEventListener("keydown", (event) => {

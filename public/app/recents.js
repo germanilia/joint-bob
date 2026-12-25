@@ -28,7 +28,7 @@ function transcriptKey(sessionPath) {
   return sessionTranscriptName(canonicalSessionPath(sessionPath));
 }
 
-function recentSessionKey(entry) {
+export function recentSessionKey(entry) {
   return entry.engine && entry.sessionId ? `${entry.engine}:${entry.sessionId}` : transcriptKey(entry.sessionPath);
 }
 
@@ -38,9 +38,12 @@ export function sessionMatchesRecent(session, entry) {
     .some((path) => path && transcriptKey(path) === transcriptKey(entry.sessionPath));
 }
 
+const announce = () => window.dispatchEvent(new CustomEvent("recents-updated"));
+
 export async function loadRecentSessions() {
   const body = await api("/api/recents");
   state.recentSessions = body.recentSessions || [];
+  announce();
   if (elements.recentSessionsDialog.open) renderRecentSessionsDialog();
 }
 
@@ -78,6 +81,7 @@ export function rememberRecentSession(session) {
   };
   const others = state.recentSessions.filter((candidate) => recentSessionKey(candidate) !== recentSessionKey(entry));
   state.recentSessions = [entry, ...others].slice(0, RECENT_SESSIONS_LIMIT);
+  announce();
   if (state.preferencesLoaded) saveRecentSessionInBackground(entry);
 }
 
@@ -163,6 +167,7 @@ function recentSessionSearchText(entry) {
  */
 function forgetRecentSession(entry) {
   state.recentSessions = state.recentSessions.filter((candidate) => recentSessionKey(candidate) !== recentSessionKey(entry));
+  announce();
   const identity = entry.engine && entry.sessionId ? { projectId: entry.projectId, engine: entry.engine, sessionId: entry.sessionId } : null;
   if (identity) {
     state.pinnedConversations = state.pinnedConversations.filter((pin) =>

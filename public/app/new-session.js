@@ -325,7 +325,7 @@ export function renderNewSessionHarnesses() {
   elements.newSessionHarnesses.replaceChildren(...harnesses.map((harness) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "primary new-chat-harness-button";
+    button.className = harness.ready ? "primary new-chat-harness-button" : "primary new-chat-harness-button unready";
     button.disabled = !state.activeProjectId || !state.sessionNodes.length || !harness.ready;
     button.dataset.harnessId = harness.id;
     button.dataset.newSessionHarness = "";

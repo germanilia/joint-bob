@@ -12,6 +12,8 @@
 // listener, shortcut and test id stays with its element. Docs: docs/superpowers/specs/2026-11-10-ui-redo-paper-design.md.
 
 import { api } from "./api.js";
+import { initControlPlane, loadControlPlane } from "./control-plane.js";
+import "./recents-bar.js";
 import { addMasterInbox } from "./inbox-master.js";
 import { AUTOMATION_GROUPS } from "./automation-groups.js";
 import { openAppearance, themeLabel } from "./appearance.js";
@@ -252,9 +254,11 @@ function syncRail() {
 }
 /** The person opens the bar; on a window with no room for it, the conversation and the details, the details close. */
 function openSidebar() {
-  if (!desktop.matches || !sidebarCollapsed()) return;
+  if (!desktop.matches || !sidebarCollapsed()) return false;
   byId("expandProjectsButton").click();
+  return true;
 }
+initControlPlane(openSidebar);
 addEventListener("resize", () => requestAnimationFrame(syncRail));
 byId("expandProjectsButton").addEventListener("click", () => {
   railOpened = true;
@@ -1529,7 +1533,7 @@ async function loadMachine() {
 // column, leaving room for one or two conversations. On the desktop they sit behind the Filters button beside the
 // search box (styles: #conversationListPane.filters-open); the button counts the filters that are on, so a narrowed
 // list never looks like the whole list. The choice is kept. On the phone the same button opens the filter sheet.
-const FILTERS_OPEN_KEY = "joint-bob-conversation-filters-open";
+const FILTERS_OPEN_KEY = "joint-bob-conversation-filters-shown";
 const filtersPane = byId("conversationListPane");
 const filtersToggle = byId("conversationFiltersToggle");
 const filtersCount = byId("conversationFiltersCount");
@@ -1602,6 +1606,7 @@ window.addEventListener("running-refreshed", () => {
   started = true;
   syncPerson();
   void loadMachine();
+  void loadControlPlane();
   syncColumn();
   scheduleGroupsRefresh(0);
 });

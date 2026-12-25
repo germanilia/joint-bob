@@ -87,7 +87,7 @@ test("the app is a sidebar of places, a list and the content: Inbox lists Needs 
     assert.equal(await visible(id), true, `${id} is in the column`);
   }
   assert.deepEqual(
-    await page.locator('[data-testid="workspace-places"] .ws-place-label').allInnerTexts(),
+    await page.locator('[data-testid="workspace-places"] > .ws-place > .ws-place-label').allInnerTexts(),
     ["New", "Home", "Inbox", "Projects", "Automations", "More"],
   );
   assert.equal(await visible("workspace-groups"), false, "Home has no list beside it");
@@ -458,7 +458,7 @@ test("Projects lists the projects, and the chosen project's conversations take t
     assert.equal(await visible(id), true, `${id} is in the project's list`);
   }
   // The places are one column of rows with their whole names.
-  const places = await page.getByTestId("workspace-places").locator(".ws-place").evaluateAll((items) => items.map((item) => {
+  const places = await page.getByTestId("workspace-places").locator(":scope > .ws-place").evaluateAll((items) => items.map((item) => {
     const label = item.querySelector(".ws-place-label");
     const rect = item.getBoundingClientRect();
     return { left: Math.round(rect.left), top: Math.round(rect.top), cut: label.scrollWidth > label.clientWidth, shown: label.getClientRects().length > 0 };
@@ -517,7 +517,7 @@ test("Projects lists the projects, and the chosen project's conversations take t
   assert.equal(await visible("conversation-list-search-input"), true, "the search box stays");
   assert.ok(await listHeight() >= open + 60, "the list takes the room the filters had");
   assert.equal(await page.getByTestId("conversation-filters-count").textContent(), "1", "a filter that is on shows on the folded button");
-  assert.equal(await page.evaluate(() => localStorage.getItem("joint-bob-conversation-filters-open")), "0", "the choice is kept");
+  assert.equal(await page.evaluate(() => localStorage.getItem("joint-bob-conversation-filters-shown")), "0", "the choice is kept");
   await filters.click();
   await page.getByTestId("show-done-conversations-toggle").uncheck();
   assert.equal(await page.getByTestId("conversation-filters-count").isVisible(), false);
@@ -788,7 +788,7 @@ test("the left bar never clips and stays whole at every width while there is roo
           if (rect.right > box.right + 1 || rect.left < -1) crossing.push(`${element.tagName}.${String(element.className).slice(0, 24)} ${Math.round(rect.left)}–${Math.round(rect.right)}`);
         }
       }
-      const places = [...document.querySelectorAll<HTMLElement>('[data-testid="workspace-places"] .ws-place')].map((place) => {
+      const places = [...document.querySelectorAll<HTMLElement>('[data-testid="workspace-places"] > .ws-place')].map((place) => {
         const rect = place.getBoundingClientRect();
         return { name: place.getAttribute("aria-label") || place.getAttribute("title") || place.textContent?.trim(), whole: rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.right <= box.right + 1 };
       });
@@ -842,7 +842,7 @@ test("the left columns hold their width at every window width and in every theme
     ];
     await writeFile(path.join(environment.home, ".pi", "sessions", `${id}.jsonl`), `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
   }
-  await page.evaluate(() => { localStorage.setItem("joint-bob-workspace-column", "projects"); localStorage.setItem("joint-bob-conversation-filters-open", "1"); localStorage.setItem("joint-bob-project-filters-open", "1"); });
+  await page.evaluate(() => { localStorage.setItem("joint-bob-workspace-column", "projects"); localStorage.setItem("joint-bob-conversation-filters-shown", "1"); localStorage.setItem("joint-bob-project-filters-open", "1"); });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload({ waitUntil: "domcontentloaded" });
   // The project that was open is open again, with its conversations in the column.

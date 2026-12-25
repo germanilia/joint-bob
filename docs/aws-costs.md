@@ -1,8 +1,8 @@
-# AWS costs
+# Control plane: AWS costs
 
 A project can follow what it costs in AWS, in one account or in several: what runs, what it costs right now, where the month is heading, what is unusual, and who changed what. It also tells you what looks suspicious, within seconds: a new user, role or key, the first GPU machine, a service nobody used before, an unknown IP address, secrets or a database used in an unusual way. Code reads all of it from AWS and calculates the costs, and an AI explains them. Alerts and reports go to the channels Joint Bob already has.
 
-Open the project's row menu and choose **AWS costs**. The first time, the page lists everything there is to get into AWS with. Tick one account or several and press **Start**: Joint Bob tries each of them first and says what does not work. Every project has its own accounts, budget, alerts, reports and panels. **Settings → AWS costs** lists the projects this machine follows, with what each has spent and is heading for.
+Open the project's row menu and choose **Control plane**. From then on the project is in the left bar under **Control plane**, with what it spent this month, whichever of your machines follows it. The first time, the page lists everything there is to get into AWS with. Tick one account or several and press **Start**: Joint Bob tries each of them first and says what does not work. Every project has its own accounts, budget, alerts, reports and panels. **Settings → Control plane** lists the projects this machine follows, with what each has spent and is heading for.
 
 ## How current it is
 

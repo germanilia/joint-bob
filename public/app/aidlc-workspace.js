@@ -26,6 +26,20 @@ function checkRow(label, testid, { checked, disabled = false, note = "" }) {
   return { row, input };
 }
 
+const memberGroup = (rows) => {
+  const group = makeNode("div", "aidlc-members-group");
+  group.append(...rows.map((item) => item.row));
+  return group;
+};
+
+/** "It is on another machine" reads as a heading over the projects it is true for. */
+const problemLabel = (problem) => problem.replace(/^It is on/, "On").replace(/^Its folder is not/, "Folder not");
+
+/** Creating needs a project to work on; a workspace that has AI-DLC may also give all of them up. */
+function syncSave() {
+  saveButton.disabled = !workspace.orchestratorId && !workspace.rows.some((item) => item.input.checked);
+}
+
 async function openSettings(projectId) {
   const project = state.projects.find((item) => item.id === projectId);
   const { openAidlcWizard } = await import("./aidlc.js");
@@ -42,13 +56,19 @@ export async function openWorkspaceAidlc(group) {
   const { orchestrator, projects } = await api(address());
   workspace.orchestratorId = orchestrator?.id ?? null;
   workspace.rows = projects.map((project) => {
-    const { row, input } = checkRow(project.name, `aidlc-workspace-project-${project.id}`, { checked: project.selected, disabled: Boolean(project.problem), note: project.problem });
-    return { id: project.id, row, input };
+    const { row, input } = checkRow(project.name, `aidlc-workspace-project-${project.id}`, { checked: project.selected, disabled: Boolean(project.problem) });
+    return { id: project.id, row, input, problem: project.problem };
   });
-  list.replaceChildren(...workspace.rows.map((item) => item.row));
-  if (!workspace.rows.length) list.replaceChildren(makeNode("p", "muted compact-copy", "This workspace has no projects yet."));
-  saveButton.disabled = false;
-  saveButton.textContent = orchestrator ? "Save projects" : "Create orchestrator project";
+  const groups = Map.groupBy(workspace.rows, (item) => item.problem);
+  list.replaceChildren();
+  if (groups.has(null)) list.append(memberGroup(groups.get(null)));
+  for (const [problem, rows] of groups) if (problem) list.append(makeNode("p", "aidlc-members-label", problemLabel(problem)), memberGroup(rows));
+  if (!workspace.rows.length) list.append(makeNode("p", "muted compact-copy", "This workspace has no projects yet."));
+  else if (!groups.has(null)) list.prepend(makeNode("p", "aidlc-members-none", "None of these projects can be used from this machine. Open Joint Bob on the machine that has them."));
+  saveButton.textContent = orchestrator ? "Save" : "Create";
+  syncSave();
+  // Nothing to choose and nothing to save: the button would only stand there disabled.
+  saveButton.hidden = !orchestrator && !groups.has(null);
   settingsButton.hidden = !orchestrator;
 }
 
@@ -68,6 +88,7 @@ async function save() {
   }
 }
 
+list.addEventListener("change", syncSave);
 saveButton.addEventListener("click", () => { void save(); });
 settingsButton.addEventListener("click", () => {
   dialog.close();

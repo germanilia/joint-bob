@@ -5,14 +5,10 @@ import { z } from "zod";
 import type { AuthSession } from "../../auth.js";
 import { reportCsv, reportHtml } from "../../aws-costs/report-page.js";
 import type { Report } from "../../aws-costs/report.js";
-import { listBoards } from "../../aws-costs/store.js";
 import { newResourceOwner } from "../../ownership.js";
-import { getProject } from "../../store.js";
 import { isNodeAdmin } from "../admin.js";
 import { AwsCostError, costCommandSchema, type Caller, type CostCommand } from "../aws-cost-commands.js";
-import { awsCostDatabase } from "../aws-cost-database.js";
-import { costMachines, dispatchCostCommand, receiveCostCommand } from "../aws-cost-peers.js";
-import { costStatus } from "../aws-cost-view.js";
+import { costMachines, dispatchCostCommand, followedProjects, followedProjectsEverywhere, followedProjectsFor, receiveCostCommand } from "../aws-cost-peers.js";
 import { Feature, requireFeature, sendError } from "../http-auth.js";
 import { app } from "../state.js";
 import { dashboardRoute } from "./dashboards.js";
@@ -39,14 +35,10 @@ app.get("/api/aws-costs", dashboardRoute(async (request, _response, session) => 
 
 app.get("/api/aws-costs/machines", dashboardRoute(async (request, _response, session) => ({ machines: await costMachines(inProject.parse(request.query).projectId, callerOf(session)) })));
 
-/** The projects whose costs this machine follows, for Settings. */
-app.get("/api/aws-costs/projects", dashboardRoute(async () => {
-  const db = await awsCostDatabase();
-  const projects = await Promise.all(listBoards(db).map(async (board) => {
-    const project = await getProject(board.projectId);
-    return project && { projectId: project.id, name: project.name, ...costStatus(db, board) };
-  }));
-  return { projects: projects.filter(Boolean) };
+/** The projects whose costs this machine follows, for Settings; with `everywhere`, those of every machine, for the left bar. */
+app.get("/api/aws-costs/projects", dashboardRoute(async (request) => {
+  const { everywhere } = z.object({ everywhere: z.literal("1").optional() }).parse(request.query);
+  return everywhere ? followedProjectsEverywhere() : { projects: await followedProjects() };
 }));
 
 const fileName = ({ name, from, to }: Report, extension: string): string => `${name.normalize("NFKD").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "") || "aws-costs"}-${from}-${to}.${extension}`;
@@ -65,6 +57,11 @@ app.get("/api/aws-costs/reports/:id", dashboardRoute(async (request, response, s
 app.post("/api/cluster/v2/aws-costs", dashboardRoute(async (request, response) => {
   if (response.locals.machineProtocol !== 2) throw new AwsCostError(403, "Only another machine can use this address");
   return await receiveCostCommand(response.locals.machineNodeId as string, request.body) ?? null;
+}));
+
+app.post("/api/cluster/v2/aws-costs/projects", dashboardRoute(async (_request, response) => {
+  if (response.locals.machineProtocol !== 2) throw new AwsCostError(403, "Only another machine can use this address");
+  return followedProjectsFor(response.locals.machineNodeId as string);
 }));
 
 /** The app's own handler keeps the status of a refusal but makes everything from 500 a failure of this machine. Another machine or the AI that did not answer is not one. */

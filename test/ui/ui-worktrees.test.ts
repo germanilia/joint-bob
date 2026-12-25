@@ -256,7 +256,7 @@ test("a late listing keeps worktree management folded without moving conversatio
     assert.deepEqual(await page.locator("#sessionList .session-card strong").allTextContents(), before, "a late listing must not reorder conversations");
     const section = page.getByTestId("worktree-section").filter({ hasText: "Empty worktree" });
     assert.equal(await section.isVisible(), false);
-    assert.equal(await toggle.innerText(), "Manage worktrees (2)");
+    assert.equal(await toggle.innerText(), "Worktrees 2");
     await toggle.click();
     await section.waitFor();
     await page.evaluate(async () => {

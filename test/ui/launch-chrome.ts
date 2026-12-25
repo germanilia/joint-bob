@@ -35,7 +35,7 @@ export const START_VIEW_KEY = "joint-bob-start-view";
  * A project's list folds its filters (state chips, labels, Show done, Show scheduled, Mark all reviewed) behind the
  * Filters button and remembers the choice in this key; the suite, written against the filters, starts with them open.
  */
-export const CONVERSATION_FILTERS_KEY = "joint-bob-conversation-filters-open";
+export const CONVERSATION_FILTERS_KEY = "joint-bob-conversation-filters-shown";
 
 /** The list of projects folds its own filter (clusters) the same way, behind the button beside its search box. */
 export const PROJECT_FILTERS_KEY = "joint-bob-project-filters-open";

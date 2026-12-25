@@ -1,6 +1,7 @@
 // A project's AWS costs can be read by another machine that shares the project: the EC2 instance whose role may read the
 // account, while the person sits at their own computer. Their page asks through this machine, signed.
 import { z } from "zod";
+import { listBoards } from "../aws-costs/store.js";
 import { runAsAccount } from "../account-context.js";
 import { getClusterNode, type ClusterPeer } from "../cluster.js";
 import { signClusterRequest } from "../cluster-protocol.js";
@@ -10,7 +11,8 @@ import { adminAccountId, ownerAsActor } from "../ownership.js";
 import { peerFetch } from "../relay/transport.js";
 import { getProject } from "../store.js";
 import { AwsCostError, costCommandSchema, runCostCommand, type Caller, type CostCommand } from "./aws-cost-commands.js";
-import type { CostStatus } from "./aws-cost-view.js";
+import { costStatus, type CostStatus } from "./aws-cost-view.js";
+import { awsCostDatabase } from "./aws-cost-database.js";
 import { peerSnapshot } from "./peer-snapshots.js";
 import { listRuntimePeers } from "./runtime-peers.js";
 
@@ -21,15 +23,20 @@ const PATIENCE_MS: Partial<Record<CostCommand["action"], number>> = { draft: 150
 /** `admin`: the person who asks is the admin of the machine that signs. Only a twin's word on it counts. */
 const signedCommandSchema = z.object({ command: costCommandSchema, admin: z.boolean() }).strict();
 
-async function signedCostCommand(peer: ClusterPeer, command: CostCommand, admin: boolean): Promise<unknown> {
-  const local = await getClusterNode(), body = Buffer.from(JSON.stringify({ command, admin }));
-  let reply: Awaited<ReturnType<typeof peerFetch>>;
+const PROJECTS_TARGET = `${TARGET}/projects`;
+
+async function signedPost(peer: ClusterPeer, target: string, content: object, patience: number): Promise<Awaited<ReturnType<typeof peerFetch>>> {
+  const local = await getClusterNode(), body = Buffer.from(JSON.stringify(content));
   try {
-    reply = await peerFetch(new URL(TARGET, peer.url), {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(PATIENCE_MS[command.action] ?? 20_000), body,
-      headers: { "Content-Type": "application/json", Authorization: signClusterRequest(await clusterV2Database(), local.id, peer.id, "POST", TARGET, body) },
+    return await peerFetch(new URL(target, peer.url), {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(patience), body,
+      headers: { "Content-Type": "application/json", Authorization: signClusterRequest(await clusterV2Database(), local.id, peer.id, "POST", target, body) },
     }, peer.id);
   } catch { throw new AwsCostError(503, `${peer.name} did not answer`); }
+}
+
+async function signedCostCommand(peer: ClusterPeer, command: CostCommand, admin: boolean): Promise<unknown> {
+  const reply = await signedPost(peer, TARGET, { command, admin }, PATIENCE_MS[command.action] ?? 20_000);
   // Up to 2.406 a project had one AWS account and no board, and that machine does not know the word.
   if (reply.status === 400 && command.action === "board") throw new AwsCostError(409, `${peer.name} runs an older Joint Bob. Update it to see its AWS costs from here.`);
   const answer = await reply.json() as { error?: string } | null;
@@ -70,4 +77,47 @@ export async function costMachines(id: string, caller: Caller): Promise<CostMach
     catch (error) { return { ...machine, costs: null, error: (error as Error).message }; }
   });
   return [{ id: local.id, name: local.name, local: true, twin: true, costs: await runCostCommand(command, caller) as CostStatus | null, error: null }, ...await Promise.all(others)];
+}
+
+export interface FollowedProject extends CostStatus { projectId: string; name: string }
+
+/** The projects whose costs this machine follows. */
+export async function followedProjects(): Promise<FollowedProject[]> {
+  const db = await awsCostDatabase();
+  const projects = await Promise.all(listBoards(db).map(async (board) => {
+    const project = await getProject(board.projectId);
+    return project && { projectId: project.id, name: project.name, ...costStatus(db, board) };
+  }));
+  return projects.filter((project) => project !== undefined);
+}
+
+/** Those of them that are shared with the machine that asks. */
+export async function followedProjectsFor(peerId: string): Promise<FollowedProject[]> {
+  const shared = await Promise.all((await followedProjects()).map(async (project) =>
+    (await listRuntimePeers(project.projectId)).some(({ id }) => id === peerId) ? project : null));
+  return shared.filter((project) => project !== null);
+}
+
+/** The projects of this machine whose costs it or another machine follows. `complete` is false while a machine cannot say. */
+export async function followedProjectsEverywhere(): Promise<{ projects: FollowedProject[]; complete: boolean }> {
+  let complete = true;
+  const others = await Promise.all((await listRuntimePeers()).map(async (peer) => {
+    const ask = async () => {
+      const reply = await signedPost(peer, PROJECTS_TARGET, {}, 20_000);
+      if (!reply.ok) throw new AwsCostError(reply.status, `${peer.name} refused the request`);
+      return await reply.json() as FollowedProject[];
+    };
+    try { return (await peerSnapshot("aws-costs-projects", peer.id, ask, { unreachable: (error) => (error as AwsCostError).status === 503 })).value; }
+    catch (error) {
+      // A machine with an older Joint Bob does not know the address, and has nothing to say.
+      if ((error as AwsCostError).status !== 404) complete = false;
+      return [];
+    }
+  }));
+  const found = new Map<string, FollowedProject>();
+  for (const followed of [...await followedProjects(), ...others.flat()]) {
+    const project = found.has(followed.projectId) ? undefined : await getProject(followed.projectId);
+    if (project) found.set(followed.projectId, { ...followed, projectId: project.id, name: project.name });
+  }
+  return { projects: [...found.values()].sort((left, right) => left.name.localeCompare(right.name)), complete };
 }

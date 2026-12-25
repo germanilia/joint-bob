@@ -24,7 +24,7 @@ import { openSecretScope } from "./secrets.js";
 import { labelIcon, labelOptionText } from "./classification.js";
 import { openConversationClassificationDialog, openConversationColorDialog, openRenameDialog, sessionAgentId, sessionEngine } from "./session-identity.js";
 import { autoRespondBadge, isSessionPinned, nestedSessionRows, togglePinnedSession } from "./session-rows.js";
-import { otherWorktreesSection, worktreeBadge, worktreeDeleting, worktreesHeading } from "./worktrees.js";
+import { worktreeBadge, worktreeDeleting, worktreesHeading } from "./worktrees.js";
 import { confirmAction, enableNotifications, formatDate, toast } from "./shell.js";
 import { closeSocket, refreshSessionsQuietly } from "./socket.js";
 import { chooseTransferDestination } from "./session-transfer.js";
@@ -149,7 +149,7 @@ export function renderSessions() {
   const rows = nestedSessionRows(sessions, (parent, childSessions) => state.expandedSessionParents.has(parent.path) || childSessions.some(sessionIsActive));
   const list = elements.sessionList;
   // The rows are made as the person scrolls to them (long-scroll.js): what is listed here are the entries, in order.
-  const entries = [worktreesHeading()];
+  const entries = [worktreesHeading(otherWorktreesOpen)];
   let activeAt = -1;
   const addRow = (row, readRun = false) => {
     const active = sessionIsActive(row.session);
@@ -159,7 +159,6 @@ export function renderSessions() {
       return readRun ? readOnOpen(element, row.session) : element;
     });
   };
-  if (state.worktrees.length) entries.push(otherWorktreesSection(state.worktrees, otherWorktreesOpen));
   // One continuous list that scrolls; another project, search or filter is another list and starts at the top.
   const draw = () => drawChunked(list, entries, { key: listKey(project, narrowed), ensure: activeAt });
   if (state.sessions.length === 0 || sessions.length === 0) {
@@ -403,7 +402,7 @@ function agentRunToggle(session, tasks, collapsed) {
   const failed = tasks.filter((task) => task.status === "failed").length;
   const toggle = document.createElement("button");
   toggle.type = "button";
-  toggle.className = "agent-run-toggle";
+  toggle.className = running || !collapsed ? "agent-run-toggle" : "agent-run-toggle finished";
   toggle.dataset.testid = "agent-run-toggle";
   toggle.setAttribute("aria-expanded", String(!collapsed));
   toggle.append(`${tasks.length.toLocaleString()} sub-agent step${tasks.length === 1 ? "" : "s"}`);

@@ -27,7 +27,7 @@ let position = null;
 // places); "This conversation" lists every other one.
 const TOOLS_SHOWN_ELSEWHERE = new Set([
   "autoRespondPill", "chatRecentSessionsButton", "chatRunningConversationsButton", "activityToggleButton", "autoRespondButton", "chatDoneButton", "chatMarkReviewedButton",
-  "chatFilesButton", "chatGitButton", "backgroundTasksButton", "notifyButton",
+  "chatFilesButton", "chatGitButton", "backgroundTasksButton", "notifyButton", "attachSecretButton",
 ]);
 
 // The control center is offered from every view, as a tile beside Costs and Settings. It has no markup of its own: it is the same target icon the toolbar uses.
@@ -156,21 +156,27 @@ function syncPanels() {
   tasks.textContent = tasks.hidden ? "" : tasksBadge.textContent.trim();
 }
 
-/** One row per toolbar tool, built from the toolbar each time the sheet opens, after Add secret. */
+/** One row per toolbar tool, built from the toolbar each time the sheet opens, with Add secret among them. */
 function renderTools() {
   const targets = [...elements.chatToolbar.querySelectorAll(".chat-toolbar-actions button")]
-    .filter(target => !target.hidden && !TOOLS_SHOWN_ELSEWHERE.has(target.id));
-  toolsList.replaceChildren(actionButtons.focusAddSecret, ...targets.map(target => {
+    .filter(target => !target.hidden && !TOOLS_SHOWN_ELSEWHERE.has(target.id))
+    .sort((one, other) => Number(one.classList.contains("danger")) - Number(other.classList.contains("danger")));
+  const tools = targets.map(target => {
     const label = target.querySelector(".chat-action-label, .background-tasks-label");
     const icon = target.querySelector("svg").cloneNode(true);
     icon.setAttribute("class", "focus-action-icon");
     const button = proxyButton(label ? label.textContent : target.getAttribute("aria-label"), target, icon);
     button.dataset.testid = `focus-tool-${target.dataset.testid}`;
+    button.classList.toggle("danger", target.classList.contains("danger"));
     if (target.hasAttribute("aria-pressed")) button.setAttribute("aria-pressed", target.getAttribute("aria-pressed"));
     const badge = target.querySelector(".background-tasks-badge:not([hidden])");
     if (badge) button.append(Object.assign(document.createElement("span"), { className: "focus-pending-badge", textContent: badge.textContent }));
     return button;
-  }));
+  });
+  // Add secret opens the phone's own form; deleting stays last.
+  const lastSafe = tools.findIndex(button => button.classList.contains("danger"));
+  tools.splice(lastSafe < 0 ? tools.length : lastSafe, 0, actionButtons.focusAddSecret);
+  toolsList.replaceChildren(...tools);
 }
 
 /** Moves each action button into the container for the current view. */

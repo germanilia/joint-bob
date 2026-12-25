@@ -81,6 +81,13 @@ test("costs read by a machine with a role are set up from a twin and only read b
       assert.match(await page.text(), /<title>This week: Internal Assistant<\/title>/);
     }
 
+    // The left bar of each machine names the projects that are followed anywhere, and only those the machine shares.
+    const everywhere = async (node: SeededNode, session: SignedIn) => (await api<any>(node, session, "GET", "/aws-costs/projects?everywhere=1")).body;
+    const names = ({ projects }: any) => projects.map((item: any) => item.projectId).sort();
+    assert.deepEqual(names(await everywhere(laptop, onLaptop)), [project.id, other.id].sort());
+    assert.deepEqual([names(await everywhere(maya, onMaya)), (await everywhere(maya, onMaya)).complete], [[project.id], true], "a project that is not shared is not named");
+    assert.deepEqual(names((await api<any>(laptop, onLaptop, "GET", "/aws-costs/projects")).body), [], "the laptop itself follows none");
+
     // While the instance is off, its last word stays and a request says who did not answer.
     const onInstanceNow = async () => (await machines(laptop, onLaptop)).find((item: any) => item.id === instance.nodeId);
     assert.equal((await onInstanceNow()).costs.account, "111122223333");

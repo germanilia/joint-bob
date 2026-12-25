@@ -47,6 +47,23 @@ test("costs are set up from the project's menu: what there is to get in with is 
   assert.deepEqual([security.instant, scanSeconds, bill.enabled], [true, 60, false]);
 });
 
+test("a project that is set up is in the left bar under Control plane, one click from its page", async () => {
+  await page.keyboard.press("Escape");
+  await page.getByTestId("aws-costs").waitFor({ state: "hidden" });
+  const place = page.getByTestId("control-plane-button"), project = page.getByTestId("control-plane-project");
+  await project.filter({ hasText: /^Internal Assistant\$[\d,.]+$/ }).waitFor();
+  assert.equal(await project.count(), 1);
+  await place.click();
+  assert.equal(await project.isVisible(), false, "the place folds");
+  await place.click();
+  await project.click();
+  await page.getByTestId("aws-forecast-total").waitFor();
+  assert.equal(await project.evaluate((row) => row.classList.contains("on")), true);
+  await place.click();
+  assert.equal(await page.getByTestId("aws-costs").isVisible(), true, "folding the place keeps the page");
+  await place.click();
+});
+
 test("an account is changed in place: its access is tried, and its name, its pace and its bill are saved", async () => {
   const editor = page.getByTestId("aws-followed-editor");
   await page.getByTestId("aws-change-accounts").click();
@@ -314,8 +331,8 @@ const coloured = (on: Page) => on.waitForFunction(() => !document.getAnimations(
 
 test("Bob knows the page and is in reach on it, and another place takes its room", async () => {
   await tab("overview");
-  await page.getByRole("button", { name: "Ask Bob" }).click();
-  assert.equal(await text("bob-sees"), "Bob sees: AWS costs, Internal Assistant");
+  await page.getByRole("button", { name: "Ask Bob", exact: true }).click();
+  assert.equal(await text("bob-sees"), "Bob sees: Control plane · Internal Assistant");
   await page.getByTestId("control-chat-input").fill("open the costs page");
   await page.keyboard.press("Enter");
   await page.getByTestId("usage-dialog").waitFor();

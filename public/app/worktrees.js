@@ -131,7 +131,7 @@ function worktreeGlyph() {
 }
 
 /** Worktree tools above the flat conversation list. */
-export function worktreesHeading() {
+export function worktreesHeading(worktreesOpen) {
   const heading = document.createElement("div");
   heading.className = "worktree-subsection-title";
   heading.dataset.testid = "worktree-subsection";
@@ -159,11 +159,12 @@ export function worktreesHeading() {
   add.textContent = "+ Worktree";
   add.addEventListener("click", () => openWorktreeDialog(null));
   heading.append(label, review, add);
+  if (state.worktrees.length) heading.append(otherWorktreesSection(state.worktrees, worktreesOpen));
   return heading;
 }
 
 /** Worktree management stays folded away, separate from the flat conversation rows. */
-export function otherWorktreesSection(worktrees, expanded) {
+function otherWorktreesSection(worktrees, expanded) {
   const section = document.createElement("details");
   section.className = "other-worktrees";
   section.dataset.testid = "other-worktrees";
@@ -171,11 +172,12 @@ export function otherWorktreesSection(worktrees, expanded) {
   section.open = expanded;
   const summary = document.createElement("summary");
   summary.dataset.testid = "other-worktrees-toggle";
-  summary.textContent = `Manage worktrees (${worktrees.length})`;
+  summary.textContent = `Worktrees ${worktrees.length}`;
   const counts = new Map();
   for (const session of state.sessions) {
     if (session.worktree) counts.set(session.worktree.id, (counts.get(session.worktree.id) || 0) + 1);
   }
+  summary.title = "Merge, rename or delete this project's worktrees";
   section.append(summary);
   if (isNodeAdmin()) {
     const cleanup = document.createElement("button");

@@ -56,7 +56,7 @@ test("AI-DLC across a workspace: an orchestrator project, and one conversation w
   assert.match(orchestrator.name, / orchestrator$/);
 
   // A new conversation in one of the projects covers them all, unless only that project is wanted.
-  await page.locator(`[data-project-id="${first.id}"]`).first().click();
+  await page.locator(`.list-row[data-project-id="${first.id}"] .project-card`).click();
   const newChat = page.getByTestId("session-create-button");
   await page.waitForFunction(() => !(document.querySelector('[data-testid="session-create-button"]') as HTMLButtonElement | null)?.disabled);
   await newChat.click();
