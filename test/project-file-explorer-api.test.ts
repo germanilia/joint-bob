@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { type ChildProcess } from "node:child_process";
@@ -79,6 +79,15 @@ test("project files can be listed, deleted, and copied between folders", async (
     const nullContent = await fetch(nullFile, { headers });
     assert.equal(nullContent.status, 400);
     assert.equal((await nullContent.json() as { error: string }).error, "File path is invalid");
+
+    // fix: a path under a folder this machine may not read (another machine's /root) ended as an unhandled 500 (EACCES).
+    const lockedDir = path.join(root, "locked");
+    await mkdir(lockedDir, { mode: 0o000 });
+    const lockedFile = new URL(`${baseUrl}/api/projects/${project.id}/file-content`);
+    lockedFile.searchParams.set("path", path.join(lockedDir, "worktree", "absent.txt"));
+    const lockedContent = await fetch(lockedFile, { headers });
+    assert.equal(lockedContent.status, 404);
+    await chmod(lockedDir, 0o700);
 
     const missingDir = await fetch(filesUrl("missing"), { headers });
     assert.equal(missingDir.status, 404);
