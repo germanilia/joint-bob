@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.417.0 — 2026-12-25
+
+- **Control panel** is the new name of Control plane, and it has a place of its own in the left bar, before any project's AWS costs are followed too. One click opens it, on the phone from the menu, and the search and Bob know it by that name.
+- **Choose the project on the page.** Its name at the top lists all your projects, first those whose costs are followed, with what they spent this month. What you typed for one project is still there when you come back to it.
+- **Choose which machine runs a project's Control panel.** Under **Runs on** you pick the machine that reads AWS, such as a server that is always on. You look at the costs, change them and are told of alerts on your own machine all the same.
+- **Move to** another machine takes the accounts, the budget, the alerts, the planned reports and the panels along, and what Joint Bob had made in AWS for alerts within seconds is cleaned up behind it.
+- The machine can also be somebody else's in your cluster. You use the access keys there that are meant for the project; its AWS role, its AWS CLI profiles and its Telegram groups stay with its admin. Its switch for automations from other machines, in **Settings → Node**, decides whether you may.
+- **Several AWS accounts, each with its own key, in one go.** The page first offers the access keys that are attached to the project or its workspace, which are ticked already, and those shared with its cluster. Your other keys, the machine's AWS CLI profiles and its own role are under **Others on** the machine. A key you have just added shows without reloading the app.
+- **A deleted key no longer blocks the page.** Nothing could be saved as long as one account still used a key that was gone. Now you choose a new key for it, which takes the place of the old one, and the account keeps its settings and its history.
+- In Safari, a project chosen under **Control panel** in the left bar opens its page. The page closed again at once.
+- When you add an AWS account, you no longer get alerts about what was done in it before. It is still listed under **Anomalies**.
+- People who sign in to an app of yours through Amazon Cognito are no longer told as someone unknown who acts in your AWS account.
+- When lists of what runs could not be read, the page says of what, such as SageMaker, and that something can be missing.
+
 ## 2.416.0 — 2026-12-25
 
 - **Control plane** is in the left bar, under **Automations**: every project whose AWS costs are followed, on this machine or on another one with this version, with what it spent this month. One click opens its page. The amount turns amber when the project is over its budget or AWS could not be read. What was called AWS costs in the project's menu, in Settings and on the page is now called Control plane.
