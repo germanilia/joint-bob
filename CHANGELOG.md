@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.415.3 — 2026-12-25
+
+- **AWS costs**: saving the settings or testing access when an account still uses an AWS access key that was deleted from Secrets, or that you may not use, now says so and asks you to choose other credentials for that account, as a warning. It used to show “Secret account not found” as an error and send an error report. Other refusals of the AWS costs page, such as settings changed somewhere else in the meantime, are warnings now too.
+
 ## 2.415.2 — 2026-12-25
 
 - **A waiting message whose attached file is gone now runs:** a message that waited in a conversation's queue while its attached file was removed, such as the full payload a webhook saves, failed with "ENOENT: no such file or directory, realpath …" each time the queue tried it, and the conversation's later messages waited behind it. It now runs without the file and tells the agent which file is no longer there.

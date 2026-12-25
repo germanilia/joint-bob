@@ -11,6 +11,7 @@ import { pickedAccounts } from "../aws-costs/snapshot.js";
 import { getBoard, getMonitor, monitorsOf, type Board } from "../aws-costs/store.js";
 import { listNtfyServices } from "../ntfy.js";
 import { nextCronRun, timezoneSchema, type Schedule } from "../schedule.js";
+import { NotFoundError } from "../not-found.js";
 import { awsAccountCredentials, isSecretAccountAllowedForProject, listSecretAccounts } from "../secrets.js";
 import { getProject } from "../store.js";
 import { analyseCosts, answerCostQuestion, answeringQuestion, draftFromWords } from "./aws-cost-ai.js";
@@ -65,7 +66,12 @@ function assertCredentials(credentials: CredentialSource, project: string, { adm
     if (!admin) throw new AwsCostError(403, "Only this machine's admin can use its AWS role or its AWS profiles. Choose an access key from Secrets.");
     return;
   }
-  awsAccountCredentials(source.accountId);
+  try { awsAccountCredentials(source.accountId); }
+  catch (error) {
+    // Settings saved earlier can still name a key that was deleted since, or that this person may not see.
+    if (error instanceof NotFoundError) throw new AwsCostError(409, "An AWS access key chosen from Secrets was deleted, or you may not use it. Choose other credentials for that account.");
+    throw error;
+  }
   if (!isSecretAccountAllowedForProject(source.accountId, project)) throw new AwsCostError(400, "This AWS account in Secrets is not available to this project");
 }
 

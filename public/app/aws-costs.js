@@ -27,6 +27,8 @@ const PERIOD_KEY = "joint-bob-aws-costs-period", REFRESH_KEY = "joint-bob-aws-co
 const READS = new Set(["board", "breakdown", "activity", "options"]);
 /** Answers the page tells about by itself: this person may not look, the project is gone, or the machine did not answer. */
 const TOLD = [403, 404, 503];
+/** A change the machine refuses for a reason the person can act on: the page warns, and it is no fault to report. */
+const REFUSED = [409];
 /** What is tried without anything being kept. Whatever else is asked is followed by reading the costs again. */
 const TRIES = new Set(["draft", "test-access", "test-alert"]);
 const WATCH_MS = 60_000;
@@ -71,7 +73,7 @@ const address = ({ project, machine }) => ({ projectId: project.id, ...(machine.
 function command(of, action, params) {
   const { projectId, ...machine } = address(of), body = JSON.stringify({ action, projectId, ...params });
   if (READS.has(action)) return api(`/api/aws-costs?${new URLSearchParams({ ...machine, command: body })}`, { background: true, quietStatuses: TOLD });
-  return api(`/api/aws-costs?${new URLSearchParams(machine)}`, { method: "POST", body });
+  return api(`/api/aws-costs?${new URLSearchParams(machine)}`, { method: "POST", body, quietStatuses: REFUSED });
 }
 
 /** What could not be deleted in AWS after instant events were switched off or got other credentials. A machine with an earlier version does not have them. */
@@ -97,7 +99,7 @@ function contextOf(mine) {
     async ask(action, params = {}) {
       let answer = null;
       // While the costs cannot be read the page says so once, not for each part of it.
-      try { answer = await command(mine, action, params); } catch (error) { if (!READS.has(action) || !mine.problem) toast.error(error.message); }
+      try { answer = await command(mine, action, params); } catch (error) { if (error.status === 409) toast(error.message, 8000, "warning"); else if (!READS.has(action) || !mine.problem) toast.error(error.message); }
       // After a refusal too: the page can be behind what is saved.
       if (!READS.has(action) && !TRIES.has(action)) { mine.awaits = true; await refresh(mine); }
       return answer;

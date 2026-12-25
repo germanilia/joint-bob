@@ -349,6 +349,8 @@ test("a member uses their own keys only, and sees nothing of another person's pr
   for (const credentials of [{ kind: "instance-role" }, asRole({ kind: "instance-role" }), asRole({ kind: "profile", name: "build" })]) assert.match((await start(credentials)).body.error, /Only this machine's admin can use its AWS role/);
   assert.equal((await ask({ action: "test-access", projectId: own, credentials: { kind: "profile", name: "default" }, region: "eu-central-1", bill: false }, bea)).status, 403);
   for (const credentials of [{ kind: "account", accountId: keyId }, asRole({ kind: "account", accountId: keyId })]) assert.ok((await start(credentials)).status >= 400, "another person's key");
+  const gone = await start({ kind: "account", accountId: randomUUID() });
+  assert.deepEqual([gone.status, gone.body.error], [409, "An AWS access key chosen from Secrets was deleted, or you may not use it. Choose other credentials for that account."]);
   const key = { kind: "account", accountId: await saveKey(bea, "Bea's key", "AKIASAMPLE") }, taken = await start(key, SHOP);
   assert.deepEqual([taken.status, taken.body.error], [400, "One of these AWS accounts is on the board of another project. Add it here as a new one."]);
   assert.equal((await start(key)).status, 200);
