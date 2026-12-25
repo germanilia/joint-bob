@@ -11,9 +11,12 @@ import { liveHarnessTranscript } from "./harness-sessions.js";
 import { handleSessionChange } from "./realtime.js";
 
 export const sessionWatcher = new SessionWatcher(handleSessionChange, { announcesItsEnd: liveHarnessTranscript });
-listProjects().then((projects) => {
-  for (const project of projects) sessionWatcher.ensureProject(project);
-}).catch((error) => console.warn("Could not start session watchers", error));
+/** Called by the server alone. Bob Master's helper loads this module too, and must not watch every project's conversations a second time. */
+export function startSessionWatchers(): void {
+  listProjects().then((projects) => {
+    for (const project of projects) sessionWatcher.ensureProject(project);
+  }).catch((error) => console.warn("Could not start session watchers", error));
+}
 
 export function promptTextWithAttachments(message: string, imageAttachments: Array<{ name: string; path: string }>, fileAttachments: Array<{ name: string; path: string }>): string {
   const parts: string[] = [];

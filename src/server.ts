@@ -58,7 +58,7 @@ import "./server/schemas.js";
 import "./server/http-auth.js";
 import "./server/projects.js";
 import "./server/realtime.js";
-import "./server/chat.js";
+import { startSessionWatchers } from "./server/chat.js";
 import "./server/chat-socket.js";
 import "./server/maintenance.js";
 import "./server/routes/core.js";
@@ -160,6 +160,7 @@ export { app, createApp, server } from "./server/state.js";
 // Last, so that it covers every route. This cannot depend on the import order: a route module that waits for
 // a top-level await registers its routes after the modules that do not.
 app.use(answerRouteError);
+startSessionWatchers();
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   installServiceLogging();
