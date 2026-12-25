@@ -155,7 +155,8 @@ async function scoredMatches(projectRoot: string, candidates: string[], requeste
 async function existingRealpath(file: string): Promise<string | null> {
   try { return await realpath(file); }
   catch (error) {
-    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+    // A path this machine may not read (for example another machine's /root home) is as good as absent.
+    if (["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
     throw error;
   }
 }

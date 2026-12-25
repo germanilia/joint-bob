@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.414.3 — 2026-12-25
+
+- Asking for a project file whose path is in a folder this machine may not read, such as another machine's `/root` home, now gives a clean “File not found” or the matching copy on this machine. It used to end the request with an unexpected server error.
+
 ## 2.414.2 — 2026-12-25
 
 - A project file path that contains a null byte now gets a clear “File path is invalid” answer. It used to end the request with an unexpected server error.
