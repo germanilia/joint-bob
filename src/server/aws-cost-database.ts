@@ -16,8 +16,11 @@ export async function awsCostDatabase(): Promise<DatabaseSync> {
   return db;
 }
 
+/** Does work as somebody of this machine. Costs that were set up from another one have nobody here: they are the machine's own work, whoever of its people saved the keys that are meant for the project. */
+export const asPerson = <T>(accountId: string | null, work: () => T): T => runAsAccount(accountId === null ? undefined : ownerAsActor(accountId), work);
+
 /** Does work as the person who set a project's costs up: with their access, credentials and channels. */
-const asOwner = <T>({ projectId, ownerAccountId }: Pick<Board, "projectId" | "ownerAccountId">, work: (project: string) => Promise<T>): Promise<T> => runAsAccount(ownerAsActor(ownerAccountId ?? undefined), async () => {
+const asOwner = <T>({ projectId, ownerAccountId }: Pick<Board, "projectId" | "ownerAccountId">, work: (project: string) => Promise<T>): Promise<T> => asPerson(ownerAccountId, async () => {
   const project = await getProject(projectId);
   if (!project) throw new Error("The person who set these costs up can no longer open this project. This machine's admin can save the settings again, to go on with their own access.");
   return work(project.name);

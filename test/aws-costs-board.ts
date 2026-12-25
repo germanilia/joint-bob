@@ -54,7 +54,7 @@ export async function startBoard(now: number, accounts: FakeAccount[], { of: eac
   /** Saves some settings of the board as its page does, and waits until what they have read again is read. Answers whether they were saved. */
   async function save(changes: Partial<AwsCostSettings>): Promise<boolean> {
     settings = { ...settings, ...changes };
-    const left = await saveAwsCosts(projectId, null, settings, getBoard(db, projectId)?.updatedAt ?? null);
+    const left = await saveAwsCosts(projectId, { ownerAccountId: null, nodeIds: [] }, settings, getBoard(db, projectId)?.updatedAt ?? null);
     await Promise.all(settings.accounts.filter(({ enabled }) => enabled).map(({ id }) => checkAwsCosts(id)));
     return left !== null;
   }

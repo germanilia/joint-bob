@@ -68,6 +68,7 @@ before(async () => {
   const { costs } = await until((read) => read?.check && !read.working.check, 60, "the first check");
   assert.deepEqual(costs.suspicions.map((item: any) => `${item.kind}: ${item.title}`).sort(), SUSPICIOUS, "what the first check finds");
   assert.equal(costs.instant, null);
+  assert.deepEqual(costs.alerts.map(({ rule }: any) => rule), ["Unusual spending"], "what goes on is told, and what was done before the account was followed is only shown");
 });
 after(async () => {
   if (child) await stopDevNode(child);
@@ -174,11 +175,31 @@ test("whoever takes the rule away is told about, and it is made again", async ()
   await until((costs) => costs.instant.works && !costs.instant.failures.length, 40, "every region");
 });
 
+/** Has the account got into with an access key from Secrets. */
+async function useKey(label: string): Promise<string> {
+  const variables = [{ name: "AWS_ACCESS_KEY_ID", kind: "value", value: "AKIASAMPLE" }, { name: "AWS_SECRET_ACCESS_KEY", kind: "value", value: "secret" }], { account } = (await api<any>(node, session, "POST", "/secrets/accounts", { label, provider: "aws", replicate: false, variables })).body;
+  await save({ accounts: settings.accounts.map((item: any) => ({ ...item, credentials: { kind: "account", accountId: account.id } })) });
+  return account.id;
+}
+const deleteKey = async (id: string) => assert.equal((await api(node, session, "DELETE", `/secrets/accounts/${id}`)).status, 200);
+
+test("another key for the same AWS account goes on with what is there, also when the one before it was deleted", async () => {
+  const made = () => [...new Set([...fake.made.rules.keys(), ...fake.made.queues.keys()].map((key) => key.split("/")[1])), ...fake.made.trails.map(({ name }) => name)], before = made(), all = fake.account.regions.length;
+  await deleteKey(await useKey("Old key"));
+  await done({ action: "set-up-instant", account: SHOP });
+  await until((costs) => costs.instant.failures.length === all, 15, "every region to be out of reach");
+  await useKey("New key");
+  const { costs } = await until((read) => read.instant.works && !read.instant.failures.length, 40, "every region");
+  assert.deepEqual([costs.instant.regions, made()], [all, before]);
+});
+
 test("switched off, all of it is taken out of the account again, and what cannot be is said", async () => {
-  const [[bucket, [file]]] = fake.made.buckets;
+  const [[bucket, [file]]] = fake.made.buckets, [account] = settings.accounts;
   fake.made.kept.add(file);
   fake.refused.add(`events:DeleteRule in ${LATE}`);
-  const { left } = await watched(false);
+  // The key that is there is gone, and what the account gets in with instead does it.
+  await deleteKey(account.credentials.accountId);
+  const { left } = await save({ accounts: [{ ...account, credentials: { kind: "instance-role" }, security: { ...account.security, instant: false } }] });
   assert.equal(left.length, 2, left.join("\n"));
   assert.match(left.find((what: string) => what.includes(LATE)), /^joint-bob-events-[0-9a-f]{8} in AWS account 111122223333: the rule and the queue in us-west-2: .*not authorized to perform: events:DeleteRule/);
   assert.match(left.find((what: string) => what.includes("bucket")), /: the trail and its bucket: Access Denied$/);

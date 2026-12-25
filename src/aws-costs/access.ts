@@ -27,6 +27,9 @@ export async function callerIdentity(aws: AwsClient): Promise<{ id: string; arn:
   return { id: xmlText(answer, "GetCallerIdentityResult", "Account"), arn: xmlText(answer, "GetCallerIdentityResult", "Arn") };
 }
 
+/** The number of the AWS account that credentials get into. */
+export const accountBehind = async (credentials: CredentialSource): Promise<string> => (await callerIdentity(awsClient(() => credentialsFrom(credentials)))).id;
+
 /** Where most was billed, or us-east-1 when the bill does not tell. */
 function busiestRegion(rows: BilledRow[]): string {
   const totals: Record<string, number> = {};

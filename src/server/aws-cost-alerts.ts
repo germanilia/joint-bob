@@ -72,7 +72,7 @@ const scopeOf = ({ accounts }: AlertRule): string => [...accounts].sort().join()
 
 /** Every alert is kept before it is sent, so an interrupted check does not send it twice. */
 export async function raiseAlerts(db: DatabaseSync, board: Board, project: string, rules: AlertRule[], news: News): Promise<void> {
-  const { projectId, ownerAccountId } = board, now = Date.now(), read = monitorsOf(db, board).filter(({ id, settings }) => settings.enabled && readLive(db, id)), raised = raisedBefore(db, projectId, now);
+  const { projectId } = board, now = Date.now(), read = monitorsOf(db, board).filter(({ id, settings }) => settings.enabled && readLive(db, id)), raised = raisedBefore(db, projectId, now);
   const outcomes = [...new Set(rules.map(scopeOf))].flatMap((scope) => {
     const alike = rules.filter((rule) => scopeOf(rule) === scope), monitors = read.filter(({ id }) => isAbout(alike[0], id));
     return monitors.length ? [applyRules(alike, inputFor(db, board, monitors, news, now), raised, randomUUID)] : [];
@@ -81,7 +81,7 @@ export async function raiseAlerts(db: DatabaseSync, board: Board, project: strin
   await Promise.all(rules.map(async (rule) => {
     const alerts = send.filter((alert) => alert.ruleId === rule.id);
     if (!alerts.length) return;
-    const deliveries = await deliverCostMessage(projectId, ownerAccountId, rule.channels, alertMessage(project, alerts));
+    const deliveries = await deliverCostMessage(board, rule.channels, alertMessage(project, alerts));
     for (const alert of alerts) putEntry(db, projectId, "alert", alert.id, alert.at, { ...alert, deliveries });
   }));
 }
@@ -103,9 +103,9 @@ function everyChannel(rules: AlertRule[]): Channels[] {
 
 /** Checks that have failed for an hour are told once. Alerts that can no longer come must not look like good news. */
 export async function tellFailing(monitor: Monitor, project: string, now: number): Promise<void> {
-  const { id, projectId, ownerAccountId, settings, state } = monitor;
+  const { id, settings, state } = monitor;
   if (!state.failing || state.failing.told || now - state.failing.since < HOUR_MS) return;
   state.failing.told = true;
   const message = { title: `${project}: the AWS account ${settings.name} cannot be read`, text: `No alert about it can come until this is fixed. ${state.check!.error}`, page: "settings" };
-  for (const channels of everyChannel(settings.rules.filter((rule) => isAbout(rule, id)))) await deliverCostMessage(projectId, ownerAccountId, channels, message);
+  for (const channels of everyChannel(settings.rules.filter((rule) => isAbout(rule, id)))) await deliverCostMessage(monitor, channels, message);
 }

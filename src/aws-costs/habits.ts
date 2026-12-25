@@ -48,6 +48,9 @@ export const byHand = (record: TrailRecord): boolean => isPerson(record) && isIP
 /** What AWS does by itself is not judged. For some of it, such as the first network it makes in each region, it names no kind of user at all. */
 export const byAws = ({ identity, event }: TrailRecord): boolean => identity === "AWSService" || identity === "" || event.actor.startsWith("AWSServiceRoleFor");
 
+/** What AWS lets anybody ask without credentials, such as the sign-in of an app's users with Amazon Cognito. It does not tell who works in the account. */
+export const byNobody = ({ identity, event }: TrailRecord): boolean => identity === "Unknown" && event.actor === "unknown";
+
 const PRIVATE = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|f[cd]|fe80:|::1$)/i;
 
 /** The network of a public address. Providers give people another address now and then, mostly from the same network. Null for AWS's own names and for addresses inside a network. */

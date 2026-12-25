@@ -7,7 +7,7 @@ import { SEVERITIES, type Severity, type SuspicionKind } from "./config.js";
 import { DAY_MS, HOUR_MS } from "./days.js";
 import { deedName, deedOf, NEW_IDENTITY, NEW_ROLE, textOf } from "./deeds.js";
 import { gpuRanBefore, gpuSeverity, gpuStart } from "./gpu.js";
-import { asksSecret, byAws, byHand, isFamiliar, isPerson, learn, onInstance, secretsRead, see, seenBefore, whoOf, workedFrom, type Habits, type Person } from "./habits.js";
+import { asksSecret, byAws, byHand, byNobody, isFamiliar, isPerson, learn, onInstance, secretsRead, see, seenBefore, whoOf, workedFrom, type Habits, type Person } from "./habits.js";
 import type { PricedResource } from "./live.js";
 import { usd } from "./numbers.js";
 import { HOURS_PER_MONTH } from "./prices.js";
@@ -179,7 +179,7 @@ export function signsOf(records: TrailRecord[], habits: Habits, own: string[], r
     const { event } = record, who = whoOf(event.actor), person = habits.people[who];
     all.push(...gpuSigns(record, who, all, machines));
     if (isSignIn(record, "Failure")) all.push(...failedSignIn(record));
-    if (byAws(record) || isSignIn(record, "Failure") || !person) continue;
+    if (byAws(record) || byNobody(record) || isSignIn(record, "Failure") || !person) continue;
     const scene: Scene = { record, who, person, habits, own, recent: all };
     all.push(...addressSigns(scene), ...signInSigns(scene), ...(record.error ? refusedSigns(scene) : [...secretSigns(scene), ...deedSigns(scene), ...newSigns(scene)]));
     learn(person, record, deedName(record));

@@ -5,6 +5,8 @@
 // up, with their credentials and channels.
 import type { DatabaseSync } from "node:sqlite";
 import { setTimeout as wait } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
+import { accountBehind } from "../aws-costs/access.js";
 import type { Anomaly } from "../aws-costs/anomalies.js";
 import { readAwsCosts, readChanged, type Place, type Reading } from "../aws-costs/check.js";
 import { accountSettings, isAbout, type AccountSettings, type AwsCostSettings, type ReportPlan } from "../aws-costs/config.js";
@@ -12,13 +14,13 @@ import type { CostDay } from "../aws-costs/costs.js";
 import { DAY_MS } from "../aws-costs/days.js";
 import { knownDays } from "../aws-costs/snapshot.js";
 import { watchList, watchUse } from "../aws-costs/watch.js";
-import { forgetCosts, forgetHistory, getBoard, getMonitor, listBoards, monitorsOf, readLive, removeBoard, saveBoard, saveBoardRun, saveState, type Board, type Monitor } from "../aws-costs/store.js";
+import { forgetCosts, forgetHistory, getBoard, getMonitor, listBoards, monitorsOf, readLive, removeBoard, saveBoard, saveBoardRun, saveState, type Board, type Monitor, type Owner } from "../aws-costs/store.js";
 import { nextCronRun, type Schedule } from "../schedule.js";
 import { closeUnchecked, raiseAlerts, tellFailing } from "./aws-cost-alerts.js";
 import { analyseCosts } from "./aws-cost-ai.js";
 import { asCostOwner, awsCostDatabase, awsCostsChanged } from "./aws-cost-database.js";
 import { sendScheduledReport } from "./aws-cost-reports.js";
-import { analyseUnusual, costsMoved, costsMovedAt, costsRead, endInstant, readHistoryNow, tellFound, watchWhatIsDue } from "./aws-cost-watch.js";
+import { analyseUnusual, costsMoved, costsMovedAt, costsRead, endInstant, readHistoryNow, setUpInstant, tellFound, watchWhatIsDue } from "./aws-cost-watch.js";
 import { flags } from "./state.js";
 
 const TICK_MS = 5_000;
@@ -45,8 +47,8 @@ function daysBefore(db: DatabaseSync, monitor: Monitor): CostDay[] {
 /** Tells what a reading found, and answers whether something of it is unusual. */
 async function tellReading(db: DatabaseSync, monitor: Monitor, project: string, reading: Reading, before: CostDay[], now: number): Promise<boolean> {
   const { id, projectId, settings } = monitor, { changes, events } = reading, anomalies = reading.anomalies.filter((item) => isNews(item, reading, now)), listed = watchList(db, monitor, reading, now);
-  const rules = settings.rules.filter((rule) => isAbout(rule, id) && rule.condition.kind !== "question" && rule.condition.kind !== "suspicion");
-  await Promise.all([raiseAlerts(db, getBoard(db, projectId)!, project, rules, { account: id, before, anomalies, changes, events }), tellFound(db, monitor, project, { suspicions: listed })]);
+  const rules = settings.rules.filter((rule) => isAbout(rule, id) && !["question", "suspicion", "event"].includes(rule.condition.kind));
+  await Promise.all([raiseAlerts(db, getBoard(db, projectId)!, project, rules, { account: id, before, anomalies, changes }), tellFound(db, monitor, project, { events, suspicions: listed })]);
   // Spending is unusual when two readings say so, and the second one does not wait for the schedule.
   if (changes.length) costsMoved(id);
   await awsCostsChanged(projectId);
@@ -205,8 +207,8 @@ export function startAwsCosts(): void {
 const costsMeant = ({ tag, members, includeCredits }: AccountSettings): string => JSON.stringify([tag, members, includeCredits]);
 const billAsked = ({ credentials, costBasis, breakdownTags }: AccountSettings): string => JSON.stringify([credentials, costBasis, breakdownTags]);
 const listAsked = ({ enabled, regions }: AccountSettings): string => JSON.stringify([enabled, regions]);
-/** For whom and where instant events are made; null when they are not wanted. */
-const instantAsked = ({ enabled, credentials, regions, security }: AccountSettings): string | null => enabled && security.enabled && security.instant ? JSON.stringify([credentials, regions]) : null;
+/** Where instant events are made; null when they are not wanted. */
+const instantAsked = ({ enabled, regions, security }: AccountSettings): string | null => enabled && security.enabled && security.instant ? JSON.stringify(regions) : null;
 
 const planned = ({ enabled }: AwsCostSettings, plan: ReportPlan): string => JSON.stringify([enabled && plan.enabled, plan.schedule]);
 
@@ -235,29 +237,40 @@ async function whileChanging<T>(projectId: string, work: () => Promise<T>): Prom
 /** Takes what was made for instant events out of some accounts. Answers what could not be. What could not be removed earlier is tried again. */
 const endInstants = async (monitors: Monitor[]): Promise<string[]> => (await Promise.all(monitors.filter(({ runs }) => runs.instant).map(({ id }) => endInstant(id)))).flat();
 
+const sameCredentials = (one: AccountSettings, other: AccountSettings): boolean => isDeepStrictEqual(one.credentials, other.credentials);
+
+/** Whether new settings still get into the AWS account in which instant events were made: with the same credentials, or with others for the same account. */
+async function getsIn({ settings, runs: { instant } }: Monitor, next: AccountSettings | undefined): Promise<boolean> {
+  if (!instant || !next) return false;
+  return sameCredentials(settings, next) || await accountBehind(next.credentials).catch(() => null) === instant.accountId;
+}
+
 /** Saves a board in place of the one that was saved at `replaces`, and reads again what that changed. Null, and nothing is saved, when that is not the current one any more. Otherwise it answers what could not be taken out of the accounts of the instant events that are not wanted like this any more. */
-export async function saveAwsCosts(projectId: string, ownerAccountId: string | null, settings: AwsCostSettings, replaces: number | null): Promise<string[] | null> {
+export async function saveAwsCosts(projectId: string, owner: Owner, settings: AwsCostSettings, replaces: number | null): Promise<string[] | null> {
   const db = await awsCostDatabase(), isCurrent = (board: Board | undefined): boolean => (board?.updatedAt ?? null) === replaces;
   const board = getBoard(db, projectId), known = board ? monitorsOf(db, board) : [], wanted = new Map(settings.accounts.map((account) => [account.id, accountSettings(settings, account)]));
   if (!isCurrent(board)) return null;
   const differs = ({ id, settings: before }: Monitor, asked: (of: AccountSettings) => unknown): boolean => { const next = wanted.get(id); return !next || asked(before) !== asked(next); };
   const otherCosts = known.filter((monitor) => differs(monitor, costsMeant)), otherCounting = known.filter((monitor) => differs(monitor, ({ bill }) => bill.enabled));
   const left = await whileChanging(projectId, async () => {
-    const ended = await endInstants(known.filter((monitor) => !wanted.has(monitor.id) || instantAsked(wanted.get(monitor.id)!) === null || differs(monitor, instantAsked)));
+    const reached = await Promise.all(known.map((monitor) => getsIn(monitor, wanted.get(monitor.id)))), ended = await endInstants(known.filter((_, index) => !reached[index]));
     await Promise.all([...otherCosts, ...otherCounting].map(({ id }) => settled(id)));
-    return ended;
+    // Nothing waits from here on until all of it is saved.
+    if (!isCurrent(getBoard(db, projectId))) return null;
+    for (const { id } of otherCosts) forgetHistory(db, id);
+    for (const { id } of otherCounting) forgetCosts(db, id);
+    const now = Date.now();
+    saveBoard(db, projectId, owner, settings, now);
+    countReportsFrom(db, projectId, board?.settings, settings, now);
+    closeUnchecked(db, projectId, settings, now);
+    // The credentials that made these can be gone, so they are taken out with those of now.
+    return [...ended, ...await endInstants(known.filter((monitor, index) => reached[index] && (instantAsked(wanted.get(monitor.id)!) === null || differs(monitor, instantAsked))))];
   });
-  // Nothing waits from here on until all of it is saved.
-  if (!isCurrent(getBoard(db, projectId))) return null;
-  for (const { id } of otherCosts) forgetHistory(db, id);
-  for (const { id } of otherCounting) forgetCosts(db, id);
-  const now = Date.now();
-  saveBoard(db, projectId, ownerAccountId, settings, now);
-  countReportsFrom(db, projectId, board?.settings, settings, now);
-  closeUnchecked(db, projectId, settings, now);
+  if (!left) return null;
   for (const [id, next] of wanted) {
-    const monitor = known.find((item) => item.id === id), bill = monitor !== undefined && differs(monitor, billAsked);
+    const monitor = known.find((item) => item.id === id), bill = monitor !== undefined && differs(monitor, billAsked), saved = getMonitor(db, id);
     if (next.enabled && (!monitor || bill || otherCosts.includes(monitor) || otherCounting.includes(monitor) || differs(monitor, listAsked))) void checkAgain(id, bill);
+    if (monitor && saved?.runs.instant && !sameCredentials(monitor.settings, next)) void setUpInstant(saved);
   }
   await awsCostsChanged(projectId);
   return left;

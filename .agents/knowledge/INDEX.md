@@ -2,6 +2,7 @@
 
 - [mcp-authentication](mcp-authentication.md) — Node-local login ownership and access for Pi, Claude and Kiro (2 rules)
 - [control-center-ui](control-center-ui.md) — Only the person leaves the control center; automatic code never changes the view (1 rule)
+- [control-panel](control-panel.md) — The page with a project's AWS costs: its name, its link that is always in the left bar, and its project selector (1 rule)
 - [list-scrolling](list-scrolling.md) — Conversations, projects and workspaces are one scrolling list, never pages (1 rule)
 - [conversation-retention](conversation-retention.md) — Pinned and starred conversations are never deleted by any automatic process (1 rule)
 - [inbox-folders](inbox-folders.md) — Filing a conversation never hides what needs the person or runs; folders are paths (2 rules)

@@ -2,7 +2,7 @@
 // also sets the costs up, and the list of the accounts that are followed, each with an editor.
 import { dollars } from "./aws-cost-charts.js";
 import { checklist, createEditList, listIn, needed, partsOf, scheduleField, tick, ticked, wholeTo } from "./aws-costs-fields.js";
-import { count, el, everyWords, scheduleWords, SOURCE_NAMES } from "./aws-costs-format.js";
+import { accountWords, count, el, everyWords, scheduleWords, SOURCE_NAMES, whyNot } from "./aws-costs-format.js";
 import { stateIcon } from "./aws-costs-panels.js";
 import { field, input, select, switchRow, textarea } from "./automation-trigger.js";
 import { copyText, makeButton } from "./relay-ui.js";
@@ -20,18 +20,22 @@ const short = (one) => el("div", { className: "aws-short" }, one);
 // ---- what there is to get in with ----
 
 /** The same credentials have the same key, however they were written down. */
-const keyOf = ({ kind, accountId, name }) => [kind, accountId ?? name].join(" ");
+export const keyOf = ({ kind, accountId, name }) => [kind, accountId ?? name].join(" ");
+/** What a role is taken with, and otherwise the credentials themselves. */
+export const baseOf = (credentials) => credentials.base ?? credentials;
 
-/** Everything there is to get into AWS with: what it is called, what it is, and how the settings have it. */
-function waysIn({ secrets, profiles, machineCredentials }, { name }) {
+/** Everything there is to get into AWS with: what it is called, what it is, how the settings have it, whether it is meant for this project, and whether it is attached to it or its workspace. A cluster can share a key with many projects, so what is attached comes first. */
+export function waysIn({ secrets, profiles, machineCredentials }, { name }) {
   const ways = [
-    ...secrets.map(({ id, label }) => [label, "access key in Secrets", { kind: "account", accountId: id }]),
-    ...profiles.map((profile) => [profile, "AWS CLI profile", { kind: "profile", name: profile }]),
-    ...(machineCredentials ? [[`Role of ${name}`, "the IAM role it has when it is an EC2 instance", { kind: "instance-role" }]] : []),
+    ...secrets.map(({ id, label, ofProject, attached }) => [label, "access key in Secrets", { kind: "account", accountId: id }, ofProject, attached]),
+    ...profiles.map((profile) => [profile, "AWS CLI profile", { kind: "profile", name: profile }, false, false]),
+    ...(machineCredentials ? [[`Role of ${name}`, "the IAM role it has when it is an EC2 instance", { kind: "instance-role" }, false, false]] : []),
   ];
-  return ways.map(([title, what, credentials]) => ({ key: keyOf(credentials), title, what, credentials }));
+  return ways.map(([title, what, credentials, ofProject, attached]) => ({ key: keyOf(credentials), title, what, credentials, ofProject, attached })).sort((left, right) => right.attached - left.attached || right.ofProject - left.ofProject);
 }
 const wayWords = ({ title, what }) => `${title} (${what})`;
+/** What an account has that this person cannot choose: a key that was deleted or is somebody else's, or what is the machine's own. */
+const awayWords = ({ kind }) => kind === "account" ? "an access key that is not available here" : "an access of the machine itself";
 
 const ROLE = /^arn:aws[\w-]*:iam::(\d{12}):role\/(?:[^\s/]+\/)*([^\s/]+)$/, ROLE_LIKE = "arn:aws:iam::111122223333:role/joint-bob";
 function roleName(arn) {
@@ -41,7 +45,7 @@ function roleName(arn) {
 }
 
 function credentialWords(credentials, ways) {
-  const base = credentials.kind === "role" ? credentials.base : credentials, way = ways.find(({ key }) => key === keyOf(base)), words = way ? wayWords(way) : "credentials that are not available here";
+  const base = baseOf(credentials), way = ways.find(({ key }) => key === keyOf(base)), words = way ? wayWords(way) : awayWords(base);
   return credentials.kind === "role" ? `Role ${roleName(credentials.roleArn)}, taken with ${words}` : words;
 }
 
@@ -67,38 +71,63 @@ function intervals(seconds, more = []) {
 
 // ---- accounts to follow ----
 
-/** Tries to get in with each of them. Answers what does not work, and what would be counted twice. */
-async function whatIsWrong(ctx, chosen) {
-  const answers = await Promise.allSettled(chosen.map(({ credentials }) => ctx.command("test-access", { credentials, region: null, bill: false }))), known = new Map((ctx.costs()?.accounts ?? []).map(({ awsId, name }) => [awsId, name]));
-  return answers.flatMap(({ reason, value }, index) => {
-    const { title } = chosen[index];
-    if (reason) return [`${title}: ${reason.message}`];
-    const { id } = value.account, twin = known.get(id);
-    known.set(id, title);
-    return twin ? [`${title} is AWS account ${id}, and so is ${twin}. Its costs would be counted twice.`] : [];
+/** Tries to get in with each of them. Answers which do, each with the AWS account it gets into, and what is wrong with the others. `known` are accounts that are followed already, which would be counted twice. */
+async function getIn(ctx, chosen, known) {
+  const answers = await Promise.allSettled(chosen.map(({ credentials }) => ctx.command("test-access", { credentials, region: null, bill: false }))), names = new Map(known.map(({ awsId, name }) => [awsId, name])), ways = [], wrong = [];
+  answers.forEach(({ reason, value }, index) => {
+    const { title } = chosen[index], awsId = value?.account.id, twin = names.get(awsId);
+    if (reason) wrong.push(`${title}: ${whyNot(reason)}`);
+    else if (twin) wrong.push(`${title} is AWS account ${awsId}, and so is ${twin}. Its costs would be counted twice.`);
+    else { names.set(awsId, title); ways.push({ ...chosen[index], awsId }); }
   });
+  return { ways, wrong };
 }
 
-/** The choice of accounts to follow, several at once. `take(accounts)` puts them on the board and answers whether it did. */
-export function accountChoice(ctx, label, take) {
-  const list = el("div", { className: "aws-ways" }), none = hint(), restricted = hint("Only this machine's admin can use its role or its profiles."), problems = el("ul", { className: "aws-error", attrs: { role: "alert" }, testid: "aws-choice-problems" }), state = el("small", { attrs: { role: "status" } });
-  const roles = Object.assign(textarea(2), { placeholder: ROLE_LIKE }), external = input("text", { maxLength: 1224 }), base = select(), often = intervals(60), instant = instantSwitch(true);
-  const secrets = makeButton("Secret accounts of this project…", "aws-secrets", () => openSecretScope("project", ctx.project().id, ctx.project().name).catch((error) => toast.error(error.message)));
-  let ways = [], offered = "", choices = null;
+/** For a move: what the accounts of the other machine get in with, where that works here too, and which of them nothing gets into. */
+async function getInAgain(ctx, { accounts, settings }, chosen) {
+  const here = waysIn(ctx.options(), ctx.machine()).map(({ key }) => key), own = settings.accounts.filter(({ credentials }) => here.includes(keyOf(baseOf(credentials)))).map(({ name, credentials }) => ({ title: name, credentials }));
+  const { ways: again } = await getIn(ctx, own, chosen.map(({ awsId, title }) => ({ awsId, name: title }))), ways = [...chosen, ...again];
+  return { ways, wrong: accounts.flatMap(({ name, awsId }) => {
+    if (!awsId) return [`${name} was never read. Give it an access that works where the costs run now, or delete it there, and move them then.`];
+    return ways.some((way) => way.awsId === awsId) ? [] : [`Nothing chosen here gets into ${name}, AWS account ${awsId}`];
+  }) };
+}
 
-  /** What is not on the board yet. What was ticked stays ticked. */
+/** The accounts of a board with more ways in. One that gets into an account that is there takes the place of what it had, and the rest of its settings stay; the others are new accounts. */
+function withWays({ accounts, settings }, ways, create) {
+  const into = new Map(accounts.map(({ id, awsId }) => [id, ways.find((way) => way.awsId === awsId)]));
+  return [...settings.accounts.map((account) => into.get(account.id) ? { ...account, credentials: into.get(account.id).credentials } : account), ...ways.filter((way) => ![...into.values()].includes(way)).map(create)];
+}
+
+/** The choice of accounts to follow, several at once: the first ones, more of them, or in a move those of the machine `from`. `take(put)` saves them and answers whether it did; `put(costs)` are the accounts then, together with those that are followed already. */
+export function accountChoice(ctx, { label, from = null, take }) {
+  const own = el("div", { className: "aws-ways" }), more = el("div", { className: "atab-stack aws-ways" }), othersTitle = el("summary", { testid: "aws-other-ways" }), none = hint();
+  const others = el("details", { className: "aws-policy" }, othersTitle, more), choices = el("div", { className: "atab-stack" }, own, none, others), { name, local } = ctx.machine();
+  const restricted = hint(`Only the admin of ${name} can use its role or its profiles.`), problems = el("ul", { className: "aws-error", attrs: { role: "alert" }, testid: "aws-choice-problems" }), state = el("small", { attrs: { role: "status" } });
+  const roles = Object.assign(textarea(2), { placeholder: ROLE_LIKE }), external = input("text", { maxLength: 1224 }), base = select(), often = intervals(60), instant = instantSwitch(true), repair = hint();
+  const secrets = makeButton("Secret accounts of this project…", "aws-secrets", () => openSecretScope("project", ctx.project().id, ctx.project().name).catch((error) => toast.error(error.message)));
+  let ways = [], offered = "";
+  const listOf = (some, legend) => checklist(legend, "aws-way", some.map((way) => [way.key, wayWords(way)]));
+
+  /** What is not on the board yet, first what is meant for this project. The first accounts most likely are those attached to it. What was ticked stays ticked. */
   function offer() {
-    const { name, local } = ctx.machine(), used = (ctx.costs()?.settings.accounts ?? []).map(({ credentials }) => keyOf(credentials)), chosen = choices ? ticked(choices) : [], taker = base.value;
+    const costs = ctx.costs(), used = (costs?.settings.accounts ?? []).map(({ credentials }) => keyOf(credentials)), unread = (costs?.accounts ?? []).filter(({ check }) => check?.error).map(({ id }) => id), chosen = ticked(choices), taker = base.value;
+    repair.hidden = !unread.length;
+    repair.textContent = `${accountWords(unread)} cannot be read. What you choose here for the same AWS account replaces what it gets in with, and nothing else about it changes.`;
     ways = waysIn(ctx.options(), ctx.machine());
-    const free = ways.filter(({ key }) => !used.includes(key)), now = JSON.stringify(free);
+    const free = ways.filter(({ key }) => !used.includes(key)), meant = free.filter((way) => way.ofProject), rest = free.filter((way) => !way.ofProject), now = JSON.stringify(free);
     restricted.hidden = ctx.options().machineCredentials;
     if (now === offered) return;
     offered = now;
-    choices = checklist("Follow these", "aws-way", free.map((way) => [way.key, wayWords(way)]));
-    tick(choices, free.length === 1 ? [free[0].key] : chosen);
-    list.replaceChildren(choices);
-    list.hidden = !free.length;
-    none.textContent = free.length ? "" : `There is no ${used.length ? "other " : ""}AWS account in Secrets${local ? "" : ` of ${name}`} for this project.`;
+    own.replaceChildren(listOf(meant, "AWS accounts to follow, one or more"));
+    more.replaceChildren(listOf(rest, "Not attached to this project, its workspace or its cluster"));
+    tick(choices, chosen.length || costs ? chosen : meant.filter(({ attached }) => attached).map(({ key }) => key));
+    own.hidden = !meant.length;
+    others.hidden = !rest.length;
+    if (!meant.length) others.open = true;
+    othersTitle.textContent = `Others on ${name} (${rest.length})`;
+    none.hidden = meant.length > 0;
+    none.textContent = local ? `No ${used.length ? "other " : ""}AWS account in Secrets is attached to this project, its workspace or its cluster.` : `${name} has no ${used.length ? "other " : ""}AWS account that is meant for this project. Share one with the project's cluster in Secrets, and it can be chosen here.`;
     base.replaceChildren(...ways.map((way) => new Option(wayWords(way), way.key)));
     if (ways.some(({ key }) => key === taker)) base.value = taker;
     secrets.hidden = !local;
@@ -108,8 +137,14 @@ export function accountChoice(ctx, label, take) {
     const keys = ticked(choices), arns = roles.value.split(/[\s,]+/).filter(Boolean), taker = ways.find(({ key }) => key === base.value);
     if (arns.length && !taker) throw new Error("There is nothing to take a role with");
     const chosen = [...ways.filter(({ key }) => keys.includes(key)), ...arns.map((roleArn) => ({ title: roleName(roleArn), credentials: { kind: "role", roleArn, externalId: external.value.trim(), base: taker.credentials } }))];
-    if (!chosen.length) throw new Error("Choose at least one AWS account");
+    if (!chosen.length && !from) throw new Error("Choose at least one AWS account");
     return chosen;
+  }
+
+  /** What was chosen, tried. An account that cannot be read any more may get another way in. */
+  async function tryAll(chosen) {
+    const found = await getIn(ctx, chosen, from ? [] : (ctx.costs()?.accounts ?? []).filter(({ check }) => !check?.error));
+    return from && !found.wrong.length ? getInAgain(ctx, from.costs(), found.ways) : found;
   }
 
   const newAccount = ({ title, credentials }, { account } = ctx.options()) => ({ id: crypto.randomUUID(), name: title.slice(0, 120), ...account, credentials, scanSeconds: Number(often.value), security: { ...account.security, instant: instant.input.checked } });
@@ -119,9 +154,10 @@ export function accountChoice(ctx, label, take) {
     problems.replaceChildren();
     button.disabled = true;
     state.textContent = "Getting into AWS…";
-    const wrong = await whatIsWrong(ctx, chosen);
+    const { ways: found, wrong } = await tryAll(chosen);
     problems.replaceChildren(...wrong.map((text) => el("li", { dir: "auto" }, text)));
-    if (!wrong.length && await take(chosen.map((way) => newAccount(way)))) { roles.value = ""; tick(choices, []); }
+    state.textContent = wrong.length ? "" : "Saving…";
+    if (!wrong.length && await take((costs = { accounts: [], settings: { accounts: [] } }) => withWays(costs, found, (way) => newAccount(way)))) { roles.value = ""; tick(choices, []); }
     button.disabled = false;
     state.textContent = "";
   }
@@ -129,9 +165,9 @@ export function accountChoice(ctx, label, take) {
   offer();
   return {
     offer,
-    element: el("div", { className: "atab-stack", testid: "aws-choice" }, list, none, restricted, actions(secrets), readingPolicy(ctx.options()),
+    element: el("div", { className: "atab-stack", testid: "aws-choice" }, repair, choices, restricted, actions(secrets), readingPolicy(ctx.options()),
       el("details", { className: "aws-policy" }, el("summary", { testid: "aws-roles" }, "Take IAM roles, in other accounts too"), el("div", { className: "atab-stack" }, field("Roles, one in each line", roles, "aws-role-arns", "Each role has to trust the user or the role that takes it."), grid(field("Taken with", base, "aws-role-base"), field("External ID", external, "aws-role-external", "Only if the roles ask for one.")))),
-      short(field("Read them", often, "aws-choice-often", "What runs, what it costs and what changed. This is free.")), instant.row, instantPolicy(ctx.options()), problems, actions(button, state)),
+      !from && [short(field("Read them", often, "aws-choice-often", "What runs, what it costs and what changed. This is free.")), instant.row], instantPolicy(ctx.options()), problems, actions(button, state)),
   };
 }
 
@@ -145,12 +181,12 @@ function accessResults({ account, region, sources }) {
 
 /** `asked()` says what a test of the access has to try: a region chosen by hand, and whether the bill is read. */
 function accessPart(ctx, { credentials }, asked) {
-  const { roleArn = "", externalId = "", base = credentials } = credentials, ways = waysIn(ctx.options(), ctx.machine()), source = select(ways.map((way) => [way.key, wayWords(way)]));
+  const { roleArn = "", externalId = "" } = credentials, base = baseOf(credentials), offered = waysIn(ctx.options(), ctx.machine()), isOffered = offered.some(({ key }) => key === keyOf(base));
+  const ways = isOffered ? offered : [{ key: keyOf(base), credentials: base }, ...offered], source = select(ways.map((way) => [way.key, way.title ? wayWords(way) : "Keep what it has now"]));
   const role = input("text", { maxLength: 600, value: roleArn, placeholder: ROLE_LIKE }), external = input("text", { maxLength: 1224, value: externalId }), results = el("div", { className: "aws-access", attrs: { role: "status" }, testid: "aws-access" });
   source.value = keyOf(base);
   function read() {
     const way = ways.find(({ key }) => key === source.value), arn = role.value.trim();
-    if (!way) throw new Error("Choose what to get into AWS with");
     if (arn) roleName(arn);
     return { credentials: arn ? { kind: "role", roleArn: arn, externalId: external.value.trim(), base: way.credentials } : way.credentials };
   }
@@ -239,7 +275,7 @@ function scopePart({ tag, members, regions }) {
 function accountEditor(ctx, account) {
   const name = input("text", { maxLength: 120, value: account.name, dir: "auto" }), times = timesPart(ctx, account), scope = scopePart(account), security = securityPart(ctx, account), access = accessPart(ctx, account, () => ({ region: scope.region(), bill: times.bill() }));
   return {
-    element: el("div", { className: "atab-stack" }, short(field("Name", name, "aws-account-name")), times.element, security.element, access.element, scope.element),
+    element: el("div", { className: "atab-stack" }, short(field("Name", name, "aws-account-name")), access.element, times.element, security.element, scope.element),
     read() {
       if (!name.value.trim()) throw new Error("Give the account a name");
       return { name: name.value.trim(), ...times.read(), ...security.read(), ...access.read(), ...scope.read() };
@@ -266,11 +302,11 @@ export function createAccounts(ctx) {
     };
   }
   const list = createEditList({ testid: "aws-followed", adds: [], empty: "", fewest: 1, describe, createEditor: (account) => accountEditor(ctx, account), save: (edit) => ctx.save((settings) => withAccounts(settings, edit(settings.accounts))) });
-  const choice = accountChoice(ctx, "Add", async (added) => {
-    const saved = await ctx.save(({ accounts }) => ({ accounts: [...accounts, ...added] }));
+  const choice = accountChoice(ctx, { label: "Add", async take(put) {
+    const saved = await ctx.save(() => ({ accounts: put(ctx.costs()) }));
     if (saved) choose(false);
     return saved;
-  });
+  } });
   const adding = el("div", { className: "aws-adding" }, choice.element), add = makeButton("Add AWS accounts", "aws-followed-add", () => choose(adding.hidden));
   function choose(open) {
     adding.hidden = !open;

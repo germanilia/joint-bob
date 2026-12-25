@@ -3,7 +3,7 @@
 // the account only the lists it can have changed are read again, which takes a second.
 import type { DatabaseSync } from "node:sqlite";
 import { mapWithConcurrency } from "../concurrency.js";
-import { isSecretAccountAllowedForProject } from "../secrets.js";
+import { isSecretAccountAllowedForProject, isSecretAccountMeantForProject } from "../secrets.js";
 import { callerIdentity } from "./access.js";
 import { awsClient, type AwsClient } from "./aws-client.js";
 import { continueDaily, dailyAnomalies, fromAws, liveAnomalies, mergeAnomalies, newRegions, type Anomaly } from "./anomalies.js";
@@ -264,6 +264,8 @@ async function readUsage(check: Check, { known: regions, every }: Regions, previ
   return usage;
 }
 
+const labelOf = (kind: string): string => COLLECTORS.find(({ id }) => id === kind)!.label;
+
 /** What to say about the lists that could not be read. A closed region is worth a word where it matters: chosen by hand, with something on the bill, or when no other is left. */
 function listProblem({ settings: { regions }, state }: Check, billed: BilledUsage[], known: string[], failures: InventoryFailure[]): string | null {
   const wanted = regions.mode === "chosen" ? regions.chosen : billed.filter((line) => line.usd > 0).map((line) => line.region), first = failures[0];
@@ -271,7 +273,7 @@ function listProblem({ settings: { regions }, state }: Check, billed: BilledUsag
   return [
     ...(state.sweepError ? [`The account's regions could not be listed: ${state.sweepError}`] : []),
     ...(closed.length ? [`Your organization keeps ${closed.join(", ")} closed with a service control policy, so what runs there cannot be listed. What is billed there counts at its usual day.`] : []),
-    ...(first ? [`${failures.length === 1 ? "One list" : `${failures.length} lists`} could not be read. ${first.kind} in ${first.region}: ${first.error}`] : []),
+    ...(first ? [`${failures.length === 1 ? "One list" : `${failures.length} lists`} could not be read (${[...new Set(failures.map(({ kind }) => labelOf(kind)))].join(", ")}), so something that runs there can be missing. ${first.region}: ${first.error}`] : []),
   ].join(" ") || null;
 }
 
@@ -383,10 +385,10 @@ function findAnomalies(check: Check, live: LiveRate, reported: Anomaly[], billed
   return { all, found: all.filter((item) => !before.has(item.id)) };
 }
 
-/** An account in Secrets can be taken away from a project after its costs were set up. */
-function assertAvailable({ projectId, settings: { credentials } }: Check): void {
-  const source = baseOf(credentials);
-  if (source.kind === "account" && !isSecretAccountAllowedForProject(source.accountId, projectId)) throw new Error("The AWS account in Secrets is not available to this project any more");
+/** An account in Secrets can be taken away from a project after its costs were set up. Where nobody of this machine set them up, it has to be meant for the project. */
+function assertAvailable({ projectId, ownerAccountId, settings: { credentials } }: Monitor): void {
+  const source = baseOf(credentials), isAvailable = ownerAccountId === null ? isSecretAccountMeantForProject : isSecretAccountAllowedForProject;
+  if (source.kind === "account" && !isAvailable(source.accountId, projectId)) throw new Error("The AWS account in Secrets is not available to this project any more");
 }
 
 /** Who the credentials belong to. Costs of another account must not be mixed into what was kept so far, and those of an account that is on the board already are not counted twice. */
@@ -394,7 +396,7 @@ async function identify(check: Check): Promise<void> {
   const { db, id, aws } = check, account = await callerIdentity(aws), same = othersOnBoard(check).find((other) => other.state.account?.id === account.id);
   if (same) throw new Error(`These credentials belong to AWS account ${account.id}, which is on this board already as "${same.settings.name}". So that nothing counts twice, it is not read here.`);
   if (check.state.account && check.state.account.id !== account.id) {
-    forgetHistory(db, id);
+    forgetHistory(db, id, check.now);
     check.state = getMonitor(db, id)!.state;
   }
   check.state.account = account;
@@ -430,7 +432,7 @@ async function keepReading(check: Check, live: LiveRate, previous: LiveRate | nu
 export async function readAwsCosts(db: DatabaseSync, monitor: Monitor, billing: boolean, now: number): Promise<Reading> {
   const check = checkOf(db, monitor, now), { id, settings } = check;
   try {
-    assertAvailable(check);
+    assertAvailable(monitor);
     await identify(check);
     if (billing) lookEverywhere(check);
     const billedNow = settings.bill.enabled && (billing || billingDue(check)), reported = billedNow ? await refreshBilling(check) : [];

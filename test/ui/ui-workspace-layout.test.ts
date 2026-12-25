@@ -87,8 +87,8 @@ test("the app is a sidebar of places, a list and the content: Inbox lists Needs 
     assert.equal(await visible(id), true, `${id} is in the column`);
   }
   assert.deepEqual(
-    await page.locator('[data-testid="workspace-places"] > .ws-place > .ws-place-label').allInnerTexts(),
-    ["New", "Home", "Inbox", "Projects", "Automations", "More"],
+    await page.locator('[data-testid="workspace-places"] .ws-place > .ws-place-label').allInnerTexts(),
+    ["New", "Home", "Inbox", "Projects", "Automations", "Control panel", "More"],
   );
   assert.equal(await visible("workspace-groups"), false, "Home has no list beside it");
   await page.getByTestId("workspace-inbox-button").click();

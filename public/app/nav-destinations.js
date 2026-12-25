@@ -7,6 +7,7 @@ const PLACES = [
   { id: "projects", label: "Projects", source: "#workspaceProjectsButton" },
   { id: "bob", label: "Bob", source: "#openControlCenterButton", badge: "#openControlCenterButton .control-icon-badge" },
   { id: "automations", label: "Automations", source: "#workspaceAutomationsButton" },
+  { id: "control-panel", label: "Control panel", source: "#controlPanel:not([hidden]) > .ws-place" },
   { id: "project-knowledge", label: "Project knowledge", source: "#workspaceProjectKnowledgeButton" },
   { id: "costs", label: "Costs", source: "#workspaceMorePlaces > [data-usage-open]" },
   { id: "settings", label: "Settings", source: "#settingsButton" },
@@ -53,6 +54,6 @@ export function teamDestinations() {
 
 /** Every place, in the column's order. */
 export function navDestinations() {
-  const [home, inbox, projects, bob, automations, knowledge, costs, settings] = PLACES.map(place);
-  return [home, inbox, projects, bob, automations, ...tabPlaces(), knowledge, costs, settings].filter(Boolean);
+  const [home, inbox, projects, bob, automations, controlPanel, knowledge, costs, settings] = PLACES.map(place);
+  return [home, inbox, projects, bob, automations, controlPanel, ...tabPlaces(), knowledge, costs, settings].filter(Boolean);
 }

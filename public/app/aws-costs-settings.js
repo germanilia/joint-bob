@@ -2,6 +2,7 @@
 // counted, and what the AI does. Alerts, reports and the panels are changed where they are shown.
 import { dollars } from "./aws-cost-charts.js";
 import { accountChoice, createAccounts } from "./aws-costs-accounts.js";
+import { moveHere } from "./aws-costs-move.js";
 import { FROM_ZERO, listIn, MONEY, needed, numberIn, scheduleField, wholeTo } from "./aws-costs-fields.js";
 import { count, el } from "./aws-costs-format.js";
 import { card, field, input, select, switchRow, textarea } from "./automation-trigger.js";
@@ -11,14 +12,19 @@ import { toast } from "./shell.js";
 const grid = (...children) => el("div", { className: "atab-grid" }, children);
 const hint = (...children) => el("p", { className: "atab-hint" }, children);
 
-/** What sets the costs up: the accounts, and nothing else. The rest begins as most people want it. */
+/** What sets the costs up: the machine that reads them, where there are several, and the accounts. The rest begins as most people want it, or comes along from the machine that they run on now. */
 export function createStart(ctx) {
-  const choice = accountChoice(ctx, "Start", (accounts) => ctx.save(() => ({ accounts })));
-  return {
-    element: el("div", { className: "aws-view atab aws-settings", testid: "aws-start" }, el("section", { className: "atab-card aws-intro" }, el("h3", {}, "Follow this project's AWS costs"),
-      hint("What runs and what it costs right now, what is done in the account, and an alert as soon as something is unusual. Choose the AWS accounts; everything can be changed later."), choice.element)),
-    tools: [], offer: choice.offer, show() {}, update: choice.offer,
-  };
+  const from = ctx.from(), { name } = ctx.machine(), machines = select(), runsOn = field("Runs on", machines, "aws-start-machine", "The machine that reads AWS for this project. Choose one that is always on, and it goes on while yours is off. You see the costs and get the alerts here all the same.");
+  const choice = from ? accountChoice(ctx, { label: `Move to ${name}`, from, take: (put) => moveHere(ctx, from, put) }) : accountChoice(ctx, { label: "Start", take: (put) => ctx.save(() => ({ accounts: put() })) });
+  const [title, words] = from ? [`Move these costs to ${name}`, `${from.machine().name} reads them now. The accounts with their settings, the alerts and the planned reports move. What was read and told so far is forgotten, and so are the reports that were made.`]
+    : ["Follow this project's AWS costs", "What runs and what it costs right now, what is done in the account, and an alert as soon as something is unusual. Choose the AWS accounts; everything can be changed later."];
+  machines.addEventListener("change", () => void ctx.choose(machines.value));
+  function update() {
+    ctx.fillMachines(machines);
+    runsOn.hidden = machines.length < 2;
+    choice.offer();
+  }
+  return { element: el("div", { className: "aws-view atab aws-settings", testid: "aws-start" }, el("section", { className: "atab-card aws-intro" }, el("h3", {}, title), hint(words), runsOn, choice.element)), tools: [], offer: choice.offer, show() {}, update };
 }
 
 function limitsCard() {
@@ -54,7 +60,7 @@ function analysisCard(ctx) {
 }
 
 export function createCostSettings(ctx) {
-  const limits = limitsCard(), cards = [limits, billCard(), analysisCard(ctx)], accounts = createAccounts(ctx), followed = card("AWS accounts", "Each with its own access, and read as often as you want.", accounts.element);
+  const limits = limitsCard(), cards = [limits, billCard(), analysisCard(ctx)], accounts = createAccounts(ctx), followed = card("AWS accounts", "As many as you want, each with an access key or a role of its own.", accounts.element);
   const enabled = switchRow("Follow these costs", "Off keeps what was read and reads nothing more.", "aws-enabled"), problem = el("p", { className: "aws-error", attrs: { role: "alert" }, testid: "aws-settings-problem" }), save = makeButton("Save", "aws-settings-save", () => store(), "primary");
   const stop = makeTwoStepButton({ label: "Stop and forget everything read", armedLabel: "Forget it all?", testid: "aws-remove", onConfirm: () => ctx.remove() }), paid = hint();
   /** The settings the form was filled from, and what is in it that was not typed since. */

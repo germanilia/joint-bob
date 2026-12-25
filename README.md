@@ -384,11 +384,11 @@ Issues use each local repository's GitHub `origin` and the project's existing Gi
 
 ### AWS costs
 
-Choose **AWS costs** in a project's row menu to follow what the project costs in AWS, in one account or in several: what runs, what it costs right now, the forecast for the month, a breakdown by service, region, account or tag, jumps and unusual spending, and who changed what. The costs are calculated from what runs and what is used, every minute or as often as you choose for each account; AWS's own bill, which is hours behind, can be read as well.
+Open **Control panel** in the left bar and choose a project there to follow what it costs in AWS, in one account or in several: what runs, what it costs right now, the forecast for the month, a breakdown by service, region, account or tag, jumps and unusual spending, and who changed what. The costs are calculated from what runs and what is used, every minute or as often as you choose for each account; AWS's own bill, which is hours behind, can be read as well.
 
 It also tells you what looks suspicious, within seconds if you want: a new user, role, access key or Bedrock API key, the first GPU machine, a service nobody used before, an unknown IP address, secrets or databases used in an unusual way, and protection switched off. You can choose any other event to be told of. An AI explains the numbers and answers questions about them.
 
-It works with AWS access keys from Secrets, AWS CLI profiles, the IAM role of the EC2 instance the machine runs on, and IAM roles that one of these takes. Alerts go to Joint Bob, push notifications, ntfy or Telegram, and reports are made on request or by a schedule. AWS charges about $5 a month for each account at the default pace. See [docs/aws-costs.md](docs/aws-costs.md).
+It works with AWS access keys from Secrets, AWS CLI profiles, the IAM role of the EC2 instance the machine runs on, and IAM roles that one of these takes. You choose which of the machines that share the project reads AWS, such as a server that is always on. Alerts go to Joint Bob, push notifications, ntfy or Telegram, and reports are made on request or by a schedule. AWS charges about $5 a month for each account at the default pace. See [docs/aws-costs.md](docs/aws-costs.md).
 
 ## Conversation settings
 
