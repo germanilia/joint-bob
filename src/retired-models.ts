@@ -5,6 +5,8 @@ const retired = [
   /^claude-fable-5(?:[.-]1)?$/i,
   // Hyphenated IDs only: Kiro lists dotted claude-opus-5.5 and claude-sonnet-5.5 and has no 5.6 yet.
   /^claude-(?:opus|sonnet)-5-5(?:-\d{8})?$/i,
+  // Haiku 5.5 is listed; Kiro keeps its own dotted claude-haiku-4.5.
+  /^claude-haiku-4-5(?:-\d{8})?$/i,
   /^gpt-(?:4(?:\.|o(?:-|$))|5(?:$|-(?:mini|nano|pro)$|[.-](?:[1-5](?:[.-]|$)|6(?:[.-]|$))))/i,
   // Luna and Terra have no 6.2 release: gpt-6-luna and gpt-6.1-terra are the current ones of their tier and stay selectable.
   // fix: they were retired with their Sol and Astra siblings and vanished from the Pi model list (ilia-mac-2, 2026-12-09).

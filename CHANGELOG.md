@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.414.1 — 2026-12-25
+
+- **Model routing:** Claude Haiku 4.5 is no longer offered for new conversations or picked by Bob Auto, because Haiku 5.5 replaces it. Existing conversations can still resume, and Kiro keeps its own Haiku 4.5.
+
 ## 2.414.0 — 2026-12-25
 
 - **Talk on while Bob Master works.** Say **Open Chess and put it on the left half**, **Minimize Chess**, **Turn it down** or **Close Notes** while he writes a long text, and it is done at once beside that work, which goes on. Most of these take effect within half a second of your words. They used to end the work or to wait until it was over. A remark such as **that looks nice** no longer interrupts him either. This needs TypeSafe Jev as the decision provider.
