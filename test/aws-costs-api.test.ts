@@ -94,8 +94,11 @@ test("a project that is not set up has no costs, and the settings page has what 
   assert.deepEqual(await done({ action: "board", accounts: [], period: "last-30-days", watching: true }), { canChange: true, costs: null });
   assert.equal((await ask({ action: "status" })).body, null);
   assert.equal((await ask({ action: "check", accounts: [] })).status, 404);
-  const options = await done({ action: "options", timezone: TIMEZONE });
-  assert.deepEqual(options.secrets, [{ id: keyId, label: "Costs" }]);
+  const options = await done({ action: "options", timezone: TIMEZONE }), [other] = node.projects.filter(({ id }) => id !== project.id);
+  assert.deepEqual(options.secrets, [{ id: keyId, label: "Costs", ofProject: false, attached: false }]);
+  const ofProject = async (projectId: string) => (await done({ action: "options", projectId, timezone: TIMEZONE })).secrets.map((secret: any) => secret.ofProject);
+  assert.equal((await api(node, session, "PUT", `/secrets/scopes/project/${project.id}`, { accountIds: [keyId] })).status, 200);
+  assert.deepEqual([await ofProject(project.id), await ofProject(other.id)], [[true], [false]], "a key is of the project it is attached to");
   assert.deepEqual([options.machineCredentials, options.profiles, options.ntfy, options.telegram], [true, ["build", "default"], [{ id: ntfyId, name: "Phone" }], []]);
   assert.deepEqual([options.defaults.analysis.schedule.timezone, options.account.schedule.timezone], [TIMEZONE, TIMEZONE]);
   assert.ok(options.policy.Statement[0].Action.includes("ce:GetCostAndUsage"));
@@ -156,7 +159,7 @@ test("saving starts the first check, and an analysis follows it", async () => {
   assert.match(anomalies.find((item: any) => item.service === GLUE).explanation, /explained by the stand-in/);
   assert.deepEqual(suspicions.map((item: any) => `${item.kind}: ${item.title}`).sort(), SUSPICIOUS);
   assert.ok(suspicions.every((item: any) => item.explanation === `${item.kind}: explained by the stand-in.`), "the AI explains each of them");
-  assert.deepEqual(alerts.filter((alert: any) => alert.rule === "Something suspicious").map((alert: any) => alert.title).sort(), SUSPICIOUS.map((item) => item.slice(item.indexOf(": ") + 2)).sort());
+  assert.deepEqual(alerts.filter((alert: any) => alert.rule === "Something suspicious"), [], "nothing is told of what was done before the account was followed");
   assert.equal(runs.analysis.error, null);
   assert.match(analyses[0].answer.headline, /heading for/);
   assert.equal(paid.usd > 0 && paid.usd < 0.2, true, `what it paid AWS: ${paid.usd}`);
@@ -330,6 +333,20 @@ test("an account in Secrets that was taken away from the project is not used any
   db.close();
   await done({ action: "check", accounts: [] });
   assert.equal((await quiet()).accounts[0].check.error, null);
+});
+
+test("keys that were deleted are replaced one at a time, and the rest of the settings can be changed meanwhile", async () => {
+  const { accounts } = settings, [shop] = accounts, gone = await Promise.all(["Old shop", "Old build"].map((label) => saveKey(session, label, "AKIASAMPLE"))), withKey = (account: any, accountId: string) => ({ ...account, credentials: { kind: "account", accountId } });
+  const build = withKey({ ...shop, id: randomUUID(), name: "Build", enabled: false }, gone[1]);
+  await saved({ accounts: [withKey(shop, gone[0]), build] });
+  for (const id of gone) assert.equal((await api(node, session, "DELETE", `/secrets/accounts/${id}`)).status, 200);
+  await saved({ monthlyBudgetUsd: 700 });
+  await saved({ accounts: [shop, build] });
+  await done({ action: "check", accounts: [] });
+  assert.equal((await quiet()).accounts[0].check.error, null, "the first account is read again, though the second one has no key yet");
+  const taken = await save({ accounts: [shop, build, withKey({ ...build, id: randomUUID() }, randomUUID())] });
+  assert.deepEqual([taken.status, taken.body.error], [409, "An AWS access key chosen from Secrets was deleted, or you may not use it. Choose other credentials for that account."], "what is chosen now has to be there");
+  await saved({ accounts });
 });
 
 test("a member uses their own keys only, and sees nothing of another person's project", async () => {

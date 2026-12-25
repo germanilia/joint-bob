@@ -17,14 +17,21 @@
   body.aws-costs-page.aws-costs-page:not(.focus-ui) { --bob-fab-bottom: 24px; }
   .aws-costs-page .aws-card { padding-top: 44px; }
   .aws-costs-page .aws-card > .usage-heading { padding-inline: var(--aws-in); border-bottom: 0; }
-  .aws-costs-page .aws-card .usage-title h2 { font: 650 32px/1.15 var(--sans); letter-spacing: -0.028em; }
+  .aws-costs-page .aws-project .searchable-select-trigger { padding-right: 32px; font: 650 32px/1.15 var(--sans); letter-spacing: -0.028em; }
   .aws-costs-page .aws-body { padding-inline: var(--aws-in); }
 }
 
 .aws-card { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 100%; padding-top: 14px; }
 .aws-card > .usage-heading { padding: 0 18px; }
-.aws-card .usage-title h2 { overflow: hidden; max-width: 28ch; text-overflow: ellipsis; white-space: nowrap; }
+/* The project's name reads as the title it is; the arrow says that another one can be chosen there. */
+.aws-project { margin-inline: -8px; }
+.aws-project .searchable-select-trigger { width: auto; max-width: min(30ch, 100%); padding: 1px 28px 1px 8px; border: 0; border-radius: 9px; background-color: transparent; background-position: right 8px center; box-shadow: none; color: var(--heading); font: 650 17px/1.25 var(--sans); letter-spacing: -0.016em; }
+.aws-project .searchable-select-trigger:hover { background-color: var(--field); }
+.aws-project .searchable-select-popover:not(.sheet) { min-width: 320px; font-size: 14px; }
+.aws-project .searchable-select-popover:not(.sheet) .searchable-select-options { max-height: min(440px, 60dvh); }
 .aws-status { margin-left: 10px; color: var(--muted); font-weight: 400; letter-spacing: 0; text-transform: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.aws-runs-on { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.aws-runs-on select { min-width: 0; text-overflow: ellipsis; }
 .aws-card .usage-head-actions select { width: auto; max-width: 220px; min-height: 30px; padding-block: 3px; font-size: 12.5px; }
 .aws-body { container: aws / inline-size; overflow-y: auto; padding: 14px 18px 22px; overscroll-behavior: contain; }
 /* The last line can be scrolled clear of Bob's button, which on a phone is in this page and not over a tab bar. */
@@ -266,6 +273,8 @@ ul.aws-error { display: grid; gap: 4px; padding: 0; list-style: none; overflow-w
   .aws-card .usage-icon-button { width: 44px; height: 44px; }
   .aws-card .usage-head-actions { margin-left: auto; padding-bottom: 0; }
   .aws-card .usage-head-actions select { max-width: 132px; }
+  /* The machine's name needs the room more. */
+  .aws-card .aws-runs-on:not([hidden]) + select { max-width: 88px; }
   .aws-body { padding: 12px 12px calc(20px + env(safe-area-inset-bottom)); }
   .aws-panel { padding: 13px 14px 15px; }
   .aws-panel .aws-hero { font-size: 48px; }

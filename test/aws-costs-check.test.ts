@@ -19,6 +19,7 @@ import { openNodeDatabase } from "../src/node-database.js";
 import { addHistory, sampleAccount } from "./aws-costs-sample.js";
 import { emptyAccount, startFakeAws, type BillLine, type FakeAccount, type FakeEvent } from "./fake-aws.js";
 
+const NOBODY = { ownerAccountId: null, nodeIds: [] };
 const PROJECT = "shop", ACCOUNT = "6d1f0a3e-5b7c-4d2a-9e8f-0c1b2a3d4e5f", MINUTE = 60_000, NOW = Date.parse("2026-12-23T12:00:00Z");
 const EC2 = "Amazon Elastic Compute Cloud - Compute", BEDROCK = "Claude Sonnet (Amazon Bedrock Edition)", S3 = "Amazon Simple Storage Service";
 const near = (actual: number, expected: number, what: string): void => assert.ok(Math.abs(actual - expected) < 1e-3, `${what}: ${actual} is not ${expected}`);
@@ -50,7 +51,7 @@ function shop(): FakeAccount {
 /** A board with this one account. Without the watch (aws-costs-watch.test.ts) a check reads itself what was done. */
 function setUp(account: Partial<Followed> = {}, board: Partial<AwsCostSettings> = {}): void {
   const followed: Followed = { ...defaultAccount("UTC"), id: ACCOUNT, name: "Shop", credentials: { kind: "instance-role" }, bill: { enabled: true, hours: 8 }, security: { enabled: false, instant: false, expected: [] }, ...account };
-  saveBoard(db, PROJECT, null, { ...defaultSettings("UTC"), accounts: [followed], ...board }, NOW);
+  saveBoard(db, PROJECT, NOBODY, { ...defaultSettings("UTC"), accounts: [followed], ...board }, NOW);
 }
 const monitor = (): Monitor => getMonitor(db, ACCOUNT)!;
 const known = (at = NOW): Snapshot => snapshot(db, [monitor()], getBoard(db, PROJECT)!.settings.monthlyBudgetUsd, at);
@@ -283,7 +284,7 @@ test("what the credentials may not read is said, and everything else is still re
   const { live } = await check(NOW), { state } = monitor();
   assert.match(state.sources.activity!.error!, /not authorized to perform: cloudtrail:LookupEvents/);
   assert.match(state.sources.billing!.error!, /not authorized to perform: ce:GetCostAndUsage/);
-  assert.match(state.sources.resources!.error!, /The account's regions could not be listed: .* One list could not be read\. database in us-east-1/);
+  assert.match(state.sources.resources!.error!, /The account's regions could not be listed: .* One list could not be read \(Database\), so something that runs there can be missing\. us-east-1: /);
   assert.equal(state.check!.error, null);
   assert.equal(live.resources.length, 0, "without the bill and the regions only us-east-1 is known");
   const { awsAccounts: [{ notRead }] } = facts() as { awsAccounts: Array<{ notRead: string[] }> };
@@ -325,7 +326,7 @@ test("an address that is not found is looked up again, and what ran there is not
   const read = async (at: number) => { const { live, changes } = await check(at); return [live.hourly, changes.length, monitor().state.sources.resources!.error]; };
   assert.deepEqual(await read(NOW), [2, 0, null], "Lightsail is not offered anywhere, and the machines were found at the second try");
   lost.DescribeInstances = Infinity;
-  assert.deepEqual(await read(NOW + MINUTE), [2, 0, `One list could not be read. instance in eu-central-1: ${new URL(fake.url).host} did not answer (ENOTFOUND)`]);
+  assert.deepEqual(await read(NOW + MINUTE), [2, 0, `One list could not be read (EC2 instance), so something that runs there can be missing. eu-central-1: ${new URL(fake.url).host} did not answer (ENOTFOUND)`]);
   lost.DescribeInstances = 0;
   assert.deepEqual(await read(NOW + 2 * MINUTE), [2, 0, null]);
 });
@@ -352,14 +353,14 @@ test("a region that refuses what others allow is told about until it is read, an
   near(live.services.find((rate) => rate.service === BEDROCK)!.metered, 0.5, "use in another region");
   assert.deepEqual(events.map((event) => event.id), ["ours"]);
   const told = errors();
-  assert.match(told[0]!, /^One list could not be read\. database in us-west-2: .* rds:DescribeDBInstances/);
+  assert.match(told[0]!, /^One list could not be read \(Database\), so something that runs there can be missing\. us-west-2: .* rds:DescribeDBInstances/);
   assert.match(told[1]!, /^One region could not be read\. us-west-2: .* monitoring:GetMetricData/);
   assert.match(told[2]!, /^One region could not be read\. us-west-2: .* cloudtrail:LookupEvents/);
   // Nothing runs in that region, so the next checks do not ask it. It is still not known what is there.
   fake.refused.add("eks:* in us-east-1").add("ec2:DescribeVolumes in us-east-1");
   await check(NOW + 6 * MINUTE);
   assert.deepEqual(errors().slice(1), told.slice(1));
-  assert.match(errors()[0]!, /^3 lists could not be read\. kubernetes in us-east-1: /, "always in the same order");
+  assert.match(errors()[0]!, /^3 lists could not be read \(EKS cluster, EBS volume, Database\), so something that runs there can be missing\. us-east-1: /, "always in the same order");
   fake.refused.clear();
   await check(NOW + HOUR_MS);
   assert.deepEqual(errors(), [null, null, null]);
@@ -423,7 +424,7 @@ test("credentials of another account start a new history", async () => {
   fake.account.id = "999988887777";
   fake.account.bill = () => [];
   await check(NOW + MINUTE);
-  assert.equal(monitor().state.account!.id, "999988887777");
+  assert.deepEqual([monitor().state.account!.id, monitor().state.followedAt], ["999988887777", NOW + MINUTE]);
   assert.deepEqual(readBilled(db, ACCOUNT, "usage", "2026-09-01", "2026-12-24"), []);
 });
 

@@ -87,9 +87,9 @@ export function scheduleField(ctx, testid) {
 
 /** Where a message goes: the channels Joint Bob already has. */
 export function channelsField(ctx, testid) {
-  const { ntfy: servers, telegram: groups } = ctx.options(), row = (label, hint, name) => switchRow(label, hint, `${testid}-${name}`, true);
-  const inApp = row("In Joint Bob", "On the open pages of the machine that reads the costs, when a project is open in them.", "in-app"), push = row("Push notification", "To your devices that get this project's notifications.", "push");
-  const ntfy = row("ntfy", servers.length ? "" : "Add a server in Settings → Notifications first.", "ntfy"), telegram = row("Telegram", groups.length ? "" : "Connect a group to an assistant team on this machine first.", "telegram");
+  const { ntfy: servers, telegram: groups, machineCredentials: isAdmin } = ctx.options(), { name: machine } = ctx.machine(), row = (label, hint, name) => switchRow(label, hint, `${testid}-${name}`, true);
+  const inApp = row("In Joint Bob", "On the open pages of this machine and of the one that reads the costs, when a project is open in them.", "in-app"), push = row("Push notification", "To your devices that get this project's notifications.", "push");
+  const ntfy = row("ntfy", servers.length ? "" : `Add a server in Settings → Notifications on ${machine} first.`, "ntfy"), telegram = row("Telegram", groups.length ? "" : isAdmin ? `Connect a group to an assistant team on ${machine} first.` : `Only the admin of ${machine} can choose its groups.`, "telegram");
   const server = select(servers.map(({ id, name }) => [id, name])), topic = input("text", { maxLength: 64, placeholder: "aws-costs" }), group = select(groups.map(({ teamId, chatId, bot }) => [`${teamId} ${chatId}`, `@${bot}, group ${chatId}`]));
   const topicFields = el("div", { className: "atab-grid" }, field("Server", server, `${testid}-ntfy-server`), field("Topic", topic, `${testid}-ntfy-topic`)), groupField = field("Group", group, `${testid}-telegram-group`);
   const sync = () => { topicFields.hidden = !ntfy.input.checked; groupField.hidden = !telegram.input.checked; };

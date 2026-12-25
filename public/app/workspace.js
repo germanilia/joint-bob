@@ -12,7 +12,7 @@
 // listener, shortcut and test id stays with its element. Docs: docs/superpowers/specs/2026-11-10-ui-redo-paper-design.md.
 
 import { api } from "./api.js";
-import { initControlPlane, loadControlPlane } from "./control-plane.js";
+import "./control-panel.js";
 import "./recents-bar.js";
 import { addMasterInbox } from "./inbox-master.js";
 import { AUTOMATION_GROUPS } from "./automation-groups.js";
@@ -190,7 +190,7 @@ function syncPlaces() {
   const control = view === "control";
   // On Bob's page "Bob" is lit for his own chat; his other pages light their place in his sub-menu instead.
   const shown = currentControlView();
-  const active = body.classList.contains("costs-page") ? "costs" : control ? (shown === "automations" ? "automations" : shown === "live" ? "bob" : "") : body.classList.contains("ws-home") ? "home" : column;
+  const active = body.classList.contains("aws-costs-page") ? "control-panel" : body.classList.contains("costs-page") ? "costs" : control ? (shown === "automations" ? "automations" : shown === "live" ? "bob" : "") : body.classList.contains("ws-home") ? "home" : column;
   for (const placeButton of document.querySelectorAll(":is(.ws-places, .ws-side) [data-place]")) {
     const on = placeButton.dataset.place === active;
     placeButton.classList.toggle("on", on);
@@ -254,11 +254,9 @@ function syncRail() {
 }
 /** The person opens the bar; on a window with no room for it, the conversation and the details, the details close. */
 function openSidebar() {
-  if (!desktop.matches || !sidebarCollapsed()) return false;
+  if (!desktop.matches || !sidebarCollapsed()) return;
   byId("expandProjectsButton").click();
-  return true;
 }
-initControlPlane(openSidebar);
 addEventListener("resize", () => requestAnimationFrame(syncRail));
 byId("expandProjectsButton").addEventListener("click", () => {
   railOpened = true;
@@ -405,6 +403,8 @@ window.addEventListener("app-view-changed", () => {
 window.addEventListener("control-view-changed", syncPlaces);
 // Costs opened or closed as a page (usage-dashboard.js).
 window.addEventListener("workspace-places-changed", syncPlaces);
+// The Control panel opened or closed (aws-costs.js).
+window.addEventListener("aws-costs-page", syncPlaces);
 // The workspace search names places too ("Inbox", "Projects window", a project).
 window.addEventListener("workspace-place", (event) => {
   const name = event.detail?.place;
@@ -1606,7 +1606,6 @@ window.addEventListener("running-refreshed", () => {
   started = true;
   syncPerson();
   void loadMachine();
-  void loadControlPlane();
   syncColumn();
   scheduleGroupsRefresh(0);
 });

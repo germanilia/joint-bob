@@ -1,47 +1,34 @@
-// A project's AWS costs can be read by another machine that shares the project: the EC2 instance whose role may read the
-// account, while the person sits at their own computer. Their page asks through this machine, signed.
+// A project's AWS costs are read by one of the machines that share the project: the EC2 instance whose role may read the
+// account, or a server that is always on, while the person sits at their own computer. Their page asks through this machine.
 import { z } from "zod";
-import { listBoards } from "../aws-costs/store.js";
-import { runAsAccount } from "../account-context.js";
+import { getBoard, listBoards } from "../aws-costs/store.js";
 import { getClusterNode, type ClusterPeer } from "../cluster.js";
-import { signClusterRequest } from "../cluster-protocol.js";
 import { isTrustedTwin } from "../cluster-sharing-policy.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
-import { adminAccountId, ownerAsActor } from "../ownership.js";
-import { peerFetch } from "../relay/transport.js";
+import { adminAccountId } from "../ownership.js";
 import { getProject } from "../store.js";
-import { AwsCostError, costCommandSchema, runCostCommand, type Caller, type CostCommand } from "./aws-cost-commands.js";
+import { costCommandSchema, runCostCommand, type Caller, type CostCommand } from "./aws-cost-commands.js";
+import { asPerson, awsCostDatabase } from "./aws-cost-database.js";
+import { takeAlert, takenAlertSchema } from "./aws-cost-delivery.js";
+import { askMachine, AwsCostError, COMMANDS, PROJECTS } from "./aws-cost-link.js";
 import { costStatus, type CostStatus } from "./aws-cost-view.js";
-import { awsCostDatabase } from "./aws-cost-database.js";
-import { peerSnapshot } from "./peer-snapshots.js";
+import { peerMayRunHere } from "./cluster-helpers.js";
+import { peerSnapshot, storedPeerSnapshot } from "./peer-snapshots.js";
 import { listRuntimePeers } from "./runtime-peers.js";
 
-const TARGET = "/api/cluster/v2/aws-costs";
 /** The AI writes a draft while the person waits, an access test asks AWS about twenty times, and other settings and an end wait for the check under way. */
 const PATIENCE_MS: Partial<Record<CostCommand["action"], number>> = { draft: 150_000, "test-access": 90_000, save: 90_000, remove: 90_000 };
 
-/** `admin`: the person who asks is the admin of the machine that signs. Only a twin's word on it counts. */
+/** `admin`: the person who asks is the admin of the machine that signs. */
 const signedCommandSchema = z.object({ command: costCommandSchema, admin: z.boolean() }).strict();
 
-const PROJECTS_TARGET = `${TARGET}/projects`;
-
-async function signedPost(peer: ClusterPeer, target: string, content: object, patience: number): Promise<Awaited<ReturnType<typeof peerFetch>>> {
-  const local = await getClusterNode(), body = Buffer.from(JSON.stringify(content));
-  try {
-    return await peerFetch(new URL(target, peer.url), {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(patience), body,
-      headers: { "Content-Type": "application/json", Authorization: signClusterRequest(await clusterV2Database(), local.id, peer.id, "POST", target, body) },
-    }, peer.id);
-  } catch { throw new AwsCostError(503, `${peer.name} did not answer`); }
-}
-
 async function signedCostCommand(peer: ClusterPeer, command: CostCommand, admin: boolean): Promise<unknown> {
-  const reply = await signedPost(peer, TARGET, { command, admin }, PATIENCE_MS[command.action] ?? 20_000);
-  // Up to 2.406 a project had one AWS account and no board, and that machine does not know the word.
-  if (reply.status === 400 && command.action === "board") throw new AwsCostError(409, `${peer.name} runs an older Joint Bob. Update it to see its AWS costs from here.`);
-  const answer = await reply.json() as { error?: string } | null;
-  if (!reply.ok) throw new AwsCostError(reply.status, answer?.error ?? `${peer.name} refused the request`);
-  return answer;
+  try { return await askMachine(peer, COMMANDS, { command, admin }, PATIENCE_MS[command.action]); }
+  catch (error) {
+    // Up to 2.406 a project had one AWS account and no board, and that machine does not know the word.
+    if ((error as AwsCostError).status === 400 && command.action === "board") throw new AwsCostError(409, `${peer.name} runs an older Joint Bob. Update it to see its AWS costs from here.`);
+    throw error;
+  }
 }
 
 /** Runs a command where the costs are read: on this machine, or on another one that shares the project. */
@@ -54,29 +41,55 @@ export async function dispatchCostCommand(nodeId: string | undefined, command: C
   return signedCostCommand(peer, { ...command, projectId: project.id }, caller.admin);
 }
 
-/** A command from another machine. A twin belongs to the same person, so its admin acts as the admin here; any other machine may look. */
-export async function receiveCostCommand(peerId: string, body: unknown): Promise<unknown> {
-  const { command, admin } = signedCommandSchema.parse(body);
-  if (!(await listRuntimePeers(command.projectId)).some((peer) => peer.id === peerId)) throw new AwsCostError(403, "This project is not shared with your machine");
-  const mine = admin && isTrustedTwin(await clusterV2Database(), (await getClusterNode()).id, peerId);
-  if (!mine) return runCostCommand(command, { accountId: null, admin: false, write: false });
-  return runAsAccount(ownerAsActor(undefined), () => runCostCommand(command, { accountId: adminAccountId() ?? null, admin: true, write: true }));
+/** Refuses a machine that does not share the project. */
+async function assertShared(projectId: string, peerId: string): Promise<void> {
+  if (!(await listRuntimePeers(projectId)).some((peer) => peer.id === peerId)) throw new AwsCostError(403, "This project is not shared with your machine");
 }
 
-export interface CostMachine { id: string; name: string; local: boolean; /** The same person's machine: its costs can be changed from here. */ twin: boolean; costs: CostStatus | null; /** Why it could not be asked. */ error: string | null }
+const LOOKING: Caller = { accountId: null, admin: false, write: false, nodeId: null };
+
+/** Whom the admin of another machine acts for here. A twin belongs to the same person, so they are the admin here too. At any other machine that may run its automations here they act for whoever set the costs up. */
+async function callerAt(peerId: string, projectId: string): Promise<Caller> {
+  const twin = isTrustedTwin(await clusterV2Database(), (await getClusterNode()).id, peerId);
+  return { accountId: twin ? adminAccountId() ?? null : getBoard(await awsCostDatabase(), projectId)?.ownerAccountId ?? null, admin: twin, write: true, nodeId: peerId };
+}
+
+/** A command from another machine. Whoever is not its admin may only look, and so may everyone at a machine that this one takes no work from. */
+export async function receiveCostCommand(peerId: string, body: unknown): Promise<unknown> {
+  const { command, admin } = signedCommandSchema.parse(body);
+  await assertShared(command.projectId, peerId);
+  const project = await getProject(command.projectId);
+  if (!project) throw new AwsCostError(404, "Project not found");
+  if (!admin || !await peerMayRunHere(peerId, "automations")) return runCostCommand(command, LOOKING);
+  const caller = await callerAt(peerId, project.id);
+  return asPerson(caller.accountId, () => runCostCommand(command, caller));
+}
+
+/** An alert about costs that another machine reads, whose settings were saved from here. */
+export async function receiveCostAlert(peerId: string, body: unknown): Promise<{ reached: boolean }> {
+  const alert = takenAlertSchema.parse(body);
+  await assertShared(alert.projectId, peerId);
+  return { reached: await takeAlert(alert) };
+}
+
+export interface CostMachine { id: string; name: string; local: boolean; costs: CostStatus | null; /** Why it could not be asked. */ error: string | null }
+
+/** Which machine follows a project decides what the page and the left bar show, so a machine whose last answer may be out of date in this gets longer for a new one than the second it otherwise has. */
+const FOLLOWS_WAIT_MS = 5_000;
+const didNotAnswer = (error: unknown): boolean => (error as AwsCostError).status === 503;
 
 /** The machines that share a project, and which of them follow its AWS costs. */
 export async function costMachines(id: string, caller: Caller): Promise<CostMachine[]> {
   const project = await getProject(id);
   if (!project) throw new AwsCostError(404, "Project not found");
-  const local = await getClusterNode(), db = await clusterV2Database(), command: CostCommand = { action: "status", projectId: project.id };
+  const local = await getClusterNode(), command: CostCommand = { action: "status", projectId: project.id }, scope = `aws-costs:${project.id}`;
   const others = (await listRuntimePeers(project.id)).map(async (peer): Promise<CostMachine> => {
-    const machine = { id: peer.id, name: peer.name, local: false, twin: isTrustedTwin(db, local.id, peer.id) };
-    const ask = () => signedCostCommand(peer, command, caller.admin) as Promise<CostStatus | null>;
-    try { return { ...machine, costs: (await peerSnapshot(`aws-costs:${project.id}`, peer.id, ask, { unreachable: (error) => (error as AwsCostError).status === 503 })).value, error: null }; }
+    const machine = { id: peer.id, name: peer.name, local: false };
+    const ask = () => signedCostCommand(peer, command, caller.admin) as Promise<CostStatus | null>, waitMs = await storedPeerSnapshot(scope, peer.id) ? undefined : FOLLOWS_WAIT_MS;
+    try { return { ...machine, costs: (await peerSnapshot(scope, peer.id, ask, { waitMs, unreachable: didNotAnswer })).value, error: null }; }
     catch (error) { return { ...machine, costs: null, error: (error as Error).message }; }
   });
-  return [{ id: local.id, name: local.name, local: true, twin: true, costs: await runCostCommand(command, caller) as CostStatus | null, error: null }, ...await Promise.all(others)];
+  return [{ id: local.id, name: local.name, local: true, costs: await runCostCommand(command, caller) as CostStatus | null, error: null }, ...await Promise.all(others)];
 }
 
 export interface FollowedProject extends CostStatus { projectId: string; name: string }
@@ -102,12 +115,8 @@ export async function followedProjectsFor(peerId: string): Promise<FollowedProje
 export async function followedProjectsEverywhere(): Promise<{ projects: FollowedProject[]; complete: boolean }> {
   let complete = true;
   const others = await Promise.all((await listRuntimePeers()).map(async (peer) => {
-    const ask = async () => {
-      const reply = await signedPost(peer, PROJECTS_TARGET, {}, 20_000);
-      if (!reply.ok) throw new AwsCostError(reply.status, `${peer.name} refused the request`);
-      return await reply.json() as FollowedProject[];
-    };
-    try { return (await peerSnapshot("aws-costs-projects", peer.id, ask, { unreachable: (error) => (error as AwsCostError).status === 503 })).value; }
+    const ask = () => askMachine(peer, PROJECTS, {}) as Promise<FollowedProject[]>;
+    try { return (await peerSnapshot("aws-costs-projects", peer.id, ask, { waitMs: FOLLOWS_WAIT_MS, unreachable: didNotAnswer })).value; }
     catch (error) {
       // A machine with an older Joint Bob does not know the address, and has nothing to say.
       if ((error as AwsCostError).status !== 404) complete = false;

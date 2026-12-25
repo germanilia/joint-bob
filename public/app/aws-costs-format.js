@@ -1,4 +1,5 @@
 // Words, amounts and small pieces shared by the views of the AWS costs page.
+import { NO_RESPONSE } from "./api.js";
 import { dollars } from "./aws-cost-charts.js";
 import { eventWords } from "./aws-costs-events.js";
 import { makeButton } from "./relay-ui.js";
@@ -42,6 +43,9 @@ export const SUSPICIONS = {
   new: "New services and regions", gpu: "GPU machines", usage: "Unusual usage", address: "Unknown IP addresses", secrets: "Secrets", database: "Databases", identity: "New users, keys and rights", signin: "Sign-ins", refused: "Refused requests",
   protection: "Protection switched off", public: "Open to the internet", guardduty: "GuardDuty findings",
 };
+
+/** Why a machine did not do something, in its own words. */
+export const whyNot = (error) => error.status ? error.cause.message : NO_RESPONSE;
 
 export const HOURS_PER_MONTH = 730;
 export const anHour = (usd) => `${dollars(usd)}/h`;

@@ -35,6 +35,9 @@ test("built-in UI flows exclude admin-only places for non-admin users", async ()
     const adminMatch = await matchUiFlow({ db, session: admin, message: "open bob master settings", recentChat: [], threshold: 0.7 });
     assert.equal(adminMatch?.flow.id, "ui.settings-bob-master");
     assert.deepEqual(adminMatch?.flow.steps, [{ do: "open", place: "Bob Master" }]);
+
+    const panel = await matchUiFlow({ db, session: member, message: "Open control panel", recentChat: [], threshold: 0.7 });
+    assert.deepEqual(panel?.flow.steps, [{ do: "open", place: "Control panel" }]);
   } finally {
     db.close();
   }

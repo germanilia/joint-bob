@@ -17,6 +17,8 @@ export type Source = typeof SOURCES[number];
 export interface SourceStatus { at: number; error: string | null }
 
 export interface MonitorState {
+  /** Since when it is followed. Not known of an account that was added before this was kept. */
+  followedAt?: number;
   account?: { id: string; arn: string };
   check?: { at: number; ms: number; error: string | null };
   sources: Partial<Record<Source, SourceStatus>>;
@@ -53,7 +55,7 @@ export interface MonitorState {
   /** Requests this feature paid AWS for in a month. */
   paid: { month: string; costExplorer: number; metrics: number };
 }
-export const emptyState = (): MonitorState => ({ sources: {}, billedBy: {}, accountNames: {}, forecast: [], unitCosts: [], sweptRegions: [], closed: { at: 0, regions: [] }, unread: { usage: [], activity: [] }, trail: {}, paid: { month: "", costExplorer: 0, metrics: 0 } });
+export const emptyState = (followedAt?: number): MonitorState => ({ followedAt, sources: {}, billedBy: {}, accountNames: {}, forecast: [], unitCosts: [], sweptRegions: [], closed: { at: 0, regions: [] }, unread: { usage: [], activity: [] }, trail: {}, paid: { month: "", costExplorer: 0, metrics: 0 } });
 
 /** Whether the bill is an organization's. Of its other accounts only the bill is known: nothing in them can be listed. */
 export const severalAccounts = (state: MonitorState): boolean => Object.keys(state.accountNames).length > 1;
@@ -88,9 +90,11 @@ export interface BoardRuns {
   reports: Record<string, SourceStatus>;
 }
 
+/** Whom the work on a board is done for: the person who saved it last. The other machines it was ever saved from tell their people of alerts too. */
+export interface Owner { ownerAccountId: string | null; nodeIds: string[] }
 /** One AWS account on a board. `id` is what the board calls it; which AWS account that is, only its credentials tell. */
-export interface Monitor { id: string; projectId: string; ownerAccountId: string | null; settings: AccountSettings; state: MonitorState; runs: MonitorRuns; /** When the board was saved. */ updatedAt: number }
-export interface Board { projectId: string; ownerAccountId: string | null; settings: AwsCostSettings; runs: BoardRuns; createdAt: number; updatedAt: number }
+export interface Monitor extends Owner { id: string; projectId: string; settings: AccountSettings; state: MonitorState; runs: MonitorRuns; /** When the board was saved. */ updatedAt: number }
+export interface Board extends Owner { projectId: string; settings: AwsCostSettings; runs: BoardRuns; createdAt: number; updatedAt: number }
 
 /** What is kept about one account. `watch` is one entry with what is usual there (watch.ts). */
 export type AccountEntryKind = "change" | "event" | "anomaly" | "suspicion" | "watch";
@@ -135,6 +139,8 @@ export function ensureAwsCostSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS aws_cost_board_entries_recent ON aws_cost_board_entries(owner_id, kind, at);
     CREATE TABLE IF NOT EXISTS aws_prices (price_key TEXT PRIMARY KEY, usd REAL, read_at INTEGER NOT NULL);
   `);
+  // Up to 2.415 it was not kept from which machines a board was saved.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('aws_cost_boards') WHERE name='node_ids'").get()) db.exec("ALTER TABLE aws_cost_boards ADD COLUMN node_ids TEXT NOT NULL DEFAULT '[]'");
   moveFirstMonitors(db);
 }
 
@@ -170,9 +176,9 @@ function moveFirstMonitors(db: DatabaseSync): void {
 
 // ---- boards and the accounts on them ----
 
-interface BoardRow { project_id: string; owner_account_id: string | null; settings: string; runs: string; created_at: number; updated_at: number }
-const BOARD_COLUMNS = "project_id, owner_account_id, settings, runs, created_at, updated_at";
-const boardFrom = (row: BoardRow): Board => ({ projectId: row.project_id, ownerAccountId: row.owner_account_id, settings: JSON.parse(row.settings) as AwsCostSettings, runs: JSON.parse(row.runs) as BoardRuns, createdAt: row.created_at, updatedAt: row.updated_at });
+interface BoardRow { project_id: string; owner_account_id: string | null; node_ids: string; settings: string; runs: string; created_at: number; updated_at: number }
+const BOARD_COLUMNS = "project_id, owner_account_id, node_ids, settings, runs, created_at, updated_at";
+const boardFrom = (row: BoardRow): Board => ({ projectId: row.project_id, ownerAccountId: row.owner_account_id, nodeIds: JSON.parse(row.node_ids) as string[], settings: JSON.parse(row.settings) as AwsCostSettings, runs: JSON.parse(row.runs) as BoardRuns, createdAt: row.created_at, updatedAt: row.updated_at });
 
 export function getBoard(db: DatabaseSync, projectId: string): Board | undefined {
   const row = db.prepare(`SELECT ${BOARD_COLUMNS} FROM aws_cost_boards WHERE project_id=?`).get(projectId) as unknown as BoardRow | undefined;
@@ -181,11 +187,11 @@ export function getBoard(db: DatabaseSync, projectId: string): Board | undefined
 export const listBoards = (db: DatabaseSync): Board[] => (db.prepare(`SELECT ${BOARD_COLUMNS} FROM aws_cost_boards ORDER BY created_at`).all() as unknown as BoardRow[]).map(boardFrom);
 
 /** The accounts of a board, in the order the person has them. What the AI writes can take minutes, and an account that was taken off the board meanwhile is not there any more. */
-export function monitorsOf(db: DatabaseSync, { projectId, ownerAccountId, settings, updatedAt }: Board): Monitor[] {
+export function monitorsOf(db: DatabaseSync, { projectId, ownerAccountId, nodeIds, settings, updatedAt }: Board): Monitor[] {
   const rows = new Map((db.prepare("SELECT id, state, runs FROM aws_cost_accounts WHERE project_id=?").all(projectId) as Array<{ id: string; state: string; runs: string }>).map((row) => [row.id, row]));
   return settings.accounts.flatMap((account) => {
     const row = rows.get(account.id);
-    return row ? [{ id: account.id, projectId, ownerAccountId, updatedAt, settings: accountSettings(settings, account), state: JSON.parse(row.state) as MonitorState, runs: JSON.parse(row.runs) as MonitorRuns }] : [];
+    return row ? [{ id: account.id, projectId, ownerAccountId, nodeIds, updatedAt, settings: accountSettings(settings, account), state: JSON.parse(row.state) as MonitorState, runs: JSON.parse(row.runs) as MonitorRuns }] : [];
   });
 }
 
@@ -195,13 +201,13 @@ export function getMonitor(db: DatabaseSync, id: string): Monitor | undefined {
 }
 
 /** Saves a board. It runs as whoever saved it last: the credentials and channels in it were checked for that person. What was read of accounts that are not on it any more goes. */
-export function saveBoard(db: DatabaseSync, projectId: string, ownerAccountId: string | null, settings: AwsCostSettings, now = Date.now()): void {
+export function saveBoard(db: DatabaseSync, projectId: string, { ownerAccountId, nodeIds }: Owner, settings: AwsCostSettings, now = Date.now()): void {
   together(db, () => {
-    db.prepare(`INSERT INTO aws_cost_boards (${BOARD_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(project_id) DO UPDATE SET owner_account_id=excluded.owner_account_id, settings=excluded.settings, updated_at=excluded.updated_at`).run(projectId, ownerAccountId, JSON.stringify(settings), JSON.stringify({ reports: {} }), now, now);
+    db.prepare(`INSERT INTO aws_cost_boards (${BOARD_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(project_id) DO UPDATE SET owner_account_id=excluded.owner_account_id, node_ids=excluded.node_ids, settings=excluded.settings, updated_at=excluded.updated_at`).run(projectId, ownerAccountId, JSON.stringify(nodeIds), JSON.stringify(settings), JSON.stringify({ reports: {} }), now, now);
     const ids = JSON.stringify(settings.accounts.map((account) => account.id));
     db.prepare("DELETE FROM aws_cost_accounts WHERE project_id=? AND id NOT IN (SELECT value FROM json_each(?))").run(projectId, ids);
-    db.prepare("INSERT INTO aws_cost_accounts (id, project_id, state, runs) SELECT value, ?, ?, '{}' FROM json_each(?) WHERE value NOT IN (SELECT id FROM aws_cost_accounts WHERE project_id=?)").run(projectId, JSON.stringify(emptyState()), ids, projectId);
+    db.prepare("INSERT INTO aws_cost_accounts (id, project_id, state, runs) SELECT value, ?, ?, '{}' FROM json_each(?) WHERE value NOT IN (SELECT id FROM aws_cost_accounts WHERE project_id=?)").run(projectId, JSON.stringify(emptyState(now)), ids, projectId);
   });
 }
 
@@ -233,14 +239,14 @@ function dropReadings(db: DatabaseSync, id: string, state: MonitorState): void {
 
 /** Forgets what an account cost so far, for settings under which it is counted in another way. */
 export function forgetCosts(db: DatabaseSync, id: string): void {
-  const { account, closed, trail, paid } = getMonitor(db, id)!.state;
-  dropReadings(db, id, { ...emptyState(), account, closed, trail, paid });
+  const { followedAt, account, closed, trail, paid } = getMonitor(db, id)!.state;
+  dropReadings(db, id, { ...emptyState(followedAt), account, closed, trail, paid });
 }
 
 /** Forgets everything that was read so far, for settings that now point at other costs (another account or tag). What was sent and written about them stays. */
-export function forgetHistory(db: DatabaseSync, id: string): void {
+export function forgetHistory(db: DatabaseSync, id: string, followedAt = getMonitor(db, id)!.state.followedAt): void {
   db.prepare("DELETE FROM aws_cost_account_entries WHERE owner_id=?").run(id);
-  dropReadings(db, id, emptyState());
+  dropReadings(db, id, emptyState(followedAt));
 }
 
 // ---- what an account costs ----

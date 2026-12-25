@@ -545,6 +545,19 @@ function resolved(project: string, conversation?: SecretConversation): ResolvedA
   ].filter(account => accountAllowedForProject(account.row.id, projectId));
 }
 
+/** The accounts that are attached to a project or to its workspace. */
+export const attachedSecretAccounts = (project: string): string[] => resolved(project).map(({ row }) => row.id);
+
+/** Whether an account is meant for a project: attached to it or to its workspace, or shared with a whole cluster that has the project too, from here or by another machine. */
+export function isSecretAccountMeantForProject(accountId: string, project: string): boolean {
+  if (attachedSecretAccounts(project).includes(accountId)) return true;
+  if (!isSecretAccountAllowedForProject(accountId, project) || !hasTable("cluster_v2_secret_grants")) return false;
+  return Boolean(db().prepare(`WITH home AS (SELECT cluster_id FROM sharing_resource_shares WHERE kind='project' AND resource_id=?)
+    SELECT 1 FROM cluster_v2_secret_grants WHERE account_id=? AND node_id='' AND cluster_id IN (SELECT cluster_id FROM home)
+    UNION SELECT 1 FROM cluster_v2_scoped_secret_copies copy, json_each(copy.grants) given
+    WHERE copy.account_id=? AND json_extract(given.value, '$.nodeId') IS NULL AND json_extract(given.value, '$.clusterId') IN (SELECT cluster_id FROM home)`).get(canonicalScopeId("project", project), accountId, accountId));
+}
+
 export async function listSecretAccounts(): Promise<SecretAccount[]> {
   return (db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts ORDER BY label, id").all() as unknown as AccountRow[]).filter((row) => secretVisible(row)).map(publicAccount);
 }

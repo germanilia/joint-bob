@@ -7,15 +7,16 @@ import { reportCsv, reportHtml } from "../../aws-costs/report-page.js";
 import type { Report } from "../../aws-costs/report.js";
 import { newResourceOwner } from "../../ownership.js";
 import { isNodeAdmin } from "../admin.js";
-import { AwsCostError, costCommandSchema, type Caller, type CostCommand } from "../aws-cost-commands.js";
-import { costMachines, dispatchCostCommand, followedProjects, followedProjectsEverywhere, followedProjectsFor, receiveCostCommand } from "../aws-cost-peers.js";
+import { costCommandSchema, type Caller, type CostCommand } from "../aws-cost-commands.js";
+import { ALERTS, AwsCostError, COMMANDS, PROJECTS } from "../aws-cost-link.js";
+import { costMachines, dispatchCostCommand, followedProjects, followedProjectsEverywhere, followedProjectsFor, receiveCostAlert, receiveCostCommand } from "../aws-cost-peers.js";
 import { Feature, requireFeature, sendError } from "../http-auth.js";
 import { app } from "../state.js";
 import { dashboardRoute } from "./dashboards.js";
 
 const node = z.object({ nodeId: z.string().uuid().optional() });
 const inProject = node.extend({ projectId: z.string().min(1).max(200) });
-const callerOf = (session: AuthSession): Caller => ({ accountId: newResourceOwner() ?? null, admin: isNodeAdmin(session), write: true });
+const callerOf = (session: AuthSession): Caller => ({ accountId: newResourceOwner() ?? null, admin: isNodeAdmin(session), write: true, nodeId: null });
 
 app.use("/api/aws-costs", requireFeature(Feature.SETTINGS));
 
@@ -54,18 +55,17 @@ app.get("/api/aws-costs/reports/:id", dashboardRoute(async (request, response, s
   response.type(format).send(format === "html" ? reportHtml(report) : `\uFEFF${reportCsv(report)}`);
 }));
 
-app.post("/api/cluster/v2/aws-costs", dashboardRoute(async (request, response) => {
+/** The machine that signed a request. */
+function signer(response: Response): string {
   if (response.locals.machineProtocol !== 2) throw new AwsCostError(403, "Only another machine can use this address");
-  return await receiveCostCommand(response.locals.machineNodeId as string, request.body) ?? null;
-}));
-
-app.post("/api/cluster/v2/aws-costs/projects", dashboardRoute(async (_request, response) => {
-  if (response.locals.machineProtocol !== 2) throw new AwsCostError(403, "Only another machine can use this address");
-  return followedProjectsFor(response.locals.machineNodeId as string);
-}));
+  return response.locals.machineNodeId as string;
+}
+app.post(COMMANDS, dashboardRoute(async (request, response) => await receiveCostCommand(signer(response), request.body) ?? null));
+app.post(ALERTS, dashboardRoute(async (request, response) => receiveCostAlert(signer(response), request.body)));
+app.post(PROJECTS, dashboardRoute(async (_request, response) => followedProjectsFor(signer(response))));
 
 /** The app's own handler keeps the status of a refusal but makes everything from 500 a failure of this machine. Another machine or the AI that did not answer is not one. */
-app.use(["/api/aws-costs", "/api/cluster/v2/aws-costs"], (error: unknown, _request: Request, response: Response, next: NextFunction) => {
+app.use(["/api/aws-costs", COMMANDS], (error: unknown, _request: Request, response: Response, next: NextFunction) => {
   if (error instanceof AwsCostError && error.status >= 500) sendError(response, error.status, error.message);
   else next(error);
 });

@@ -72,7 +72,7 @@ export async function sendScheduledReport(projectId: string, plan: ReportPlan): 
   try {
     await asBoardOwner(projectId, async (_, board, project) => {
       const { name, accounts, period, sections } = plan, report = await createReport(db, board, project, { name, accounts, period, sections }, "schedule");
-      const deliveries = await deliverCostMessage(projectId, board.ownerAccountId, plan.channels, { title: `${project}: ${name}`, text: reportText(report), page: "reports" });
+      const deliveries = await deliverCostMessage(board, plan.channels, { title: `${project}: ${name}`, text: reportText(report), page: "reports" });
       const problems = deliveries.filter((delivery) => delivery.status !== "sent");
       if (problems.length) failed(problems.map(({ channel, status, error }) => `${channel}: ${error ?? status}`).join("; "));
     });

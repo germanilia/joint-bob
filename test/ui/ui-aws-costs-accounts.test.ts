@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 import type { Page } from "playwright-core";
 import { dollars } from "../../public/app/aws-cost-charts.js";
+import { api } from "../dev-nodes.js";
 import { becomes, openTab, READING, rested, startCostsApp, type CostsApp } from "./aws-costs-app.js";
 
 const ROLE = "arn:aws:iam::777788889999:role/joint-bob", ROLE_NAME = "joint-bob in 777788889999", HOME = "eu-central-1";
@@ -18,14 +19,23 @@ const showsRateOf = (...names: string[]) => becomes(async () => { const wanted =
 
 before(async () => {
   app = await startCostsApp();
-  await app.saveKey(app.session, "Shop");
+  await app.attach(await app.saveKey(app.session, "Shop"));
   await app.saveKey(app.session, "Build key", "AKIABUILD");
   page = await app.enter(`/?projectId=${app.project.id}&awsCosts=overview`);
 });
 after(async () => { await app?.close(); });
 
+test("the keys of the project are offered first, and everything else on the machine only when it is asked for", async () => {
+  const own = at("aws-choice").getByRole("group", { name: "AWS accounts to follow" }), others = at("aws-other-ways"), build = page.getByRole("checkbox", { name: "Build key" });
+  await own.waitFor();
+  assert.deepEqual([await own.getByRole("checkbox").count(), await own.getByRole("checkbox", { name: "Shop" }).isChecked(), await build.isVisible()], [1, true, false], "the only one is chosen already");
+  assert.equal(await others.innerText(), "Others on Dev node A (2)");
+  await others.click();
+  const rest = at("aws-choice").getByRole("group", { name: "Not attached to this project" }).getByRole("checkbox");
+  assert.deepEqual([await rest.count(), await build.isChecked()], [2, false]);
+});
+
 test("several accounts are chosen at once: by a key in Secrets, and by a role in another account", async () => {
-  await page.getByRole("checkbox", { name: "Shop" }).check();
   await page.getByRole("checkbox", { name: "Build key" }).check();
   await at("aws-roles").click();
   await at("aws-role-arns").fill(ROLE);
@@ -132,5 +142,31 @@ test("an alert is about one of the accounts, and is switched off with it when th
   await at("aws-filter").waitFor({ state: "hidden" });
   await openTab(page, "settings");
   assert.deepEqual([await at("aws-followed-item").count(), await at("aws-followed-editor").count()], [1, 0]);
+});
+
+test("an account whose key was deleted can still be changed, and gets another key without being added anew", async () => {
+  const key = (await settings()).accounts[0].credentials.accountId, account = async () => { const { name, scanSeconds, credentials } = (await settings()).accounts[0]; return [name, scanSeconds, credentials.accountId]; };
+  assert.equal((await api(app.node, app.session, "DELETE", `/secrets/accounts/${key}`)).status, 200);
+  await app.attach(await app.saveKey(app.session, "New shop key"));
+  await rested(page);
+  await at("aws-check").click();
+  await at("aws-fix-access").click(READING);
+  await at("aws-followed-editor").waitFor();
+  assert.equal(await at("aws-credentials").locator("option:checked").innerText(), "Keep what it has now");
+  await at("aws-often").selectOption("60");
+  await at("aws-followed-save").click();
+  await at("aws-followed-item").filter({ hasText: "Read every minute." }).filter({ hasText: "an access key that is not available here" }).waitFor();
+  assert.deepEqual(await account(), ["Shop", 60, key]);
+
+  await at("aws-followed-add").click();
+  const choice = at("aws-choice").getByRole("group", { name: "AWS accounts to follow" }).getByRole("checkbox", { name: "New shop key" });
+  assert.equal(await choice.isChecked(), false, "nothing is added without being chosen");
+  await at("aws-choice").getByText("Shop cannot be read. What you choose here for the same AWS account replaces what it gets in with").waitFor();
+  await choice.check();
+  await at("aws-choice-add").click();
+  await at("aws-followed-item").filter({ hasText: "New shop key (access key in Secrets)" }).waitFor(READING);
+  const [name, seconds, now] = await account();
+  assert.deepEqual([name, seconds, now === key, (await settings()).accounts.length], ["Shop", 60, false, 1]);
+  await at("aws-fix-access").waitFor({ state: "hidden", ...READING });
   assert.deepEqual([app.errors, app.refusals], [[], []], "no page had an error");
 });

@@ -17,6 +17,7 @@ import { judgeEvents, readHistory, watchList, watchUse, type History } from "../
 import { openNodeDatabase } from "../src/node-database.js";
 import { emptyAccount, recorded, startFakeAws, type BillLine, type FakeAccount, type FakeEvent } from "./fake-aws.js";
 
+const NOBODY = { ownerAccountId: null, nodeIds: [] };
 const PROJECT = "shop", ACCOUNT = "6d1f0a3e-5b7c-4d2a-9e8f-0c1b2a3d4e5f", MINUTE = 60_000, NOW = Date.parse("2026-12-23T12:00:00Z"), HOME = "eu-central-1", US = "us-east-1", OWN = "111122223333", THEIRS = "999988887777";
 const OFFICE = "203.0.113.7", STRANGE = "185.220.101.4", MACHINE = "i-0abc1234567890def";
 const EC2 = "Amazon Elastic Compute Cloud - Compute", S3 = "Amazon Simple Storage Service", POLLY = "Amazon Polly";
@@ -48,7 +49,7 @@ const company = (events: FakeEvent[] = [], more: (day: string) => BillLine[] = (
   ...emptyAccount(), role: { name: "joint-bob", accessKeyId: "ASIAROLE", token: "session" }, keys: { ASIAROLE: { token: "session" } }, regions: [US, HOME, "us-west-2"], events,
   bill: (day) => day < "2026-12-22" ? [{ service: EC2, usage: "EUC1-BoxUsage:m6i.large", region: HOME, usd: 4.8, quantity: 48 }, ...more(day)] : [],
 });
-const setUp = (security: Partial<Followed["security"]> = {}): void => saveBoard(db, PROJECT, null, { ...defaultSettings("UTC"),
+const setUp = (security: Partial<Followed["security"]> = {}): void => saveBoard(db, PROJECT, NOBODY, { ...defaultSettings("UTC"),
   accounts: [{ ...defaultAccount("UTC"), id: ACCOUNT, name: "Shop", credentials: { kind: "instance-role" }, bill: { enabled: true, hours: 8 }, security: { enabled: true, instant: false, expected: [], ...security } }] }, NOW);
 const monitor = (): Monitor => getMonitor(db, ACCOUNT)!;
 let history: History;
@@ -136,6 +137,8 @@ const SCENES: Array<{ what: string; events: FakeEvent[]; told: string[] }> = [
   { what: "AWS itself", events: [event("autoscaling.amazonaws.com", "ec2:RunInstances", 20 * MINUTE, { identity: "AWSService", from: "autoscaling.amazonaws.com", region: "us-west-2" })], told: [] },
   { what: "a person in another network", events: [...usual("engineer / omer"), event("engineer / omer", "ec2:StopInstances", 20 * MINUTE, { from: STRANGE })], told: [`address medium: engineer / omer acts from an unknown address, ${STRANGE}`] },
   { what: "someone new where nobody works", events: [event("engineer / kim@example.com", "ec2:StopInstances", 20 * MINUTE, { from: "91.1.2.3" })], told: ["address medium: engineer / kim@example.com acts from an unknown address, 91.1.2.3"] },
+  { what: "the users of an app, who sign in to it without being anybody in AWS", events: [event("", "cognito-idp:InitiateAuth", 20 * MINUTE, { user: undefined, identity: "Unknown", from: "91.2.3.4" })], told: [] },
+  { what: "someone at the company's sign-in page, of whom AWS knows only the name", events: [event("noga@example.com", "signin:UserAuthentication", 20 * MINUTE, { identity: "Unknown", from: "91.3.4.5" })], told: ["address medium: noga@example.com acts from an unknown address, 91.3.4.5"] },
   { what: "the credentials of a machine used elsewhere", events: [...usual(`web / ${MACHINE}`, "dynamodb:UpdateTable", { from: "3.120.4.5" }), event(`web / ${MACHINE}`, "dynamodb:UpdateTable", 20 * MINUTE, { from: "45.9.148.3" })], told: ["address high: web acts from an unknown address, 45.9.148.3"] },
   { what: "a machine that got another address of AWS", events: [...usual(`runner / ${MACHINE}`, "dynamodb:UpdateTable", { from: "3.120.4.5" }), event(`runner / ${MACHINE}`, "dynamodb:UpdateTable", 20 * MINUTE, { from: "18.184.9.9" })], told: [] },
   { what: "a service that did not begin with this", events: [...usual("engineer / tom", "polly:PutLexicon"), event("engineer / tom", "polly:PutLexicon", 20 * MINUTE)], told: [] },

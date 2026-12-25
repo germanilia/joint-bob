@@ -1,6 +1,7 @@
 // Everything that can be asked of a project's AWS costs, as commands: by the page of this machine, or signed by another
 // machine that shares the project (aws-cost-peers.ts).
 import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { ACCESS_POLICY, testAccess, type AccessResult } from "../aws-costs/access.js";
 import { INSTANT_POLICY } from "../aws-costs/instant.js";
@@ -8,25 +9,22 @@ import { awsCostSettingsSchema, channelsSchema, defaultAccount, defaultSettings,
 import { baseOf, credentialSourceSchema, machineProfiles, type CredentialSource } from "../aws-costs/credentials.js";
 import { regionSchema } from "../aws-costs/regions.js";
 import { pickedAccounts } from "../aws-costs/snapshot.js";
-import { getBoard, getMonitor, monitorsOf, type Board } from "../aws-costs/store.js";
+import { getBoard, getMonitor, monitorsOf, type Board, type Owner } from "../aws-costs/store.js";
 import { listNtfyServices } from "../ntfy.js";
 import { nextCronRun, timezoneSchema, type Schedule } from "../schedule.js";
 import { NotFoundError } from "../not-found.js";
-import { awsAccountCredentials, isSecretAccountAllowedForProject, listSecretAccounts } from "../secrets.js";
+import { accountOfSomeoneElse } from "../ownership.js";
+import { attachedSecretAccounts, awsAccountCredentials, isSecretAccountAllowedForProject, isSecretAccountMeantForProject, listSecretAccounts } from "../secrets.js";
 import { getProject } from "../store.js";
 import { analyseCosts, answerCostQuestion, answeringQuestion, draftFromWords } from "./aws-cost-ai.js";
 import { awsCostDatabase } from "./aws-cost-database.js";
 import { deliverCostMessage } from "./aws-cost-delivery.js";
+import { AwsCostError } from "./aws-cost-link.js";
 import { deleteReport, makeAskedReport, readReport, reportInWork } from "./aws-cost-reports.js";
 import { costActivity, costBoard, costBreakdown, costStatus } from "./aws-cost-view.js";
 import { setUpInstant } from "./aws-cost-watch.js";
 import { checkAwsCosts, checkForViewer, removeAwsCosts, saveAwsCosts } from "./aws-costs.js";
 import { destinations } from "./telegram-delivery.js";
-
-export class AwsCostError extends Error {
-  readonly expose = true;
-  constructor(readonly status: number, message: string) { super(message); this.name = "AwsCostError"; }
-}
 
 const projectId = z.string().min(1).max(200), id = z.string().uuid(), period = z.enum(PERIODS), words = z.string().trim().min(3).max(1000);
 /** Accounts of the board; all that are followed when none is named. */
@@ -55,24 +53,32 @@ export const costCommandSchema = z.discriminatedUnion("action", [
 export type CostCommand = z.infer<typeof costCommandSchema>;
 
 /** Who asks. `accountId` is the person whose credentials and channels the settings they save will use. */
-export interface Caller { accountId: string | null; /** The admin of this machine. */ admin: boolean; /** False for a machine that only shares the project: it may look. */ write: boolean }
+export interface Caller { accountId: string | null; /** The admin of this machine. */ admin: boolean; /** False for someone at another machine who may only look. */ write: boolean; /** The machine they sit at, if it is another one. */ nodeId: string | null }
+/** Whom a board that somebody saves is for from then on. `nodeIds` are the other machines it was saved from before. */
+const ownerFrom = ({ accountId, nodeId }: Caller, nodeIds: string[] = []): Owner => ({ ownerAccountId: accountId, nodeIds: [...new Set([...nodeIds, ...(nodeId ? [nodeId] : [])])] });
+/** Someone at a machine that belongs to somebody else. */
+const isGuest = ({ nodeId, admin }: Caller): boolean => nodeId !== null && !admin;
+/** Whether a board is another person's of this machine. One that was set up from another machine has nobody here, and its admin goes on with it. */
+const isAnothers = ({ ownerAccountId }: Board, { accountId }: Caller): boolean => ownerAccountId !== null && ownerAccountId !== accountId && accountOfSomeoneElse(ownerAccountId);
 
 const READING = new Set<CostCommand["action"]>(["status", "board", "breakdown", "activity", "report"]);
 
+/** Whether somebody may use an account in Secrets for a project. A guest gets nothing of this machine but what is meant for the project. */
+const isOffered = (id: string, project: string, caller: Caller): boolean => (isGuest(caller) ? isSecretAccountMeantForProject : isSecretAccountAllowedForProject)(id, project);
+
 /** The credentials of the machine itself reach further than one project, so they are for its admin to give. */
-function assertCredentials(credentials: CredentialSource, project: string, { admin }: Caller): void {
+function assertCredentials(credentials: CredentialSource, project: string, caller: Caller): void {
   const source = baseOf(credentials);
   if (source.kind !== "account") {
-    if (!admin) throw new AwsCostError(403, "Only this machine's admin can use its AWS role or its AWS profiles. Choose an access key from Secrets.");
+    if (!caller.admin) throw new AwsCostError(403, "Only this machine's admin can use its AWS role or its AWS profiles. Choose an access key from Secrets.");
     return;
   }
   try { awsAccountCredentials(source.accountId); }
   catch (error) {
-    // Settings saved earlier can still name a key that was deleted since, or that this person may not see.
     if (error instanceof NotFoundError) throw new AwsCostError(409, "An AWS access key chosen from Secrets was deleted, or you may not use it. Choose other credentials for that account.");
     throw error;
   }
-  if (!isSecretAccountAllowedForProject(source.accountId, project)) throw new AwsCostError(400, "This AWS account in Secrets is not available to this project");
+  if (!isOffered(source.accountId, project, caller)) throw new AwsCostError(400, "This AWS account in Secrets is not available to this project");
 }
 
 const telegramGroups = async ({ admin }: Caller) => admin ? await destinations() as Array<{ teamId: string; chatId: string; bot: string }> : [];
@@ -90,11 +96,16 @@ function assertRuns(schedule: Schedule): void {
   catch { throw new AwsCostError(400, "One of the schedules has no run in the next sixteen days. Choose other days or times."); }
 }
 
-/** Settings may only name what the person who saves them may use. */
-async function assertUsable(settings: AwsCostSettings, project: string, caller: Caller): Promise<void> {
-  [...settings.accounts.flatMap(({ scanSeconds, schedule }) => scanSeconds === null ? [schedule] : []), settings.analysis.schedule, ...settings.reports.map((plan) => plan.schedule)].forEach(assertRuns);
-  for (const { credentials } of settings.accounts) assertCredentials(credentials, project, caller);
-  await assertChannels([...settings.rules, ...settings.reports].map((item) => item.channels), caller);
+const schedulesIn = ({ accounts, analysis, reports }: AwsCostSettings): Schedule[] => [...accounts.flatMap(({ scanSeconds, schedule }) => scanSeconds === null ? [schedule] : []), analysis.schedule, ...reports.map((plan) => plan.schedule)];
+const credentialsIn = ({ accounts }: AwsCostSettings): CredentialSource[] => accounts.map(({ credentials }) => credentials);
+const channelsIn = ({ rules, reports }: AwsCostSettings): Channels[] => [...rules, ...reports].map(({ channels }) => channels);
+
+/** Settings may only name what the person who saves them may use. What they had in there before can stay: what is gone by now, such as a key that was deleted, must not keep the rest from being changed. */
+async function assertUsable(settings: AwsCostSettings, before: AwsCostSettings | undefined, project: string, caller: Caller): Promise<void> {
+  const added = <T>(of: (all: AwsCostSettings) => T[]): T[] => of(settings).filter((item) => !before || !of(before).some((known) => isDeepStrictEqual(known, item)));
+  added(schedulesIn).forEach(assertRuns);
+  for (const credentials of added(credentialsIn)) assertCredentials(credentials, project, caller);
+  await assertChannels(added(channelsIn), caller);
 }
 
 /** An account belongs to one board, with everything that was read of it. */
@@ -102,10 +113,10 @@ function assertOwnAccounts(db: DatabaseSync, { accounts }: AwsCostSettings, proj
   if (accounts.some(({ id }) => (getMonitor(db, id)?.projectId ?? project) !== project)) throw new AwsCostError(400, "One of these AWS accounts is on the board of another project. Add it here as a new one.");
 }
 
-/** What the settings page offers to choose from: the access keys in Secrets, and what this machine itself has. */
+/** What the settings page offers to choose from: the access keys in Secrets, with which of them are meant for the project and which are attached to it, and what this machine itself has. */
 async function costOptions(project: string, caller: Caller, timezone: string) {
-  const secrets = (await listSecretAccounts()).filter((account) => account.provider === "aws" && !account.websiteOrigin && isSecretAccountAllowedForProject(account.id, project));
-  return { secrets: secrets.map(({ id, label }) => ({ id, label })), machineCredentials: caller.admin, profiles: caller.admin ? await machineProfiles() : [], ntfy: listNtfyServices().map(({ id, name }) => ({ id, name })), telegram: await telegramGroups(caller),
+  const secrets = (await listSecretAccounts()).filter((account) => account.provider === "aws" && !account.websiteOrigin && isOffered(account.id, project, caller)), attached = attachedSecretAccounts(project);
+  return { secrets: secrets.map(({ id, label }) => ({ id, label, ofProject: isSecretAccountMeantForProject(id, project), attached: attached.includes(id) })), machineCredentials: caller.admin, profiles: caller.admin ? await machineProfiles() : [], ntfy: listNtfyServices().map(({ id, name }) => ({ id, name })), telegram: await telegramGroups(caller),
     defaults: defaultSettings(timezone), account: defaultAccount(timezone), policy: ACCESS_POLICY, instantPolicy: INSTANT_POLICY };
 }
 
@@ -172,14 +183,14 @@ export async function runCostCommand(command: CostCommand, caller: Caller): Prom
       return tryAccess(command.credentials, command.region, command.bill);
     case "test-alert":
       await assertChannels([command.channels], caller);
-      return deliverCostMessage(project.id, caller.accountId, command.channels, { title: `${project.name}: test`, text: "This is how an alert about AWS costs reaches you.", page: "alerts" });
+      return deliverCostMessage({ projectId: project.id, ...ownerFrom(caller) }, command.channels, { title: `${project.name}: test`, text: "This is how an alert about AWS costs reaches you.", page: "alerts" });
     case "draft":
       try { return await draftFromWords(project.id, command.what, command.words, command.timezone); }
       catch (error) { throw new AwsCostError(502, (error as Error).message); }
     case "save": {
-      await assertUsable(command.settings, project.id, caller);
+      await assertUsable(command.settings, board && !isAnothers(board, caller) ? board.settings : undefined, project.id, caller);
       assertOwnAccounts(db, command.settings, project.id);
-      const left = await saveAwsCosts(project.id, caller.accountId, command.settings, command.replaces);
+      const left = await saveAwsCosts(project.id, ownerFrom(caller, board?.nodeIds), command.settings, command.replaces);
       if (!left) throw new AwsCostError(409, "These settings were changed somewhere else in the meantime. The page has them now, so make your change again.");
       return { ok: true, left };
     }

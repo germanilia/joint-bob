@@ -38,6 +38,10 @@ export async function startCostsApp() {
   /** Puts the access key of one of the two AWS accounts in Secrets. */
   const saveKey = async (as: SignedIn, label: string, key = "AKIASAMPLE"): Promise<string> => (await api<any>(node, as, "POST", "/secrets/accounts", { label, provider: "aws", replicate: false,
     variables: [{ name: "AWS_ACCESS_KEY_ID", kind: "value", value: key }, { name: "AWS_SECRET_ACCESS_KEY", kind: "value", value: "secret" }] })).body.account.id;
+  /** Makes some keys those of the project. */
+  async function attach(...accountIds: string[]): Promise<void> {
+    assert.equal((await api(node, session, "PUT", `/secrets/scopes/project/${project.id}`, { accountIds })).status, 200);
+  }
   const costsOf = async (projectId = project.id) => (await ask({ action: "board", projectId, accounts: [], period: "last-7-days", watching: false })).costs;
   /** Saves some of a project's settings, as another page would. Without a key they are those of a project that is set up. With one, its account is followed as the page would have it, but with its bill, more slowly, and without anything made in AWS. */
   async function save(changes: object, { projectId = project.id, key = "", as = session } = {}): Promise<void> {
@@ -90,7 +94,7 @@ export async function startCostsApp() {
     await fake.close();
     await rm(root, { recursive: true, force: true });
   }
-  return { node, project, session, fake, errors, refusals, ask, save, costsOf, saveKey, enter, member, giveAway, close };
+  return { node, project, session, fake, errors, refusals, ask, save, costsOf, saveKey, attach, enter, member, giveAway, close };
 }
 
 /** Waits until something is as it should be, and says what it is when that takes too long. */

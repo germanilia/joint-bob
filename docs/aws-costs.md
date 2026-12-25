@@ -1,8 +1,10 @@
-# Control plane: AWS costs
+# Control panel: AWS costs
 
 A project can follow what it costs in AWS, in one account or in several: what runs, what it costs right now, where the month is heading, what is unusual, and who changed what. It also tells you what looks suspicious, within seconds: a new user, role or key, the first GPU machine, a service nobody used before, an unknown IP address, secrets or a database used in an unusual way. Code reads all of it from AWS and calculates the costs, and an AI explains them. Alerts and reports go to the channels Joint Bob already has.
 
-Open the project's row menu and choose **Control plane**. From then on the project is in the left bar under **Control plane**, with what it spent this month, whichever of your machines follows it. The first time, the page lists everything there is to get into AWS with. Tick one account or several and press **Start**: Joint Bob tries each of them first and says what does not work. Every project has its own accounts, budget, alerts, reports and panels. **Settings → Control plane** lists the projects this machine follows, with what each has spent and is heading for.
+Open **Control panel** in the left bar, or on a phone in the menu. The name at the top of the page lists all your projects; choose the one you want. A project's row menu leads there too. The first time, choose under **Runs on** which machine reads the costs, if several share the project. One that is always on is best, such as a server, and you use the page from your own machine all the same (see [Several machines](#several-machines)). Then tick the AWS accounts to follow, one or several, and press **Start**: Joint Bob tries each of them first and says what does not work. From then on the project is in the left bar under **Control panel**, with what it spent this month, whichever machine follows it.
+
+The page offers the access keys in Secrets that are meant for this project: first those attached to it or its workspace, which are ticked already, then those shared with a cluster that has the project. **Others on** the machine opens the rest: your other access keys, the machine's AWS CLI profiles and its own role. Every project has its own accounts, budget, alerts, reports and panels. **Settings → Control panel** lists the projects this machine follows, with what each has spent and is heading for.
 
 ## How current it is
 
@@ -30,7 +32,7 @@ CloudTrail's event history has an event one to three minutes after it happened, 
 | --- | --- |
 | A role, a user, an access key or a Bedrock API key was made | 2 to 7 |
 | Somebody tried to start a GPU machine, and AWS refused it | 2 to 6 |
-| A service was used that nobody had used in 90 days | 8 |
+| A service was used that nobody had used in 90 days | 8 to 9 |
 | The cost jumped, because a machine for $0.53 an hour was started | 4 to 6 |
 | A secret was read, or the trail was changed | 2 to 6 |
 | A port was opened, or an address or a machine was started | 2 to 8 |
@@ -59,15 +61,15 @@ Some costs cannot be calculated from what runs and what is used: storage in S3 a
 
 ## Several accounts
 
-Add accounts under **Settings → AWS accounts** on the page, several at once if you want. Each has its own access, scan interval, regions, security settings and its own switch, so one can be paused while the others go on. The **AWS accounts** panel shows how each one does, when it was read, and what it costs.
+Every AWS account has an access of its own, such as one access key in Secrets for each. Add accounts under **Settings → AWS accounts** on the page, several at once if you want. Each also has its own scan interval, regions, security settings and its own switch, so one can be paused while the others go on. The **AWS accounts** panel shows how each one does, when it was read, and what it costs.
 
 With two accounts or more, the row of buttons above the page chooses which ones it is about: the amounts, charts, anomalies, activity, alerts and answers of the AI then cover only those. Your choice is remembered in your browser and does not change what others see. An alert or a report can be about some of the accounts too. The monthly budget is for all of them together.
 
-An AWS account counts once: the same one with other credentials or another tag is refused.
+An AWS account counts once: the same one with other credentials or another tag is refused. When an account cannot be read any more, because its key was deleted for example, choose a new key for it in the same place. It takes the place of the old one, and the account keeps its settings and its history.
 
 ## What looks suspicious
 
-As soon as an event is known, code compares it with what is usual in the account. It works from the first day, because it looks up what CloudTrail remembers of the last 90 days for everyone who turns up. The **Anomalies** tab lists what it finds beside unusual costs, each with who did it, from where, why it is told and what happened. The AI adds what it probably means and what to check first.
+As soon as an event is known, code compares it with what is usual in the account. It works from the first day, because it looks up what CloudTrail remembers of the last 90 days for everyone who turns up. The **Anomalies** tab lists what it finds beside unusual costs, each with who did it, from where, why it is told and what happened. The AI adds what it probably means and what to check first. What was done before you added the account is listed as well, but no alert is sent about it.
 
 | Kind | What is told |
 | --- | --- |
@@ -92,22 +94,22 @@ The API keys for Bedrock that last are told when they are made. The ones that la
 
 A program that does more than can be looked up, and a role whose machines come and go, are watched for three days before something about them can be unusual. Under **Security** in an account's settings you can name the users, roles, IP addresses and ranges you expect, such as a deployment role or an office, or switch this part off.
 
-**What it cannot see.** CloudTrail's event history does not have what is asked inside a database, sign-ins to one, single files read from S3, single items read from DynamoDB, or reading that AWS refused. Failed sign-ins through IAM Identity Center are not judged. Joint Bob sees that a database is used far more than usual, but not by whom. GuardDuty sees more of this, for a price of its own; Joint Bob does not switch it on. It tells you what happened and stops nothing, so this is a second pair of eyes and not a guard at the door.
+**What it cannot see.** CloudTrail's event history does not have what is asked inside a database, sign-ins to one, single files read from S3, single items read from DynamoDB, or reading that AWS refused. Failed sign-ins through IAM Identity Center are not judged, and neither are the sign-ins of an app's own users through Amazon Cognito, who are nobody in the account. Joint Bob sees that a database is used far more than usual, but not by whom. GuardDuty sees more of this, for a price of its own; Joint Bob does not switch it on. It tells you what happened and stops nothing, so this is a second pair of eyes and not a guard at the door.
 
 ## Access
 
 An account on the page is one of these:
 
-- **An access key in Secrets.** An AWS account in Secrets that this project may use. If it is taken away from the project later, the checks stop and say so.
+- **An access key in Secrets.** An AWS account in Secrets that this project may use. If it is deleted or taken away from the project later, the checks stop and say so, until you choose another one. Everything else can still be changed meanwhile.
 - **An AWS CLI profile.** A profile on the machine, which can use single sign-on or a role in another account. It needs the AWS CLI on the machine.
 - **The role of the machine.** The IAM role of the EC2 instance Joint Bob runs on. Nothing is stored.
 - **An IAM role** that one of these takes, in the same account or another one, with an external ID if the role asks for one. Paste several, one in each line, to add them together. Each role has to trust the user or the role that takes it.
 
 **The permissions this needs in AWS** holds an IAM policy to copy. It only reads: activity, metrics, prices, lists of what runs, and the bill if you want it. If you leave a part out, the page says what AWS refused and shows the rest. Only **Tell me within seconds** needs more, and has a policy of its own. If nobody has used Cost Explorer in the account yet and you want the bill, open it once in the AWS console, which switches it on; AWS then needs about a day to prepare it. Use credentials of the management account of an organization to see the bill of all of the organization's accounts.
 
-Everyone who can open the project on the machine can look, except people signed in from another machine of the cluster, who have no Settings. They see the costs, but not the credentials, where alerts and reports go, or what the AI was told to pay attention to. Changing the settings, running a check and asking the AI are for the person who saved the settings last and for the machine's admin. The machine's role, its CLI profiles and its Telegram groups reach further than one project, so only the admin can choose them.
+Everyone who can open the project on the machine can look, except people signed in from another machine of the cluster, who have no Settings. They see the costs, but not the credentials, where alerts and reports go, or what the AI was told to pay attention to. Changing the settings, running a check and asking the AI are for the person who saved the settings last and for the machine's admin. The machine's role, its CLI profiles and its Telegram groups reach further than one project, so only the admin can choose them. What people at other machines may do is under [Several machines](#several-machines).
 
-Everything runs as the person who saved the settings last. If they can no longer open the project, the checks stop and the page says so, until the admin saves the settings again.
+Everything runs as the person who saved the settings last. If they can no longer open the project, the checks stop and the page says so, until the admin saves the settings again. Costs that were set up from another machine belong to nobody of this one, and use access keys only for as long as they are meant for the project.
 
 ## What belongs to the project
 
@@ -147,10 +149,10 @@ A jump is counted from the lowest cost within its minutes, so what ends meanwhil
 
 Each alert goes to the channels you choose for it, and **Send a test** tries them:
 
-- **In Joint Bob:** on open pages of the machine that reads the costs, when a project is open in them. It stays until you close it, and whatever you missed is in the **Alerts** tab, with how long after it happened you were told.
-- **Push notification:** to your devices that get this project's notifications.
-- **ntfy:** a server saved in Settings → Notifications, and a topic.
-- **Telegram:** a group connected to an assistant team on this machine.
+- **In Joint Bob:** on open pages of the machine that reads the costs and of every other one the settings were saved from, when a project is open in them. It stays until you close it, and whatever you missed is in the **Alerts** tab, with how long after it happened you were told.
+- **Push notification:** to your devices that get this project's notifications. If only the machine you saved the settings from knows them, it has to be on for that.
+- **ntfy:** a server saved in Settings → Notifications of the machine that reads the costs, and a topic.
+- **Telegram:** a group connected to an assistant team on that machine.
 
 A condition that goes on is one alert, repeated only if you ask for it every so many hours. When it stops and starts again, that is a new alert. Some costs only come with the bill and take a day, a week or a month over its amount after it has ended; you are told that too, once. What one alert finds in one check is one message. The Alerts tab shows how each channel took it. If AWS cannot be read for an hour, all channels your alerts use get one message saying so, since no alert can come until it is fixed.
 
@@ -183,9 +185,13 @@ The page's settings show what reading has cost this month.
 
 ## Several machines
 
-One machine reads a project's costs: the one they were set up on, such as the EC2 instance whose role may read the account. Open the page on another machine that shares the project and it asks that one. Your own machines (twins) can change everything from there; other members of the cluster can only look. When more than one machine follows the project, choose between them at the top of the page.
+One machine reads a project's costs: a server that is always on, or the EC2 instance whose role may read the account. **Runs on** at the top of the page says which, and lists the machines that share the project. On all of them the page shows the same, because it asks the one that reads.
 
-Settings and history stay on the machine that reads. Bills are kept for about two years, readings for 120 days (one an hour after two days), alerts, unusual spending, suspicions and reports for 400 days, and changes, activity and analyses for 120 days. **Stop and forget everything read** removes all of it, and what was made in AWS to be told within seconds. **Follow these costs** only pauses the reading.
+Your own machines (twins) can change everything from there. If you are the admin of another machine in the cluster, you can also set the costs up on the machine that reads them and change them, with access keys that are meant for the project. A machine that takes no automations from others (**Settings → Node**) only lets you look, and so does every machine if you are not the admin of your own.
+
+To move the costs, choose the other machine under **Runs on** and press **Move to** it. The accounts with their settings, the budget, the alerts, the planned reports and the panels go along. Keys, profiles and roles belong to a machine, so you choose again what each account gets in with, unless the other machine has the same. What was read and told until then is forgotten, with the reports that were made, and the other machine reads the accounts anew. What was made in AWS to be told within seconds is made anew too, and the first machine deletes its own, also when its key was deleted, if it can use the new one. An ntfy server or a Telegram group that the other machine does not have is left out, and the page tells you to choose again.
+
+Both machines need a version of Joint Bob that has **Runs on**. Settings and history stay on the machine that reads. Bills are kept for about two years, readings for 120 days (one an hour after two days), alerts, unusual spending, suspicions and reports for 400 days, and changes, activity and analyses for 120 days. **Stop and forget everything read** removes all of it, and what was made in AWS to be told within seconds. **Follow these costs** only pauses the reading.
 
 ## Limits
 

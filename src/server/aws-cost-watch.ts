@@ -63,9 +63,9 @@ export const costsRead = (id: string): void => { delete watcherOf(id).movedAt; }
 
 // ---- what comes is judged and told ----
 
-/** Raises the alerts that wait for what was found just now. What is long over is only shown. */
-export async function tellFound(db: DatabaseSync, { id, projectId, settings }: Monitor, project: string, found: { events?: TrailEvent[]; suspicions?: Suspicion[] }): Promise<void> {
-  const { events = [] } = found, suspicions = (found.suspicions ?? []).filter((item) => item.last > Date.now() - 3 * DAY_MS);
+/** Raises the alerts that wait for what was found just now. What was done before the account was followed, or is long over, is only shown. */
+export async function tellFound(db: DatabaseSync, { id, projectId, settings, state }: Monitor, project: string, found: { events?: TrailEvent[]; suspicions?: Suspicion[] }): Promise<void> {
+  const { followedAt = 0 } = state, events = (found.events ?? []).filter((event) => event.at >= followedAt), suspicions = (found.suspicions ?? []).filter((item) => item.last >= Math.max(followedAt, Date.now() - 3 * DAY_MS));
   const rules = settings.rules.filter((rule) => isAbout(rule, id) && (rule.condition.kind === "event" && events.length || rule.condition.kind === "suspicion" && suspicions.length)), board = getBoard(db, projectId);
   if (rules.length && board) await raiseAlerts(db, board, project, rules, { account: id, events, suspicions });
 }
@@ -191,7 +191,7 @@ const HOME_REGION = "us-east-1";
 async function setUp(id: string): Promise<void> {
   await asCostOwner(id, async (db, monitor) => {
     const { aws, state } = checkOf(db, monitor, Date.now()), accountId = state.account!.id, known = monitor.runs.instant?.accountId === accountId ? monitor.runs.instant : { name: newInstantName(), accountId, regions: [], failures: [], ownTrail: false };
-    const regions = [...new Set([HOME_REGION, ...known.regions, ...readLive(db, id)!.regions])], instant: Instant = { ...known, regions, failures: [], at: Date.now(), error: null };
+    const regions = [...new Set([HOME_REGION, ...known.regions, ...known.failures.map(({ region }) => region), ...readLive(db, id)!.regions])], instant: Instant = { ...known, regions, failures: [], at: Date.now(), error: null };
     // Kept before anything has this name, so that all of it is found again whatever happens now.
     saveRun(db, id, (runs) => { runs.instant = instant; });
     let made: Partial<Instant> = {};
@@ -222,15 +222,17 @@ export async function endInstant(id: string): Promise<string[]> {
   const watcher = watcherOf(id);
   await watcher.tending;
   stopListening(watcher);
+  const instant = getMonitor(await awsCostDatabase(), id)?.runs.instant;
+  if (!instant) return [];
+  let left: string[];
   try {
-    return await asCostOwner(id, async (db, monitor) => {
-      const { instant } = monitor.runs;
-      if (!instant) return [];
-      const left = await removeInstant(checkOf(db, monitor, Date.now()).aws, instant);
-      saveRun(db, id, (runs) => { if (left.length) runs.instant = { ...instant, error: `Not removed yet: ${left[0]}` }; else delete runs.instant; });
-      return left.map((what) => `${instant.name} in AWS account ${instant.accountId}: ${what}`);
+    left = await asCostOwner(id, async (db, monitor) => {
+      const kept = await removeInstant(checkOf(db, monitor, Date.now()).aws, instant);
+      saveRun(db, id, (runs) => { if (kept.length) runs.instant = { ...instant, error: `Not removed yet: ${kept[0]}` }; else delete runs.instant; });
+      return kept;
     }) ?? [];
-  } catch (error) { return [(error as Error).message]; }
+  } catch (error) { left = [(error as Error).message]; }
+  return left.map((what) => `${instant.name} in AWS account ${instant.accountId}: ${what}`);
 }
 
 const comes = ({ tried }: Instant): boolean => tried !== undefined && tried.ms !== null;
@@ -283,5 +285,5 @@ export function instantStatus({ id, settings, runs: { instant } }: Monitor): Ins
   const { regions, failures, ownTrail, error, at } = instant, { silent, trying } = watcherOf(id), works = comes(instant), missing = works ? [] : [...trying?.missing ?? regions];
   const late = trying && Date.now() - trying.since >= SETTLING_MS ? missing.filter((region) => !silent.has(region)) : [];
   return { works, at, regions: regions.length, coming: regions.length - missing.length, ownTrail, error,
-    failures: [...failures, ...[...silent].map(([region, reason]) => ({ region, error: reason })), ...late.map((region) => ({ region, error: "nothing that was done there has come yet" }))] };
+    failures: [...failures, ...[...silent].filter(([region]) => regions.includes(region)).map(([region, reason]) => ({ region, error: reason })), ...late.map((region) => ({ region, error: "nothing that was done there has come yet" }))] };
 }
