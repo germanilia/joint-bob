@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.416.0 — 2026-12-25
+
+- **Control plane** is in the left bar, under **Automations**: every project whose AWS costs are followed, on this machine or on another one with this version, with what it spent this month. One click opens its page. The amount turns amber when the project is over its budget or AWS could not be read. What was called AWS costs in the project's menu, in Settings and on the page is now called Control plane.
+- **Recents** is in the left bar, under **More**: the conversations you opened last, in every project. **All** opens the whole list, with its search and pins.
+- A project's list in the left bar has more room: the agents that start a conversation sit beside the project's name, the filters start closed and take less space when they are open, and **Review together**, **+ Worktree** and the worktrees share one line. Finished sub-agent steps show under the open conversation only.
+- On a phone, the Projects page, a conversation's menu and the AI-DLC workspace page are laid out again. **Pin** and **Unpin** are in a project's **⋮** menu, and **Delete conversation** is the last row of a conversation's menu.
+
 ## 2.415.4 — 2026-12-25
 
 - **Fewer freezes when an agent starts a turn:** every turn wrote a new 30-day sign-in token for automation conversation titles and for MCP servers into the node's database on the main thread, after clearing out the expired ones. The Mac had about 90,000 title tokens and froze for 5.5 seconds there. A conversation now keeps these tokens for a day, as it already does for background tasks.
