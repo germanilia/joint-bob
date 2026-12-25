@@ -9,9 +9,9 @@ import type { QueuedPrompt } from "./prompt-queue.js";
  * queued in the project folder before the conversation moves into its new worktree, and a worktree
  * copy can leave out the attachments folder, so the file may still sit in the project folder.
  * fix: "ENOENT … realpath …/worktrees/…/.joint-bob-attachments/…-image.png" (homeserver, 2026-12-08).
+ * Undefined when no folder has it any more.
  */
-async function storedAttachment(folders: string[], name: string): Promise<string> {
-  let missing: unknown;
+async function storedAttachment(folders: string[], name: string): Promise<string | undefined> {
   for (const folder of folders) {
     try {
       const root = await realpath(path.join(folder, ".joint-bob-attachments"));
@@ -21,10 +21,9 @@ async function storedAttachment(folders: string[], name: string): Promise<string
       return local;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      missing = error;
     }
   }
-  throw missing;
+  return undefined;
 }
 
 /**
@@ -33,6 +32,9 @@ async function storedAttachment(folders: string[], name: string): Promise<string
  * text file its contents, so the harness never holds the raw image in its history;
  * the paths stay in the prompt for an agent that needs the original. `folders` are
  * searched in order: the conversation's folder first, then the project folder.
+ * An attachment no folder has any more (removed while the prompt waited) is left out and named
+ * in the prompt, so the prompt still runs instead of failing at the head of the queue each time.
+ * fix: "Prompt queue failed in kiro:… ENOENT … realpath '…/.joint-bob-attachments/…-webhook-payload.txt'" (joint-bob-contigos, 2026-12-25).
  */
 export async function queuedAttachments(folders: string[], prompt: QueuedPrompt, describe?: ImageDescriber, link?: Pick<ExecutorLink, "put">) {
   let text = prompt.promptText;
@@ -40,6 +42,10 @@ export async function queuedAttachments(folders: string[], prompt: QueuedPrompt,
   for (const original of prompt.attachmentPaths) {
     if (path.basename(path.dirname(original)) !== ".joint-bob-attachments") throw new Error("Queued attachment path is invalid");
     const local = await storedAttachment(folders, path.basename(original));
+    if (!local) {
+      text += `\n\n(The attached file ${path.basename(original)} is no longer on this machine; it was removed while this message waited.)`;
+      continue;
+    }
     localPaths.set(original, local);
     text = text.replaceAll(original, local);
   }
@@ -51,9 +57,12 @@ export async function queuedAttachments(folders: string[], prompt: QueuedPrompt,
     }
     await link.put(paths.map(file => ({ local: file, remote: file })));
   }
-  const images = await Promise.all(prompt.images.map(async (image) => {
-    const local = localPaths.get(image.path);
-    if (!local) throw new Error("Queued image is not a retained attachment");
+  const retained = prompt.images.filter((image) => {
+    if (!prompt.attachmentPaths.includes(image.path)) throw new Error("Queued image is not a retained attachment");
+    return localPaths.has(image.path);
+  });
+  const images = await Promise.all(retained.map(async (image) => {
+    const local = localPaths.get(image.path)!;
     return { type: "image" as const, data: (await readFile(local)).toString("base64"), mimeType: image.mimeType, path: local };
   }));
   if (!describe) return { text, images: images.map(({ type, data, mimeType }) => ({ type, data, mimeType })) };

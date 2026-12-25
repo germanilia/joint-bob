@@ -127,14 +127,16 @@ test("describeImage honours the describer module override used by fixtures", asy
   }
 });
 
-test("an attachment queued in the project folder is found after the conversation moves into a worktree without one", async () => {
+test("an attachment queued in the project folder is found after the conversation moves into a worktree without one, and a removed one is named instead of failing the queue", async () => {
   const { root, prompt, image } = await fixture();
   const worktree = await realpath(await mkdtemp(path.join(os.tmpdir(), "joint-bob-attachment-worktree-")));
   try {
     const result = await queuedAttachments([worktree, root], prompt);
     assert.equal(result.images[0].data, png.toString("base64"));
     assert.ok(result.text.includes(image));
-    await assert.rejects(queuedAttachments([worktree], prompt), { code: "ENOENT" });
+    const missing = await queuedAttachments([worktree], prompt);
+    assert.deepEqual(missing.images, []);
+    assert.ok(missing.text.includes(`${path.basename(image)} is no longer on this machine`));
   } finally {
     await rm(root, { recursive: true, force: true });
     await rm(worktree, { recursive: true, force: true });
