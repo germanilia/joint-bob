@@ -2,7 +2,7 @@ import { createInterface } from "node:readline";
 import { appAliases, prepareAppFlows } from "./app-flows.js";
 import { flowLibrary, learnFlow } from "./flows.js";
 import { historyTurn, recordTurn } from "./history.js";
-import { aboutMemory, memoryCommand, memoryModel, readMemories, reviewMemory } from "./memory.js";
+import { aboutMemory, answerMemory, memoryCommand, memoryModel, readMemories, receipt, reviewMemory, toRemember } from "./memory.js";
 import { text } from "node:stream/consumers";
 import { loadEnvFile } from "node:process";
 import path from "node:path";
@@ -10,8 +10,10 @@ import { z } from "zod";
 import { resolveDataDirectory } from "../data-directory.js";
 import { configureNetworkDefaults } from "../network-defaults.js";
 import { decideInteraction, interactionSchema, plannerKey } from "./interaction.js";
-import { beginsInstruction, besideWork, bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings, speechDestination } from "./core.js";
+import { beginsInstruction, besideWork, bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, ownApps, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings, speechDestination } from "./core.js";
+import { dictatedFields, dictation } from "./dictation.js";
 import { goneOn, locate } from "./driver.js";
+import { drawSchema } from "./drawing.js";
 import { onWait } from "./output.js";
 import { randomUUID } from "node:crypto";
 
@@ -38,12 +40,21 @@ const inputSchema = z.discriminatedUnion("op", [
     plannerKey: z.string().length(64),
     first: z.strictObject({ box: boxSchema, cut: boxSchema, width: z.int().min(280).max(1568), height: z.int().min(280).max(1568) }).optional() }),
   z.strictObject({ op: z.literal("plan"), apps: desktopAppsSchema.optional(), lastApp: bundleId.optional(), text: z.string().trim().min(1).max(6000), history: historySchema.optional(), lastBrowser: browserStepSchema.optional(),
-    unfinished: z.strictObject({ request: z.string().min(1).max(6000), app: bundleId }).optional(), heldLinks: z.boolean().optional(),
+    // `quick`: Bob reads that request or carries out its quick steps, and has not begun to work in a window.
+    unfinished: z.strictObject({ request: z.string().min(1).max(6000), app: bundleId, quick: z.boolean().optional() }).optional(), heldLinks: z.boolean().optional(),
     probe: z.boolean().optional(), menu: menuSchema.optional(), front: appLabel.optional(), ahead: z.boolean().optional(),
     rest: z.string().trim().min(1).max(600).optional(),
     named: z.array(appLabel).max(40).optional(), systemApps: z.array(z.strictObject({ name: appLabel, id: bundleId.optional() })).max(200).optional(),
     open: desktopAppsSchema.optional(), browser: bundleId.optional(), site: z.string().regex(/^[A-Za-z0-9.-]{1,253}$/).optional(),
-    have: z.array(z.strictObject({ id: bundleId, name: appLabel })).max(200).optional(), bobPage: z.boolean().optional() }),
+    have: z.array(z.strictObject({ id: bundleId, name: appLabel })).max(200).optional(), bobPage: z.boolean().optional(),
+    linked: z.url({ protocol: /^https?$/ }).max(1000).optional(),
+    // The parts drawn on the screen, by name, and whether the last request was about them.
+    drawn: z.array(z.string().min(1).max(80)).max(400).optional(), drewLast: z.boolean().optional(),
+    // From a Mac app that writes down what the person dictates: the field the last words went into, the end of its text, and whether the person has said all of them.
+    writing: z.strictObject({ field: z.enum(dictatedFields).optional(), text: z.string().max(400).optional(), ended: z.boolean().optional() }).optional(),
+    // The first day of the week, 1 for Sunday, from a Mac app that can turn a calendar to a day.
+    weekStart: z.int().min(1).max(7).optional() }),
+  drawSchema,
   z.strictObject({ op: z.literal("remember"), text: z.string().trim().min(1).max(160), steps: masterStepsSchema }),
 ]);
 
@@ -73,7 +84,7 @@ function patience(ms: number) {
 
 function timeoutMsFor(op: string) {
   if (op === "plan") return 20_000;
-  if (["interact", "readPage", "selectLinks", "locate", "record"].includes(op)) return 35_000;
+  if (["interact", "readPage", "selectLinks", "locate", "record", "draw"].includes(op)) return 35_000;
   return 8_000;
 }
 
@@ -122,8 +133,9 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
       const learning = done && !testing && settings.learnFlows && input.steps
         ? learnFlow(said, input.steps, settings, undefined, signal)
           .catch(error => ({ notLearned: error instanceof Error ? error.message : String(error) })) : {};
-      const memory = await reviewMemory(said, settings, undefined, signal)
-        .then(changed => changed ? "Memory updated." : undefined, () => "Could not update memory.");
+      const { rest, asked } = toRemember(said);
+      const memory = await reviewMemory(rest, settings, undefined, signal, asked)
+        .then(({ made }) => receipt(made), () => "Could not update memory.");
       return { ...await learning, memory };
     }
     const settings = masterSettings();
@@ -170,6 +182,12 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
       return z.strictObject({ reply: z.string().trim().min(1).max(2000), linkIndices: z.array(z.int().nonnegative()).max(120).optional() }).parse(answer);
     }
     if (input.op === "interact") return { decision: await decideInteraction(settings, input.interaction, undefined, signal) };
+    if (input.op === "draw") {
+      if (settings.planner.provider === "local") throw new Error("Choose a planning model in Settings → Bob Master to draw.");
+      const { draw } = await import("./drawing.js");
+      await draw(settings.planner, input, part => frame({ part }), signal);
+      return {};
+    }
     if (input.op === "locate") {
       if (!config.sight) throw new Error("Looking at windows is off. Turn it on in Settings → Bob Master.");
       if (input.plannerKey !== config.plannerKey) throw new Error("Planner changed. Ask again before sharing a picture of the window.");
@@ -179,19 +197,25 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
         (state, questions, picture) => askSight(settings.decision, state, questions, picture, input.image, signal), input.first);
       return { place };
     }
-    // Memory commands run only on the final request, once. No app launch or speculative write.
-    if (memoryCommand(input.text) && (input.probe || input.ahead)) return { config };
-    if (await aboutMemory(input.text, settings, undefined, signal)) {
+    // Memory commands run only on the final request, once. No app launch or speculative write. Work they were said over goes on after them.
+    const wanted = input.unfinished ? { wanted: true } : {};
+    // Words to be written down can say "remember that" to somebody else.
+    const dictates = input.writing && !input.unfinished && dictation(input.text, input.writing) !== undefined;
+    if (!dictates && memoryCommand(input.text) && (input.probe || input.ahead)) return { config, ...wanted };
+    if (!dictates && await aboutMemory(input.text, settings, undefined, signal)) {
       if (!memoryModel(settings)) return { config, reply: "Choose Jev and a memory model in Settings → Bob Master." };
-      const changed = await reviewMemory(input.text, settings, undefined, signal);
-      return { config, route: ["Long-term memory"], reply: changed ? "Memory updated." : "No memory changed." };
+      const before = (input.unfinished?.request ?? input.history?.filter(message => message.role === "user").at(-1)?.text)?.split("\nThe person then said: ").at(-1);
+      return { config, route: ["Long-term memory"], reply: await answerMemory(input.text, before, settings, signal), ...wanted };
     }
+    // "… Keep that in mind." is for the memory, which looks at the request once it is done. The rest is what to do.
+    const request = dictates ? input.text : toRemember(input.text).rest;
     const route: string[] = [];
     let preferences;
     try { preferences = readMemories(settings); }
     catch (error) { route.push((error as Error).message); }
-    const known = [...(input.apps ?? []), ...(input.open ?? [])];
-    const mac = { preferences, unfinished: input.unfinished, heldLinks: input.heldLinks, front: input.front, named: input.named, systemApps: input.systemApps, open: input.open, browser: input.browser, site: input.site, have: input.have, bobPage: input.bobPage, ahead: input.probe && input.ahead, early: !input.probe && input.ahead, rules: input.probe && !input.ahead };
+    const { apps, open, have, systemApps, named } = ownApps(input, preferences);
+    const known = [...(apps ?? []), ...(open ?? [])];
+    const mac = { preferences, unfinished: input.unfinished, heldLinks: input.heldLinks, front: input.front, named, systemApps, open, browser: input.browser, site: input.site, have, bobPage: input.bobPage, linked: input.linked, writing: input.rest === undefined ? input.writing : undefined, weekStart: input.weekStart, drawn: input.drawn && { parts: input.drawn, last: input.drewLast === true }, ahead: input.probe && input.ahead, early: !input.probe && input.ahead, rules: input.probe && !input.ahead };
     // A line to the planning model takes half a second to open, and until it is asked something it costs nothing.
     if (serveMode && input.probe) await warmLine("plan");
     // A probe asks while the person may still be speaking. The built-in rules answer it, and Jev when the probe is one
@@ -201,8 +225,8 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
       const decision = input.ahead && settings.decision.provider === "jev" ? settings.decision : { provider: "local" };
       const rules = masterSettingsSchema.parse({ ...settings, planner: { provider: "local" }, decision });
       const unneeded = new AbortController();
-      const plan = resolveMasterRequest(input.text, rules, input.history, undefined, AbortSignal.any([signal, unneeded.signal]), input.lastBrowser,
-        input.apps, input.lastApp, undefined, undefined, flowLibrary(settings), name => route.push(name), input.menu, mac);
+      const plan = resolveMasterRequest(request, rules, input.history, undefined, AbortSignal.any([signal, unneeded.signal]), input.lastBrowser,
+        apps, input.lastApp, undefined, undefined, flowLibrary(settings), name => route.push(name), input.menu, mac);
       // In the middle of a sentence, `rest` holds the words that follow. The words before them are planned only once Jev
       // is sure the person has gone on to a further instruction. Both are asked at once.
       if (input.rest !== undefined) {
@@ -221,14 +245,14 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
           return { route: [why], config };
         }
       }
-      const destination = !input.ahead && !input.menu && !input.rest
-        ? speechDestination(input.text, input.apps ?? [], settings, input.site,
-          [...(input.systemApps ?? []), ...(input.open ?? []), ...(input.have ?? [])].map(app => app.name).concat(input.named ?? [])) : undefined;
+      const destination = !input.ahead && !input.menu && !input.rest && !dictates
+        ? speechDestination(input.text, apps ?? [], settings, input.site,
+          [...(systemApps ?? []), ...(open ?? []), ...(have ?? [])].map(app => app.name).concat(named ?? [])) : undefined;
       const read = await plan;
       return { destination, ...read, ...besideWork(read, mac.unfinished, known, input.front), route, config };
     }
     if (streamId || serveMode) frame({ progress: "Matching command…" });
-    const plan = await resolveMasterRequest(input.text, settings, input.history, undefined, signal, input.lastBrowser, input.apps, input.lastApp,
+    const plan = await resolveMasterRequest(request, settings, input.history, undefined, signal, input.lastBrowser, apps, input.lastApp,
       progress => { if (streamId || serveMode) frame({ progress }); },
       (streamId || serveMode) && emitSteps ? step => frame({ earlyStep: step, config }) : undefined, flowLibrary(settings),
       name => route.push(name), input.menu, mac);

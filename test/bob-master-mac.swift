@@ -67,6 +67,24 @@ final class LateButton: NSView {
     }
 }
 
+// A slider as a web page draws one: it tells where it stands, and moves by one step at a time.
+final class Dial: NSView {
+    var hour = 6, steps = 0
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .slider }
+    override func accessibilityLabel() -> String? { "Earliest departure" }
+    override func accessibilityValue() -> Any? { hour }
+    override func accessibilityMinValue() -> Any? { 0 }
+    override func accessibilityMaxValue() -> Any? { 24 }
+    private func move(by step: Int) -> Bool {
+        steps += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { self.hour = min(24, max(0, self.hour + step)) }
+        return true
+    }
+    override func accessibilityPerformIncrement() -> Bool { move(by: 1) }
+    override func accessibilityPerformDecrement() -> Bool { move(by: -1) }
+}
+
 // A button whose app cannot be read for a moment after the press, as with an app that is busy opening a window.
 final class BusyButton: NSView {
     var pressed = false
@@ -101,6 +119,16 @@ final class BusyEditor: NSTextView {
         keys += 1
         if keys != 3 { super.keyDown(with: event) }
     }
+}
+
+// An editor of a web page as Chrome has it: it says yes to a new text and shows none, and its keys arrive a while after they were sent.
+final class PageEditor: NSTextView {
+    var asked = 0
+    override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
+    override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] { super.accessibilityAttributeNames() + [.init(rawValue: "AXDOMIdentifier")] }
+    override func setAccessibilityValue(_ accessibilityValue: Any?) { string = accessibilityValue as? String ?? "" }
+    override func setAccessibilitySelectedText(_ accessibilitySelectedText: String?) { asked += 1 }
+    override func keyDown(with event: NSEvent) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { super.keyDown(with: event) } }
 }
 
 // An editor that leaves a text selected that was put into it, as those built on WebKit do: the next key takes its place.
@@ -942,6 +970,208 @@ final class Meeting: NSView {
         clock.removeFromSuperview()
     }
 
+    // A slider goes to the number it was given in one action, and to its end when the number lies beyond it.
+    func verifySliders() async throws {
+        let dial = Dial(frame: NSRect(x: 330, y: 60, width: 150, height: 28)), volume = NSSlider(value: 30, minValue: 0, maxValue: 100, target: nil, action: nil)
+        let name = NSTextField(labelWithString: "Volume")
+        name.frame = NSRect(x: 330, y: 100, width: 60, height: 22)
+        volume.frame = NSRect(x: 395, y: 100, width: 90, height: 22)
+        for view in [dial, name, volume] as [NSView] { window.contentView!.addSubview(view) }
+        _ = try await run("In \(appName), leave after ten")
+        precondition(dial.hour == 10 && dial.steps == 4 && volume.doubleValue == 12, "The sliders stand at \(dial.hour) after \(dial.steps) steps and at \(volume.doubleValue)")
+        _ = try await run("In \(appName), leave as late as it goes")
+        precondition(dial.hour == 24, "The slider stands at \(dial.hour)")
+        for view in [dial, name, volume] as [NSView] { view.removeFromSuperview() }
+    }
+
+    // Dictated words go into the fields of a message while they are said: what the first ones brought gives way to more of them, and what
+    // the person wrote stays.
+    func verifyDictation() async throws {
+        let to = NSTextField(string: ""), subject = NSTextField(string: ""), small = NSTextView(frame: NSRect(x: 330, y: 150, width: 150, height: 14))
+        for (index, (field, name)) in [(to, "To"), (subject, "Subject")].enumerated() {
+            field.placeholderString = name
+            field.frame = NSRect(x: 330, y: 200 + index * 24, width: 150, height: 22)
+        }
+        small.setAccessibilityTitle("Remark")
+        for view in [to, subject, small] as [NSView] { window.contentView!.addSubview(view) }
+        // The words of one request, as they come in while the person speaks.
+        func say(_ field: String, _ words: String...) async throws -> String {
+            let request = NSObject()
+            var line = ""
+            for value in words {
+                desktop.dictation.follow(request)
+                line = try await desktop.execute(Step(kind: "dictate", target: Self.target, control: field, value: value, ifMissing: nil)) { _ in false }
+            }
+            return line
+        }
+        let signature = "\n\n--\nMira", keysOnly = BusyEditor(), onPage = PageEditor()
+        // This one loses no key.
+        keysOnly.keys = 3
+        for (name, body) in [("a plain editor", NSTextView()), ("one that keeps it selected", KeptSelection()), ("one that takes only keys", keysOnly),
+                             ("one of a web page", onPage)] as [(String, NSTextView)] {
+            // Line breaks that are typed stand there as line separators.
+            var held: String { body.string.replacingOccurrences(of: "\u{2028}", with: "\n") }
+            body.frame = NSRect(x: 330, y: 20, width: 150, height: 120)
+            body.isRichText = false
+            body.string = signature
+            window.contentView!.addSubview(body)
+            subject.stringValue = ""
+            desktop.dictation.forget()
+            let line = try await say("subject", "Lunch", "Lunch on Friday")
+            precondition(line == "Subject: Lunch on Friday" && subject.stringValue == "Lunch on Friday", "\(name): the subject is “\(subject.stringValue)”, \(line)")
+            let began = Date()
+            _ = try await say("text", "Hi Dana, I would like", "Hi Dana, I would like to know where", "Hi Dana, I would like to know what you think.")
+            let took = Date().timeIntervalSince(began)
+            precondition(held == "Hi Dana, I would like to know what you think." + signature && took < 4, "\(name): “\(held)” after \(took) s")
+            print("Dictated into \(name): three times in \(Int(took * 1000)) ms")
+            precondition(body.selectedRange() == NSRange(location: 45, length: 0), "\(name): the next key goes to \(body.selectedRange())")
+            // The next request goes on there, in the same line or in a new one.
+            _ = try await say("text", "Are you", "Are you coming?")
+            _ = try await say("text", "\n\nSee you there.")
+            let text = "Hi Dana, I would like to know what you think. Are you coming?\n\nSee you there."
+            precondition(held == text + signature, "\(name): “\(held)”")
+            let going = desktop.dictation.going(on: desktop, in: Self.target)
+            precondition(going.field == "text" && going.text == text, "\(name): the next words go on after \(going)")
+            // Words that turned out to be something else go out again.
+            _ = try await say("text", "Make it a bit", "")
+            precondition(held == text + signature, "\(name): words taken back left “\(held)”")
+            // Once the person changed the text, the words go to their caret.
+            body.string = "Dear Dana,\n" + signature
+            body.setSelectedRange(NSRange(location: 11, length: 0))
+            precondition(desktop.dictation.going(on: desktop, in: Self.target).field == nil, "\(name): the text is the person's")
+            _ = try await say("text", "\n\nThe boat is", "\n\nThe boat is red.")
+            precondition(held == "Dear Dana,\n\nThe boat is red." + signature, "\(name): after a change “\(held)”")
+            body.removeFromSuperview()
+        }
+        precondition(onPage.asked == 0, "The editor of a web page was asked \(onPage.asked) times for what it never does")
+        // It ends with a line break of its own, and no caret goes behind that. An empty one loses it with the first words.
+        for (text, whole) in [("Dear Dana,\n", "Dear Dana, The boat is red.\n"), ("\n", "The boat is red.\n")] {
+            onPage.string = text
+            window.contentView!.addSubview(onPage)
+            window.makeFirstResponder(subject)
+            desktop.dictation.forget()
+            _ = try await say("text", "The boat", "The boat is red.")
+            precondition(onPage.string == whole && onPage.selectedRange() == NSRange(location: whole.utf16.count - 1, length: 0),
+                         "A web page's editor holds “\(onPage.string)”, and the next key goes to \(onPage.selectedRange())")
+            onPage.removeFromSuperview()
+        }
+        // An address is typed, once.
+        _ = try await say("to", "dana@boats.example")
+        precondition(to.stringValue == "dana@boats.example", "The message goes to “\(to.stringValue)”")
+        do {
+            _ = try await say("location", "The harbour")
+            throw CancellationError()
+        } catch let missing as FlowUnavailable { precondition(missing.why.contains("location"), missing.why) }
+        for view in [to, subject, small] as [NSView] { view.removeFromSuperview() }
+        try await verifyNewMessage()
+        try await verifyOwnText()
+    }
+
+    // A text Bob wrote or wrote down earlier in the call is changed in its place. What the person added stays, and a text they changed is theirs.
+    func verifyOwnText() async throws {
+        let script = URL(fileURLWithPath: bridge.dataDirectory).appendingPathComponent("own.mjs")
+        try #"""
+        import { createInterface } from "node:readline";
+        const config = { voice: "", language: "en-US", shortcuts: { show: "", mute: "", kill: "" }, allowAllApps: true, allowedApps: [], speak: false, readInbox: false };
+        for await (const line of createInterface({ input: process.stdin })) {
+          const { req, payload } = JSON.parse(line);
+          if (payload?.op === "config") console.log("BOB_MASTER " + req + " " + JSON.stringify({ config }));
+          if (!payload?.interaction) continue;
+          const { controls, completed, written, goal, plannerKey } = payload.interaction;
+          config.plannerKey = plannerKey;
+          const index = controls.findIndex(control => control.role === "AXTextArea");
+          const decision = goal === "write a list" ? completed.length ? { kind: "done", reply: "Written." } : { kind: "set", index, value: "Milk\nEggs" }
+            : written === undefined ? { kind: "blocked", reply: "This text is not mine." } : completed.length ? { kind: "done", reply: "Changed, and more." }
+            : { kind: "rewrite", value: written + " and bread", ...(goal.endsWith("bold") ? {} : { reply: "The text is changed." }) };
+          console.log("BOB_MASTER " + req + " " + JSON.stringify({ decision }));
+        }
+        """#.write(to: script, atomically: true, encoding: .utf8)
+        let helper = MasterBridge(node: bridge.node, script: script.path, dataDirectory: bridge.dataDirectory), config = try await bridge.request(.init(op: "config")).config
+        let list = NSTextView(frame: NSRect(x: 330, y: 20, width: 150, height: 120))
+        list.isRichText = false
+        window.contentView!.addSubview(list)
+        desktop.dictation.forget()
+        func ask(_ goal: String) async throws -> String {
+            let step = Step(kind: "operate", target: Self.target, control: nil, value: nil, ifMissing: nil, goal: goal)
+            do { return try await desktop.operate(step, config: config, history: [], bridge: helper, approve: { _ in true }, progress: { print($0) }).0 }
+            catch let failed as MasterError { return failed.message }
+        }
+        func expect(_ got: String, _ reply: String, _ text: String) {
+            precondition(got == reply && list.string == text, "“\(got)”, and the list says “\(list.string)”")
+        }
+        expect(try await ask("write a list"), "Written.", "Milk\nEggs")
+        list.string += "\nButter"
+        expect(try await ask("write a list\nThe person then said: add bread"), "The text is changed.", "Milk\nEggs and bread\nButter")
+        // Something is left to do after it.
+        expect(try await ask("add bread and make it bold"), "Changed, and more.", "Milk\nEggs and bread and bread\nButter")
+        list.string = "Milk\nEggs, bread and butter"
+        expect(try await ask("make it shorter"), "This text is not mine.", list.string)
+        // Dictated words, and more of them once their text was changed.
+        list.string = ""
+        func dictate(_ words: String) async throws {
+            desktop.dictation.follow(NSObject())
+            _ = try await desktop.execute(Step(kind: "dictate", target: Self.target, control: "text", value: words, ifMissing: nil)) { _ in false }
+        }
+        try await dictate("Two eggs")
+        expect(try await ask("add bread"), "The text is changed.", "Two eggs and bread")
+        try await dictate("for Dana.")
+        precondition(list.string == "Two eggs and bread for Dana.", "After the change the words went to “\(list.string)”")
+        desktop.dictation.forget()
+        expect(try await ask("make it shorter"), "This text is not mine.", "Two eggs and bread for Dana.")
+        // What they dictate after a text of Bob's is one text with it.
+        list.string = ""
+        expect(try await ask("write a list"), "Written.", "Milk\nEggs")
+        try await dictate("\nButter")
+        expect(try await ask("add bread"), "The text is changed.", "Milk\nEggs\nButter and bread")
+        try await dictate("for Dana.")
+        precondition(list.string == "Milk\nEggs\nButter and bread for Dana.", "After the change of both the words went to “\(list.string)”")
+        list.removeFromSuperview()
+    }
+
+    // The window the person is in from now on.
+    func bring(_ other: NSWindow) { other.makeKeyAndOrderFront(nil) }
+
+    // A new message takes a moment to come up. Until then its words wait: the one in front is another message.
+    func verifyNewMessage() async throws {
+        func message(in window: NSWindow, _ text: String) -> (NSTextField, NSTextView) {
+            let subject = NSTextField(string: ""), body = NSTextView(frame: NSRect(x: 330, y: 20, width: 150, height: 120))
+            subject.placeholderString = "Subject"
+            subject.frame = NSRect(x: 330, y: 200, width: 150, height: 22)
+            body.string = text
+            for view in [subject, body] as [NSView] { window.contentView!.addSubview(view) }
+            window.makeFirstResponder(body)
+            return (subject, body)
+        }
+        func write(_ field: String, _ words: String) async throws {
+            _ = try await desktop.execute(Step(kind: "dictate", target: Self.target, control: field, value: words, ifMissing: nil)) { _ in false }
+        }
+        let (subject, body) = message(in: window, "Dear Ann"), letter = NSWindow(contentRect: window.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        letter.isReleasedWhenClosed = false
+        let (newSubject, newBody) = message(in: letter, "")
+        desktop.dictation.forget()
+        desktop.opensOver(Self.target)
+        Task {
+            try await Task.sleep(for: .milliseconds(700))
+            bring(letter)
+        }
+        try await write("subject", "Lunch")
+        try await write("text", "We land at nine.")
+        precondition(newSubject.stringValue == "Lunch" && newBody.string == "We land at nine.", "The new message holds “\(newSubject.stringValue)” and “\(newBody.string)”")
+        precondition(subject.stringValue.isEmpty && body.string == "Dear Ann", "The message before it became “\(subject.stringValue)”, “\(body.string)”")
+        letter.close()
+        bring(window)
+        // Some apps show the new text where the old one was, in the same field.
+        window.makeFirstResponder(body)
+        desktop.opensOver(Self.target)
+        Task {
+            try await Task.sleep(for: .milliseconds(400))
+            body.string = ""
+        }
+        try await write("text", "Milk and eggs")
+        precondition(body.string == "Milk and eggs", "The new text is “\(body.string)”")
+        for view in [subject, body] as [NSView] { view.removeFromSuperview() }
+    }
+
     func verifyLatePress() async throws {
         let late = LateButton(frame: NSRect(x: 330, y: 190, width: 150, height: 30))
         window.contentView!.addSubview(late)
@@ -1113,6 +1343,13 @@ final class Meeting: NSView {
         let began = Date()
         try await invite("Zoe")
         precondition(guests.string == "Zoe" && Date().timeIntervalSince(began) < 6)
+        // An email to somebody by name has nothing more to it than to enter them.
+        var quay = Step(kind: "operate", target: Self.target, control: nil, value: nil, ifMissing: nil, goal: "invite Tom Hale to the quay")
+        quay.people = ["Tom Hale"]
+        quay.route = [RouteAction(kind: "set", role: "AXTextField", label: "Guests", state: nil, irreversible: false, value: "Tom Hale", people: true)]
+        guests.chosen = []
+        let (invited, _) = try await desktop.operate(quay, config: config, history: [], bridge: bridge, approve: { _ in true }, progress: { print($0) })
+        precondition(guests.chosen == ["Tom Hale, tom@boats.example"] && invited.hasPrefix("The email to Tom Hale"), "Bob chose \(guests.chosen) and said “\(invited)”")
         // Two came up, and Bob asks. The answer goes on in the window where that stopped: the name is not typed again.
         var open: OpenWork?
         func work(_ said: String = "", typing name: String? = nil) async throws {
@@ -1214,11 +1451,12 @@ final class Meeting: NSView {
         precondition(open.wrote == [one] && open.completed.map(\.label) == ["Subject", "Unlabeled text area", "Unlabeled text area", "Subject"], "Bob knows \(open.wrote), \(open.completed.map(\.label))")
         (ended, open) = try await change(two, about: "For Friday")
         precondition(ended == "Ready." && text.string == one + rest && about.stringValue == "For Friday", "The person's subject became “\(about.stringValue)”")
-        // The new text stands in the old one, so finding it there shows nothing.
+        // An editor that says yes to a new text and takes none gets it as keys. The new text stands in the old one, so finding it there shows nothing.
+        desktop.dictation.forget()
         text.refuses = true
         (ended, open) = try await change(one + " A second one follows.")
         text.refuses = false
-        precondition(ended.hasPrefix("The email did not take the new text") && text.selectedRange().length == 0, "A change the editor refused: \(ended), selected \(text.selectedRange())")
+        precondition(ended == "Ready." && text.string == one + rest && text.selectedRange().length == 0, "A change that came as keys: \(ended), “\(text.string)”, selected \(text.selectedRange())")
         // With the next words Bob still knows his own text by its words.
         (ended, open) = try await change(two, spoken: true)
         precondition(ended == "Stopped" && text.string == one + rest && about.stringValue == "One boat" && open.wrote == [one] && open.completed.count == 4 && text.selectedRange().length == 0,
@@ -1297,6 +1535,8 @@ final class Meeting: NSView {
         add("Find Shape", #selector(find(_:)), key: "8")
         add("Go to Shape", #selector(openBox(_:)))
         add("New Page", #selector(turnPage(_:)))
+        add("Harbour view", #selector(choose(_:)))
+        add("Harbour (north shelf)", #selector(choose(_:)))
         let bar = NSMenu(), own = NSMenuItem(), holder = NSMenuItem(title: "Shapes", action: nil, keyEquivalent: "")
         own.submenu = NSMenu(title: appName)
         holder.submenu = shapes
@@ -1358,6 +1598,10 @@ final class Meeting: NSView {
         } catch is CancellationError {}
         try await Task.sleep(for: .milliseconds(300))
         precondition(chosen.count == 3, "A refused command ran: \(chosen)")
+        // An entry can say more in brackets, as a browser's profile does with its account. More words make another command.
+        reply = try await desktop.execute(menu(["Shapes → Harbour"])) { _ in true }
+        try await wait { self.chosen.count == 4 }
+        precondition(chosen.removeLast() == "Harbour (north shelf)" && chosen.count == 3, "An entry with brackets: \(chosen), \(reply)")
         // The planner looks into one menu and still sees the others.
         let colours = NSMenu(title: "Colours"), more = NSMenuItem(title: "Colours", action: nil, keyEquivalent: "")
         colours.addItem(NSMenuItem(title: "Red", action: nil, keyEquivalent: ""))
@@ -1427,6 +1671,80 @@ final class Meeting: NSView {
         } catch is FlowUnavailable {}
         try await wait { self.box.superview == nil }
         precondition(box.stringValue == "Nowhere", "The words for the box: “\(box.stringValue)”")
+    }
+
+    // An app that has a calendar beside its letters. The calendar's commands come on a moment after it is shown, and the menu
+    // lists a “Next” and a “Previous” for the letters first.
+    final class Almanac: NSObject {
+        let menu = NSMenu(title: "View")
+        var view = "Month", day = Date(), letters = 0
+        private var own: [NSMenuItem] = []
+
+        override init() {
+            super.init()
+            menu.autoenablesItems = false
+            for title in ["Previous", "Next"] { add(title, #selector(letter(_:)), to: menu) }
+            let place = NSMenuItem(title: "Go To", action: nil, keyEquivalent: "")
+            place.submenu = NSMenu(title: "Go To")
+            add("Calendar", #selector(show(_:)), to: place.submenu!)
+            menu.addItem(place)
+            own = ["Today", "Next", "Previous", "Day", "Week", "Month"].map { add($0, #selector(turn(_:)), to: menu, enabled: false) }
+        }
+        @discardableResult private func add(_ title: String, _ action: Selector, to menu: NSMenu, enabled: Bool = true) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.isEnabled = enabled
+            menu.addItem(item)
+            return item
+        }
+        @objc private func letter(_ item: NSMenuItem) { letters += 1 }
+        @objc private func show(_ item: NSMenuItem) {
+            for item in menu.items.prefix(2) { item.isEnabled = false }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { for item in self.own { item.isEnabled = true } }
+        }
+        @objc private func turn(_ item: NSMenuItem) {
+            let unit: Calendar.Component = ["Day": .day, "Week": .weekOfYear][view] ?? .month
+            switch item.title {
+            case "Today": day = Date()
+            case "Next", "Previous": day = Calendar.current.date(byAdding: unit, value: item.title == "Next" ? 1 : -1, to: day)!
+            default: view = item.title
+            }
+        }
+    }
+
+    // A calendar turns to a day by its own commands, as often as it takes from today.
+    func verifyCalendar() async throws {
+        let almanac = Almanac(), bar = NSMenu(), own = NSMenuItem(), holder = NSMenuItem(title: "View", action: nil, keyEquivalent: "")
+        own.submenu = NSMenu(title: appName)
+        holder.submenu = almanac.menu
+        bar.addItem(own)
+        bar.addItem(holder)
+        NSApp.mainMenu = bar
+        try await Task.sleep(for: .milliseconds(300))
+        let commands = CalendarCommands(show: ["View → Go To → Calendar"], today: ["View → Go to Today", "View → Today"], next: ["View → Next"],
+                                        previous: ["View → Previous"], day: ["View → Day"], week: ["View → Week"], month: ["View → Month"])
+        let calendar = Calendar.current
+        for (view, days, shows, unit) in [("week", 15, "Week", Calendar.Component.weekOfYear), ("day", -3, "Day", .day), ("day", 100, "Week", .weekOfYear), ("month", -70, "Month", .month)] {
+            let there = calendar.date(byAdding: .day, value: days, to: Date())!
+            var step = Step(kind: "calendar", target: Self.target, control: nil,
+                            value: there.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day()), ifMissing: nil)
+            step.view = view
+            step.calendar = commands
+            let reply = try await desktop.execute(step) { _ in true }
+            func turned() -> Bool { almanac.view == shows && calendar.isDate(almanac.day, equalTo: there, toGranularity: unit) }
+            for _ in 0..<60 where !turned() { try await Task.sleep(for: .milliseconds(50)) }
+            precondition(turned() && almanac.letters == 0, "\(view) of \(there): \(almanac.view) of \(almanac.day), \(almanac.letters) letters, \(reply)")
+            print(reply)
+        }
+        // A calendar without such commands is turned in its window.
+        var other = Step(kind: "calendar", target: Self.target, control: nil, value: "2027-01-03", ifMissing: nil)
+        other.view = "week"
+        other.calendar = CalendarCommands(today: ["View → Now"], next: ["View → Next"], previous: ["View → Previous"], day: ["View → Day"],
+                                          week: ["View → Week"], month: ["View → Month"])
+        do {
+            _ = try await desktop.execute(other) { _ in true }
+            throw MasterError("A calendar without its commands was turned")
+        } catch is FlowUnavailable {}
     }
 
     @objc func pickProfile(_ button: NSButton) { button.title = "Active profile" }
@@ -1716,11 +2034,14 @@ final class Meeting: NSView {
         try await verifyKeysAndMouse()
         try await verifyPeople()
         try await verifyFlows()
+        try await verifyCalendar()
         try await verifyRow()
         try await verifyNames()
         try await verifyList()
         try await verifyOtherWays()
         try await verifyClock()
+        try await verifySliders()
+        try await verifyDictation()
         try await verifySlowEditor()
         try await verifyLatePress()
         try await verifyBusyApp()

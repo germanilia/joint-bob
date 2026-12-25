@@ -298,6 +298,21 @@ test("work already in a flow is done once without handing it back to the person"
   assert.equal(result.reply, undefined);
 });
 
+test("work that begins on a website Bob knows is done there, and no app opens before that is clear", async () => {
+  const early: Step[] = [];
+  const plan = (text: string, ask: AskJev) => resolveMasterRequest(text, settings, [], { ...noModel, jev: ask }, undefined, undefined, [], undefined, undefined, step => { early.push(step); }, [],
+    undefined, undefined, { browser: "com.apple.Safari", systemApps: [{ name: "Mail", id: "com.apple.mail" }] });
+  const mail = { family: "app", "pick.app": "Open an app, or switch to it when it is already open", app: "Mail" };
+  const goal = "in Gmail, reply to the last email from Dana that I agree";
+  assert.deepEqual((await plan(goal, jev(mail, { family: "inside", next: "act" }))).steps,
+    [{ kind: "browser", target: "https://mail.google.com/" }, { kind: "operate", target: "com.apple.Safari", goal }]);
+  assert.deepEqual(early, []);
+  // A search there opens its results at once.
+  const vases = "in Etsy find blue vases and open the cheapest";
+  assert.deepEqual((await plan(vases, jev({ family: "think" }, { fits: 0.95, more: 0.95, "value.query": "blue vases" }))).steps,
+    [{ kind: "browser", target: "https://www.etsy.com/search?q=blue+vases" }, { kind: "operate", target: "com.apple.Safari", goal: vases }]);
+});
+
 test("in the place Jev led to, Bob goes on only when the person wants it to act there", async () => {
   const open = (app: string) => ({ family: "app", "pick.app": "Open an app, or switch to it when it is already open", app });
   const ask = (text: string, ...turns: Parameters<typeof jev>) => resolve(text, { ...noModel, jev: jev(...turns) });
@@ -1728,6 +1743,77 @@ test("a change of app named inside a correction moves only the unfinished work",
   const result = await run("Please put those in Notes instead", 0.9);
   assert.equal(result.steps?.[0].target, desktop[2].id);
   assert.equal((await run("Add a short introduction about winter", 0.94)).steps?.[0].target, unfinished.app);
+});
+
+// What Bob is told about a Mac with these apps, the first one in front.
+const facing = (app: (typeof desktop)[number], more: object = {}) => ({ front: app.name, open: desktop.map(one => ({ ...one, active: one === app })), have: desktop, ...more });
+const [, webBrowser, notebook] = desktop;
+
+test("words that say where to go on need less to be taken for the same work", async () => {
+  const unfinished = { request: "Click the link in Dana's note", app: webBrowser!.id };
+  const run = (words: string, follows: number) => resolveMasterRequest(words, settings, [], { ...noModel, plan: async () => ({ reply: "planned" }), jev: jev({ follows }) },
+    undefined, undefined, [webBrowser!], undefined, undefined, undefined, [], undefined, undefined, facing(webBrowser!, { unfinished }));
+  const back = await run("Better go back to Notes and press it again", 0.5);
+  assert.deepEqual(back.steps, [{ kind: "operate", target: notebook!.id, goal: unfinished.request + "\nThe person then said: Better go back to Notes and press it again" }]);
+  assert.equal(back.continuing, true);
+  for (const [words, follows] of [["Better go back to Notes and press it again", 0.4], ["Write down what is new in Notes", 0.5]] as const) assert.equal((await run(words, follows)).continuing, undefined, words);
+});
+
+test("\"continue\" and \"try again\" are about the request before, and about the music only where that was the last thing", async () => {
+  const music = [{ kind: "media", target: "playback", value: "play" }], request = "Find a train to the sea on Friday";
+  const run = (words: string, before?: [string, string], more: object = {}, app: string | undefined = notebook!.id) => resolveMasterRequest(words, settings,
+    before ? [{ role: "user", text: before[0] }, { role: "assistant", text: before[1] }] : [], { ...noModel, jev: jev({}) }, undefined, undefined, [notebook!], app, undefined, undefined, [], undefined, undefined, facing(notebook!, more));
+  const goOn = (words: string) => [{ kind: "operate", target: notebook!.id, goal: request + "\nThe person then said: " + words }];
+  for (const ended of ["Worked in com.apple.Notes.\nChose two adults.\nStopped: The limit is reached.", "Worked in com.apple.Notes.\nThere are three trains."]) {
+    assert.deepEqual((await run("Please continue", [request, ended])).steps, goOn("continue"));
+    assert.deepEqual((await run("Please go on with the search", [request, ended])).steps, goOn("go on with the search"));
+  }
+  assert.deepEqual((await run("Keep going with that", undefined, { unfinished: { request, app: notebook!.id } })).steps, [{ kind: "operate", target: notebook!.id, goal: request }]);
+  // Work that goes on has the word to itself, and nothing at all before it leaves it to the music.
+  assert.deepEqual((await run("Continue", undefined, { unfinished: { request, app: notebook!.id } })).steps, [{ kind: "operate", target: notebook!.id, goal: request }]);
+  assert.deepEqual((await run("Continue", ["Pause the music", "Paused."])).steps, music);
+  assert.deepEqual((await run("Continue")).steps, music);
+  // A request that failed before Bob got anywhere is read once more, and so is one that is done.
+  assert.deepEqual((await run("Try again", ["Open Notes and put it on the left", "Stopped: The model took too long to answer."], {}, undefined)).steps,
+    [{ kind: "open", target: "Notes" }, { kind: "window", target: "front", value: "left" }]);
+  assert.deepEqual((await run("Do it once more", ["Scroll down", "Scrolled down."])).steps, [{ kind: "scroll", target: notebook!.id, value: "down" }]);
+  assert.deepEqual((await run("Continue", ["Scroll down", "Scrolled down."])).steps, [{ kind: "scroll", target: notebook!.id, value: "down" }]);
+});
+
+test("a page opened by a link opens once more in the browser window in front", async () => {
+  const page = "https://boats.example/plans", other = { kind: "browser" as const, target: "https://other.example/", browser: "chrome" as const };
+  const run = (words: string, here: number, more: object = { linked: page }, before?: typeof other, front = webBrowser!) => resolveMasterRequest(words, settings, [],
+    { ...noModel, plan: async () => ({ reply: "planned" }), jev: async (state, questions) => {
+      if (!("here" in questions)) return jev({ family: "think" })(state, questions);
+      assert.deepEqual(Object.keys(questions), ["here"]);
+      return { here: { noul: here } };
+    } }, undefined, before, [front], undefined, undefined, undefined, [], undefined, undefined, facing(front, more));
+  const here = [{ kind: "browser", target: page, browser: "chrome", here: true }];
+  assert.deepEqual((await run("That page Dana sent, could you load it in this window", 0.9)).steps, here);
+  assert.deepEqual((await run("Open that page in this window", 0.9)).steps, here);
+  // Without a link, the page Bob opened last.
+  assert.deepEqual((await run("Open it here", 0.9, {}, other)).steps, [{ ...here[0], target: other.target }]);
+  assert.equal((await run("Open the second link here", 0.4)).reply, "planned");
+  assert.notDeepEqual((await run("Open it here", 0.9, { linked: page }, undefined, notebook!)).steps, here);
+});
+
+test("a browser opens one of its profiles by the name the person gives it", async () => {
+  const safari = { id: "com.apple.Safari", name: "Safari", active: true, browser: true };
+  const run = (words: string, front: { id: string; name: string; active: boolean; browser?: boolean }) => resolveMasterRequest(words, settings, [], { ...noModel, jev: jev({ fits: 0.95, "value.name": "Garden" }) }, undefined, undefined,
+    [{ ...front, active: true }], undefined, undefined, undefined, [], undefined, undefined, { front: front.name, open: [{ ...front, active: true }], have: [...desktop, safari] });
+  const inSafari = [{ kind: "menu", target: safari.id, control: "File → New Window → New Garden Window", options: ["File → New Garden Window"] }];
+  for (const words of ["Switch to the profile named Garden", "Open a new window with my Garden profile"]) assert.deepEqual((await run(words, safari)).steps, inSafari, words);
+  assert.deepEqual((await run("Open Safari with the Garden profile", notebook!)).steps, inSafari);
+  assert.deepEqual((await run("Switch to the Garden profile", webBrowser!)).steps, [{ kind: "menu", target: webBrowser!.id, control: "Profiles → Garden" }]);
+});
+
+test("the browser a person prefers takes no work away from the browser in front", async () => {
+  const front = { id: "com.apple.Safari", name: "Safari", active: true, browser: true };
+  const result = await resolveMasterRequest("Open the second link here", settings, [], { ...noModel, plan: async () => ({ reply: "planned" }), jev: async (state, questions) => {
+    assert(!("app0" in questions), "Jev was asked whether the request belongs in the other browser");
+    return jev({ family: "inside", within: 0.97 })(state, questions);
+  } }, undefined, undefined, [front], undefined, undefined, undefined, [], undefined, undefined, { front: "Safari", open: [front], have: [...desktop, front], preferences: [{ key: "browser-app", value: "Chrome" }] });
+  assert.equal(result.reply, "planned");
 });
 
 test("dictated follow-ups preserve the search boundary and never start a new item for a current draft", async () => {

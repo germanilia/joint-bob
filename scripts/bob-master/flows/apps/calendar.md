@@ -8,9 +8,10 @@ description: Calendar — day, week, month and year views, today, next and previ
   "ids": ["com.apple.iCal"],
   "names": ["apple calendar", "ical", "calendar app"],
   "everyday": true,
+  "calendar": {"today": ["View → Go to Today"], "next": ["View → Next"], "previous": ["View → Previous"], "day": ["View → By Day", "View → Day"], "week": ["View → By Week", "View → Week"], "month": ["View → By Month", "View → Month"]},
   "flows": [
     {"id": "day", "say": "Show one day at a time", "phrases": ["[show|switch to|go to|change to] (day view|daily view|by day|single day|one day)", "(show|view) [it|everything] by day"], "steps": [{"menu": ["View → By Day", "View → Day"], "keys": "cmd+1"}]},
-    {"id": "week", "say": "Show the whole week", "phrases": ["[show|switch to|go to|change to] (week view|weekly view|by week|whole week|full week)", "(show|view) [it|everything] by week"], "steps": [{"menu": ["View → By Week", "View → Week"], "keys": "cmd+2"}]},
+    {"id": "week", "say": "Show the whole week", "phrases": ["[show|switch to|go to|change to] (week view|weekly view|work week [view]|by week|whole week|full week)", "(show|view) [it|everything] by week"], "steps": [{"menu": ["View → By Week", "View → Week"], "keys": "cmd+2"}]},
     {"id": "month", "say": "Show the whole month", "phrases": ["[show|switch to|go to|change to] (month view|monthly view|by month|whole month|full month)", "(show|view) [it|everything] by month"], "steps": [{"menu": ["View → By Month", "View → Month"], "keys": "cmd+3"}]},
     {"id": "year", "say": "Show the whole year", "phrases": ["[show|switch to|go to|change to] (year view|yearly view|by year|whole year|full year)", "(show|view) [it|everything] by year"], "steps": [{"menu": ["View → By Year", "View → Year"], "keys": "cmd+4"}]},
     {"id": "today", "say": "Go to today", "phrases": ["[go to|show|jump to|back to] today", "(what's|what is) on today"], "steps": [{"menu": ["View → Go to Today"], "keys": "cmd+t"}]},

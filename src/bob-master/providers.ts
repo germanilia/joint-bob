@@ -1,4 +1,4 @@
-import { askTwice, ModelOutput } from "./output.js";
+import { askTwice, LineOutput, ModelOutput } from "./output.js";
 import { askRealtime, closeRealtime, prepareRealtime } from "./realtime.js";
 import { askGoogleRealtime, closeGoogleRealtime, googleRealtimeReady, prepareGoogleRealtime } from "./google-realtime.js";
 import type { PlannerSchema } from "./schemas.js";
@@ -6,13 +6,14 @@ import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
 import type { ActingAccount } from "../account-context.js";
 import type { HarnessId } from "../types.js";
 import type { MasterSource } from "./connections.js";
 import { jevModel, type JevQuestion, type SightQuestion } from "./driver-questions.js";
-import { bobDecisionSecretVariable, bobGoogleRealtimeCredential, bobRealtimeCredential, systemSecretAccounts, systemSecretVariable } from "../secrets.js";
+import { bobDecisionSecretVariable, bobGoogleRealtimeCredential, bobRealtimeCredential, googleRealtimeCredential, realtimeCredential, systemSecretAccounts, systemSecretVariable } from "../secrets.js";
 import { systemAiSettings } from "../system-ai-config.js";
 import { systemDecisionKey } from "../system-ai.js";
 
@@ -118,7 +119,7 @@ async function streamedAction(reader: ReadableStreamDefaultReader<Uint8Array>, o
         if (value !== undefined) return value;
       }
     }
-    throw new Error("The model did not stream a complete action.");
+    return output.finish(content);
   } finally { await reader.cancel(); }
 }
 
@@ -222,11 +223,6 @@ export async function askPlanner(config: ProviderConfig, prompt: string, signal?
   const realtime = config.provider === "openai-realtime" ? askRealtime : config.provider === "google-realtime" ? askGoogleRealtime : undefined;
   // A realtime planner fills in a typed form. Asked for JSON as well, Gemini says its answer aloud first, which takes longer.
   const text = onStep || realtime ? prompt : `${prompt}\nReturn one valid JSON value, without Markdown.`;
-  if (config.provider === "joint-bob") {
-    if (!config.source || !config.harnessId || !config.modelProvider || !config.model) throw new Error("Choose a connection or pool and a model.");
-    const { runMasterModel } = await import("./connections.js");
-    return runMasterModel(config.source, { harnessId: config.harnessId, provider: config.modelProvider, id: config.model }, text, signal, config.thinkingLevel, output, ctx?.accountId);
-  }
   if (realtime && config.model && config.secretAccountId) {
     const { model, secretAccountId } = config;
     const apiKey = ctx?.actingAccount
@@ -237,16 +233,67 @@ export async function askPlanner(config: ProviderConfig, prompt: string, signal?
     return askTwice(silence => realtime(model, secretAccountId, text, new ModelOutput(onStep), signal, image, schema, persistentRealtime, silence, apiKey, scopeKey), signal,
       config.provider === "google-realtime" ? 4_000 : undefined);
   }
+  if (config.provider === "bedrock" || config.provider === "sagemaker") {
+    if (ctx?.isAdmin === false) throw new Error("This provider requires node administrator access.");
+    return askAws(config, text, signal);
+  }
+  return askWriter(config, text, output, signal, streamAction, !onStep, ctx);
+}
+
+// One question to a provider that answers in writing, which `output` takes apart as it comes.
+async function askWriter(config: ProviderConfig, text: string, output: ModelOutput, signal?: AbortSignal, stream = true, json = false, ctx?: ProviderExecutionContext): Promise<unknown> {
+  if (config.provider === "joint-bob") {
+    if (!config.source || !config.harnessId || !config.modelProvider || !config.model) throw new Error("Choose a connection or pool and a model.");
+    const { runMasterModel } = await import("./connections.js");
+    return runMasterModel(config.source, { harnessId: config.harnessId, provider: config.modelProvider, id: config.model }, text, signal, config.thinkingLevel, output, ctx?.accountId);
+  }
   if (ctx?.isAdmin === false) throw new Error("This provider requires node administrator access.");
   const messages = [{ role: "user", content: text }];
-  if (config.provider === "bedrock" || config.provider === "sagemaker") return askAws(config, text, signal);
   if (config.provider === "ollama" && config.model) {
-    return post(config, urlFor(config.endpoint ?? "http://127.0.0.1:11434", "/api/chat"), { model: config.model, messages, format: onStep ? undefined : "json", stream: streamAction }, signal, streamAction, output, {}, ctx);
+    return post(config, urlFor(config.endpoint ?? "http://127.0.0.1:11434", "/api/chat"), { model: config.model, messages, format: json ? "json" : undefined, stream }, signal, stream, output, {}, ctx);
   }
   if (config.provider === "openai-compatible" && config.model) {
-    return post(config, urlFor(config.endpoint ?? "https://api.openai.com/v1", "/chat/completions"), { model: config.model, messages, stream: streamAction }, signal, streamAction, output, {}, ctx);
+    return post(config, urlFor(config.endpoint ?? "https://api.openai.com/v1", "/chat/completions"), { model: config.model, messages, stream }, signal, stream, output, {}, ctx);
   }
   throw new Error("Configure a planning provider and its model.");
+}
+
+// The text models beside a realtime planner, on the same key, in the order Bob asks them. A realtime one gives its answer only whole, and
+// these write a long one line by line. The first line comes within a second, or after two to ten in about every other call (measured on
+// 2026-12-25), and seldom that late in two calls at once. So the first two are asked at the same moment, and each further one `LATER` after that.
+const quick = "gemini-3.1-flash-lite", exact = "gemini-3.5-flash-lite";
+const writers = {
+  // The quick one draws as well as the other, but its lines miss what they are to follow in a picture.
+  "google-realtime": { base: "https://generativelanguage.googleapis.com/v1beta/openai", key: googleRealtimeCredential,
+    freely: [quick, exact, quick, exact], onPicture: [exact, exact, exact, quick] },
+  "openai-realtime": { base: "https://api.openai.com/v1", key: realtimeCredential, freely: ["gpt-5.4-mini", "gpt-5.4-mini"], onPicture: ["gpt-5.4-mini", "gpt-5.4-mini"] },
+};
+const LATER = 900;
+
+/** Asks for an answer in lines, each a JSON object of its own, and hands over each as soon as it is complete. `image` is a JPEG in
+ * base64 for a planner that reads pictures. */
+export async function askLines(config: ProviderConfig, prompt: string, onLine: (line: unknown) => void, signal?: AbortSignal, image?: string) {
+  const output = new LineOutput(onLine);
+  if (config.provider === "bedrock" || config.provider === "sagemaker") return output.finish(String(await askAws(config, prompt, signal, true)));
+  if (config.provider !== "google-realtime" && config.provider !== "openai-realtime") return askWriter(config, prompt, output, signal);
+  const { base, key, freely, onPicture } = writers[config.provider], headers = { Authorization: "Bearer " + key(config.secretAccountId!) };
+  const models = image ? onPicture : freely;
+  const content = image ? [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: "data:image/jpeg;base64," + image } }] : prompt;
+  const calls = models.map(() => new AbortController());
+  let first: number | undefined;
+  const ask = async (at: number) => {
+    const stop = AbortSignal.any([calls[at].signal, ...(signal ? [signal] : [])]);
+    // The first to begin its answer gives all of it.
+    const lines = new LineOutput(line => {
+      if (first === undefined) calls.forEach((other, place) => { if (place !== at) other.abort(); });
+      first ??= at;
+      if (first === at) onLine(line);
+    });
+    if (at > 1) await delay((at - 1) * LATER, undefined, { signal: stop });
+    await post({ provider: "openai-compatible", endpoint: base }, base + "/chat/completions",
+      { model: models[at], messages: [{ role: "user", content }], stream: true, reasoning_effort: "none" }, stop, true, lines, headers);
+  };
+  await Promise.any(models.map((_, at) => ask(at))).catch((error: AggregateError) => { throw error.errors[first ?? 0]; });
 }
 
 /** Runs any configured LLM/realtime provider and returns a plain text/markdown answer. */

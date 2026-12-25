@@ -275,7 +275,7 @@ struct RouteAction: Codable, Equatable {
     // The text names somebody in a field for people.
     var people: Bool? = nil
 
-    static let typing = ["set", "add"]
+    static let typing = ["set", "add"], sliding = ["increment", "decrement"]
 
     func resolve(_ controls: [AppControl], value: String?) -> AppDecision? {
         // A route kept before the mark existed may hold a press that cannot be taken back. The planner decides it anew.
@@ -284,8 +284,8 @@ struct RouteAction: Codable, Equatable {
         let matches = controls.indices.filter {
             controls[$0].role == role && (named == true ? Self.holds(controls[$0].label, words: label) : controls[$0].label == label)
         }
-        // An action of the app's own is kept by its name.
-        let text = Self.typing.contains(kind) ? self.value ?? value : kind == "act" ? self.value : nil
+        // An action of the app's own is kept by its name, and where a slider went by its number.
+        let text = Self.typing.contains(kind) ? self.value ?? value : kind == "act" || Self.sliding.contains(kind) ? self.value : nil
         // Not every part that is not selected says so, and routes kept by earlier versions name them all "unselected".
         let told = { (state: String?) in state == "unselected" ? nil : state }
         guard matches.count == 1, let index = matches.first, told(controls[index].condition) == told(state),
@@ -390,7 +390,9 @@ struct Interaction: Encodable {
     // Such an email is open: the people it is for that the app has to look up by their names, and the addresses in it already.
     var people: [String]? = nil
     var addressed: [String]? = nil
-    // What Bob wrote in it, as it stands there now.
+    // Entering them is all there is to do: it is still empty, or the person dictates what it says.
+    var onlyPeople: Bool? = nil
+    // What Bob wrote in this window, as it stands there now.
     var written: String? = nil
     // Work that goes on with what the person said since: what Bob had asked them, or nothing where they spoke in the middle of it,
     // and how many of the actions in `completed` came before.
@@ -698,7 +700,7 @@ extension Desktop {
                 if !selected, writable(part.item, kAXSelectedAttribute) { actions.append("select") }
             }
         } else { state = "disabled" }
-        if ["AXCheckBox", "AXRadioButton", "AXSlider"].contains(role),
+        if ["AXCheckBox", "AXRadioButton", "AXSlider", "AXIncrementor"].contains(role),
            let number = try attribute(part, kAXValueAttribute) as? NSNumber { state = number.stringValue }
         // A search with no matches can leave just the table. Count its rows without reading their contents.
         if !page, role == "AXTable", state == nil, let rows = rowCount(of: part.item) { state = rows == 1 ? "1 row" : "\(rows) rows" }
@@ -714,8 +716,15 @@ extension Desktop {
         // An empty editor can hold the end of one line.
         let written = try role == "AXTextArea" && !Set(actions).isDisjoint(with: RouteAction.typing)
             && (attribute(part, kAXNumberOfCharactersAttribute) as? Int ?? 0) > 1
-        return AppControl(role: role, label: AppControl.short(label), actions: actions, state: state, more: written ? AppControl.heldText : nil,
-                          named: named.isEmpty ? nil : named)
+        return try AppControl(role: role, label: AppControl.short(label), actions: actions, state: state, more: written ? AppControl.heldText : range(of: part, role),
+                              named: named.isEmpty ? nil : named)
+    }
+
+    // How far a slider goes: a 10 is an hour on one, and next to nothing on another.
+    private func range(of part: Part, _ role: String) throws -> String? {
+        guard ["AXSlider", "AXIncrementor"].contains(role), let least = try attribute(part, kAXMinValueAttribute) as? NSNumber,
+              let most = try attribute(part, kAXMaxValueAttribute) as? NSNumber, least.doubleValue < most.doubleValue else { return nil }
+        return "\(least.stringValue) to \(most.stringValue)"
     }
 
     // The name of a button that has none, from a part of the same size around it that does nothing itself. Outlook builds the
@@ -825,7 +834,7 @@ extension Desktop {
         return parent
     }
 
-    private func observe(_ target: String, menu: AXUIElement? = nil, visual: Bool = false) async throws -> AppWindow {
+    func observe(_ target: String, menu: AXUIElement? = nil, visual: Bool = false) async throws -> AppWindow {
         try await observeAfterSignIn {
             let began = ContinuousClock.now
             var window = try await snapshot(target, menu: menu, visual: visual)
@@ -1177,13 +1186,18 @@ extension Desktop {
     // Whether a window still shows this page. A page that another tab has taken the place of goes on answering as if it
     // were there, in Chrome with its old place and in Safari with its old window. Only its parents no longer lead there.
     private func shows(_ area: AXUIElement, in window: AXUIElement) throws -> Bool {
-        var item = area
-        for _ in 0..<40 {
-            guard let parent = try? attribute(item, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+        try leads(area, to: window, within: 40) || pageArea(in: window).map { CFEqual($0, area) } == true
+    }
+
+    // Whether the parents of a part lead to this window.
+    func leads(_ part: AXUIElement, to window: AXUIElement, within levels: Int) -> Bool {
+        var item = part
+        for _ in 0..<levels {
+            guard let parent = try? attribute(item, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { return false }
             item = unsafeBitCast(parent, to: AXUIElement.self)
             if CFEqual(item, window) { return true }
         }
-        return try pageArea(in: window).map { CFEqual($0, area) } == true
+        return false
     }
 
     // Where a part of a page lies: in the part the window shows, above it, below it, or out of sight another way.
@@ -1221,7 +1235,7 @@ extension Desktop {
         return rect
     }
 
-    private func frame(_ item: AXUIElement) -> CGRect? {
+    func frame(_ item: AXUIElement) -> CGRect? {
         (try? part(item, Part.place)).flatMap { frame($0) }
     }
 
@@ -1302,6 +1316,29 @@ extension Desktop {
             }
         }
         return (items, links > 0 && pressable == 0, dialog)
+    }
+
+    // The fields of the page in front, or of the message it shows in a dialog. A mail page takes a second and more to read in full, so nothing but its
+    // kind is asked of any other part.
+    func pageFields(in window: AXUIElement) async throws -> AppWindow {
+        guard let area = try pageArea(in: window) else { throw AppUnreadable() }
+        try await pageLoads(area)
+        var result = AppWindow(window: window, menu: nil), stack = [area] + [openDialog(in: area)].compactMap { $0 }, visited = 0
+        while let item = stack.popLast(), visited < 6000 {
+            try Task.checkCancellation()
+            if CFEqual(item, area), result.controls.contains(where: { $0.role == "AXTextArea" }) { break }
+            visited += 1
+            if visited.isMultiple(of: 64) { await Task.yield() }
+            guard let kind = try? part(item, Part.kind + [kAXChildrenAttribute]), let role = try? role(of: kind), role != "AXWebArea" || CFEqual(item, area) else { continue }
+            guard AppControl.fields.contains(role) else {
+                stack += ((try? attribute(kind, kAXChildrenAttribute)) as? [AXUIElement] ?? []).reversed()
+                continue
+            }
+            guard let field = try? part(item, Part.ofPage), let control = try? describe(field, role: role, page: true) else { continue }
+            result.controls.append(control)
+            result.elements.append(item)
+        }
+        return result
     }
 
     // Adds the controls of the page to the browser's own. When the page holds more than the list takes, what is in view
@@ -1426,10 +1463,25 @@ extension Desktop {
         }
     }
 
-    private func selectedRange(of field: AXUIElement) throws -> CFRange? {
+    func selectedRange(of field: AXUIElement) throws -> CFRange? {
         guard let value = try attribute(field, kAXSelectedTextRangeAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var range = CFRange()
         return AXValueGetValue(unsafeBitCast(value, to: AXValue.self), .cfRange, &range) ? range : nil
+    }
+
+    // Selects a part of a field's text, and says whether the field did.
+    func select(_ range: CFRange, in field: AXUIElement) async throws -> Bool {
+        var range = range
+        guard let place = AXValueCreate(.cfRange, &range), AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, place) == .success else { return false }
+        return try await settles(page: true) { try selectedRange(of: field).map { $0.location == range.location && $0.length == range.length } == true }
+    }
+
+    // Where a new text goes: to the person's own caret. A field Bob has to focus first gets it at its end, or at its top when it starts with an
+    // empty line: a new message, with a signature or the mail it answers below.
+    func placeForText(in field: AXUIElement, holding text: String) throws -> Int {
+        let caret = try attribute(field, kAXFocusedAttribute) as? Bool == true ? selectedRange(of: field) : nil
+        // No caret goes behind the line break that an editor of a web page ends with.
+        return caret.map { $0.location + $0.length } ?? (text.hasPrefix("\n") ? 0 : text.utf16.count - (text.hasSuffix("\n") && inPage(field) ? 1 : 0))
     }
 
     // Moves the caret to a place in a field's text, with nothing selected. Not every field takes it.
@@ -1440,11 +1492,29 @@ extension Desktop {
         }
     }
 
-    // Puts text where the caret is, or in the place of what is selected. An app's editor built on WebKit, such as that of Outlook, says yes to a new
-    // selected text and shows none: it takes text the way it takes typing.
-    private func enter(_ text: String, into field: AXUIElement, page: Bool) {
+    // Where a new text ends: right before what stood below it. An empty editor of a web page counts a line of its own, which is gone once it
+    // holds a text.
+    nonisolated static func end(in held: String, above below: String) -> Int { held.utf16.count - (held.hasSuffix(below) ? below.utf16.count : 0) }
+
+    // Whether a field is a part of a web page, in a browser or in an app that shows its texts with one, as Outlook does.
+    private func inPage(_ field: AXUIElement) -> Bool {
+        var names: CFArray?
+        AXUIElementCopyAttributeNames(field, &names)
+        return (names as? [String])?.contains("AXDOMIdentifier") == true
+    }
+
+    // Whether a field takes text without keys. One on a web page says yes to a new selected text and shows none. Where the page is WebKit's, such as
+    // the editor of Outlook or a page in Safari, it takes text the way it takes typing, and elsewhere only as keys.
+    private func takesText(_ field: AXUIElement) -> Bool {
+        var names: CFArray?
+        AXUIElementCopyParameterizedAttributeNames(field, &names)
+        return (names as? [String])?.contains("AXTextOperation") == true || !inPage(field)
+    }
+
+    // Puts text where the caret is, or in the place of what is selected.
+    private func enter(_ text: String, into field: AXUIElement) {
         var answer: CFTypeRef?
-        if !page, let place = try? attribute(field, "AXSelectedTextMarkerRange"),
+        if let place = try? attribute(field, "AXSelectedTextMarkerRange"),
            AXUIElementCopyParameterizedAttributeValue(field, "AXTextOperation" as CFString, [
                "AXTextOperationMarkerRanges": [place], "AXTextOperationType": "TextOperationReplacePreserveCase",
                "AXTextOperationReplacementString": text, "AXTextOperationSmartReplace": false,
@@ -1462,30 +1532,32 @@ extension Desktop {
     }
 
     // Puts a new text in the place of a part of the old one. The rest of the field stays as it is.
-    private func replace(_ range: CFRange, in field: AXUIElement, with text: String) async throws -> Bool {
-        var range = range
-        // The old text or the new one can stay selected, and the next key of the person must not take its place.
-        defer { moveCaret(in: field, to: range.location + range.length) }
+    func replace(_ range: CFRange, in field: AXUIElement, with text: String) async throws -> Bool {
+        guard takesText(field) else { return false }
         let held = { try self.attribute(field, kAXValueAttribute) as? String ?? "" }, before = try held()
-        let selected = { try self.selectedRange(of: field).map { $0.location == range.location && $0.length == range.length } == true }
-        guard let place = AXValueCreate(.cfRange, &range), AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, place) == .success,
-              try await settles(page: true, selected) else { return false }
-        enter(text, into: field, page: false)
+        var end = range.location + range.length
+        let below = (before as NSString).substring(from: end)
+        // The old text or the new one can stay selected, and the next key of the person must not take its place.
+        defer { moveCaret(in: field, to: end) }
+        guard try await select(range, in: field) else { return false }
+        enter(text, into: field)
         // The new text can be a part of the old one, such as five links of ten, so all of the field has to be as it should.
         let wanted = Self.plain((before as NSString).replacingCharacters(in: NSRange(location: range.location, length: range.length), with: text))
         return try await settles(page: true) {
             let now = try held()
-            guard now != before, Self.plain(now) == wanted, let part = Self.part(of: now, written: [text]) else { return false }
-            range = part
+            guard now != before, Self.plain(now) == wanted else { return false }
+            end = Self.end(in: now, above: below)
             return true
         }
     }
 
-    // Writes an email Bob opened anew, with the subject that goes with it. One that the person has changed stays theirs.
+    // Writes a text of Bob's anew, in an email with the subject that goes with it. One that the person has changed stays theirs.
     private func rewrite(_ text: String, _ own: (index: Int, range: CFRange, text: String), then: [AppDecision], in snapshot: AppWindow,
                          completed: [Interaction.Attempt], told: String) async throws -> [Interaction.Attempt] {
-        guard try await replace(own.range, in: snapshot.elements[own.index], with: text) else {
-            throw MasterError("The email did not take the new text. Check it before you send it.")
+        let editor = snapshot.elements[own.index], page = snapshot.page != nil, before = try held(by: editor)
+        if try await !replace(own.range, in: editor, with: text) {
+            guard try held(by: editor) == before else { throw MasterError("The window did not take the new text. Check it before you go on.") }
+            try await type(text, over: own.range, in: editor, page: page)
         }
         var done = [Interaction.Attempt(kind: "set", label: snapshot.controls[own.index].label, changed: true, verifiedInput: told)]
         for change in then {
@@ -1500,7 +1572,7 @@ extension Desktop {
 
     // Returns whether the app confirmed the action. A change of text or selection is read back here, or it throws.
     // A web page takes a change a moment after it is made, so what it holds is read again for a second and a half.
-    private func settles(page: Bool, _ holds: () throws -> Bool) async throws -> Bool {
+    func settles(page: Bool, _ holds: () throws -> Bool) async throws -> Bool {
         for _ in 0..<(page ? 15 : 0) {
             if try holds() { return true }
             try await Task.sleep(for: .milliseconds(100))
@@ -1524,7 +1596,7 @@ extension Desktop {
         return final.ranges(of: addition).contains { prior.isEmpty || final.replacingCharacters(in: $0, with: "").contains(prior) }
     }
 
-    nonisolated private static func plain(_ value: String) -> String {
+    nonisolated static func plain(_ value: String) -> String {
         value.lowercased().replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "‘", with: "'")
             .replacingOccurrences(of: "“", with: "\"").replacingOccurrences(of: "”", with: "\"")
             .filter { !$0.isWhitespace }
@@ -1554,17 +1626,17 @@ extension Desktop {
     }
 
     // How typing as keys ends when the field does not go along.
-    private static let noFocus = MasterError("The field did not take the keyboard focus. Click in it and ask again.", recoverable: true)
+    static let noFocus = MasterError("The field did not take the keyboard focus. Click in it and ask again.", recoverable: true)
     // The text may be there all the same. Setting a field again replaces it, and adding it again would double it.
-    private static func notTyped(adding: Bool) -> MasterError {
+    static func notTyped(adding: Bool) -> MasterError {
         MasterError("Bob typed the text and the field does not show it. Check the field before retrying.", recoverable: !adding)
     }
-    private static let noCaret = MasterError("Could not place the caret in the text. Click where the text should go and ask again.", recoverable: true)
+    static let noCaret = MasterError("Could not place the caret in the text. Click where the text should go and ask again.", recoverable: true)
     private static let notSet = MasterError("Could not verify the text change.", recoverable: true)
 
     // Whether a field holds the keyboard focus of its app. That shows a moment after the focus is given, and a window that has
     // just opened can take it away again: `asking` gives it anew.
-    private func hasKeys(_ element: AXUIElement, asking: Bool = false) async throws -> Bool {
+    func hasKeys(_ element: AXUIElement, asking: Bool = false) async throws -> Bool {
         let app = AXUIElementCreateApplication(try processID(element))
         return try await settles(page: true) {
             if try attribute(app, kAXFocusedUIElementAttribute).map({ CFEqual($0, element) }) == true { return true }
@@ -1574,7 +1646,7 @@ extension Desktop {
     }
 
     // Gives a field the keyboard focus with a real click in it, for one that takes none through Accessibility.
-    private func clickInto(_ element: AXUIElement) async throws -> Bool {
+    func clickInto(_ element: AXUIElement) async throws -> Bool {
         guard let window = try attribute(element, kAXWindowAttribute), let place = frame(element) else { return false }
         try sendInput("click", window: window as! AXUIElement, element: element, visual: VisualLabel(text: "", frame: place))
         return try await hasKeys(element)
@@ -1623,7 +1695,7 @@ extension Desktop {
     }
 
     // What an app answered to an action, once it has.
-    private final class Answer: @unchecked Sendable {
+    final class Answer: @unchecked Sendable {
         var value: AXError?
         init(_ value: AXError? = nil) { self.value = value }
     }
@@ -1643,7 +1715,7 @@ extension Desktop {
     }
 
     // Carries out an action and gives the app's own answer to it.
-    private func perform(_ decision: AppDecision, on element: AXUIElement, page: Bool) async throws -> Answer {
+    @discardableResult func perform(_ decision: AppDecision, on element: AXUIElement, page: Bool) async throws -> Answer {
         try Task.checkCancellation()
         switch decision.kind {
         case "set":
@@ -1684,11 +1756,8 @@ extension Desktop {
             let existing = try attribute(element, kAXValueAttribute) as? String ?? ""
             // Links that are asked for again after they went in would stand there twice.
             if value.utf16.count > 160, Self.added(value, to: "", now: existing) { break }
-            // The person's own caret is kept. A field Bob has to focus first gets the text at its end, or at its top
-            // when it starts with an empty line: a new message, with a signature or the mail it answers below.
             let own = try attribute(element, kAXFocusedAttribute) as? Bool == true
-            let caret = own ? try selectedRange(of: element) : nil
-            let place = caret.map { $0.location + $0.length } ?? (existing.hasPrefix("\n") ? 0 : existing.utf16.count)
+            let caret = own ? try selectedRange(of: element) : nil, place = try placeForText(in: element, holding: existing)
             if !own {
                 _ = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                 moveCaret(in: element, to: place)
@@ -1701,8 +1770,8 @@ extension Desktop {
             }
             let held = { (try self.attribute(element, kAXValueAttribute) as? String) ?? "" }, people = decision.people == true && !page
             let inserted = { try Self.added(value, to: existing, now: held()) || people && held() != existing && held().localizedCaseInsensitiveContains(value) }
-            if !people {
-                enter(value, into: element, page: page)
+            if !people, takesText(element) {
+                enter(value, into: element)
                 if try await settles(page: true, inserted) { break }
             }
             // An editor can say yes to the change and show none. Only type if the field is still unchanged.
@@ -1725,6 +1794,8 @@ extension Desktop {
         case "act":
             guard let name = decision.value, let own = offered(by: element).first(where: { AppControl.ownName($0) == name }) else { throw ObservationError.stale }
             return try await send(own, to: element)
+        case "increment" where decision.value != nil, "decrement" where decision.value != nil:
+            return try await slide(element, decision)
         case "select":
             guard AXUIElementSetAttributeValue(element, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success,
                   try attribute(element, kAXSelectedAttribute) as? Bool == true else {
@@ -1744,6 +1815,24 @@ extension Desktop {
             return try await send(command, to: element)
         }
         return Answer(.success)
+    }
+
+    // Moves a slider until it shows the number it was given, or goes no further. Step by step, a picture and a decision went to each hour of a day.
+    private func slide(_ element: AXUIElement, _ decision: AppDecision) async throws -> Answer {
+        guard let wanted = decision.value.flatMap(Double.init), let command = AppControl.commands[decision.kind] else { throw MasterError("Invalid app action.") }
+        let up = decision.kind == "increment", shown = { try (self.attribute(element, kAXValueAttribute) as? NSNumber)?.doubleValue }
+        // Most sliders of an app take the number itself, and few of a page.
+        if writable(element, kAXValueAttribute), AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, wanted as CFNumber) == .success,
+           try await settles(page: false, { try shown() == wanted }) { return Answer(.success) }
+        var answer = Answer(.success)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+        while let stood = try shown(), up ? stood < wanted : stood > wanted, .now < deadline {
+            try Task.checkCancellation()
+            answer = try await send(command, to: element)
+            for _ in 0..<30 where try shown() == stood { try await Task.sleep(for: .milliseconds(10)) }
+            if try shown() == stood { break }
+        }
+        return answer
     }
 
     // What Bob asks about before it carries out an action on a control of a window.
@@ -2122,7 +2211,8 @@ extension Desktop {
         learned.partial = nil
         learned.site = nil
         guard !route.isEmpty else { return learned }
-        if inputs.count <= 1, inputs.allSatisfy({ !$0.isEmpty && task.goal?.contains($0) == true }) {
+        if inputs.count <= 1, inputs.allSatisfy({ !$0.isEmpty && task.goal?.contains($0) == true }),
+           route.allSatisfy({ $0.value == nil || RouteAction.typing.contains($0.kind) }) {
             if let value = inputs.first {
                 learned = Step(kind: task.kind, target: task.target, control: nil, value: value, ifMissing: nil, goal: task.goal)
             }
@@ -2263,8 +2353,9 @@ extension Desktop {
         }
         // A mail app opens an email that is written already, so the planning model writes it before a window opens. `people` are
         // those the email is for by name, once it is open.
-        var mail = (mail || earlier?.editor != nil) && browser == nil && !guiding && Self.opensMail(target), people = earlier?.people, addressed = earlier?.addressed
-        var wrote = earlier?.wrote ?? []
+        var mail = (mail || earlier?.editor != nil) && browser == nil && !guiding && Self.opensMail(target), people = task.people ?? earlier?.people, addressed = earlier?.addressed
+        // The text of Bob's this work is about, also one from earlier in the call. `rewrote`: he put another in its place.
+        var wrote = dictation.texts(in: snapshot.window).last { ownText($0, in: snapshot) != nil } ?? earlier?.wrote ?? [], rewrote = false
         if !mail { try await openEmpty() }
         var sourceWindow: AXUIElement?
         // A tab that has just come forward shows its page a moment later, and until then the window holds only the
@@ -2322,6 +2413,14 @@ extension Desktop {
         // Whether an addition stands in the text of the email Bob opened, and not in its subject.
         func addsToEmail(_ decision: AppDecision, in window: AppWindow) -> Bool {
             people != nil && decision.kind == "add" && decision.people != true && decision.value.map { ownText(wrote + [$0], in: window) != nil } == true
+        }
+        // Bob knows what he wrote by its words. What he adds to a text goes with it, and any other text he enters in an editor is a new one.
+        func keepText(_ decision: AppDecision, in window: AppWindow) {
+            guard let index = decision.index, let value = decision.value, RouteAction.typing.contains(decision.kind), decision.people != true, people == nil || decision.kind == "add" else { return }
+            let known = [wrote + [value]] + (people == nil ? [[value]] : [])
+            guard let pieces = known.first(where: { ownText($0, in: window).map { CFEqual(window.elements[$0.index], snapshot.elements[index]) } == true }) else { return }
+            wrote = pieces
+            dictation.keep(pieces, in: snapshot.window)
         }
         while true {
             try await checkpoint()
@@ -2389,6 +2488,7 @@ extension Desktop {
                 interaction.mail = mail ? true : nil
                 interaction.people = people
                 interaction.addressed = addressed
+                interaction.onlyPeople = task.people == nil ? nil : true
                 // One longer than the helper takes stays as it is.
                 interaction.written = ownText(wrote, in: snapshot).flatMap { $0.text.utf16.count <= 12000 ? $0.text : nil }
                 interaction.asked = earlier.map { .init(question: $0.question, after: $0.completed.count, finished: $0.finished ? true : nil, words: words > 1 ? words : nil) }
@@ -2423,7 +2523,7 @@ extension Desktop {
             func finished(_ reply: String) -> (String, Step) {
                 answered = true
                 // An email that opened written needs no way through the window.
-                return (reply, learn(task, route: people != nil || browser != nil && site == nil ? [] : route, inputs: inputs, site: site))
+                return (reply, learn(task, route: people != nil || rewrote || browser != nil && site == nil ? [] : route, inputs: inputs, site: site))
             }
             if decision.kind == "report", let reply = decision.reply {
                 // A test has to look at the result again next time. Never turn its actions into a shortcut.
@@ -2446,24 +2546,29 @@ extension Desktop {
                     Interaction.Attempt.entered($0, goal: goal, holding: held)
                 }
                 (people, addressed, wrote) = (to.filter { !addresses.contains($0) }, addresses, text.isEmpty ? [] : [text])
+                dictation.keep(wrote, in: snapshot.window)
                 earlier = nil
                 before.append("A new email is open for this goal. Work in this one, and open no other.")
                 did("Done in this app: opened a new email, “\(subject)”")
                 for action in completed { did("Done in this app: " + action.kind + " · " + action.label + " · “" + (action.verifiedInput ?? "").prefix(80) + "”") }
                 continue
             }
-            // The email says something else now. What the person added to it stays.
+            // Bob's text says something else now. What the person added to it stays.
             if decision.kind == "rewrite", let text = decision.value {
-                progress("Changing the email…")
+                progress("Changing the text…")
                 follow.removeAll()
-                guard let own = ownText(wrote, in: snapshot) else { throw MasterError("The text of the email changed meanwhile. Check it before you send it.") }
+                guard let own = ownText(wrote, in: snapshot) else { throw MasterError("The text changed meanwhile. Check it before you go on.") }
                 let shown = Interaction.Attempt.entered(text, goal: goal, holding: held), (window, sofar) = (snapshot, completed)
                 // Seen through when the person speaks meanwhile, and kept at once: Bob knows his own text by its words.
                 completed += try await Task { try await rewrite(text, own, then: decision.then ?? [], in: window, completed: sofar, told: shown) }.value
-                wrote = [text]
+                let old = wrote
+                (wrote, rewrote) = ([text], true)
+                dictation.keep(wrote, in: snapshot.window)
                 keepWork()
-                did("Done in this app: changed the text of the email to “\(shown.prefix(80))”")
+                did("Done in this app: changed the text to “\(shown.prefix(80))”")
                 (snapshot, acted) = (try await observe(target), nil)
+                if let now = ownText(wrote, in: snapshot) { dictation.changed(from: old, to: now.text, at: now.range.location) }
+                if let reply = decision.reply { return finished(reply) }
                 continue
             }
             // No app offers the cells of a sheet as fields to type into. A table of its own opens beside the person's sheets.
@@ -2593,7 +2698,7 @@ extension Desktop {
                 throw MasterError(attempt.problem ?? "No change after \(control.label). Check the app before retrying.")
             }
             // The helper counts in UTF-16 units, and a text it typed can be longer than a kept action may hold.
-            let typed = (RouteAction.typing + ["act"]).contains(decision.kind) ? decision.value.map { String(decoding: $0.utf16.prefix(4000), as: UTF16.self) } : nil
+            let typed = (RouteAction.typing + RouteAction.sliding + ["act"]).contains(decision.kind) ? decision.value.map { String(decoding: $0.utf16.prefix(4000), as: UTF16.self) } : nil
             // A control that sends, deletes or pays by its own name is marked as one, whatever the planner said of it:
             // a kept route ends before such an action.
             var pressed = Step(kind: decision.kind, target: target, control: "\(control.role) · \(control.label)",
@@ -2621,7 +2726,7 @@ extension Desktop {
             }
             if attempt.changed { attempt.recordChanges(from: snapshot.controls, to: next.controls) }
             completed.append(attempt)
-            if attempt.changed, let value = decision.value, addsToEmail(decision, in: snapshot) { wrote.append(value) }
+            if attempt.changed { keepText(decision, in: next) }
             openedMenu = decision.kind == "showMenu" || decision.kind == "press" && ["AXPopUpButton", "AXMenuButton"].contains(control.role)
             if attempt.problem == nil {
                 did("Done in this app: " + [decision.kind, control.label, decision.value.map { "“" + $0.prefix(80) + "”" }].compactMap { $0 }
@@ -2747,9 +2852,13 @@ extension Desktop {
             let exact = try items.filter { try attribute($0, kAXTitleAttribute) as? String == name }
             // A built-in flow names a command the way it is said: "Settings" for "Settings…", "Mute Audio" for "Mute audio".
             let said = Self.plainTitle(name).lowercased()
-            let named = exact.isEmpty ? try items.filter {
+            let titled = exact.isEmpty ? try items.filter {
                 (try attribute($0, kAXTitleAttribute) as? String).map { Self.plainTitle($0).lowercased() } == said
             } : exact
+            // One that stands for a person or an account can hold more in brackets: "Work (robin@example.com)".
+            let named = titled.isEmpty ? try items.filter {
+                (try attribute($0, kAXTitleAttribute) as? String)?.lowercased().hasPrefix(said + " (") == true
+            } : titled
             // A menu can list a command twice, once for each state of the Option key.
             guard let found = try named.first(where: { try attribute($0, kAXEnabledAttribute) as? Bool != false }) ?? named.first else { return nil }
             guard let inner = (try attribute(found, kAXChildrenAttribute) as? [AXUIElement])?.first else {
@@ -2788,7 +2897,7 @@ extension Desktop {
     // Chooses a command from an app's menus. A built-in flow may name it under several paths, one for each version
     // of the app, and the first one the app has counts. It may also name the shortcut to press when the menus hold
     // none of them, what to say then, and that the command works with the app behind the others.
-    func chooseMenu(_ step: Step, approve: @MainActor (Step) async -> Bool) async throws -> String {
+    func chooseMenu(_ step: Step, patience: Int = 8, approve: @MainActor (Step) async -> Bool) async throws -> String {
         guard let first = step.control else { throw MasterError("Name the menu command.") }
         let paths = [first] + (step.options ?? [])
         let waiting = step.stay == true ? try behind(step.target) : nil
@@ -2806,7 +2915,7 @@ extension Desktop {
             return off
         }
         // An app that has just come forward enables its commands a moment later.
-        if waiting == nil { for _ in 0..<8 where (try? entry())?.enabled != true { try await Task.sleep(for: .milliseconds(100)) } }
+        if waiting == nil { for _ in 0..<patience where (try? entry())?.enabled != true { try await Task.sleep(for: .milliseconds(100)) } }
         guard let found = try entry() else {
             if let keys = step.value { return try await pressKeys(keys, in: waiting == nil ? app : try await front(step.target)) }
             if let missing = step.ifMissing { return missing }
@@ -2827,6 +2936,7 @@ extension Desktop {
         try Task.checkCancellation()
         // The menus may have changed while Bob waited for an answer.
         guard let now = try entry(), now.enabled else { throw off() }
+        if step.opensNew { opensOver(step.target) }
         var result = AXUIElementPerformAction(now.item, kAXPressAction as CFString)
         // An app that does not take the command from behind takes it in front.
         if waiting != nil, result != .success, result != .cannotComplete {

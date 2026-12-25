@@ -7,10 +7,11 @@ description: Google Calendar — day, week, month, year and schedule views, toda
   "app": "Google Calendar",
   "names": ["gcal"],
   "sites": ["calendar.google.com"],
+  "calendar": {"page": "https://calendar.google.com/calendar/u/0/r/{{view}}/{{year}}/{{month}}/{{day}}"},
   "flows": [
     {"id": "today", "say": "Show today in the day view", "phrases": ["[show|open|go to] today", "[show|open|go to] today's (events|agenda|schedule|calendar)", "what's on today", "what do i have today"], "steps": [{"page": "https://calendar.google.com/calendar/u/0/r/day"}]},
     {"id": "day", "say": "Show the day view", "phrases": ["[show|open|go to|switch to] day [view]", "[show|open|go to|switch to] daily view"], "steps": [{"page": "https://calendar.google.com/calendar/u/0/r/day"}]},
-    {"id": "week", "say": "Show the week view", "phrases": ["[show|open|go to|switch to] week [view]", "[show|open|go to|switch to] weekly view", "[show|open|go to] this week"], "steps": [{"page": "https://calendar.google.com/calendar/u/0/r/week"}]},
+    {"id": "week", "say": "Show the week view", "phrases": ["[show|open|go to|switch to] [work] week [view]", "[show|open|go to|switch to] weekly view", "[show|open|go to] this week"], "steps": [{"page": "https://calendar.google.com/calendar/u/0/r/week"}]},
     {"id": "month", "say": "Show the month view", "phrases": ["[show|open|go to|switch to] month [view]", "[show|open|go to|switch to] monthly view", "[show|open|go to] this month"], "steps": [{"page": "https://calendar.google.com/calendar/u/0/r/month"}]},
     {"id": "year", "say": "Show the year view", "phrases": ["[show|open|go to|switch to] year [view]", "[show|open|go to|switch to] yearly view"], "steps": [{"page": "https://calendar.google.com/calendar/u/0/r/year"}]},
     {"id": "agenda", "say": "Show the schedule view, a list of upcoming events", "phrases": ["[show|open|go to|switch to] (schedule|agenda) [view]", "[show|open|go to] (upcoming events|events list|list of events)"], "steps": [{"page": "https://calendar.google.com/calendar/u/0/r/agenda"}]},

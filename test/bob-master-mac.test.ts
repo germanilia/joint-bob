@@ -145,6 +145,8 @@ function choose({ goal, site, controls, completed, before }: Snapshot) {
     const field = named("set", "Search");
     return { ...field, value: "Shop", then: [{ kind: "confirm", label: "Search", index: field.index }] };
   }
+  // Once the name is in, the one who came up for it is chosen, and that is all.
+  if (goal.includes("to the quay")) assert.fail("The planner was asked about an email that has everybody it is for");
   if (goal.includes("from the bakery")) {
     if (completed.length > 1) return { kind: "done", reply: "Verified" };
     const { offered } = completed[0];
@@ -185,6 +187,15 @@ function choose({ goal, site, controls, completed, before }: Snapshot) {
     const area = controls.find(c => c.role === "AXScrollArea" && c.label.startsWith("Scroll area") && c.actions.includes("scrollDown"));
     return completed.length ? { kind: "done", reply: "Verified" }
       : area ? { kind: goal.includes("back") ? "scrollUp" : "scrollDown", index: area.index } : { kind: "blocked", reply: "No scroll area" };
+  }
+  if (goal.includes("leave after ten") || goal.includes("leave as late as it goes")) {
+    if (completed.length) return { kind: "done", reply: "Verified" };
+    const sliders = controls.filter(c => c.role === "AXSlider"), [dial, volume] = sliders;
+    assert.deepEqual(sliders.map(c => c.label), ["Earliest departure", "Volume"]);
+    assert.deepEqual([dial.more, volume.more], ["0 to 24", "0 to 100"]);
+    if (goal.includes("late")) return { ...named("increment", dial.label), value: "30" };
+    assert.deepEqual([dial.state, volume.state], ["6", "30"]);
+    return { ...named("increment", dial.label), value: "10:00", then: [{ ...named("decrement", volume.label), value: "12" }] };
   }
   if (goal.includes("stop the clock")) return completed.length ? { kind: "done", reply: "Verified" } : named("press", "Stop");
   if (goal.includes("extend the message")) {
@@ -405,7 +416,7 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         <key>CFBundleIdentifier</key><string>org.fixture.workflow-${process.pid}</string>
         <key>CFBundlePackageType</key><string>APPL</string>
         </dict></plist>`);
-      const files = ["Desktop", "BrowserTab", "BrowserPage", "LinkWorkbook", "Bridge", "Interaction", "Visual", "Sight", "MacActions", "MacControls", "Voice"];
+      const files = ["Desktop", "BrowserTab", "BrowserPage", "LinkWorkbook", "Bridge", "Interaction", "Visual", "Sight", "Drawing", "Dictation", "MacActions", "MacControls", "Voice"];
       await promisify(execFile)("xcrun", ["swiftc", "-swift-version", "5", "-parse-as-library", "-o", binary,
         ...files.map(f => "scripts/bob-master/" + f + ".swift"), "test/bob-master-mac.swift"]);
       // The fixture takes about eighty seconds on a Mac that is doing other work.
@@ -459,6 +470,7 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
       assert.deepEqual(decided("Oars in the sidebar"), [0, 1, 2, 3]);
       assert.deepEqual(decided("look into the menu Shapes"), [0, 1, 2]);
       assert.deepEqual(decided("stop the clock"), [0, 1]);
+      assert.deepEqual(decided("leave after ten"), [0, 2]);
       assert.deepEqual(decided("accept the Sail repair"), [0, 1, 2]);
     } finally {
       saveMasterSettings(original);

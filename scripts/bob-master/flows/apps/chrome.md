@@ -1,6 +1,6 @@
 ---
 name: chrome
-description: Google Chrome — tabs, windows, incognito, history, bookmarks, downloads, extensions, task manager, developer tools, find, zoom, print, full screen, settings
+description: Google Chrome — tabs, windows, profiles, incognito, history, bookmarks, downloads, extensions, task manager, developer tools, find, zoom, print, full screen, settings
 ---
 
 {
@@ -10,6 +10,7 @@ description: Google Chrome — tabs, windows, incognito, history, bookmarks, dow
   "flows": [
     {"id": "new-tab", "say": "Open a new tab", "phrases": ["(new|open|create|start|add) [new] [blank] tab", "tab (new|open)"], "steps": [{"menu": ["File → New Tab"], "keys": "cmd+t"}]},
     {"id": "new-window", "say": "Open a new window", "phrases": ["(new|open|create|start) [new] [browser] window"], "steps": [{"menu": ["File → New Window"], "keys": "cmd+n"}]},
+    {"id": "profile", "say": "Open the browser with one of its profiles, open a window for that profile, or switch to it", "front": true, "ask": {"name": "Which words from `request` are the name of the browser profile, such as Work or Home, without the word profile?"}, "phrases": ["(use|new|open|start|launch|switch to|change to|go to) [new] [browser] [window] [with|in|for|using] [browser] profile [called|named] {name}", "(use|new|open|start|launch|switch to|change to|go to) [new] [browser] [window] [with|in|for|using] [my|the] {name} [browser] profile"], "steps": [{"menu": ["Profiles → {{name}}"]}]},
     {"id": "incognito", "say": "Open a new incognito window", "phrases": ["(new|open|create|start) [new] (incognito|private) [browsing] (window|tab|mode|session)", "[go] (incognito|private)", "browse (privately|in private|incognito)"], "steps": [{"menu": ["File → New Incognito Window"], "keys": "shift+cmd+n"}]},
     {"id": "close-tab", "say": "Close the current tab", "phrases": ["close [this|that|current] tab", "(close|shut) (this|that|it)"], "steps": [{"menu": ["File → Close Tab", "Tab → Close Tab"], "keys": "cmd+w"}]},
     {"id": "close-window", "say": "Close the current window", "phrases": ["close [this|that|current] [browser] window"], "steps": [{"menu": ["File → Close Window"], "keys": "shift+cmd+w"}]},

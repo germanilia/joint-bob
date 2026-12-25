@@ -16,7 +16,7 @@
 - [[calendar]] — Calendar — day, week, month and year views, today, next and previous, go to date, new event or calendar, calendar list, refresh, search
 - [[chatgpt-desktop]] — ChatGPT desktop app — new chat, ask a question, search chats, sidebar, settings
 - [[chatgpt-site]] — ChatGPT on the web — ask a question (typed in, not submitted), explore GPTs
-- [[chrome]] — Google Chrome — tabs, windows, incognito, history, bookmarks, downloads, extensions, task manager, developer tools, find, zoom, print, full screen, settings
+- [[chrome]] — Google Chrome — tabs, windows, profiles, incognito, history, bookmarks, downloads, extensions, task manager, developer tools, find, zoom, print, full screen, settings
 - [[claude-desktop]] — Claude desktop app — new chat, ask a question, search chats, sidebar, settings
 - [[claude-site]] — Claude on the web — new chat, recent chats, projects, ask a question (typed in, not submitted)
 - [[clock]] — Clock — switch between World Clock, Alarms, Stopwatch and Timers
@@ -86,7 +86,7 @@
 - [[quora]] — Quora website — home, search questions and answers
 - [[reddit]] — Reddit website — search, open a subreddit by name, popular, all
 - [[reminders]] — Reminders — new reminder or list, smart lists (today, scheduled, all, flagged, completed), sidebar, completed items, search, print
-- [[safari]] — Safari — tabs, windows, private browsing, history, bookmarks, reading list, downloads, find, zoom, reader, print, full screen, developer tools, settings
+- [[safari]] — Safari — tabs, windows, profiles, private browsing, history, bookmarks, reading list, downloads, find, zoom, reader, print, full screen, developer tools, settings
 - [[shortcuts-app]] — Shortcuts — new shortcut or folder, sidebar, search the shortcuts, settings; never runs a shortcut
 - [[skyscanner]] — Skyscanner website — open the flights search page; the search itself is filled in the page
 - [[slack]] — Slack — switch to a channel or person, search, unread, threads, DMs, activity, later, new message, channel browser, sidebar, history, zoom, preferences

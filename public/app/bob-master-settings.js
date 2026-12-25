@@ -29,7 +29,7 @@ const googleRealtimeModels = [
 const isRealtime = provider => provider === "openai-realtime" || provider === "google-realtime";
 const realtimeHints = {
   "openai-realtime": "Choose a saved OpenAI key or add an OpenAI Realtime key in Settings → Secrets. API usage is billed separately. While Bob works inside an app or browser window, this planner also gets a picture of that window with each step. That takes Screen Recording, which you allow from Bob → Permissions in the Mac menu bar. GPT Realtime 2.1 Mini costs less than GPT Realtime 2.1 and made more mistakes in our tests.",
-  "google-realtime": "Choose a saved Google AI Studio key (GEMINI_API_KEY, GOOGLE_API_KEY or API_KEY) or add a Google AI Studio secret in Settings → Secrets. API usage is billed separately. While Bob works inside an app or browser window, this planner also gets a picture of that window with each step. That takes Screen Recording, which you allow from Bob → Permissions in the Mac menu bar. Gemini 3.8 Live is fastest; Gemini 4 Live is the flagship model.",
+  "google-realtime": "Choose a saved Google AI Studio key (GEMINI_API_KEY, GOOGLE_API_KEY or API_KEY) or add a Google AI Studio secret in Settings → Secrets. API usage is billed separately. Turn on billing for the key in Google AI Studio: on the free tier Bob gets only a few decisions a minute, and Google may use what he sends to improve its products. While Bob works inside an app or browser window, this planner also gets a picture of that window with each step. That takes Screen Recording, which you allow from Bob → Permissions in the Mac menu bar. Gemini 3.8 Live is fastest; Gemini 4 Live is the flagship model.",
 };
 const keys = ["provider", "model", "endpoint", "region", "awsProfile", "keyEnv"];
 

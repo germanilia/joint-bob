@@ -161,8 +161,9 @@ function worked(step: Step): string[] {
 // and the page that work starts from. A step of another kind, such as an app's own link, carries words that belong to
 // the request it was made for.
 const learnable = ["operate", "open", "folder", "menu", "keys", "type", "browser"];
-// Steps beside the work in windows. They lead nowhere in a window, so a flow goes without them.
-const beside = ["window", "volume", "media", "settings", "quit", "hide", "bob"];
+// Steps beside the work in windows. They lead nowhere in a window, so a flow goes without them. A calendar turns to the day
+// of each request anew.
+const beside = ["window", "volume", "media", "settings", "quit", "hide", "bob", "draw", "erase", "calendar"];
 // The controls of an app's own commands and fields. Anything else a route went through was listed in the window at
 // the time: a row, a link, a line of text, a picture.
 const commands = ["AXButton", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton", "AXTabButton",

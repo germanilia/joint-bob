@@ -26,6 +26,8 @@ struct MasterResponse: Decodable {
     let progress: String?
     let reply: String?
     let earlyStep: Step?
+    // A part of the drawing the request asked for. The next ones follow.
+    var part: DrawnPart? = nil
     let steps: [Step]?
     let error: String?
     let config: MasterConfig?
@@ -35,6 +37,8 @@ struct MasterResponse: Decodable {
     let place: Sight.Place?
     // The whole request, when the words carry on the one before them: that request and the words said after it.
     var request: String? = nil
+    // How many of the steps are complete while the person still speaks, in a request with words to write down.
+    var ready: Int? = nil
     // The words have nothing to do with the work in progress: what they ask for, if anything, is done beside it.
     var aside: Bool? = nil
     // Words said during another request: how much they lean on it, from 0 to 1, and whether it stays wanted after them.
@@ -177,7 +181,8 @@ struct MasterRequest: Encodable {
     var interaction: Interaction? = nil
     var lastApp: String? = nil
     var lastBrowser: Step? = nil
-    struct Unfinished: Encodable { let request, app: String }
+    // `quick`: Bob has not begun to work in a window for it.
+    struct Unfinished: Encodable { let request, app: String; var quick: Bool? = nil }
     var unfinished: Unfinished? = nil
     var heldLinks: Bool? = nil
     var page: [String]? = nil
@@ -201,6 +206,19 @@ struct MasterRequest: Encodable {
     var have: [DesktopApp.Known]? = nil
     // The website of the page in front in that browser, by its host. Nothing else of the address is passed on.
     var site: String? = nil
+    // What Bob has drawn on the screen, by the names of its parts, and whether the last command was about it.
+    var drawn: [String]? = nil
+    var drewLast: Bool? = nil
+    // Where the words the person dictates go on: the field the last ones went into, and the end of its text. `ended`: the person has said all of them.
+    struct Writing: Encodable { var field, text: String?, ended: Bool? }
+    var writing: Writing? = nil
+    // The first day of the week on this Mac, 1 for Sunday.
+    var weekStart: Int? = nil
+    // The page that came up from work in another app, such as a link in a message.
+    var linked: URL? = nil
+    // For a drawing: how high the screen is as a share of its width, and the parts it holds already.
+    var ratio: Double? = nil
+    var parts: [DrawnPart]? = nil
     // That page is Joint Bob's own. Its built-in flows then count as in front.
     var bobPage: Bool? = nil
     // A probe that can wait a moment for Jev. Only a whole plan counts, and nothing starts early.
@@ -460,7 +478,7 @@ struct MasterError: LocalizedError {
 
     private func deadlineSeconds(for op: String) -> Int {
         if op == "plan" { return 24 }
-        if ["interact", "readPage", "selectLinks", "locate", "record"].contains(op) { return 40 }
+        if ["interact", "readPage", "selectLinks", "locate", "record", "draw"].contains(op) { return 40 }
         return 10
     }
 
@@ -487,12 +505,14 @@ struct MasterError: LocalizedError {
 
     private func handleFrame(_ frame: Data, value: MasterRequest,
                              onStep: (@MainActor (Step, MasterConfig) async throws -> Void)?,
+                             onPart: (DrawnPart) -> Void,
                              onProgress: (String) -> Void) async throws -> MasterResponse? {
         let response: MasterResponse
         do { response = try JSONDecoder().decode(MasterResponse.self, from: frame) }
         catch { throw MasterError("Joint Bob sent a reply this companion couldn't read. Reopen Bob Master from Settings.") }
         if let error = response.error { throw MasterError(error) }
         if let progress = response.progress { onProgress(progress); return nil }
+        if let part = response.part { onPart(part); return nil }
         if let step = response.earlyStep {
             guard value.op == "plan", let config = response.config, let onStep, step.startsEarly else {
                 throw MasterError("Unexpected early action from Joint Bob.")
@@ -506,6 +526,7 @@ struct MasterError: LocalizedError {
 
     private func requestPersistent(_ value: MasterRequest,
                                    onStep: (@MainActor (Step, MasterConfig) async throws -> Void)?,
+                                   onPart: (DrawnPart) -> Void,
                                    onProgress: (String) -> Void) async throws -> MasterResponse {
         let active = try ensureDaemon()
         resetIdle()
@@ -537,7 +558,7 @@ struct MasterError: LocalizedError {
             for try await frame in stream.stream {
                 try Task.checkCancellation()
                 do {
-                    if let response = try await handleFrame(frame, value: value, onStep: onStep, onProgress: { deadline.restart(); onProgress($0) }) {
+                    if let response = try await handleFrame(frame, value: value, onStep: onStep, onPart: onPart, onProgress: { deadline.restart(); onProgress($0) }) {
                         return response
                     }
                 } catch {
@@ -556,9 +577,10 @@ struct MasterError: LocalizedError {
 
     func request(_ value: MasterRequest,
                  onStep: (@MainActor (Step, MasterConfig) async throws -> Void)? = nil,
+                 onPart: (DrawnPart) -> Void = { _ in },
                  onProgress: (String) -> Void = { _ in }) async throws -> MasterResponse {
         try Task.checkCancellation()
-        if persistent { return try await requestPersistent(value, onStep: onStep, onProgress: onProgress) }
+        if persistent { return try await requestPersistent(value, onStep: onStep, onPart: onPart, onProgress: onProgress) }
         // Only the rules answer a plain probe and config reads. The worker that holds the model code stays ready.
         let rulesOnly = (value.probe == true && value.ahead != true) || value.op == "config"
         var ready: Worker?
@@ -603,7 +625,7 @@ struct MasterError: LocalizedError {
                     guard line.hasPrefix(prefix) else { continue }
                     let frame = Data(line.dropFirst(prefix.count).utf8)
                     do {
-                        if let response = try await handleFrame(frame, value: value, onStep: onStep, onProgress: { deadline.restart(); onProgress($0) }) {
+                        if let response = try await handleFrame(frame, value: value, onStep: onStep, onPart: onPart, onProgress: { deadline.restart(); onProgress($0) }) {
                             return response
                         }
                     } catch {

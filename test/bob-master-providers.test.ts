@@ -602,10 +602,10 @@ test("an answer that Gemini wrote its thoughts into is none, and is asked for ag
   const address = server.address();
   assert(address && typeof address !== "string");
   const email = { subject: "Boats", text: "Two boats.", held: false, to: [] }, thought = { ...email, text: "<ctrl94>thought\nTwo links. Make it shorter?\n<ctrl95>Two boats." };
-  let forms: object[] = [];
+  let forms: (object | undefined)[] = [];
   server.on("connection", client => client.on("message", data => {
-    const { setup } = JSON.parse(data.toString());
-    client.send(JSON.stringify(setup ? { setupComplete: {} } : { toolCall: { functionCalls: [{ name: "submit_email", args: forms.shift() }] } }));
+    const { setup } = JSON.parse(data.toString()), form = setup ? undefined : forms.shift();
+    client.send(JSON.stringify(setup ? { setupComplete: {} } : form ? { toolCall: { functionCalls: [{ name: "submit_email", args: form }] } } : { serverContent: { turnComplete: true } }));
   }));
   const ask = () => askTwice(() => googleRealtimeAnswer(new WebSocket("ws://127.0.0.1:" + address.port), "gemini-4-live", "Write it.", AbortSignal.timeout(2000), undefined, undefined, undefined, "email"));
   try {
@@ -613,14 +613,17 @@ test("an answer that Gemini wrote its thoughts into is none, and is asked for ag
     assert.deepEqual(await ask(), email);
     forms = [thought, thought];
     await assert.rejects(ask(), /wrote what it thinks into its answer/);
-    // Asked through all the models, the next one answers it.
-    const { withinLimits } = await import("../src/bob-master/google-realtime.js"), models: string[] = [];
-    forms = [thought, email];
-    assert.deepEqual(await withinLimits("gemini-4-live", "thinks", (model, over) => {
-      models.push(model);
-      return googleRealtimeAnswer(new WebSocket("ws://127.0.0.1:" + address.port), model, "Write it.", AbortSignal.any([over, AbortSignal.timeout(2000)]), undefined, undefined, undefined, "email");
-    }), email);
-    assert.deepEqual(models, ["gemini-4-live", "gemini-3.8-live"]);
+    // Asked through all the models, the next one answers it, also where the first never fills in its form.
+    const { withinLimits } = await import("../src/bob-master/google-realtime.js");
+    for (const given of [[thought, email], [undefined, undefined, undefined, undefined, email]]) {
+      const models: string[] = [];
+      forms = given;
+      assert.deepEqual(await withinLimits("gemini-4-live", "thinks", (model, over) => {
+        models.push(model);
+        return googleRealtimeAnswer(new WebSocket("ws://127.0.0.1:" + address.port), model, "Write it.", AbortSignal.any([over, AbortSignal.timeout(2000)]), undefined, undefined, undefined, "email");
+      }), email);
+      assert.deepEqual(models, ["gemini-4-live", "gemini-3.8-live"]);
+    }
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
 });
 
@@ -639,10 +642,10 @@ test("another Gemini Live model goes on when one reaches its limit per minute", 
   assert.deepEqual(asked.splice(0), ["gemini-3.8-live", "gemini-4-live", "gemini-4-live", "gemini-3.8-live"]);
   // With every model at its limit Bob waits, tells the person so and asks the chosen model again, for about a minute.
   const { onWait } = await import("../src/bob-master/output.js");
-  const all = ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview"], waits: number[] = [];
+  const all = ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"], waits: number[] = [];
   const unheard = onWait(ms => waits.push(ms));
   try {
-    assert.equal(await withinLimits("gemini-4-live", "two", model => ask(asked.length < 4 ? all : [])(model), undefined, 10, 5_000), "gemini-4-live");
+    assert.equal(await withinLimits("gemini-4-live", "two", model => ask(asked.length < all.length + 1 ? all : [])(model), undefined, 10, 5_000), "gemini-4-live");
     assert.deepEqual([asked.splice(0), waits.splice(0)], [[...all, "gemini-4-live", "gemini-4-live"], [10, 10]]);
     await assert.rejects(withinLimits("gemini-4-live", "four", ask(all), undefined, 200, 300), /quota or billing.*ask again in a minute/i);
     assert.deepEqual([asked.splice(0), waits.splice(0)], [[...all, "gemini-4-live"], [200]]);
@@ -651,6 +654,45 @@ test("another Gemini Live model goes on when one reaches its limit per minute", 
   } finally { unheard(); }
   // Any other failure is none of its business.
   await assert.rejects(withinLimits("gemini-4-live", "three", () => Promise.reject(closeReason(1008, Buffer.from("")))), /rejected the key/);
+});
+
+test("a text model fills in the same form once the live ones are at their limit", async () => {
+  const { closeReason, googleTextAnswer, withinLimits } = await import("../src/bob-master/google-realtime.js");
+  const given: { url?: string; key: unknown; body: any }[] = [];
+  let answers: { status?: number; body: unknown; after?: number }[] = [];
+  const answer = (name: string, args: object) => ({ body: { candidates: [{ content: { parts: [{ text: "Here it is." }, { functionCall: { name, args } }] } }] } });
+  const server = createServer(async (request, response) => {
+    const parts: Buffer[] = [];
+    for await (const part of request) parts.push(part as Buffer);
+    given.push({ url: request.url, key: request.headers["x-goog-api-key"], body: JSON.parse(Buffer.concat(parts).toString()) });
+    const { status = 200, body, after = 0 } = answers.shift()!;
+    setTimeout(() => response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body)), after);
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = "http://127.0.0.1:" + (server.address() as { port: number }).port + "/models/";
+  const ask = (silent?: () => void) => googleTextAnswer("gemini-3.5-flash-lite", "a-key", "Is it ready?", AbortSignal.timeout(9_000), undefined, "aGk=", "readWindow", silent, url);
+  try {
+    const told = { seen: "No problems found", answered: true, reply: "Yes, it is ready." };
+    answers = [answer("submit_window", told)];
+    assert.deepEqual(await ask(), told);
+    const [{ url: path, key, body }] = given;
+    assert.deepEqual([path, key], ["/models/gemini-3.5-flash-lite:generateContent", "a-key"]);
+    assert.deepEqual(body.contents[0].parts, [{ text: "Is it ready?" }, { inlineData: { mimeType: "image/jpeg", data: "aGk=" } }]);
+    assert.deepEqual([body.tools[0].functionDeclarations.map((form: { name: string }) => form.name), body.toolConfig.functionCallingConfig.mode], [["submit_window"], "ANY"]);
+    // A slow one has the next asked beside it.
+    let silent = 0;
+    answers = [{ ...answer("submit_window", told), after: 2_800 }];
+    assert.deepEqual(await ask(() => { silent++; }), told);
+    assert.equal(silent, 1);
+    // Google names the limit where it answers in writing: on its free tier the person can do something about it.
+    const full = { status: 429, body: { error: { message: "You exceeded your current quota. Quota exceeded for metric: generate_content_free_tier_requests, limit: 15" } } };
+    answers = [full, { status: 503, body: { error: { message: "The model is overloaded." } } }, { body: { candidates: [] } }];
+    await assert.rejects(ask(), /free tier.*Turn on billing/);
+    await assert.rejects(ask(), /disconnected/);
+    await assert.rejects(ask(), /no answer/);
+    answers = [full, answer("submit_window", told)];
+    assert.deepEqual(await withinLimits("gemini-4-live", "text", model => model.includes("live") ? Promise.reject(closeReason(1011, Buffer.from("You exceeded your current quota"))) : ask()), told);
+  } finally { server.close(); }
 });
 
 test("another Gemini Live model is asked beside one that says nothing, and the first answer counts", async () => {

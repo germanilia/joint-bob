@@ -36,15 +36,27 @@ export const thresholds = {
   follows: 0.7,   // the words lean on the request before them, or on the work they interrupt, so they are read with it and not as a new
                   // command: after finished work, after a question of Bob's and in the middle of it. Of 173 made-up words that lean 170 gave
                   // 0.72 or more ("another one for five" 0.59), and of 422 that stand alone 419 gave 0.69 or less
+  drawn: 0.6,     // the words go on with the drawing they were said right after. Measured on 2026-12-25 on 51 made-up ones: those that do gave
+                  // 0.63 or more, the others 0.57 or less
+  followsThere: 0.45, // the same for words that name the app to go on in: "go back to Notes and press it again". Of 36 made-up pairs 17 of the 18
+                  // that go on gave 0.46 or more, and the 18 requests of their own 0.43 or less
   remark: 0.65,   // the words ask for nothing: "very cool", "one second, honey". Of 45 made-up remarks 39 gave more in the middle of work and 38
                   // after it. Of 76 made-up requests, hints and answers two did: the greeting and the close of a letter, while Bob built a house
   wanted: 0.7,    // a request stays wanted after another one was said in the middle of it: of 32 made-up pairs 15 of the 16 where it does gave
                   // 0.72 or more, and the 16 others 0.62 or less
+  writes: 0.5,    // words said after a dictated text are the next ones of it. Of 42 made-up sentences 40 gave 0.54 or more, and 46 wishes for the
+                  // text or the Mac 0.48 or less
+  writesSoFar: 0.7, // the same while the person may still go on. Of the first three words of 34 wishes one gave more, of the first five of 18 none
   shown: 0.5,     // words that lean on a request can be carried out on the page that request opened. Measured on 18
                   // follow-ups: the 9 for the page ("which one is the cheapest") gave 0.83 or more, the 9 that take
                   // something elsewhere or name another place ("put those links into a mail") 0.07 or less
   dictated: 0.2,  // dictation scored 0.33 and up, the same personal facts alone scored at most 0.08
   private: 0.65,  // “please forget my email app” scored 0.47, private requests scored 0.86 and up
+  fact: 0.6,      // a fact Bob keeps answers a question about the person, or is the one to forget: asked about seven facts each, 14 made-up wishes to
+                  // forget one gave the right ones 0.78 or more and the others 0.17 or less
+  sameFact: 0.75, // the words only repeat a fact Bob keeps: of 21 made-up ones asked about seven facts each, those that do gave 0.83 or more, and
+                  // those with another value or something new in them 0.6 or less
+  openHere: 0.65, // the page opened before is wanted in the window in front
   memory: 0.25,   // possible evidence only. A language model must verify every change.
   kept: 0.45,     // words that begin like a request about the memory are about it: of 63 made-up ones the 30 that are gave 0.51 or more,
                   // and the 33 about the work in hand or something wrong now ("forget the table", "my screen is too dark") 0.33 or less
@@ -115,6 +127,58 @@ export const keptQuestion: JevQuestion = { type: "noul",
     false: "`words` are about work or a problem of this moment: leaving out or dropping a step, a recipient, an item or an idea, doing something else "
       + "instead, not leaving something out, or something that is wrong now.",
   } };
+
+// Asked while a browser is in front and Bob knows a page he opened before, also by a link in another app: "open it here".
+export const hereQuestion: JevQuestion = { type: "noul",
+  instructions: "A moment ago an assistant opened a page for the person, by a link in a message for example. Now another browser window is in front, and the "
+    + "person says `request`. Do they want that same page opened once more, in the window in front?",
+  criteria: {
+    true: "They ask for that page, link, article or document here, in this window, profile or browser, in whatever words, such as \"open it here\" or \"I want that link in this window\".",
+    false: "They want something else: a page they name, a link, result or video that stands on the page in front, a new empty tab, something searched, read, saved, "
+      + "written, closed or bought, or a window moved.",
+  } };
+
+// Asked right after a dictated sentence: "are you still coming?" goes on with the message, and "make it shorter" is for Bob.
+export const nextWordsQuestion: JevQuestion = { type: "noul",
+  instructions: "A person dictates a text to an assistant that operates their Mac. `text` is what it has written down so far, and now they say `words`. "
+    + "Are these the next words of that text, to be written down just as they are?",
+  criteria: {
+    true: "They go on with the text: somebody who reads it later is meant to read these words, also when they ask that reader to do something, such as to "
+      + "call, bring, open or send a thing.",
+    false: "They tell the assistant to do something now: change, remove, move, format, read, save or send the text, write a part of it by itself, or do "
+      + "anything else on the Mac. Or they take back what was just said.",
+  } };
+
+// "Which seat do I like on a plane?": which of the facts Bob keeps about the person answers that.
+export const factQuestion = (fact: string): JevQuestion => ({
+  type: "noul",
+  instructions: `The person asks their assistant \`words\`. They once told it this about themselves: ${JSON.stringify(fact)}. Is that the answer to the question?`,
+  criteria: {
+    true: "The question asks for just this fact, in whatever words, and the fact alone answers it.",
+    false: "The question asks for something else: what is in their calendar, mail, files or on a page now, how to do something, a search, or something the "
+      + "fact only touches or helps to find.",
+  },
+});
+
+// "Forget my sister's birthday": which of them has to go.
+export const dropQuestion = (fact: string): JevQuestion => ({
+  type: "noul",
+  instructions: `The person tells their assistant \`words\`. The assistant remembers this about them: ${JSON.stringify(fact)}. Do they want it to forget that?`,
+  criteria: {
+    true: "They ask the assistant to forget, drop or no longer keep just this fact, or everything it knows about them.",
+    false: "They want another fact forgotten, or something else left out, dropped or deleted: a part of a message, a recipient, an entry, a file or a task.",
+  },
+});
+
+// "Remember that I use Outlook", when Bob knows it: which of them says the same.
+export const sameQuestion = (fact: string): JevQuestion => ({
+  type: "noul",
+  instructions: `The person asks their assistant to remember \`words\`. It remembers this about them already: ${JSON.stringify(fact)}. Do \`words\` say that same thing?`,
+  criteria: {
+    true: "They say just this fact, with the same value, in whatever words. Nothing in them is new.",
+    false: "They give it another value, or say something the fact does not hold, such as another app, date, place or person.",
+  },
+});
 
 // Asked while Bob holds links and another app than the browser is in front: "put the videos in the body".
 export const heldQuestion: JevQuestion = { type: "noul",

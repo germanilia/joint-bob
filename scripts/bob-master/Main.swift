@@ -28,6 +28,8 @@ import UniformTypeIdentifiers
     private var counted: Set<Int> = []
     // The website the person was looking at as they began to speak, and the browser it is in.
     var looking: (browser: String, site: String)?
+    // The text they were dictating as they began.
+    var writing: MasterRequest.Writing?
 
     // Bob can bring another app forward for the first words, as in "open Notes and write down what this article says".
     // The page the rest is about is still the one the person began with.
@@ -35,11 +37,25 @@ import UniformTypeIdentifiers
         steps.isEmpty || front == looking?.browser ? nil : looking
     }
 
-    func add(_ step: Step, _ line: String) {
+    // Says where the step stands among the others.
+    @discardableResult func add(_ step: Step, _ line: String) -> Int {
+        // More words of a text took the place of the first ones.
+        if let place = steps.firstIndex(where: { step.kind == "dictate" && $0.kind == "dictate" && $0.control == step.control }) {
+            (steps[place], did[place]) = (step, line)
+            return place
+        }
         if let last = steps.last, last.kind == "browser", step.kind == "browser", let page = URL(string: step.target), page.host != nil,
            URL(string: last.target)?.host == page.host { did[did.count - 1] = nil }
         steps.append(step)
         did.append(line)
+        return steps.count - 1
+    }
+
+    // What Bob wrote or drew for the first words is no part of the request after all.
+    func takeBack(_ step: Step) {
+        guard let place = steps.firstIndex(of: step) else { return }
+        steps.remove(at: place)
+        did.remove(at: place)
     }
 
     // Where a step was carried out, each place counted once: "bigger, and bigger again" asks for a step twice. The
@@ -50,7 +66,8 @@ import UniformTypeIdentifiers
             // The browser counts only when the step names one: "open Etsy", and then "in Safari".
             let samePage = done.kind == "browser" && step.kind == "browser" && (step.browser == nil || done.opensIn == step.opensIn)
                 && done.goal == step.goal && done.target.caseInsensitiveCompare(step.target) == .orderedSame
-            return (done == step || samePage) && !used.contains(place)
+            let sameDrawing = done.kind == "draw" && step.kind == "draw" && MasterModel.wordsOnly(done.value ?? "") == MasterModel.wordsOnly(step.value ?? "")
+            return (done == step || samePage || sameDrawing) && !used.contains(place)
         }
     }
 
@@ -133,8 +150,13 @@ struct StoppedWork {
     private var history: [MasterRequest.Message] = []
     private var lastTest: Interaction.TestRun?
     private var lastApp: String?
-    private var lastBrowser: Step?
+    // The page Bob opened last, and the one that came up after that from his work in another app.
+    private var lastBrowser: Step? {
+        didSet { linked = nil }
+    }
+    private var linked: URL?
     private let ownTab = OwnTab()
+    private let dictation: Dictation
     private let pageAccess = PageAccess()
     private var pageLinks: [PageExcerpt.Link] = []
     // The address their tab showed when Bob read them.
@@ -223,7 +245,7 @@ struct StoppedWork {
     private var probes: [String: Task<Void, Never>] = [:]
     // What the quick plan made of some words while the person might still speak, and when it began and was ready.
     typealias Planned = (plan: MasterResponse, began: Date, ready: Date)
-    private(set) var ahead: (words: String, plan: Planned)?
+    private(set) var ahead: (words: String, said: String, plan: Planned)?
     // The words the planning model was asked about before the request was over, and its answer.
     private var thinking: (words: String, answer: Task<Planned, Error>)?
     // The request sent last does only what is harmless to repeat.
@@ -244,10 +266,27 @@ struct StoppedWork {
     let bobURL: URL
     private let ring = SpotRing()
     private let guide = ScreenGuide()
+    // What Bob draws on the screen. A drawing is a job of its own: it goes on while Bob carries out the next command, and a further
+    // one waits for it.
+    private let drawing: Drawing
+    private final class Pen {
+        let step: Step
+        // What Bob did for the same words. Nil once the person took something away in between.
+        var work: EarlyWork?
+        // What the screen held before it.
+        var before: [DrawnPart]?
+        var task: Task<Void, Never>?
+        init(_ step: Step, _ work: EarlyWork?) { (self.step, self.work) = (step, work) }
+    }
+    private var pens: [Pen] = []
+    // The last command Bob carried out was about the drawing, so "make it bigger" is as well.
+    private var drewLast = false
     var onConfig: ((MasterConfig) -> Void)?
 
-    init(bridge: MasterBridge, bobURL: URL, microphone: VoiceSource = Microphone()) {
+    init(bridge: MasterBridge, bobURL: URL, microphone: VoiceSource = Microphone(), drawing: Drawing? = nil, dictation: Dictation? = nil) {
         self.bridge = bridge
+        self.drawing = drawing ?? Drawing()
+        self.dictation = dictation ?? Dictation()
         self.microphone = microphone
         #if LIVE_TEST
         // A live run must never inherit the person's permanent permissions.
@@ -378,12 +417,73 @@ struct StoppedWork {
         turn = Task { await handle(text, planned: planned, thought: thought, early: work, carrying: stopped) }
     }
 
-    // `beside` is for what Bob does while work in a window waits: it must not wait with it.
-    private func desktop(_ config: MasterConfig?, beside: Bool = false) -> Desktop {
-        Desktop(bobURL: bobURL, allowedApps: config?.allowedApps ?? [], allowAllApps: config?.allowAllApps == true,
+    // `beside` is for what Bob does while work in a window waits: it must not wait with it. `work` is what he did for the same words
+    // while they were being said.
+    private func desktop(_ config: MasterConfig?, beside: Bool = false, for work: EarlyWork? = nil) -> Desktop {
+        if let work { dictation.follow(work) }
+        return Desktop(bobURL: bobURL, allowedApps: config?.allowedApps ?? [], allowAllApps: config?.allowAllApps == true,
                 readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook),
-                navigate: navigateJointBob, handoff: beside ? { _ in try Task.checkCancellation(); return false } : checkpoint, takeovers: { self.takeovers }, ownTab: ownTab, pageAccess: pageAccess,
+                navigate: navigateJointBob, draw: { self.draw($0, for: work) }, handoff: beside ? { _ in try Task.checkCancellation(); return false } : checkpoint, takeovers: { self.takeovers }, ownTab: ownTab, dictation: dictation, pageAccess: pageAccess,
                 sight: config?.sight == true ? Sight(mark: ring.show) : nil, pictures: config?.pictures == true, guide: guide)
+    }
+
+    private func draw(_ step: Step, for work: EarlyWork?) -> String {
+        if step.kind == "erase" {
+            // With all of it gone, a drawing in progress ends too.
+            if step.options == nil { stopDrawing() }
+            pens.last?.work = nil
+            drawing.erase(step.options)
+            return "Erased it from the screen."
+        }
+        // The person went on speaking, or the recognizer corrected a word. What began with their first words begins again with all of them.
+        if let work { takeBack(work, onto: step.target) }
+        let earlier = pens.last, pen = Pen(step, work), words = step.value ?? ""
+        pens.append(pen)
+        pen.task = Task {
+            await earlier?.task?.value
+            guard !Task.isCancelled else { return }
+            pen.before = drawing.parts
+            let began = Date()
+            do {
+                try await draw(words, onPicture: step.target == "picture")
+                flow.note("step", "Drew on the screen", detail: words, since: began)
+            } catch where !Task.isCancelled {
+                // Its request is over by now, so the call's history gets an entry of its own.
+                var entry = MasterTurn(sessionId: callId, request: words, planner: plannerLabel)
+                entry.durationMs = Int(Date().timeIntervalSince(began) * 1000)
+                (entry.status, entry.error) = ("failed", error.localizedDescription)
+                saveTurn(entry)
+                status = error.localizedDescription
+            } catch {}
+            pens.removeAll { $0 === pen }
+        }
+        return "Drawing it on the screen."
+    }
+
+    private func draw(_ words: String, onPicture: Bool) async throws {
+        guard let frame = drawing.frame else { throw MasterError("There is no screen to draw on.") }
+        var request = MasterRequest(op: "draw", text: words)
+        request.ratio = frame.height / frame.width
+        request.parts = drawing.parts
+        if onPicture {
+            guard config?.pictures == true else {
+                throw MasterError("The planning model sees no pictures. To draw around what is on the screen, choose a Google or OpenAI realtime model in Settings → Bob Master.")
+            }
+            request.image = Sight.jpeg(try await VisualLabel.screen(frame))?.base64EncodedString()
+        }
+        _ = try await bridge.request(request, onPart: drawing.add)
+    }
+
+    // The drawing Bob is still at for the first words of a request goes away again.
+    private func takeBack(_ work: EarlyWork, onto target: String? = nil) {
+        guard let pen = pens.last, pen.work === work, target == nil || pen.step.target == target else { return }
+        pen.task?.cancel()
+        if let before = pen.before { drawing.restore(before) }
+    }
+
+    private func stopDrawing() {
+        for pen in pens { pen.task?.cancel() }
+        pens = []
     }
 
     // A Safari web app and the default Safari profile use separate cookies.
@@ -486,10 +586,12 @@ struct StoppedWork {
 
     func resumeAutomation() { pauseReason = nil }
 
+    fileprivate var trusted: () -> Bool = AXIsProcessTrusted
+
     // Check the whole plan before launching a search. A previous release's grant can be stale.
-    func prepareAccess(_ steps: [Step], trusted: () -> Bool = AXIsProcessTrusted) async throws {
+    func prepareAccess(_ steps: [Step]) async throws {
         guard steps.contains(where: {
-            ["exportLinks", "guide", "inspect", "visibleInbox", "press", "set", "expect", "menu", "keys", "type", "media", "scroll", "window"].contains($0.kind) ||
+            ["exportLinks", "guide", "inspect", "visibleInbox", "press", "set", "expect", "menu", "keys", "type", "media", "scroll", "window", "calendar", "dictate"].contains($0.kind) ||
             ($0.kind == "browser" && $0.goal != nil)
         }) else { return }
         try await checkpoint(false)
@@ -537,7 +639,11 @@ struct StoppedWork {
         var lines: [String] = []
         // A guidance card and the panel show the same instruction. Opening the app is still in the trace.
         var guidance = false
-        func done() -> String { ((guidance ? [] : work.lines) + lines).joined(separator: "\n") }
+        func done() -> String {
+            // A drawing that began during the speech and began again with all the words is told once.
+            let early = guidance ? [] : work.lines
+            return (early.last == lines.first ? early.dropLast() + lines : early + lines).joined(separator: "\n")
+        }
         var privateOutput = false
         // What Bob had done for the work this request carries on.
         var carriedOn: [String] = []
@@ -619,7 +725,7 @@ struct StoppedWork {
                     doing = ("step", step.progress, began)
                     var actual = step
                     let line: String
-                    do { line = try await self.desktop(config).execute(step, after: issued.last, reused: { actual.browser = $0 }, approve: approve) }
+                    do { line = try await self.desktop(config, for: work).execute(step, after: issued.last, reused: { actual.browser = $0 }, approve: approve) }
                     catch let failure where step.standsAlone && !(failure is CancellationError) {
                         flow.note("step", step.progress, detail: failure.localizedDescription, since: began, failed: true)
                         doing = ("route", "Reading the request", started)
@@ -647,7 +753,7 @@ struct StoppedWork {
             await work.task?.value
             plannerLabel = response.config?.planner ?? "Built-in commands"
             entry.planner = plannerLabel
-            let desktop = self.desktop(response.config)
+            let desktop = self.desktop(response.config, for: work)
             // Work these words stopped and have nothing to do with goes on after them.
             if let stopped, response.continuing != true, response.aside == true || response.wanted == true { waits.append(stopped) }
             // A remark, or a command that has nothing to do with the work Bob did or stopped: that work stays as it is for the
@@ -656,7 +762,7 @@ struct StoppedWork {
                 flow.note("route", response.route?.last ?? plannerLabel, detail: (response.steps ?? []).map { "Step: " + $0.summary }.joined(separator: "\n"), since: started)
                 doing = nil
                 try await prepareAccess(response.steps ?? [])
-                let (did, failures) = try await carryOutBeside(response.steps ?? [], desktop, after: work)
+                let (did, failures) = try await carryOutBeside(response.steps ?? [], desktop, after: work, saying: text)
                 lines += did
                 result = done()
                 if !failures.isEmpty { throw MasterError(failures.joined(separator: " ")) }
@@ -708,6 +814,7 @@ struct StoppedWork {
                     if !Task.isCancelled {
                         if config?.jev == true { working?.begun = false } else { working = nil }
                     }
+                    if !Step.Browser.supports(task.target), let page = pageInFront() { linked = page }
                 }
                 return try await desktop.operate(task, config: response.config, history: history, holding: setAside && taken.isEmpty ? "" : holding, taken: taken,
                                                  before: before, after: rest.map(\.outline), usedLater: rest.contains { $0.kind == "operate" },
@@ -732,7 +839,8 @@ struct StoppedWork {
             try await prepareAccess(steps)
             // Sending, deleting and buying that the request asks for in its own words get one question, before Bob
             // starts. Nothing of that kind then asks in the middle of the work.
-            let intent = Step.intent(in: asked)
+            // A text the person dictates can speak of all three.
+            let intent = Step.intent(in: steps.contains { $0.kind == "dictate" } ? steps.compactMap(\.goal).joined(separator: ". ") : asked)
             deniedNow.formUnion(intent.deny)
             let kinds = intent.ask.filter { !deniedNow.contains($0) }
             // A built-in flow sends, deletes and buys nothing, so it starts without the question. Work in a window and
@@ -743,14 +851,24 @@ struct StoppedWork {
             }
             // The app does not offer what a built-in flow uses, and nothing was changed: Bob does the request in the
             // app's window, as it would without the flow. The question comes before that work starts.
-            func inWindowInstead(_ missing: FlowUnavailable) async throws -> (String, Step) {
-                guard let task = response.fallback, response.config?.planner != nil else { throw missing }
+            func inWindowInstead(of step: Step, _ missing: FlowUnavailable) async throws -> (String, Step) {
+                let turned = step.kind == "calendar" ? Step(kind: "operate", target: step.target, control: nil, value: nil, ifMissing: nil, goal: asked) : nil
+                guard let task = response.fallback ?? turned, response.config?.planner != nil else { throw missing }
                 if !kinds.isEmpty, !commits {
                     guard await approve(Step.allowing(kinds, request: asked)) else { throw CancellationError() }
                 }
                 status = task.progress
                 inWindow = true
                 return try await workInside(task, then: [])
+            }
+            if let wrote = work.steps.first(where: { $0.kind == "dictate" && $0.control == "text" }), !steps.contains(where: { $0.kind == "dictate" && $0.control == "text" }) {
+                _ = try await desktop.execute(Step(kind: "dictate", target: wrote.target, control: "text", value: "", ifMissing: nil), approve: approve)
+                work.takeBack(wrote)
+            }
+            // "Draw a line", and then "under the total in this sheet": no drawing for the screen after all.
+            if !steps.contains(where: \.draws) {
+                takeBack(work)
+                for drew in work.steps where drew.kind == "draw" { work.takeBack(drew) }
             }
             var next = 0
             for (index, step) in steps.enumerated().dropFirst(issued.count) where index >= next {
@@ -832,7 +950,7 @@ struct StoppedWork {
                     } catch let missing as FlowUnavailable {
                         flow.note("step", step.progress, detail: missing.why + " Bob works in the window instead.", since: began, failed: true)
                         began = Date()
-                        let (reply, learned) = try await inWindowInstead(missing)
+                        let (reply, learned) = try await inWindowInstead(of: step, missing)
                         // The work in the window covers the rest of the flow too.
                         steps = Array(steps[..<index]) + [learned]
                         lines.append(reply)
@@ -876,7 +994,8 @@ struct StoppedWork {
             }
             if let last = steps.last {
                 lastRun = last.kind == "exportLinks" && steps.first?.kind != "browser" ? [] : steps
-                lastApp = ["operate", "guide", "menu", "keys", "type", "link", "scroll"].contains(last.kind) ? last.target : workedIn
+                lastApp = ["operate", "guide", "menu", "keys", "type", "link", "scroll", "calendar", "dictate"].contains(last.kind) ? last.target : workedIn
+                drewLast = last.draws
             }
             if let task = steps.last(where: { $0.kind == "operate" }) {
                 // What Bob did in the app and how it ended, so that the next words can lean on it.
@@ -1100,6 +1219,10 @@ struct StoppedWork {
         holding = ""
         lastBrowser = nil
         lastApp = nil
+        stopDrawing()
+        drawing.erase()
+        drewLast = false
+        dictation.forget()
         conversation = false
         // The first words of the next call are a new request.
         ranEarly = false
@@ -1400,7 +1523,7 @@ struct StoppedWork {
         case .heard(let words, let start):
             if livePhrase.isEmpty { livePhraseStart = start }
             livePhrase += words
-            hear(livePhrase, final: false, start: livePhraseStart ?? start)
+            hear(Self.tidied(livePhrase), final: false, start: livePhraseStart ?? start)
             // "Stop" and words that ask for nothing leave no phrase behind.
             if heard.text.isEmpty {
                 livePhrase = ""
@@ -1408,7 +1531,7 @@ struct StoppedWork {
             }
         case .handover:
             guard !livePhrase.isEmpty else { return }
-            let phrase = livePhrase
+            let phrase = Self.tidied(livePhrase)
             let start = livePhraseStart ?? 0
             livePhrase = ""
             livePhraseStart = nil
@@ -1429,6 +1552,11 @@ struct StoppedWork {
             guard localLocale != nil else { voiceFailure("Listening through OpenAI stopped. \(reason)"); return }
             nextUtterance(continuing: true)
         }
+    }
+
+    // The line sends marks apart from the words, as in "myself .So", and one that ends the phrase before comes with the next one.
+    nonisolated static func tidied(_ words: String) -> String {
+        words.replacing(#/^[\s.,;:!?…]+/#, with: "").replacing(#/\s+([.,;:!?…]+)\s*(?=\p{L}|$)/#) { "\($0.1) " }.trimmingCharacters(in: .whitespaces)
     }
 
     // Words from the on-device recognizer or the line. A phrase closes about a second
@@ -1452,6 +1580,7 @@ struct StoppedWork {
                 draft = ""
                 recallStopped("the person said to stop.")
                 interrupt()
+                stopDrawing()
                 return
             default: break
             }
@@ -1596,24 +1725,28 @@ struct StoppedWork {
                       detail: String(format: "No new words for %.1f s and the recognizer left it open: ", sinceWords) + heard.text)
             heard.close()
             nextUtterance(continuing: true)
-        } else if early.steps.isEmpty || activity.quiet >= 0.2 {
+        } else if early.steps.isEmpty || activity.quiet >= 0.2 || dictating {
             // Once Bob has started, the words are read again each time the voice rests, and not with every word of an
-            // email.
+            // email. A text he writes down goes in word by word.
             planAhead()
         }
     }
 
-    // Bob has read these words ahead of the pause, so he starts on every step that another one follows. The last one
-    // may still go on: it waits for the voice to rest. The recognizer takes another second to close the phrase, and
-    // words that still come go on with the request.
+    // The person is in the middle of a text that goes into the window in front.
+    private var dictating: Bool { (early.steps + (ahead?.plan.plan.steps ?? [])).contains { $0.kind == "dictate" } }
+
+    // Bob has read these words ahead of the pause, so he starts on what is complete. The recognizer takes another second to close
+    // the phrase, and words that still come go on with the request.
     private func startPlanned() {
         let work = early
         guard turn == nil || working?.begun == true && ahead?.plan.plan.aside == true, pending == nil, pauseReason == nil, carried == nil,
               work.asking == nil, work.task == nil, !work.failed, let ahead, let steps = ahead.plan.plan.steps, let settings = ahead.plan.plan.config, Self.stillAsking(ahead.words, in: heard.text) else { return }
-        let ready = rests && ahead.words == Self.wordsOnly(heard.text) ? steps : Array(steps.dropLast())
-        guard !ready.isEmpty, work.planned != (ahead.words, ready.count) else { return }
-        work.planned = (ahead.words, ready.count)
-        carryOut(ready, config: settings, work: work)
+        // The line's words come up to 1.2 s after the voice: until then one can be on its way, such as "Safari" after "minimize".
+        let complete = rests && (!liveEars || activity.quiet >= 1.3) && ahead.words == Self.wordsOnly(heard.text)
+        let ready = Step.ready(steps, said: ahead.plan.plan.ready, rested: complete ? activity.quiet : 0)
+        guard ready > 0, work.planned != (ahead.words, ready) else { return }
+        work.planned = (ahead.words, ready)
+        carryOut(Array(steps.prefix(ready)), config: settings, work: work)
     }
 
     // The voice rests, and the recognizer has brought all it said. The recognizer is up to a second behind: words it
@@ -1622,7 +1755,7 @@ struct StoppedWork {
     private var rests: Bool { activity.audible >= 0.3 && activity.quiet >= (quietAtWords >= 0.25 ? 0.3 : 1.1) }
 
     // The words alone, so a full stop the recognizer adds when it closes a phrase changes nothing.
-    private static func wordsOnly(_ text: String) -> String {
+    fileprivate static func wordsOnly(_ text: String) -> String {
         text.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
     }
 
@@ -1668,7 +1801,7 @@ struct StoppedWork {
                 else { plan = try await quickPlan(text, ahead: true, after: work) }
                 // The answer about fewer words can come after the one about more.
                 guard !Task.isCancelled, ahead.map({ !($0.words + " ").hasPrefix(words + " ") }) ?? true else { return }
-                ahead = (words, (plan, began, Date()))
+                ahead = (words, text, (plan, began, Date()))
                 if during != nil { heed(plan, words) }
             } catch is CancellationError {
             } catch {
@@ -1746,7 +1879,7 @@ struct StoppedWork {
         thinking = (words, answer)
         Task {
             guard let plan = try? await answer.value, thinking?.words == words else { return }
-            ahead = (words, plan)
+            ahead = (words, text, plan)
         }
     }
 
@@ -1771,6 +1904,14 @@ struct StoppedWork {
         request.systemApps = SystemApp.all
         request.open = open
         request.have = DesktopApp.known(config)
+        // A drawing that has only begun has no part to name yet.
+        request.drawn = drawing.parts.isEmpty && !pens.isEmpty ? ["drawing"] : drawing.parts.map(\.name)
+        request.drewLast = drewLast
+        request.weekStart = Calendar.current.firstWeekday
+        // As it was when these words began: what they brought already is no part of it.
+        work.writing = work.writing ?? dictation.going(on: desktop(config), in: NSWorkspace.shared.menuBarOwningApplication?.bundleIdentifier)
+        request.writing = work.writing
+        request.linked = linked.flatMap { $0.absoluteString.count > 1_000 ? nil : $0 }
         request.browser = workingBrowser(text)
         // The contents never go into a plan. A different front page cannot inherit earlier links, and a sheet takes links
         // as a table of their own.
@@ -1790,6 +1931,12 @@ struct StoppedWork {
             request.site = page.site
         }
         return request
+    }
+
+    // The page of the browser in front, whichever that is.
+    private func pageInFront() -> URL? {
+        NSWorkspace.shared.menuBarOwningApplication?.bundleIdentifier.flatMap { Step.Browser.supports($0) ? pageInFront($0) : nil }
+            .flatMap { Desktop.site($0) == nil ? nil : $0 }
     }
 
     // The address of the page in front, when that page is in the browser Bob works in.
@@ -1819,6 +1966,7 @@ struct StoppedWork {
         let (apps, named, open) = await DesktopApp.available(config, text: text, lastApp: lastApp)
         var request = planRequest(text, apps: apps, named: named, open: open, after: work)
         request.probe = true
+        if !ahead { request.writing?.ended = true }
         var plan = try await bridge.request(request)
         // Bring the named app or site forward while the rest is still being dictated. Never run a partial
         // query or a menu action, and never use a result from an old or corrected utterance.
@@ -1860,13 +2008,14 @@ struct StoppedWork {
         var request = planRequest(text, apps: apps, named: named, open: open, after: early)
         request.probe = true
         request.ahead = true
-        request.unfinished = .init(request: work.request, app: work.app)
+        request.unfinished = .init(request: work.request, app: work.app, quick: work.begun ? nil : true)
         return try await bridge.request(request)
     }
 
     // What the quick plan made of exactly these words.
     private func planned(_ text: String) -> Planned? {
-        guard let ahead, ahead.words == Self.wordsOnly(text) else { return nil }
+        // A dictated text is read once more at the end: its last sentence is complete now, and so is an order that came last.
+        guard let ahead, ahead.words == Self.wordsOnly(text), ahead.plan.plan.steps?.contains(where: { $0.kind == "dictate" }) != true else { return nil }
         return ahead.plan
     }
 
@@ -1875,7 +2024,7 @@ struct StoppedWork {
     private func startPart() {
         let text = heard.text, work = early
         guard config?.jev == true, turn == nil, pending == nil, pauseReason == nil, work.asking == nil, work.task == nil,
-              !work.failed, text != work.weighed else { return }
+              !work.failed, text != work.weighed, !dictating else { return }
         work.weighed = text
         // The last place the person may have gone on from. Bob asks again about a place only when the words after it
         // have doubled.
@@ -1919,7 +2068,7 @@ struct StoppedWork {
                 work.task = nil
                 if work === early, turn == nil, recording { status = "Listening…" }
             }
-            let desktop = desktop(config, beside: turn != nil)
+            let desktop = desktop(config, beside: turn != nil, for: work)
             var done: Set<Int> = []
             for (index, step) in steps.enumerated() {
                 if let place = work.place(of: step, besides: done) {
@@ -1932,16 +2081,17 @@ struct StoppedWork {
                 status = step.progress
                 do {
                     var actual = step
-                    let line = try await desktop.execute(step, after: Desktop.before(index, in: steps), reused: { actual.browser = $0 }, approve: { _ in false })
+                    let line = try await desktop.execute(step, after: Desktop.before(index, in: steps), reused: { actual.browser = $0 }, approve: { $0.opensNew })
                     try Task.checkCancellation()
-                    work.add(actual, line)
-                    done.insert(work.steps.count - 1)
+                    // More words of a text are no news.
+                    let goesOn = step.kind == "dictate" && work.steps.contains { $0.kind == "dictate" && $0.control == step.control }
+                    done.insert(work.add(actual, line))
                     if step.kind == "browser" {
                         lastBrowser = actual
                         lastApp = nil
                         pageLinks.removeAll()
                     }
-                    flow.note("step", step.progress, detail: line, since: began)
+                    if !goesOn { flow.note("step", step.progress, detail: line, since: began) }
                     // Once the request is sent, it shows these lines itself.
                     if work === early { result = work.lines.joined(separator: "\n") }
                 } catch is CancellationError {
@@ -2033,7 +2183,8 @@ struct StoppedWork {
         }
         if plan?.aside == true {
             flow.note("heard", "Done beside the work, which goes on", detail: text)
-            if let failure = try? await carryOutBeside(steps, desktop(plan?.config, beside: true), after: next.done).failures.last { status = failure }
+            let beside = try? await carryOutBeside(steps, desktop(plan?.config, beside: true, for: next.done), after: next.done, saying: text)
+            if let failure = beside?.failures.last { status = failure }
             return !Task.isCancelled
         }
         flow.note("heard", "New words stopped the work inside the app", detail: text)
@@ -2051,7 +2202,7 @@ struct StoppedWork {
     }
 
     // The steps of a command that has nothing to do with the work in progress. What was done during the speech stays done.
-    private func carryOutBeside(_ steps: [Step], _ desktop: Desktop, after work: EarlyWork) async throws -> (lines: [String], failures: [String]) {
+    private func carryOutBeside(_ steps: [Step], _ desktop: Desktop, after work: EarlyWork, saying text: String) async throws -> (lines: [String], failures: [String]) {
         var lines: [String] = [], failures: [String] = [], next = 0
         for (index, step) in steps.enumerated() where index >= next {
             if await work.did(step) { continue }
@@ -2067,6 +2218,9 @@ struct StoppedWork {
                 next = Step.next(after: index, in: steps) ?? steps.count
             }
         }
+        if let last = steps.last { drewLast = last.draws }
+        // The words after a drawing lean on it, also while other work goes on.
+        if steps.last?.draws == true { recall(text, "Drawing it on the screen.") }
         return (lines, failures)
     }
 
@@ -2190,6 +2344,241 @@ struct StoppedWork {
                 nextUtterance()
             }
         }
+    }
+
+    // A drawing begins during the speech, begins again with all the words, goes on beside the next command, and goes away when told to.
+    fileprivate static func verifyDrawing() async {
+        // The stand-in reads "doodle …" as a drawing and "wipe …" as taking it away. It keeps the words, draws a hull, and a sail once it may.
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), kept = script.path + ".drawn", goOn = script.path + ".on"
+        defer { for file in [script.path, kept, goOn] { try? FileManager.default.removeItem(atPath: file) } }
+        try! #"""
+        read -r input || :
+        listening='"config":{"planner":"fixture","voice":"system","language":"en-US","allowAllApps":false,"allowedApps":[],"speak":false,"readInbox":false,"jev":true,"shortcuts":{"show":"","mute":"","kill":""}}'
+        say() { printf 'BOB_MASTER %s {%s}\n' "$1" "$2"; }
+        case "$input" in *'"op":"config"'*) say "$2" "$listening"; exit ;; *'"op":"record"'*) say "$2" ""; exit ;; esac
+        text=$(printf '%s' "$input" | /usr/bin/plutil -extract text raw -o - -)
+        text=${text%.}
+        case "$input" in *'"op":"draw"'*)
+          printf '%s|%s\n' "$text" "$(printf '%s' "$input" | /usr/bin/plutil -extract parts json -o - - | /usr/bin/tr -d '\n')" >> "$0.drawn"
+          case "$text" in *nothing*) say "$2" '"error":"No picture came"'; exit ;; esac
+          say "$2" '"part":{"name":"hull","color":"#ffffff","width":4,"fill":"#ff5533","d":"M 100 300 L 300 300 L 250 400 Z"}'
+          tries=0
+          while [ ! -e "$0.on" ] && [ "$tries" -lt 400 ]; do sleep 0.05; tries=$((tries + 1)); done
+          say "$2" '"part":{"name":"left sail","color":"#33aaff","width":4,"d":"M 200 300 L 200 100 L 280 280"}'
+          say "$2" ""
+          exit ;;
+        esac
+        case "$text" in
+          *"this sheet") say "$2" '"steps":[{"kind":"hide","target":"com.test.Absent"}],'"$listening" ;;
+          doodle*) say "$2" '"aside":true,"steps":[{"kind":"draw","target":"screen","value":"'"$text"'"}],'"$listening" ;;
+          *sail) say "$2" '"aside":true,"steps":[{"kind":"erase","target":"screen","options":["left sail"]}],'"$listening" ;;
+          wipe*) say "$2" '"aside":true,"steps":[{"kind":"erase","target":"screen"}],'"$listening" ;;
+          *) say "$2" '"steps":[{"kind":"hide","target":"com.test.Absent"}],'"$listening" ;;
+        esac
+        """#.write(to: script, atomically: true, encoding: .utf8)
+        let drawing = Drawing { CGRect(x: -30_000, y: -30_000, width: 1600, height: 1000) }
+        let model = MasterModel(bridge: MasterBridge(node: "/bin/sh", script: script.path, dataDirectory: ""), bobURL: URL(string: "http://localhost")!, drawing: drawing)
+        func settle(_ done: () -> Bool) async {
+            for _ in 0..<500 where !done() { try! await Task.sleep(for: .milliseconds(20)) }
+        }
+        func finish(_ now: Bool) {
+            if now { FileManager.default.createFile(atPath: goOn, contents: nil) } else { try! FileManager.default.removeItem(atPath: goOn) }
+        }
+        func asked() -> [String] { ((try? String(contentsOfFile: kept, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
+        var names: [String] { drawing.parts.map(\.name) }
+        func say(_ words: String) async {
+            model.trackTurn((level: 0, seconds: 6))
+            model.trackTurn((level: 0.2, seconds: 0.5))
+            model.hear(words, final: false)
+            model.trackTurn((level: 0.2, seconds: 0.1))
+            await settle { model.ahead?.words == words.lowercased() }
+            model.hear(words + ".", final: true)
+            model.trackTurn((level: 0, seconds: 0.4))
+            await settle { model.turn == nil }
+        }
+        // Words that are read while they are said, and a rest after them.
+        func begin(_ words: String) async {
+            model.trackTurn((level: 0.2, seconds: 0.5))
+            model.hear(words, final: false)
+            model.trackTurn((level: 0.2, seconds: 0.1))
+            await settle { model.ahead?.words == words }
+            model.trackTurn((level: 0, seconds: 1.2))
+            await settle { names == ["hull"] }
+        }
+        model.refresh()
+        await settle { model.plannerLabel == "fixture" }
+        model.conversation = true
+        // The drawing begins as soon as the voice rests.
+        await begin("doodle a boat")
+        precondition(names == ["hull"] && !model.busy && model.heard.text == "doodle a boat", "The drawing waited for the end of the phrase: \(names) | \(model.status)")
+        precondition(drawing.panel?.ignoresMouseEvents == true && drawing.panel!.level < .floating && drawing.panel!.level > .normal, "The drawing lies in the way")
+        // The person goes on: it begins again with all the words, and nothing is drawn twice.
+        model.trackTurn((level: 0.2, seconds: 0.3))
+        model.hear("doodle a boat with a sail", final: false)
+        // Once Bob has begun, the words are read again each time the voice rests.
+        model.trackTurn((level: 0, seconds: 0.25))
+        await settle { model.ahead?.words == "doodle a boat with a sail" }
+        model.trackTurn((level: 0, seconds: 1.2))
+        await settle { asked().count == 2 }
+        finish(true)
+        await settle { names == ["hull", "left sail"] && model.pens.isEmpty }
+        model.hear("Doodle a boat with a sail.", final: true)
+        model.trackTurn((level: 0, seconds: 0.4))
+        await settle { !model.busy }
+        precondition(asked() == ["doodle a boat|[]", "doodle a boat with a sail|[]"] && names == ["hull", "left sail"] && model.result == "Drawing it on the screen.",
+                     "More words did not begin the drawing again: \(asked()) | \(names) | \(model.result)")
+        // Words that are for an app after all take it away, and a word the recognizer corrects begins it again.
+        drawing.erase()
+        finish(false)
+        await begin("doodle a line")
+        model.hear("doodle a line in this sheet.", final: true)
+        model.trackTurn((level: 0, seconds: 0.4))
+        await settle { !model.busy && model.pens.isEmpty }
+        precondition(names.isEmpty && !model.result.contains("Drawing"), "A drawing that was none stayed: \(names) | \(model.result)")
+        await begin("doodle a bot")
+        model.hear("doodle a boat.", final: true)
+        model.trackTurn((level: 0, seconds: 0.4))
+        await settle { asked().count == 5 }
+        finish(true)
+        await settle { model.pens.isEmpty && !model.busy }
+        precondition(asked().suffix(2) == ["doodle a bot|[]", "doodle a boat|[]"] && names == ["hull", "left sail"], "A corrected word made a second drawing: \(asked()) | \(names)")
+        // The next command is carried out while Bob still draws, and what is on the screen goes along with a further drawing.
+        finish(false)
+        await say("doodle a tree")
+        precondition(!model.busy && model.pens.count == 1, "The request waited for its drawing")
+        await say("tidy up")
+        precondition(model.result == "com.test.Absent is not open." || model.status == "com.test.Absent is not open.", "The next command waited for the drawing: \(model.status)")
+        finish(true)
+        await settle { model.pens.isEmpty }
+        precondition(asked().last!.hasPrefix("doodle a tree|") && asked().last!.contains("left sail"), "The drawing left out what was there: " + asked().last!)
+        // One part goes by its name, and all of it, also while Bob still draws.
+        await say("wipe the sail")
+        precondition(names == ["hull"], "Not only the sail went: \(names)")
+        finish(false)
+        await say("doodle a cloud")
+        await say("wipe that")
+        let count = asked().count
+        finish(true)
+        try! await Task.sleep(for: .milliseconds(300))
+        precondition(names.isEmpty && model.pens.isEmpty && drawing.panel == nil && asked().count == count, "The drawing did not go away: \(names)")
+        // A drawing that fails says so, and the end of the call takes everything away.
+        await say("doodle nothing")
+        await settle { model.pens.isEmpty }
+        precondition(model.status == "No picture came" && names.isEmpty, "A drawing that failed: \(model.status)")
+        await say("doodle a boat")
+        await settle { !names.isEmpty }
+        model.kill()
+        try! await Task.sleep(for: .milliseconds(300))
+        precondition(names.isEmpty && model.pens.isEmpty, "The drawing outlived the call")
+        // A part under a name that is there takes its place, a broken one is left out, and letters become lines.
+        let line = DrawnPart(name: "sun", color: "#ffee33", width: 4, d: "M 0 0 L 30 40 60 80")
+        drawing.add(line)
+        drawing.add(DrawnPart(name: "note", color: "#ffffff", text: "Hi, שלום", x: 500, y: 300, size: 40))
+        drawing.add(DrawnPart(name: "sun", color: "#ff0000", width: 9, d: "M 10,10 Q 20 20 30 10 C 1 2 3 4 5 6 Z"))
+        for wrong in ["M 10", "M 10 10 C 1 2 3 4", "M 10 10 L"] { drawing.add(DrawnPart(name: "wrong", color: "#ffffff", d: wrong)) }
+        precondition(names == ["sun", "note"] && drawing.parts[0].width == 9, "The parts: \(drawing.parts)")
+        precondition(Drawing.length(line.shape!) == 100 && abs(drawing.parts[1].shape!.boundingBox.midX - 500) < 5, "A line or a text is out of place")
+        drawing.erase()
+        print("Drawing checks passed")
+    }
+
+    // Stands in for the window in front and keeps each text that goes in.
+    private final class Notepad: Dictation {
+        var texts: [String] = []
+        override func write(_ step: Step, on desktop: Desktop) async throws -> String {
+            texts.append(step.value!)
+            return "Wrote it down."
+        }
+    }
+
+    fileprivate static func verifyDictation() async {
+        // The stand-in reads "jot …" as a text to write down, unless it ends as an order. An "errand" takes it a moment. Words for the text that
+        // come meanwhile are read again once it is done.
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: script) }
+        try! #"""
+        read -r input || :
+        listening='"config":{"planner":"fixture","voice":"system","language":"en-US","allowAllApps":false,"allowedApps":[],"speak":false,"readInbox":false,"jev":true,"shortcuts":{"show":"","mute":"","kill":""}}'
+        say() { printf 'BOB_MASTER %s {%s}\n' "$1" "$2"; }
+        case "$input" in *'"op":"config"'*) say "$2" "$listening"; exit ;; *'"op":"record"'*) say "$2" ""; exit ;; esac
+        text=$(printf '%s' "$input" | /usr/bin/plutil -extract text raw -o - -)
+        case "$input" in *'"unfinished"'*) say "$2" '"leans":0,'"$listening"; exit ;; esac
+        case "$text" in
+          *list|*list.) say "$2" '"steps":[{"kind":"hide","target":"com.test.Absent"}],'"$listening" ;;
+          [Jj]ot*) case "$text" in *' '*' '*' '*' '*) ready=1 ;; *) ready=0 ;; esac
+             say "$2" '"ready":'$ready',"steps":[{"kind":"dictate","target":"com.test.Absent","control":"text","value":"'"${text#* }"'"}],'"$listening" ;;
+          [Ll]etter*)
+             steps= ready=-1
+             write() { ready=$((ready + 1)); steps="$steps,"'{"kind":"dictate","target":"com.test.Absent","control":"'"$1"'","value":"'"$2"'"}'; }
+             case "$text" in *" to dana"*) write to dana@boats.example ;; esac
+             case "$text" in *" about lunch"*) write subject Lunch ;; esac
+             case "$text" in *" jot "*) words=${text#* jot }; write text "${words%% tidy*}" ;; esac
+             case "$text" in *" at nine"*) ready=3 ;; esac
+             case "$text" in *" tidy"*) steps="$steps,"'{"kind":"hide","target":"com.test.Absent"}' ;; esac
+             say "$2" '"ready":'$ready',"steps":['"${steps#,}"'],'"$listening" ;;
+          *) case "$input" in *'"probe":true'*) say "$2" "$listening"; exit ;; esac
+             sleep 0.6
+             say "$2" '"reply":"Errand done",'"$listening" ;;
+        esac
+        """#.write(to: script, atomically: true, encoding: .utf8)
+        let paper = Notepad()
+        let model = MasterModel(bridge: MasterBridge(node: "/bin/sh", script: script.path, dataDirectory: ""), bobURL: URL(string: "http://localhost")!, dictation: paper)
+        model.trusted = { true }
+        func settle(_ done: () -> Bool) async {
+            for _ in 0..<500 where !done() { try! await Task.sleep(for: .milliseconds(20)) }
+        }
+        // The person goes on speaking, so the voice never rests.
+        func speak(_ words: String) async {
+            model.trackTurn((level: 0.2, seconds: 0.3))
+            model.hear(words, final: false)
+            model.trackTurn((level: 0.2, seconds: 0.1))
+            await settle { model.ahead?.words == wordsOnly(words) }
+            model.trackTurn((level: 0.2, seconds: 0.1))
+            await settle { model.early.task == nil }
+        }
+        func end(_ words: String) async {
+            model.hear(words, final: true)
+            model.trackTurn((level: 0, seconds: 0.4))
+            await settle { model.turn == nil && model.aside == nil }
+        }
+        model.refresh()
+        await settle { model.plannerLabel == "fixture" }
+        model.conversation = true
+        // The first words may still become something else. From the fourth on they go in while the person speaks, more words follow them, and the
+        // end brings the full stop.
+        await speak("jot the boat")
+        precondition(paper.texts.isEmpty, "Two words went in: \(paper.texts)")
+        await speak("jot the boat leaves at")
+        await speak("jot the boat leaves at nine from here")
+        precondition(paper.texts == ["the boat leaves at", "the boat leaves at nine from here"] && !model.busy, "The text waited for the end: \(paper.texts)")
+        var letter = "letter"
+        await end("Jot the boat leaves at nine from here.")
+        precondition(paper.texts.dropFirst(2) == ["the boat leaves at nine from here."] && model.result == "Wrote it down.", "The end of the text: \(paper.texts) | \(model.result)")
+        // One phrase can hold a whole message and an order after it. Each part goes in once the next one shows that it is complete.
+        paper.texts = []
+        for (words, written) in [("to dana", []), ("about lunch", ["dana@boats.example"]), ("jot we land", ["dana@boats.example", "Lunch"]), ("at nine", ["dana@boats.example", "Lunch", "we land at nine"]),
+                                 ("tidy", ["dana@boats.example", "Lunch", "we land at nine"])] {
+            letter += " " + words
+            await speak(letter)
+            precondition(paper.texts == written && !model.busy, "After “\(letter)”: \(paper.texts)")
+        }
+        await end(letter)
+        precondition(paper.texts.count == 3 && model.result.hasSuffix("com.test.Absent is not open."), "The end of the message: \(paper.texts) | \(model.result)")
+        // Words that turn out to be an order take the text back.
+        paper.texts = []
+        await speak("jot all of the tasks down")
+        await end("Jot all of the tasks down in a list.")
+        precondition(paper.texts == ["all of the tasks down", ""] && !model.result.contains("Wrote"), "The text stayed: \(paper.texts) | \(model.result)")
+        // Words said while a quick request is still being read are written once it is done.
+        paper.texts = []
+        model.draft = "an errand"
+        model.send()
+        await speak("jot see you at the harbour")
+        precondition(model.turn != nil && paper.texts.isEmpty, "The text did not wait for the request before it: \(paper.texts)")
+        await end("Jot see you at the harbour.")
+        precondition(paper.texts == ["see you at the harbour."] && model.result == "Wrote it down.", "After the request: \(paper.texts) | \(model.result) | \(model.status)")
+        model.kill()
+        print("Dictation checks passed")
     }
 
     // Work in a window waits while the person speaks. Their words then stop it, are added to it, or are carried out beside it.
@@ -2350,6 +2739,7 @@ struct StoppedWork {
             case .interrupt:
                 recallStopped("the person said to stop.")
                 interrupt()
+                stopDrawing()
                 draft = ""
                 words = phrase
                 boundary.wordsChanged(phrase)
@@ -2907,10 +3297,11 @@ struct StoppedWork {
         model.permissionStatus = ""
         model.busy = true
         var trusted = false
+        model.trusted = { trusted }
         let search = Step(kind: "browser", target: "https://www.youtube.com/results?search_query=dogs", control: nil, value: nil, ifMissing: nil)
         let sheet = Step(kind: "exportLinks", target: "com.microsoft.Excel", control: nil, value: nil, ifMissing: nil, goal: "Newest videos")
-        try! await model.prepareAccess([search], trusted: { false })
-        let blocked = Task { @MainActor in try await model.prepareAccess([search, sheet], trusted: { trusted }) }
+        try! await model.prepareAccess([search])
+        let blocked = Task { @MainActor in try await model.prepareAccess([search, sheet]) }
         await settle { model.needsAccessibility && model.pauseReason != nil }
         precondition(model.needsAccessibility && model.pauseReason != nil && model.result.isEmpty)
         model.resumeAutomation()
@@ -3399,6 +3790,8 @@ struct StoppedWork {
         precondition(labels.contains { $0.text.localizedCaseInsensitiveContains("Search") && $0.frame.midY < 120 },
                      "Did not locate the search label in the synthetic image")
         precondition(!labels.contains { $0.text.localizedCaseInsensitiveContains("Password") })
+        await MasterModel.verifyDrawing()
+        await MasterModel.verifyDictation()
         await MasterModel.verifyWordsDuringWork(script: script.path)
         await MasterModel.verifyHeldLinks(script: script.path)
         print("On-device window text checks passed")
@@ -3431,6 +3824,28 @@ struct StoppedWork {
         try! await Task.sleep(for: .seconds(Double(args[2])!))
         panel.cancel()
         #endif
+    }
+
+    // What is complete starts while the person speaks on: a step that another one follows, and the last step once the voice rests.
+    private static func verifyEarlySteps() {
+        func mac(_ kind: String) -> Step { Step(kind: kind, target: "front", control: nil, value: nil, ifMissing: nil) }
+        func write(_ field: String, _ words: String) -> Step { Step(kind: "dictate", target: "front", control: field, value: words, ifMissing: nil) }
+        let mail = Step(kind: "menu", target: "front", control: "File → New → Mail", value: nil, ifMissing: nil), subject = write("subject", "Lunch")
+        let task = Step(kind: "operate", target: "front", control: nil, value: nil, ifMissing: nil, goal: "write to Dana"), address = write("to", "dana@boats.example")
+        let text = write("text", "we land at nine")
+        for (steps, said, speaking, resting) in [([mail], nil, 0, 1), ([mail, task], nil, 0, 2), ([mail, mac("hide")], nil, 1, 2), ([mac("open"), task], nil, 1, 2), ([mac("open"), mac("hide")], nil, 1, 2),
+                                                 ([], nil, 0, 0), ([mail, subject, task], 1, 1, 3), ([mail, subject, text, task], 3, 3, 4), ([mail, subject, mac("hide"), task], 2, 2, 4), ([address], 0, 0, 0),
+                                                 ([address, subject], 1, 1, 2)] as [([Step], Int?, Int, Int)] {
+            let now = Step.ready(steps, said: said, rested: 0), then = Step.ready(steps, said: said, rested: 0.4)
+            precondition(now == speaking && then == resting, "Began on \(now) and \(then) of " + steps.map { $0.summary }.joined(separator: ", "))
+        }
+        precondition(Step.ready([address], said: 0, rested: 1.2) == 1, "The address waited for the end")
+        precondition(mail.startsMidSpeech && !Step(kind: "menu", target: "front", control: "File → Print…", value: nil, ifMissing: nil).startsMidSpeech, "A command that opens nothing new started in the middle of the request")
+        // The line's marks stand where a person would write them.
+        for (heard, words) in [(" the email to myself .So, robin at boats dot example . The subject", "the email to myself. So, robin at boats dot example. The subject"), (" ?Now go ahead", "Now go ahead"),
+                               (" computers ", "computers"), (" version 2 .5 is out", "version 2 .5 is out"), (" ", ""), (" robin@boats.example , please", "robin@boats.example, please")] {
+            precondition(MasterModel.tidied(heard) == words, "“\(heard)” became “\(MasterModel.tidied(heard))”")
+        }
     }
 
     @MainActor private static func selfTest() async {
@@ -3797,6 +4212,15 @@ struct StoppedWork {
         // Scrolling never asks. A menu command the person named asks only when it sends, deletes or buys.
         let scrolling = Step(kind: "scroll", target: "com.test", control: nil, value: "down", ifMissing: nil)
         precondition(!scrolling.asksFirst && !scrolling.usesWindow && !scrolling.repeatable, "Scrolling asked or ran ahead of the pause")
+        // From Friday 25 December 2026: a week begins where the Mac says it does.
+        var weeks = Calendar(identifier: .gregorian)
+        func date(_ year: Int, _ month: Int, _ day: Int) -> Date { weeks.date(from: DateComponents(year: year, month: month, day: day, hour: 9))! }
+        for (first, sunday) in [(1, 1), (2, 0)] {
+            weeks.firstWeekday = first
+            let turned = [("week", date(2026, 12, 27)), ("week", date(2026, 12, 12)), ("day", date(2027, 1, 3)), ("month", date(2027, 1, 31)), ("month", date(2026, 11, 1))]
+                .map { Desktop.turns(from: date(2026, 12, 25), to: $0.1, by: $0.0, in: weeks) }
+            precondition(turned == [sunday, -2, 9, 1, -1], "A calendar that begins its week on day \(first): \(turned)")
+        }
         // What a built-in flow does in an app asks nothing, leaves the mouse to the person and waits for the whole request.
         func flowStep(_ kind: String, _ value: String?) -> Step { Step(kind: kind, target: "com.test", control: "Edit → Find", value: value, ifMissing: nil) }
         for step in [flowStep("keys", "cmd+shift+p"), flowStep("type", "tulips"), flowStep("link", "spotify:search:tulips"), flowStep("media", "pause")] {
@@ -3842,6 +4266,7 @@ struct StoppedWork {
         for step in [mac("quit"), mac("window", "close"), mac("bob"), mac("press"), mac("exportLinks"), scrolling] {
             precondition(!step.startsMidSpeech, step.summary + " started in the middle of the request")
         }
+        verifyEarlySteps()
         // A step carried out during the speech counts once for the request, and again when the request runs again.
         let work = EarlyWork(), larger = mac("window", "larger")
         work.add(larger, "Made it larger.")

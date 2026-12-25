@@ -122,7 +122,7 @@ Evidence: on 2026-12-24 a live request for a table of city populations tried to 
 
 ## r-bmPeople
 
-A name for a field that takes people, such as To in an email or the guests of an event, is typed key by key, so that the app offers whom it knows: a value set through Accessibility brings no offer in an app of the Mac. Jev says whether the text names people and the field takes them (`takesPeople` in `src/bob-master/interaction.ts`), never the field's label alone. An app can show whom it found in a small window of its own beside the field, which Bob Master reads as entries to choose from (`suggestions` in `scripts/bob-master/Interaction.swift`); a press on one of them can work and be answered with an error. The one who came up is chosen. When Jev says that they are different people (`severalPeople`), Bob Master asks which one is meant and chooses none. The text is never held up by a name: it is in first, and the question comes at the end, also when nobody comes up.
+A name for a field that takes people, such as To in an email or the guests of an event, is typed key by key, so that the app offers whom it knows: a value set through Accessibility brings no offer in an app of the Mac. Jev says whether the text names people and the field takes them (`takesPeople` in `src/bob-master/interaction.ts`), never the field's label alone. An app can show whom it found in a small window of its own beside the field, which Bob Master reads as entries to choose from (`suggestions` in `scripts/bob-master/Interaction.swift`); a press on one of them can work and be answered with an error. The one who came up is chosen. When Jev says that they are different people (`severalPeople`), Bob Master asks which one is meant and chooses none. The text is never held up by a name: it is in first, and the question comes at the end, also when nobody comes up. An email of which the person only says who gets it opens and takes the names without a planning model (`addressees` in `src/bob-master/core.ts`, `addressesOnly` in `src/bob-master/interaction.ts`). Only words with a capital count as names there. "My manager" and "the team" are for a model to look up.
 
 Evidence: on 2026-12-24 the user asked to email links to a person with Outlook. Bob Master entered the name three times, wrote the text only 17 s after the last word, and the user stopped it. Measured that day with the real Jev: 22 fields for people gave 0.49 or more and 33 other texts 0.18 or less, 8 lists of different people 0.94 or more and 10 of one person 0.61 or less. The planning model took the first of two people of one name whatever its rules said, so code asks · Added 2026-12-24
 
@@ -147,3 +147,33 @@ An app can offer commands of its own for one item, such as **Archive** and **Pin
 After a change to what the list holds, old learned ways still have to match it (`RouteAction.resolve`): a way that Bob Master kept before 2.413.0 names every entry of a menu "unselected".
 
 Evidence: on 2026-12-24 a request about one entry of a calendar took 17 s and ended with "That control cannot perform this action." The commands it needed were in the entry's own menu, which Bob Master now reads in 0.17 s. A kept way for a menu stopped matching when the list left the word "unselected" out, which only the test of the whole window showed. Forty recorded decisions asked again with the short list came out the same or as good · Added 2026-12-25
+
+## r-bmAsked
+
+A question about the window in front gets only an answer to write (`readsWindow` in `src/bob-master/interaction.ts`), with the picture of the window and a form that says whether the answer is there (`readWindow` in `src/bob-master/schemas.ts`). Given the window to work in, the planning model turned a calendar on to the next day after Bob had turned it to the day asked about. What is not there is looked for in the window as before. Without a picture, an answer with a number that stands nowhere in the window does not count: told not to guess, the model still made up times for meetings.
+
+Evidence: on 2026-12-24 the user showed a video in which another assistant answers "is this ready to print" from the screen in 2.5 s. Measured the next day with the real models: Jev gave all 40 made-up questions 0.5 or more and one of 40 other wishes; from made-up pictures of a calendar and of a print, 22 of 24 answers were right, in 1.0 to 1.7 s · Added 2026-12-25
+
+## r-bmPeriod
+
+Which day, week or month of a calendar a request is about is read by rule (`periodOf` and `calendarRequest` in `src/bob-master/calendar.ts`), and the calendar's own commands lead there (`calendar` in its topic, `showCalendar` in `scripts/bob-master/MacControls.swift`). Never leave that to a model that looks at a picture of the window: it goes back and forth between the weeks. A request about an event on a named day goes to that day first (`onItsDay`). Words of a date that are not understood as a whole count as not understood, and "the 2nd" alone can be an entry of a list.
+
+Evidence: on 2026-12-24 the user asked seven times for another week of their calendar. One request went back and forth between the weeks for half a minute · Added 2026-12-25
+
+## r-bmSlide
+
+To a planning model a slider is a field for a number: it is offered `set`, and the Mac app moves the slider to that number, or by its two steps where the app takes no number (`slid` in `src/bob-master/interaction.ts`, `slide` in `scripts/bob-master/Interaction.swift`). Offered the two steps instead, the model gave no number, and raised what it was to lower.
+
+Evidence: measured on 2026-12-24 with the real planning model: with `set` it gave the right number five times out of five in 0.8 to 1.2 s · Added 2026-12-25
+
+## r-bmOwnText
+
+A text Bob Master wrote can be changed later in the same call, in every app and on every page, also one the person dictated. Jev says whether the words want another text or more of it (`changesOwn` in `src/bob-master/interaction.ts`), the planning model writes it anew in one short answer (`rewritten`), and the Mac app puts that in the place of the old one. It keeps what it wrote in each window for the call (`keep` and `texts` in `scripts/bob-master/Dictation.swift`) and changes a text only while it still stands there as written. What the person wrote before and after it stays.
+
+Evidence: tried on 2026-12-24 after a story in a document, "make it shorter" worked in emails only. Measured the next day with the real models on 40 made-up wishes: Jev sent each the right way, and 16 of 17 texts came back right in 1.0 to 1.3 s. The last one met Google's limit · Added 2026-12-25
+
+## r-bmSendIt
+
+"Send it" presses the one button called Send, after the usual question, and so does a message that was just written in a chat and has to go out (`sends` in `src/bob-master/interaction.ts`). No planning model is asked. With several such buttons, a name nobody checked or something left to do first, the planning model decides as before.
+
+Evidence: told "Send it", the planning model pressed the text field twice instead. Measured on 2026-12-24 with the real Jev on 30 made-up requests with their message: those that are to go out gave 0.79 or more, and those with something left to do 0.28 or less, but for two that never say to send anything · Added 2026-12-25

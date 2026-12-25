@@ -7,6 +7,7 @@ description: Outlook — new mail and events, reply and forward, search, mail, c
   "app": "Outlook",
   "ids": ["com.microsoft.Outlook"],
   "names": ["microsoft outlook", "ms outlook"],
+  "calendar": {"show": ["View → Go To → Calendar"], "today": ["View → Today", "View → Go to Today"], "next": ["View → Next"], "previous": ["View → Previous"], "day": ["View → Day"], "week": ["View → Week"], "month": ["View → Month"]},
   "flows": [
     {"id": "new-mail-to", "say": "Start a new email and write it as asked", "front": true, "ask": {"details": "Which words from `request` say who the email is for and what it should say, complete?"}, "phrases": ["(new|write|compose|draft|start|create|send) [new] (email|mail|message) (to|for|about|saying) {details}", "(write|email|mail) to {details}", "(email|mail) {details}"], "steps": [{"menu": ["File → New → Mail"], "keys": "cmd+n"}, {"work": true}]},
     {"id": "new-mail", "say": "Start a new email", "phrases": ["(new|write|compose|draft|start|create) [new] (email|mail|message)", "new draft"], "steps": [{"menu": ["File → New → Mail"], "keys": "cmd+n"}]},

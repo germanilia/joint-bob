@@ -71,6 +71,23 @@ struct VisualLabel {
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 
+    // A picture of a whole screen as the person sees it, without what Bob shows there himself, no larger than the planner takes one.
+    static func screen(_ frame: CGRect) async throws -> CGImage {
+        guard #available(macOS 14, *) else { throw MasterError("Drawing around what is on the screen needs macOS 14 or later.") }
+        guard CGPreflightScreenCaptureAccess() else {
+            throw MasterError("Bob may not take a picture of the screen yet. Choose Bob → Permissions → Let Bob read windows without labels, then ask again.")
+        }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let number = NSScreen.screens.first { $0.frame == frame }?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+        guard let display = content.displays.first(where: { $0.displayID == number }) else { throw MasterError("The screen changed. Ask again.") }
+        let filter = SCContentFilter(display: display, excludingApplications: content.applications.filter { $0.processID == getpid() }, exceptingWindows: [])
+        let config = SCStreamConfiguration(), scale = CGFloat(Sight.plannerLimit) / max(frame.width, frame.height)
+        config.width = Int(frame.width * scale)
+        config.height = Int(frame.height * scale)
+        config.showsCursor = false
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
     // macOS confirms an app that takes pictures of windows in a dialog of its own, with the first picture and from
     // time to time after it. This takes one and throws it away: eight dots a side of the desktop with every window
     // left out. A menu bar app has no window of its own to take, and macOS refuses a picture that names nothing.

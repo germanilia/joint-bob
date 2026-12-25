@@ -394,7 +394,8 @@ function phraseProblems(topic: FlowTopic, flow: FlowTopic["flows"][number], phra
   let compiled;
   try { compiled = compilePhrase(phrase); }
   catch (error) { return [(error as Error).message]; }
-  for (const word of tokens(phrase)) {
+  // A value takes every word it is given, so there the article has a place of its own.
+  for (const word of tokens(phrase.replaceAll("[my|the] {", "{"))) {
     if (/^(?:the|a|an|my)$/i.test(word)) found.push(`"${phrase}": leave out "${word}", it is optional before every word`);
     if (word !== word.toLowerCase() && !word.startsWith("{")) found.push(`"${phrase}": write phrases in lower case`);
   }

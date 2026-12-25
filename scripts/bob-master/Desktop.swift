@@ -2,6 +2,13 @@ import AppKit
 import ApplicationServices
 import CryptoKit
 
+// The commands an app's topic names for its calendar, each as the paths it may have. `show` brings the calendar up in an
+// app that has other views.
+struct CalendarCommands: Codable, Equatable {
+    var show: [String]? = nil
+    let today, next, previous, day, week, month: [String]
+}
+
 struct Step: Codable, Equatable {
     let kind, target: String
     let control, value, ifMissing: String?
@@ -50,12 +57,19 @@ struct Step: Codable, Equatable {
     // What the text names: a “folder”, for a box that closes once the app has found it.
     var names: String? = nil
     var searchField: String? = nil
+    // A calendar turned to the “day”, the “week” or the “month” of the date in `value`, by the app's own commands.
+    var view: String? = nil
+    var calendar: CalendarCommands? = nil
+    // A page for the browser window in front, also when a tab elsewhere shows it already.
+    var here: Bool? = nil
+    // Who the email in front goes to, by their names. Once they are entered, the work in it is done.
+    var people: [String]? = nil
 
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
     // What every Mac offers whichever app is open: the window in front, the sound, a page of System Settings, a folder,
-    // and hiding or quitting an app.
-    static let macActions = ["window", "settings", "volume", "folder", "quit", "hide"]
+    // hiding or quitting an app, drawing on the screen, and a calendar turned to a day.
+    static let macActions = ["window", "settings", "volume", "folder", "quit", "hide", "draw", "erase", "calendar"]
 
     // What Bob does to a control inside a window.
     static let windowActions = ["press", "act", "click", "set", "select", "confirm", "increment", "decrement", "returnKey", "tabKey", "downKey", "upKey"]
@@ -291,10 +305,11 @@ struct Step: Codable, Equatable {
     }
 
     // Doing it a second time changes nothing: bringing an app, a place in Joint Bob, a page or a folder forward,
-    // giving a window its place, setting the sound to a level.
+    // giving a window its place, setting the sound to a level, turning a calendar to a day.
     var repeatable: Bool {
         switch kind {
-        case "open", "settings", "folder", "hide": return true
+        // A drawing with the same words is the same one, and one with more words takes the place of what they began. So does a dictated text.
+        case "open", "settings", "folder", "hide", "draw", "erase", "calendar", "dictate": return true
         case "bob": return target != "new-conversation"
         case "browser": return target == "default"
         case "window": return !["larger", "smaller", "minimize", "restore", "close"].contains(value ?? "")
@@ -313,10 +328,29 @@ struct Step: Codable, Equatable {
 
     // Bob starts on it while the person is still saying the rest of the request. Nothing that closes or quits, and
     // nothing in Joint Bob, where a missing sign-in stops the microphone.
-    var startsMidSpeech: Bool { startsEarly && !["quit", "bob"].contains(kind) && !(kind == "window" && value == "close") }
+    var startsMidSpeech: Bool {
+        startsEarly && !["quit", "bob"].contains(kind) && !(kind == "window" && value == "close") || kind == "dictate" || opensNew
+    }
 
-    // Nothing after it needs it: a change to a window or the sound, and an app that goes.
-    var standsAlone: Bool { ["window", "volume", "media", "hide", "quit"].contains(kind) }
+    // A command that opens something new to work in, such as "File → New → Mail". Whatever the next words ask for, nothing is lost by it.
+    var opensNew: Bool { kind == "menu" && (control ?? "").contains(#/(?:^|→ )New\b/#) }
+
+    // How many of the steps can start while the person speaks on. A step that another one follows is complete, and so is the last one once the voice
+    // rests, for `rested` seconds by now. With words to write down the helper says it: `said`.
+    static func ready(_ steps: [Step], said: Int? = nil, rested: Double) -> Int {
+        // An address can go on after a breath: "at boats dot co", and then "dot uk".
+        let address = steps.last { $0.kind == "dictate" }?.control == "to"
+        if rested >= 1.1 || rested > 0 && !address { return steps.count }
+        if let said { return min(said, steps.count) }
+        // Where something new opens can come last: "write an email to Dana in Gmail".
+        let opens = steps.last?.kind == "operate" && steps.dropLast().last?.opensNew == true
+        return max(0, steps.count - (opens ? 2 : 1))
+    }
+
+    // Nothing after it needs it: a change to a window or the sound, an app that goes, and a drawing.
+    var standsAlone: Bool { ["window", "volume", "media", "hide", "quit", "draw", "erase"].contains(kind) }
+
+    var draws: Bool { kind == "draw" || kind == "erase" }
 
     // Where a request goes on when a quick step of it failed. After an app that did not open its window steps are left out, and the next
     // quick step follows. Work in a window or on a page cannot do without the step before it.
@@ -330,7 +364,7 @@ struct Step: Codable, Equatable {
 
     // Whether the step works inside a window, where the person's mouse would get in its way.
     var usesWindow: Bool {
-        !(["open", "bob", "shortcut", "inbox", "menu", "scroll", "keys", "link", "media"] + Self.macActions).contains(kind) && (kind != "browser" || goal != nil)
+        !(["open", "bob", "shortcut", "inbox", "menu", "scroll", "keys", "link", "media", "dictate"] + Self.macActions).contains(kind) && (kind != "browser" || goal != nil)
     }
 
     // The browser a page step opens in, by its identifier: the one it names or found the page in, else the one this
@@ -352,7 +386,7 @@ struct Step: Codable, Equatable {
 
     // The step as the planner issued it, for the flow view.
     var summary: String {
-        let options = [control, value, goal, browser?.rawValue, limit.map { "up to \($0)" }, pageOrder == true ? "in page order" : nil,
+        let options = [control, view, value, goal, browser?.rawValue, limit.map { "up to \($0)" }, pageOrder == true ? "in page order" : nil,
                        rankByViews == true ? "most viewed first" : nil, rankByDate == true ? "newest first" : nil,
                        route.map { "a learned route of \($0.count)" }]
         return ([kind, target] + options.compactMap { $0 }).joined(separator: " · ")
@@ -383,9 +417,13 @@ struct Step: Codable, Equatable {
         if kind == "folder" { return "Opening \(target)…" }
         if kind == "quit" { return "Quitting \(target)…" }
         if kind == "hide" { return "Hiding \(target)…" }
+        if kind == "draw" { return "Drawing…" }
+        if kind == "erase" { return "Erasing the drawing…" }
+        if kind == "dictate" { return "Writing it down…" }
         let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent ?? target
         if kind == "exportLinks" { return "Taking the links to \(app)…" }
         if kind == "menu" { return "Choosing \(control ?? "a menu command") in \(app)…" }
+        if kind == "calendar" { return "Turning the calendar in \(app)…" }
         if kind == "keys" { return "Pressing \(Self.shortcutName(value ?? "")) in \(app)…" }
         if kind == "type" { return "Typing in \(app)…" }
         if kind == "link" { return "Opening it in \(app)…" }
@@ -570,6 +608,8 @@ struct Part {
     var readInbox = false
     var useVisibleOutlook = false
     var navigate: (@MainActor (Step) async throws -> String)?
+    // Begins to draw on the screen, or takes a drawing away.
+    var draw: (@MainActor (Step) -> String)?
     var handoff: (@MainActor (Bool) async throws -> Bool)?
     // How often the person has taken over so far, by the mouse or for a sign-in.
     var takeovers: @MainActor () -> Int = { 0 }
@@ -577,6 +617,8 @@ struct Part {
     var folderNamed: @Sendable (String) -> String? = { Desktop.folder(named: $0) }
     // The tab Bob opens pages in, kept from one request to the next.
     var ownTab = OwnTab()
+    // What the person dictates, likewise.
+    var dictation = Dictation()
     var pageAccess = PageAccess()
     // Set while the person lets Jev look at a picture of the window Bob works in.
     var sight: Sight?
@@ -674,6 +716,9 @@ struct Part {
                 guard await approve(.visibleOutlook) else { throw CancellationError() }
                 return try await visibleOutlook(unread: unread, approve: approve)
             }
+        case "draw", "erase":
+            guard let draw else { throw MasterError("Unknown desktop action.") }
+            return draw(step)
         case "bob":
             if let navigate, ["127.0.0.1", "localhost", "[::1]", "::1"].contains(bobURL.host ?? "") {
                 return try await navigate(step)
@@ -684,6 +729,8 @@ struct Part {
             return try await accessibility(step, approve: approve)
         case "menu":
             return try await chooseMenu(step, approve: approve)
+        case "calendar":
+            return try await showCalendar(step, approve: approve)
         case "keys":
             return try await pressKeys(step.value ?? "", in: try await ready(step.target))
         case "type":
@@ -694,6 +741,8 @@ struct Part {
             return try Self.pressMedia(step.value ?? "")
         case "scroll":
             return try await scroll(step)
+        case "dictate":
+            return try await dictation.write(step, on: self)
         default:
             throw MasterError("Unknown desktop action.")
         }
@@ -814,7 +863,7 @@ struct Part {
             let name = used.rawValue.capitalized
             return went ? "\(action) in the open \(name) tab." : "Switched to the open \(host) tab in \(name)."
         }
-        if let (existing, app) = try await reusePage(url, step: step) {
+        if step.here != true, let (existing, app) = try await reusePage(url, step: step) {
             let name = existing.rawValue.capitalized
             if try await pageAnswers(in: app) {
                 reused(existing)

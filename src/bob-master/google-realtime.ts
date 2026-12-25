@@ -10,7 +10,14 @@ export const GOOGLE_REALTIME_MODELS = [
   "gemini-3.1-flash-live-preview",
 ] as const;
 
+// Asked with the same forms once the live models refuse: each has a limit of its own, and what a live one counts 4,700 tokens for, these count
+// 1,400 for. On a key of Google's free tier the live models take four decisions about a window in a minute (65,000 tokens, 2026-12-25).
+const TEXT_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+// One in two of their answers takes longer than this. The next is asked beside it then.
+const SLOW_MS = 2_500;
+
 const GEMINI_LIVE_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+const GEMINI_TEXT_URL = "https://generativelanguage.googleapis.com/v1beta/models/";
 const IDLE_MS = 45_000;
 const REQUEST_TIMEOUT_MS = 25_000;
 // Gemini Live likes to say its answer aloud before it fills in the form, and a closing answer took up to 14 seconds.
@@ -29,10 +36,9 @@ const AGAIN_MS = 10_000, WAIT_MS = 65_000;
 
 // Now and then Gemini writes what it thinks into a field of the form, behind a mark of its own: "<ctrl94>thought …" was to be the text of an email.
 const thinking = /<ctrl\d+>/;
-class Thoughts extends Unanswered {}
 
 function inReach(model: string, accountId: string) {
-  return [model, ...GOOGLE_REALTIME_MODELS.filter(other => other !== model)]
+  return [model, ...GOOGLE_REALTIME_MODELS.filter(other => other !== model), ...TEXT_MODELS]
     .filter(one => (atLimit.get(one + "\n" + accountId) ?? 0) < Date.now());
 }
 
@@ -67,7 +73,8 @@ async function firstAnswer<T>(model: string, accountId: string, ask: Ask<T>): Pr
           asked--;
           if (over.signal.aborted) return;
           if (error instanceof AtLimit) full();
-          if ((error instanceof AtLimit || error instanceof Thoughts || asked) && next() || asked) return;
+          // One that would not fill in its form, or wrote its thoughts into it, does the same again when it is asked again.
+          if ((error instanceof AtLimit || error instanceof Unanswered || asked) && next() || asked) return;
           reject(error);
         });
         return true;
@@ -97,7 +104,11 @@ export function closeGoogleRealtime() {
   existing?.socket.terminate();
 }
 
+// Google says which limit it is only where it answers over HTTP.
+const freeTier = "This Google key is on the free tier, which allows few requests a minute. Turn on billing for it in Google AI Studio, or ask again in a minute.";
+
 export function closeReason(code: number, rawReason: Buffer): Error {
+  if (/free[ _]tier/i.test(rawReason.toString("utf8"))) return new AtLimit(freeTier);
   const detail = rawReason.toString("utf8").replace(/\s+/g, " ").trim().slice(0, 160);
   if (code === 1008 || /api[_ ]?key|unauth|permission|forbidden/i.test(detail)) {
     return new Error("Google AI Studio rejected the key or model access. Check Settings → Secrets and the selected Gemini Live model.");
@@ -174,7 +185,7 @@ export function prepareGoogleRealtime(model: string, accountId: string, apiKey?:
   idleTimer.unref();
 }
 
-const inWindow: PlannerSchema[] = ["interact", "email", "readPage", "table"];
+const inWindow: PlannerSchema[] = ["interact", "email", "text", "readPage", "readWindow", "table"];
 
 export function askGoogleRealtime(
   chosen: string,
@@ -191,6 +202,8 @@ export function askGoogleRealtime(
 ) {
   return withinLimits(chosen, accountId, async (model, over, silent) => {
     signal?.throwIfAborted();
+    const active = AbortSignal.any([over, AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...(signal ? [signal] : [])]);
+    if (TEXT_MODELS.includes(model)) return googleTextAnswer(model, apiKey ?? googleRealtimeCredential(accountId), prompt, active, output, image, schema, silent);
     const key = lineKey(model, accountId, scopeKey, schema);
     clearIdleTimer();
     const open = prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN ? prepared : undefined;
@@ -200,9 +213,31 @@ export function askGoogleRealtime(
     // Pre-warm the next clean session immediately in persistent mode so back-to-back steps skip the handshake. What is asked
     // for in a window, such as a table, is followed by the next decision there.
     if (autoWarm && !signal?.aborted) prepareGoogleRealtime(chosen, accountId, apiKey, scopeKey, schema && inWindow.includes(schema) ? "interact" : "plan");
-    const active = AbortSignal.any([over, AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...(signal ? [signal] : [])]);
     return googleRealtimeAnswer(line.socket, model, prompt, active, output, image, line.setup, schema, silence, silent);
   }, signal);
+}
+
+// One question to a model that answers over HTTP, in the form the live models fill in.
+export async function googleTextAnswer(model: string, apiKey: string, prompt: string, signal: AbortSignal, output = new ModelOutput(), image?: string, schema?: PlannerSchema,
+  silent: () => void = () => undefined, url = GEMINI_TEXT_URL) {
+  const parts = [{ text: prompt }, ...(image ? [{ inlineData: { mimeType: "image/jpeg", data: image } }] : [])], late = setTimeout(silent, SLOW_MS);
+  try {
+    const response = await fetch(url + model + ":generateContent", { method: "POST", redirect: "error", signal, headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({ contents: [{ role: "user", parts }], tools: geminiLiveTools(schema), toolConfig: { functionCallingConfig: { mode: "ANY" } },
+        generationConfig: { thinkingConfig: { thinkingLevel: "minimal" } } }) });
+    const body = await response.json() as GeminiAnswer, call = body.candidates?.[0]?.content?.parts?.find(part => part.functionCall)?.functionCall;
+    if (!response.ok) throw closeReason(1011, Buffer.from(body.error?.message ?? ""));
+    if (!call) throw new Unanswered("Google gave no answer. Try again.");
+    return extractGeminiToolArgs(call, schema, output);
+  } catch (error) {
+    signal.throwIfAborted();
+    throw error instanceof TypeError || error instanceof SyntaxError ? new Unanswered("Could not connect to Google. Check the network.") : error;
+  } finally { clearTimeout(late); }
+}
+
+interface GeminiAnswer {
+  candidates?: { content?: { parts?: { functionCall?: { name?: string; args?: Record<string, unknown> } }[] } }[];
+  error?: { message?: string };
 }
 
 interface GeminiMessage {
@@ -266,7 +301,7 @@ export async function googleRealtimeAnswer(
       }
       const call = msg.toolCall?.functionCalls?.[0];
       if (call) {
-        if (thinking.test(JSON.stringify(call.args))) return reject(new Thoughts("Google Realtime wrote what it thinks into its answer. Try again."));
+        if (thinking.test(JSON.stringify(call.args))) return reject(new Unanswered("Google Realtime wrote what it thinks into its answer. Try again."));
         try { resolve(extractGeminiToolArgs(call, schema, output)); }
         catch (error) { reject(error); }
         return;

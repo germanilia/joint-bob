@@ -3,9 +3,9 @@ import { readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, test } from "node:test";
 import { resolveDataDirectory } from "../src/data-directory.js";
-import { masterSettingsSchema, resolveMasterRequest, saveMasterSettings, masterSettings } from "../src/bob-master/core.js";
+import { masterSettingsSchema, ownApps, resolveMasterRequest, saveMasterSettings, masterSettings } from "../src/bob-master/core.js";
 import { decideInteraction, interactionSchema, plannerKey } from "../src/bob-master/interaction.js";
-import { aboutMemory, memoryModel, readMemories, reviewMemory, memoryCommand } from "../src/bob-master/memory.js";
+import { aboutMemory, answerMemory, memoryModel, readMemories, recall, reviewMemory, memoryCommand, toRemember } from "../src/bob-master/memory.js";
 import type { AskJev } from "../src/bob-master/driver.js";
 
 const file = join(resolveDataDirectory(), "bob-master", "memory.enc");
@@ -142,9 +142,73 @@ test("commands for memory exclude cancelling, dictation and naming a workflow", 
   for (const text of ["Please forget my email app", "Forget that Outlook is my email app", "Remember that I prefer short sentences", "My email app is now Outlook", "Use Apple Mail by default for email"]) {
     assert.equal(memoryCommand(text), true, text);
   }
+  // What to remember stands before these words, in this request or in the one before.
+  for (const text of ["Remember this", "Bob, please remember that.", "Keep that in mind", "Don't forget it, please", "I prefer blue. Remember that"]) {
+    assert.equal(memoryCommand(text), true, text);
+  }
   for (const text of ["Forget it", "Forget that, open Notes", "My notes are open, find the latest entry", "Remember this as morning", "Type remember to post the package", "Show me my emails in Outlook"]) {
     assert.equal(memoryCommand(text), false, text);
   }
+});
+
+test("\"remember that\" keeps what the person said before it, in the same request or the last one", async () => {
+  const notes = { key: "notes-app", value: "Paper Planner" };
+  const services = (changes: unknown[], words?: RegExp) => ({
+    jev: async (_: unknown, questions: object) => {
+      assert.deepEqual(Object.keys(questions), ["fact0"], "The person asked for it, so nobody has to say whether it lasts");
+      return { fact0: { noul: 0.3 } };
+    },
+    plan: async (_: unknown, prompt: string) => { if (words) assert.match(prompt, words); return { changes }; },
+  });
+  const answer = (words: string, before: string | undefined, changes: unknown[], said?: RegExp) => answerMemory(words, before, settings, undefined, services(changes, said));
+  assert.equal(await answer("Remember that", "Switch to that one. My notes are in Paper Planner", [notes], /"candidates":\["Switch to that one\. My notes are in Paper Planner"\]/),
+    "Remembered. Notes app: Paper Planner.");
+  assert.deepEqual(readMemories(settings), [notes]);
+  // What it holds already is no change, and Bob says so.
+  assert.equal(await answer("I write my notes in Paper Planner. Keep that in mind.", undefined, [notes], /"candidates":\["I write my notes in Paper Planner"\]/),
+    "I know that already. Notes app: Paper Planner.");
+  assert.match(await answer("Remember this", "Play some music", []) ?? "", /nothing lasting.*Remember that as/);
+  assert.match(await answer("Remember this", undefined, []) ?? "", /^What should I remember\?/);
+  assert.match(await answer("Remember that my code is a secret", undefined, []) ?? "", /^Nothing changed/);
+  assert.equal(await answer("Forget where my notes are", undefined, [{ key: "notes-app", value: null }]), "Forgotten. Notes app.");
+  assert.deepEqual(readMemories(settings), []);
+  assert.deepEqual(toRemember("Open Notes. This is where I plan, so remember that"), { rest: "Open Notes. This is where I plan", asked: true });
+  assert.deepEqual(toRemember("Help me remember this"), { rest: "Help me remember this", asked: false });
+});
+
+test("a fact Bob keeps is known, or forgotten, with no memory model", async () => {
+  const seat = { key: "seat-on-trains", value: "by the window" }, aunt = { key: "aunt-birthday", value: "the second of June" };
+  const services = (yes: string[]) => ({
+    jev: async (_: unknown, questions: Record<string, { instructions: string }>) => Object.fromEntries(Object.entries(questions).map(([id, { instructions }]) => [id, { noul: yes.some(words => instructions.includes(words)) ? 0.9 : 0.1 }])),
+    plan: async (): Promise<unknown> => assert.fail("the memory model was asked"),
+  });
+  const keep = { ...services([]), plan: async () => ({ changes: [{ key: seat.key, value: seat.value }, { key: aunt.key, value: aunt.value }] }) };
+  await answerMemory("Remember that I sit by the window on trains, and that my aunt's birthday is the second of June", undefined, settings, undefined, keep);
+  assert.deepEqual(readMemories(settings), [seat, aunt]);
+  assert.equal(await answerMemory("Remember that I like the window on a train", undefined, settings, undefined, services(["seat on trains"])), "I know that already. Seat on trains: by the window.");
+  assert.equal(await aboutMemory("Forget my aunt's birthday", settings, services(["aunt birthday"]).jev), true);
+  assert.equal(await aboutMemory("Forget the last line", settings, services([]).jev), false);
+  assert.equal(await answerMemory("Forget my aunt's birthday", undefined, settings, undefined, services(["aunt birthday"])), "Forgotten. Aunt birthday.");
+  assert.deepEqual(readMemories(settings), [seat]);
+  // With something new in it the memory model reads the request.
+  const moved = { ...services(["seat on trains"]), plan: async () => ({ changes: [{ key: seat.key, value: "the aisle" }] }) };
+  assert.equal(await answerMemory("Forget the window on trains, I like the aisle", undefined, settings, undefined, moved), "Remembered. Seat on trains: the aisle.");
+});
+
+test("a question about the person is answered with the fact Jev says it asks for", async () => {
+  const kept = [{ key: "seat-on-trains", value: "by the window" }, { key: "aunt-birthday", value: "the second of June" }];
+  const jev: AskJev = async (state, questions) => {
+    assert.deepEqual(state, { words: "Which seat do I like on a train" });
+    assert.match(questions.fact1.instructions, /aunt birthday: the second of June/);
+    return { fact0: { noul: 0.96 }, fact1: { noul: 0.04 } };
+  };
+  assert.equal(await recall("Which seat do I like on a train", kept, jev), "Seat on trains: by the window.");
+  const none: AskJev = async () => assert.fail("Not a question about the person");
+  assert.equal(await recall("What do you know about me", kept, none), "What I remember about you. Seat on trains: by the window. Aunt birthday: the second of June.");
+  assert.match(await recall("What do you remember about me", [], none) ?? "", /^Nothing yet/);
+  assert.equal(await recall("Which trains go to the sea", kept, none), undefined);
+  assert.equal(await recall("Open my notes", kept, none), undefined);
+  assert.equal(await recall("When is my next meeting", kept, async () => ({ fact0: { noul: 0.02 }, fact1: { noul: 0.05 } })), undefined);
 });
 
 test("words that only begin like a request about the memory go on as work, and nobody is asked about others", async () => {
@@ -208,12 +272,75 @@ test("Jev can place a request in a remembered, installed app even with another a
       },
     }, undefined, undefined, [{ ...have[1], active: true }], undefined, undefined, undefined, [], undefined, undefined, { have, preferences });
   const both = have.map(app => app.id);
-  assert.deepEqual((await plan("Open my email app", both)).steps, [{ kind: "open", target: have[0].name }]);
+  assert.deepEqual((await plan("Open my email app", both)).steps?.map(step => [step.kind, step.target, "control" in step && step.control]), [["menu", have[0].id, "View → Go To → Mail"]]);
   assert.equal((await plan("View my emails", both)).steps?.at(-1)?.target, have[0].id);
   assert.equal((await plan("View my emails in Outlook", both, [apple])).steps?.at(-1)?.kind, "menu");
   assert.equal((await plan("Show emails in Microsoft Outlook", both, [apple])).steps?.at(-1)?.kind, "menu");
-  assert.equal((await plan("View my emails", both, [apple])).steps?.at(-1)?.target, have[1].id);
+  assert.deepEqual((await plan("View my emails", both, [apple])).steps, [{ kind: "open", target: have[1].name }]);
   assert.equal((await plan("View my emails in Apple Mail", both)).steps?.at(-1)?.target, have[1].id);
   assert.notEqual((await plan("View my emails", [have[1].id])).steps?.at(-1)?.target, have[0].id);
   assert.notEqual((await plan("View my emails", both, [])).steps?.at(-1)?.target, have[0].id);
+});
+
+const system = [["Calendar", "com.apple.iCal"], ["Mail", "com.apple.mail"], ["Notes", "com.apple.Notes"]].map(([name, id]) => ({ name, id }));
+const usual = [outlook, { key: "calendar-app", value: "Microsoft Outlook" }], online = [{ key: "email-app", value: "Gmail" }, { key: "calendar-app", value: "Google Calendar" }];
+
+test("the calendar is the app the person uses, not the one of macOS that is called so", () => {
+  const left = (text: string, preferences = usual, front = "TextEdit") =>
+    ownApps({ text, front, have: [...system, have[0]], systemApps: system, named: ["Calendar"] }, preferences).have!.map(app => app.name).join(", ");
+  const all = "Calendar, Mail, Notes, Microsoft Outlook";
+  assert.equal(left("open my calendar"), "Notes, Microsoft Outlook");
+  assert.equal(left("open my calendar", online), "Notes, Microsoft Outlook");
+  assert.deepEqual(ownApps({ text: "open my calendar", have: [...system, have[0]], systemApps: system, named: ["Calendar", "Notes"] }, usual).named, ["Notes"]);
+  // The words say whose it is, it is in front, or it is the one the person uses. One that is not on this Mac takes no other's place.
+  assert.equal(left("open Apple Calendar"), all);
+  assert.equal(left("add an event tomorrow", usual, "Calendar"), "Calendar, Notes, Microsoft Outlook");
+  assert.equal(left("open my mail", [apple]), all);
+  assert.equal(left("open my calendar", [{ key: "calendar-app", value: "Paper Planner" }]), all);
+});
+
+// What the person uses for an app or a website by the kept preferences. Jev says which kind of app a request is for. `page` is the address
+// in front, and `opened` the one Bob opened last.
+async function forUsual(text: string, preferences: typeof usual, kind = "", page?: string, opened?: string) {
+  const told = ownApps({ text, front: "TextEdit", have: [...system, have[0]], systemApps: system }, preferences);
+  const plan = await resolveMasterRequest(text, { ...settings, allowAllApps: true }, [], {
+    plan: async () => assert.fail("asked the planning model for “" + text + "”"), rank: async () => undefined,
+    jev: async state => {
+      const { defaults } = state as { defaults?: string[] };
+      if (!kind || !defaults) throw new Error("No other decisions");
+      return Object.fromEntries(defaults.map((name, index) => ["app" + index, { noul: name.startsWith(kind) ? 0.95 : 0.02 }]));
+    },
+  }, undefined, opened ? { kind: "browser", target: opened } : undefined, [], undefined, undefined, undefined, [], undefined, undefined,
+  { ...told, browser: "com.apple.Safari", preferences, ...(page ? { site: new URL(page).hostname } : {}) });
+  return plan.steps?.map(step => [step.kind, "control" in step ? step.control : step.target].join(" "));
+}
+
+test("what is called a calendar or mail opens in the app the person uses, at that view of it", async () => {
+  for (const text of ["open my calendar", "Open calendar.", "show me my calendar", "open the calendar app"]) assert.deepEqual(await forUsual(text, usual), ["menu View → Go To → Calendar"], text);
+  for (const text of ["open mail", "go to my mail", "open my email"]) assert.deepEqual(await forUsual(text, usual), ["menu View → Go To → Mail"], text);
+  assert.deepEqual(await forUsual("open my notes", usual), ["open Notes"]);
+  assert.deepEqual(await forUsual("in my calendar, create an event tomorrow at ten called standup", usual, "calendar"), ["menu File → New → Event", "operate com.microsoft.Outlook"]);
+});
+
+test("a website can be what the person uses for their mail or their calendar", async () => {
+  assert.deepEqual(await forUsual("open my email", online), ["browser https://mail.google.com/"]);
+  assert.deepEqual(await forUsual("open calendar", online), ["browser https://calendar.google.com/"]);
+  assert.deepEqual(await forUsual("check my mail", online), ["browser https://mail.google.com/", "operate com.apple.Safari"]);
+  assert.deepEqual(await forUsual("send Dana an email about the trip", online, "email"), ["browser https://mail.google.com/", "operate com.apple.Safari"]);
+  assert.deepEqual(await forUsual("in my calendar, create an event tomorrow at ten called standup", online, "calendar"),
+    ["browser https://calendar.google.com/calendar/u/0/r/eventedit", "operate com.apple.Safari"]);
+});
+
+test("what is in front does it after words such as from there, and once Bob has opened it", async () => {
+  const gmail = "https://mail.google.com/", compose = ["browser https://mail.google.com/mail/u/0/#inbox?compose=new"], outlookMail = ["menu File → New → Mail"];
+  assert.deepEqual(await forUsual("And from there, compose a new email.", usual, "email", gmail), compose);
+  assert.deepEqual(await forUsual("Compose a new email.", usual, "email", gmail, gmail), compose);
+  assert.deepEqual(await forUsual("Write an email to Dana", usual, "email", gmail, gmail), [...compose, "operate com.apple.Safari"]);
+  // A page Bob has no flow for is worked in.
+  assert.deepEqual(await forUsual("From there, compose a new email.", usual, "email", "https://letters.example/"), ["operate com.apple.Safari"]);
+  // Nobody pointed at the page, or it is no page at all.
+  assert.deepEqual(await forUsual("Compose a new email.", usual, "email", gmail), outlookMail);
+  assert.deepEqual(await forUsual("Compose a new email.", usual, "email", gmail, "https://letters.example/"), outlookMail);
+  assert.deepEqual(await forUsual("From there, compose a new email.", usual, "email"), outlookMail);
+  assert.deepEqual(await forUsual("From there, open Notes.", usual), ["open Notes"]);
 });

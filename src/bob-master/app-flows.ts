@@ -43,6 +43,10 @@ const flowStep = z.union([
   // The rest of the request is work in the app's window or the web page, from where the steps before it led.
   z.strictObject({ work: z.literal(true) }),
 ]);
+// How an app's calendar gets to a day, a week or a month: its own commands, each as the paths it may have. `show` brings the
+// calendar up in an app that has other views.
+export const calendarCommands = z.strictObject({ show: menuPaths.optional(), today: menuPaths, next: menuPaths, previous: menuPaths,
+  day: menuPaths, week: menuPaths, month: menuPaths });
 const flowSchema = z.strictObject({
   id: slug,
   // What the flow does, in the words Jev and the workflow library read.
@@ -75,6 +79,8 @@ export const flowTopicSchema = z.strictObject({
   search: z.strictObject({
     terms: z.array(spoken).min(1), action: z.string().trim().min(1).max(200), alternatives: z.array(slug),
   }).optional(),
+  // A calendar: its commands, or the address of its page for a {{view}} and a date.
+  calendar: z.union([calendarCommands, z.strictObject({ page: template })]).optional(),
   flows: z.array(flowSchema).min(1).max(120),
 });
 export type Flow = z.output<typeof flowSchema>;
@@ -158,6 +164,9 @@ export interface FlowContext {
   works?: string;
   // The commands in the menus of the app in front, as paths, when the Mac has listed them.
   menu?: string[];
+  // For a request about a calendar: the first day of the week, 1 for Sunday, the calendar the person uses, by name, and the apps
+  // that are open, by identifier.
+  calendar?: { weekStart: number; own?: string; open: string[] };
   permits(id: string): boolean;
 }
 
@@ -378,7 +387,7 @@ function build(topic: FlowTopic, flow: Flow, values: Record<string, string>, pla
       } else if ("menu" in step) {
         // A switch asked one way: only the commands titled for it, and neither the shortcut nor the words for a
         // command that is missing, which may be missing because the switch is that way already.
-        const paths = way ? step.menu.filter(path => titledFor(flow, path, way)) : step.menu;
+        const paths = (way ? step.menu.filter(path => titledFor(flow, path, way)) : step.menu).map(path => fill(path, values, value => value.replaceAll("→", "")));
         steps.push({ kind: "menu", target, control: paths[0], ...(paths.length > 1 ? { options: paths.slice(1) } : {}),
           ...(step.keys && !way ? { value: step.keys } : {}), ...(step.stay ? { stay: true } : {}), ...(step.else && !way ? { ifMissing: step.else } : {}) });
       } else steps.push({ kind: "keys", target, value: step.keys });
@@ -470,15 +479,16 @@ export function matchFlow(request: string, context: FlowContext, topics?: FlowTo
   return tied ? undefined : best?.match;
 }
 
-// The flow for a request that is known to be for one app, the way Jev or the rules placed it: every phrase counts.
-export function placedFlow(request: string, app: string, context: FlowContext, topics?: FlowTopic[]): FlowMatch | undefined {
+// The flow for a request that is known to be for one app, the way Jev or the rules placed it: every phrase counts. Without an app it is for the
+// app or the page in front.
+export function placedFlow(request: string, app: string | undefined, context: FlowContext, topics?: FlowTopic[]): FlowMatch | undefined {
   const text = plain(request);
   if (!quick(text)) return;
   const spoken = heardIn(text);
   for (const topic of library(topics)) {
     if (topic.scope !== "app") continue;
     const place = placeOf(topic, context);
-    if (place.id !== app) continue;
+    if (app === undefined ? !place.front : place.id !== app) continue;
     const rest = withoutApp(text, topic);
     for (const candidate of [...rest.where, ...rest.label, text]) {
       for (const flow of topic.flows) {
@@ -642,6 +652,20 @@ export function siteSearch(name: string, context: FlowContext, request: string) 
     const step = build(topic, flow, { input }, placeOf(topic, context), context, request)?.steps[0];
     return step?.kind === "browser" ? step.target : undefined;
   } };
+}
+
+// The calendar a request is about: the one it names, the one in front, the person's own, one that is open, or the Mac's.
+export function calendarOf(request: string, context: FlowContext, topics?: FlowTopic[]) {
+  const words = " " + lower(plain(request)) + " ", { own = "", open = [] } = context.calendar ?? {};
+  const found = library(topics).flatMap(topic => {
+    const place = placeOf(topic, context), names = namesOf(topic);
+    if (!topic.calendar || !place.id && !topic.sites.length) return [];
+    // "In the calendar" names no app, though one is called so.
+    const named = names.some(name => !(topic.everyday && name === lower(topic.app)) && words.includes(" " + name + " "));
+    const rank = [named, place.front, names.includes(lower(own)), place.id !== undefined && open.includes(place.id), place.id !== undefined].indexOf(true);
+    return rank < 0 ? [] : [{ app: topic.app, id: place.id, names, near: named || place.front, commands: topic.calendar, rank }];
+  });
+  return found.sort((a, b) => a.rank - b.rank)[0];
 }
 
 // The websites the words name, in that order. None when they name one by an everyday word.

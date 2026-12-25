@@ -87,3 +87,31 @@ export class ModelOutput {
     return result;
   }
 }
+
+// An answer in lines, each a JSON object of its own. A line counts as soon as it is complete, and one that is broken is left out.
+export class LineOutput extends ModelOutput {
+  count = 0;
+  private taken = 0;
+
+  constructor(private readonly onLine: (line: unknown) => void) { super(); }
+
+  override read(text: string): undefined {
+    for (let end; (end = text.indexOf("\n", this.taken)) >= 0; this.taken = end + 1) this.take(text.slice(this.taken, end));
+  }
+
+  override finish(text: string) {
+    this.read(text);
+    this.take(text.slice(this.taken));
+    this.taken = text.length;
+    if (!this.count) throw new Unanswered("The model did not return a complete line.");
+    return this.count;
+  }
+
+  private take(text: string) {
+    let line: unknown;
+    try { line = JSON.parse(text.trim().replace(/,$/, "")); } catch { return; }
+    if (typeof line !== "object" || line === null) return;
+    this.count += 1;
+    this.onLine(line);
+  }
+}

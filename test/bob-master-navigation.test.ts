@@ -342,7 +342,7 @@ test("scrolling and a command the person names from the menus of the app in fron
     ["Press the reload button", "View → Reload Page"], ["Full screen", "View → Enter Full Screen"], ["Next tab", "Window → Show Next Tab"],
     ["Go to the next tab", "Window → Show Next Tab"], ["Select all", "Edit → Select All"], ["copy that", "Edit → Copy"], ["Undo", "Edit → Undo Typing"],
     ["Find", "Edit → Find → Find…"], ["Downloads", "View → Show Downloads"], ["Quit", "Safari → Quit Safari"], ["Delete it", "Edit → Delete"],
-    ["new tab in Safari", "File → New Tab"], ["Refresh the page", "View → Reload Page"]];
+    ["new tab in Safari", "File → New Tab"], ["Refresh the page", "View → Reload Page"], ["New tab. Thanks", "File → New Tab"], ["Close this tab, thank you Bob!", "File → Close Tab"]];
   // Safari's built-in flows name the same commands, with the shortcut to fall back on. The Mac reads a title with
   // or without its ellipsis.
   const plain = (title: string) => title.replace(/…$/, "");
@@ -356,6 +356,9 @@ test("scrolling and a command the person names from the menus of the app in fron
   for (const text of ["Close", "window", "page", "in", "New tab and go to YouTube", "What is on this page?"]) {
     assert.equal((await ask(text)).reply, "asked the model", text);
   }
+  // A song can be called so, and a text can end so.
+  assert.equal((await ask("Play thank you")).reply, "asked the model");
+  assert.equal((await ask("Write that I come on Monday. Thanks")).reply, "asked the model");
   // The built-in commands come first, and without the menus nothing is guessed.
   assert.deepEqual((await ask("Open Notes")).steps, [{ kind: "open", target: "Notes" }]);
   // "Settings" with an app in front is that app's own. With no app in front Bob asks which.

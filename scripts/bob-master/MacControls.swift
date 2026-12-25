@@ -285,6 +285,35 @@ extension Desktop {
         return "Opened \(name) in Finder."
     }
 
+    // How many days, weeks or months a calendar has to turn from today, and back as a negative number.
+    nonisolated static func turns(from today: Date, to day: Date, by view: String, in calendar: Calendar = .current) -> Int {
+        let unit: Calendar.Component = view == "month" ? .month : view == "week" ? .weekOfYear : .day
+        let starts = [today, day].map { calendar.dateInterval(of: unit, for: $0)?.start ?? $0 }
+        return calendar.dateComponents([unit], from: starts[0], to: starts[1]).value(for: unit) ?? 0
+    }
+
+    // Turns an app's calendar to a day, a week or a month: its view, today, and from there as often as it takes. A day more
+    // than a month away is shown in its week, which is a seventh of the way. A calendar whose commands are not there or
+    // not switched on can still be turned in its window.
+    func showCalendar(_ step: Step, approve: @MainActor (Step) async -> Bool) async throws -> String {
+        guard let commands = step.calendar, let asked = step.view, let value = step.value else { throw MasterError("Say which day to show.") }
+        let day = try Date(value, strategy: Date.ISO8601FormatStyle(timeZone: .current).year().month().day()), today = Date()
+        let view = asked == "day" && abs(Self.turns(from: today, to: day, by: "day")) > 31 ? "week" : asked
+        let turns = Self.turns(from: today, to: day, by: view)
+        let way = [commands.show ?? [], view == "month" ? commands.month : view == "week" ? commands.week : commands.day, commands.today]
+            + Array(repeating: turns < 0 ? commands.previous : commands.next, count: abs(turns))
+        for paths in way where !paths.isEmpty {
+            var command = Step(kind: "menu", target: step.target, control: paths[0], value: nil, ifMissing: nil)
+            command.options = Array(paths.dropFirst())
+            // An app that has only just brought up its calendar switches the commands on when it is there.
+            do { _ = try await chooseMenu(command, patience: 40, approve: approve) }
+            catch let error as MasterError { throw FlowUnavailable(why: error.message) }
+        }
+        let shown: Date.FormatStyle = .dateTime.locale(Locale(identifier: "en_US")).month(.wide)
+        let name = view == "month" ? day.formatted(shown.year()) : view == "week" ? "the week of " + day.formatted(shown.day()) : day.formatted(shown.weekday(.wide).day())
+        return "Showing \(name) in \(Self.running(step.target)?.localizedName ?? step.target)."
+    }
+
     // Quitting asks the app to quit, as its own menu does: an app with unsaved work still asks the person about it.
     func leave(_ step: Step) async throws -> String {
         let name = step.target, quit = step.kind == "quit"

@@ -124,6 +124,12 @@ test("a comma the recognizer writes out is no word of the request", async () => 
   assert.equal(told(answer.steps!), "minimize, open Paint Shed, right");
 });
 
+test("an app made for another one does not go by the other's name", async () => {
+  const mac = { systemApps: [{ id: "com.apple.Safari", name: "Safari" }], named: ["Safari", "Garden Keys for Safari"] };
+  assert.equal(told((await ask("Put Safari on the right half", mac)).steps!), "open Safari, right");
+  assert.equal(told((await ask("Put Garden Keys for Safari on the right half", mac)).steps!), "open Garden Keys for Safari, right");
+});
+
 test("a remark after finished work starts nothing", async () => {
   const history = [{ role: "user" as const, text: "Write a poem about boats" }, { role: "assistant" as const, text: "The poem is written." }];
   assert.deepEqual(await ask("look at that, so quick", {}, { remark: 0.9 }, undefined, history), { aside: true, early: [] });

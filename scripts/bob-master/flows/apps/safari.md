@@ -1,6 +1,6 @@
 ---
 name: safari
-description: Safari — tabs, windows, private browsing, history, bookmarks, reading list, downloads, find, zoom, reader, print, full screen, developer tools, settings
+description: Safari — tabs, windows, profiles, private browsing, history, bookmarks, reading list, downloads, find, zoom, reader, print, full screen, developer tools, settings
 ---
 
 {
@@ -10,6 +10,7 @@ description: Safari — tabs, windows, private browsing, history, bookmarks, rea
     {"id": "new-tab", "say": "Open a new tab", "phrases": ["(new|open|create|start|add) [new] [blank] tab", "tab (new|open)"], "steps": [{"menu": ["File → New Tab"], "keys": "cmd+t"}]},
     {"id": "new-window", "say": "Open a new window", "phrases": ["(new|open|create|start) [new] [browser] window"], "steps": [{"menu": ["File → New Window"], "keys": "cmd+n"}]},
     {"id": "private-window", "say": "Open a new private browsing window", "phrases": ["(new|open|create|start) [new] (private|incognito) [browsing] (window|tab|mode|session)", "[go] (private|incognito)", "browse (privately|in private)"], "steps": [{"menu": ["File → New Private Window"], "keys": "shift+cmd+n"}]},
+    {"id": "profile", "say": "Open the browser with one of its profiles, open a window for that profile, or switch to it", "front": true, "ask": {"name": "Which words from `request` are the name of the browser profile, such as Work or Home, without the word profile?"}, "phrases": ["(use|new|open|start|launch|switch to|change to|go to) [new] [browser] [window] [with|in|for|using] [browser] profile [called|named] {name}", "(use|new|open|start|launch|switch to|change to|go to) [new] [browser] [window] [with|in|for|using] [my|the] {name} [browser] profile"], "steps": [{"menu": ["File → New Window → New {{name}} Window", "File → New {{name}} Window"]}]},
     {"id": "new-tab-end", "say": "Open a new tab at the end of the tab bar", "phrases": ["(new|open) [new] tab at end"], "steps": [{"menu": ["File → New Tab at End"]}]},
     {"id": "close-tab", "say": "Close the current tab", "phrases": ["close [this|that|current] tab", "(close|shut) (this|that|it)"], "steps": [{"menu": ["File → Close Tab"], "keys": "cmd+w"}]},
     {"id": "close-window", "say": "Close the current window", "phrases": ["close [this|that|current] [browser] window"], "steps": [{"menu": ["File → Close Window"], "keys": "shift+cmd+w"}]},

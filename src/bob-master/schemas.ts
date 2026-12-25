@@ -1,6 +1,6 @@
 import { ModelOutput } from "./output.js";
 
-export type PlannerSchema = "interact" | "guide" | "plan" | "memory" | "learn" | "selectLinks" | "readPage" | "table" | "email" | "export" | "reply" | "appStep";
+export type PlannerSchema = "interact" | "guide" | "plan" | "memory" | "learn" | "selectLinks" | "readPage" | "readWindow" | "table" | "email" | "text" | "export" | "reply" | "appStep";
 
 const interactKinds = [
   "press", "act", "set", "add", "done", "blocked", "wait", "look", "collect", "find", "report",
@@ -96,6 +96,14 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
       linkIndices: { type: ["array", "null"], items: { type: "integer" } },
     }),
   },
+  readWindow: {
+    description: "Return what the window shows about the question, whether that answers it, and the answer.",
+    parameters: strictObject({
+      seen: { type: "string" },
+      answered: { type: "boolean" },
+      reply: { type: "string" },
+    }),
+  },
   table: {
     description: "Return a table: the name of each column, and the values of each row in the same order.",
     parameters: strictObject({
@@ -111,6 +119,10 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
       held: { type: "boolean" },
       to: { type: "array", items: { type: "string" } },
     }),
+  },
+  text: {
+    description: "Return a text as a whole, the way it is to stand there.",
+    parameters: strictObject({ text: { type: "string" } }),
   },
   export: {
     description: "Return the verbatim search query and optional quantity phrase, or null fields if ambiguous.",
@@ -333,6 +345,15 @@ const geminiDeclarations = [
     },
   },
   {
+    name: "submit_window",
+    description: "Return what the window shows about the question, whether that answers it, and the answer.",
+    parameters: { type: "OBJECT", required: ["seen", "answered", "reply"], properties: {
+      seen: { type: "STRING" },
+      answered: { type: "BOOLEAN" },
+      reply: { type: "STRING" },
+    } },
+  },
+  {
     name: "submit_table",
     description: "Return a table: the name of each column, and the values of each row in the same order.",
     parameters: { type: "OBJECT", required: ["columns", "rows"], properties: {
@@ -349,6 +370,11 @@ const geminiDeclarations = [
       held: { type: "BOOLEAN" },
       to: { type: "ARRAY", items: { type: "STRING" } },
     } },
+  },
+  {
+    name: "submit_text",
+    description: "Return a text as a whole, the way it is to stand there.",
+    parameters: { type: "OBJECT", required: ["text"], properties: { text: { type: "STRING" } } },
   },
   {
     name: "submit_app_step",
@@ -414,8 +440,10 @@ export function geminiToolNameFor(schema?: PlannerSchema): string {
     case "memory": return "submit_memory";
     case "selectLinks": return "submit_links";
     case "readPage": return "submit_page";
+    case "readWindow": return "submit_window";
     case "table": return "submit_table";
     case "email": return "submit_email";
+    case "text": return "submit_text";
     case "appStep": return "submit_app_step";
     default: return "submit_json";
   }
