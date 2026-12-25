@@ -234,6 +234,13 @@ elements.updatesAutoInput.addEventListener("change", async () => {
   }
 });
 
+// A 409 is the node refusing to update now (an automation or a turn is still working, an update is
+// already running): expected, so it shows as a warning with the node's reason and is not reported.
+function showUpdateFailure(error) {
+  if (error.status === 409) toast(error.cause.message, 5000, "warning");
+  else toast.error(error.message);
+}
+
 elements.updatesInstallButton.addEventListener("click", async () => {
   const label = elements.updatesInstallButton.textContent;
   if (!await confirmAction({
@@ -242,13 +249,13 @@ elements.updatesInstallButton.addEventListener("click", async () => {
     message: "Active work on this node restarts and resumes automatically.",
     confirmLabel: "Update",
   })) return;
-  api("/api/update/install", { method: "POST", body: JSON.stringify({}) })
+  api("/api/update/install", { method: "POST", body: JSON.stringify({}), quietStatuses: [409] })
     .then((result) => {
       toast(`Updating to ${result.job.targetVersion}; this page reconnects when the node restarts`);
       renderControls(result.status);
       maybeStartPolling(result.status);
     })
-    .catch((error) => toast.error(error.message));
+    .catch(showUpdateFailure);
 });
 
 elements.updatesInstallAllButton.addEventListener("click", async () => {
@@ -259,11 +266,11 @@ elements.updatesInstallAllButton.addEventListener("click", async () => {
     message: "Nodes update one at a time. Active work on each node restarts automatically.",
     confirmLabel: "Update all nodes",
   })) return;
-  api("/api/update/install-all", { method: "POST" })
+  api("/api/update/install-all", { method: "POST", quietStatuses: [409] })
     .then(async () => {
       toast("Rolling out to cluster nodes");
       await reloadInventory();
       await refreshUpdateStatus();
     })
-    .catch((error) => toast.error(error.message));
+    .catch(showUpdateFailure);
 });

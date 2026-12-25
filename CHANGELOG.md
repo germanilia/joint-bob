@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.415.1 — 2026-12-25
+
+- **Update** now shows why a node cannot update yet, such as an automation that is still working, as a warning. It used to show an error and send an error report for a refusal that is expected.
+
 ## 2.415.0 — 2026-12-25
 
 - **Bob Master draws on your screen.** Say **Draw a sailing boat on my desktop**, and the drawing appears above all windows, one part after the other, starting a second or two after your words. **Make the boat bigger** and **Erase the sun** change it, and **Erase that** takes it away. **Circle the total on this page** draws around what you see. Your clicks go through, and you can go on with something else meanwhile.
