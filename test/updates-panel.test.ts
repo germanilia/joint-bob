@@ -15,16 +15,19 @@ async function panel() {
     status: { currentVersion: "1.2.0", release: "old", supported: true, updateAvailable: false, activeJob: null as any, fleet: null as any, recentJobs: [] as any[], autoUpdate: false, latest: { release: { version: "1.2.0" }, checkedAt: null }, harnessUpdates: { running: false, harnesses: [{ id: "claude", label: "Claude", state: "idle", checkedAt: null, error: null }] } },
     inventory: { local: { id: "local", name: "Local" }, remote: [{ peerId: "peer", name: "Peer", reachable: true, url: "https://peer", inventory: { version: "1.1.0", updates: { supported: true } } }] },
     elements, timers: new Map<number, Function>(), reloads: 0, offline: false, inventoryReads: 0,
+    confirm: false, installError: null as any, toasts: [] as string[][], installOptions: null as any,
   };
   const context = {
     elements, document: { createElement: element },
     location: { reload: () => { fixture.reloads++; } },
-    api: async (url: string) => {
+    api: async (url: string, options?: any) => {
+      if (url === "/api/update/install") { fixture.installOptions = options; throw fixture.installError; }
       if (fixture.offline) throw new Error("Node restarting");
       if (url === "/api/cluster/inventory") { fixture.inventoryReads++; return structuredClone(fixture.inventory); }
       return structuredClone(fixture.status);
     },
-    confirmAction: async () => false, toast: () => {},
+    confirmAction: async () => fixture.confirm,
+    toast: Object.assign((message: string, _duration: number, severity = "info") => { fixture.toasts.push([severity, message]); }, { error: (message: string) => { fixture.toasts.push(["error", message]); } }),
     setInterval: (callback: Function) => { fixture.timers.set(1, callback); return 1; },
     clearInterval: (id: number) => fixture.timers.delete(id),
   };
@@ -143,4 +146,19 @@ test("a failed update the node has since moved past is not shown", async () => {
   p.fixture.status.currentVersion = "1.2.0";
   await p.load();
   assert.match(p.elements.updatesStateLine.textContent, /Last update to 1\.3\.0 failed: returned 504/);
+});
+
+test("a refused update shows the node's reason as a warning and is not reported; other failures stay errors", async () => {
+  const p = await panel();
+  p.fixture.confirm = true;
+  const click = async () => { await p.elements.updatesInstallButton.handlers.click(); await new Promise((resolve) => setImmediate(resolve)); };
+  const reason = "An automation is still working. Wait for it to finish before updating.";
+  p.fixture.installError = Object.assign(new Error(`Could not complete POST /api/update/install: ${reason}`), { status: 409, cause: new Error(reason) });
+  await click();
+  assert.deepEqual([...p.fixture.installOptions.quietStatuses], [409]);
+  assert.deepEqual(p.fixture.toasts, [["warning", reason]]);
+  p.fixture.toasts.length = 0;
+  p.fixture.installError = Object.assign(new Error("Could not complete POST /api/update/install: No release is available from the update feed"), { status: 502, cause: new Error("x") });
+  await click();
+  assert.deepEqual(p.fixture.toasts, [["error", "Could not complete POST /api/update/install: No release is available from the update feed"]]);
 });
