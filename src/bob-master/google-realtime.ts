@@ -15,6 +15,9 @@ export const GOOGLE_REALTIME_MODELS = [
 const TEXT_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
 // One in two of their answers takes longer than this. The next is asked beside it then.
 const SLOW_MS = 2_500;
+// What is asked about a picture of a window. Its answer is short, and the live one gave 35 of 38 within that time too. Of the text models the
+// second one judges a window as well as the live ones, and in half the time of the first: 34 and 29 of 38 right, 1.2 and 2.6 s (2026-12-25).
+const ofPictures: (PlannerSchema | undefined)[] = ["moves", "readWindow"];
 
 const GEMINI_LIVE_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 const GEMINI_TEXT_URL = "https://generativelanguage.googleapis.com/v1beta/models/";
@@ -37,17 +40,17 @@ const AGAIN_MS = 10_000, WAIT_MS = 65_000;
 // Now and then Gemini writes what it thinks into a field of the form, behind a mark of its own: "<ctrl94>thought …" was to be the text of an email.
 const thinking = /<ctrl\d+>/;
 
-function inReach(model: string, accountId: string) {
-  return [model, ...GOOGLE_REALTIME_MODELS.filter(other => other !== model), ...TEXT_MODELS]
+function inReach(model: string, accountId: string, ofPicture = false) {
+  return [model, ...GOOGLE_REALTIME_MODELS.filter(other => other !== model), ...ofPicture ? [...TEXT_MODELS].reverse() : TEXT_MODELS]
     .filter(one => (atLimit.get(one + "\n" + accountId) ?? 0) < Date.now());
 }
 
 type Ask<T> = (model: string, over: AbortSignal, silent: () => void) => Promise<T>;
 
-export async function withinLimits<T>(model: string, accountId: string, ask: Ask<T>, signal?: AbortSignal, again = AGAIN_MS, most = WAIT_MS): Promise<T> {
+export async function withinLimits<T>(model: string, accountId: string, ask: Ask<T>, signal?: AbortSignal, again = AGAIN_MS, most = WAIT_MS, ofPicture = false): Promise<T> {
   const end = Date.now() + most;
   while (true) {
-    try { return await firstAnswer(model, accountId, ask); }
+    try { return await firstAnswer(model, accountId, ask, ofPicture); }
     catch (error) {
       if (!(error instanceof AtLimit) || Date.now() + again > end) throw error;
       tellWait(again);
@@ -56,17 +59,23 @@ export async function withinLimits<T>(model: string, accountId: string, ask: Ask
   }
 }
 
-async function firstAnswer<T>(model: string, accountId: string, ask: Ask<T>): Promise<T> {
-  const free = inReach(model, accountId), left = free.length ? free : [model], over = new AbortController();
-  let asked = 0;
+async function firstAnswer<T>(model: string, accountId: string, ask: Ask<T>, ofPicture: boolean): Promise<T> {
+  const free = inReach(model, accountId, ofPicture), left = free.length ? free : [model], over = new AbortController();
+  let asked = 0, repeated = false;
   try {
     return await new Promise<T>((resolve, reject) => {
       const next = () => {
         const using = left.shift();
         if (!using) return false;
         const full = () => atLimit.set(using + "\n" + accountId, Date.now() + LIMIT_MS);
+        // A live model at its limit may say nothing. A text model names its limit: this one is slow, or its answer never comes (3 of 150), so once it gets a second try at the end.
+        const silent = () => {
+          if (!TEXT_MODELS.includes(using)) full();
+          else if (!repeated) { repeated = true; left.push(using); }
+          next();
+        };
         asked++;
-        ask(using, over.signal, () => { full(); next(); }).then(answer => {
+        ask(using, over.signal, silent).then(answer => {
           atLimit.delete(using + "\n" + accountId);
           resolve(answer);
         }, error => {
@@ -217,7 +226,7 @@ export function askGoogleRealtime(
     // for in a window, such as a table, is followed by the next decision there.
     if (autoWarm && !signal?.aborted) prepareGoogleRealtime(chosen, accountId, apiKey, scopeKey, schema && nextInWindow[schema] || "plan");
     return googleRealtimeAnswer(line.socket, model, prompt, active, output, image, line.setup, schema, silence, silent);
-  }, signal);
+  }, signal, undefined, undefined, ofPictures.includes(schema));
 }
 
 const inline = (image?: Pictures) => pictures(image).map(data => ({ inlineData: { mimeType: "image/jpeg", data } }));
@@ -294,6 +303,14 @@ export async function googleRealtimeAnswer(
   let closeListener: ((code: number, reason: Buffer) => void) | undefined;
   let errorListener: (() => void) | undefined;
   let endWatch: (() => void) | undefined;
+  let handedOn = false;
+  // Has the next model asked beside this one, which may still answer first.
+  const handOn = () => {
+    if (handedOn) return;
+    handedOn = true;
+    endWatch?.();
+    silent();
+  };
   return new Promise<unknown>((resolve, reject) => {
     abortListener = () => reject(signal.reason);
     receiveListener = (data: Buffer) => {
@@ -317,7 +334,10 @@ export async function googleRealtimeAnswer(
         return;
       }
       const spoken = msg.serverContent?.modelTurn?.parts ?? [];
-      if (nudges < NUDGES && spoken.some(part => part.inlineData)) {
+      const aloud = spoken.some(part => part.inlineData);
+      // One that goes on speaking did so for 13 s and gave no form at the end. About a picture no interruption brought the form within two seconds (none of 5).
+      if (aloud && (nudges === NUDGES || ofPictures.includes(schema))) handOn();
+      if (aloud && nudges < NUDGES) {
         cutOff = !msg.serverContent?.turnComplete;
         nudge();
         return;
@@ -339,7 +359,8 @@ export async function googleRealtimeAnswer(
     };
     closeListener = (code: number, reason: Buffer) => reject(closeReason(code, reason));
     errorListener = () => reject(new Unanswered("Google Realtime encountered a connection error."));
-    endWatch = watchSilence(socket, silence, silent);
+    const late = ofPictures.includes(schema) ? setTimeout(handOn, SLOW_MS) : undefined;
+    endWatch = late ? () => clearTimeout(late) : watchSilence(socket, silence, handOn);
     socket.on("message", receiveListener);
     socket.once("close", closeListener);
     socket.once("error", errorListener);

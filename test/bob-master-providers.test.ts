@@ -579,17 +579,21 @@ test("an answer that Gemini begins to say aloud is cut off and asked for in the 
     });
   });
   try {
-    const answer = (prompt: string) => {
-      asked.length = 0;
+    let others = 0;
+    const answer = (prompt: string, form: "interact" | "moves" = "interact") => {
+      [asked.length, others] = [0, 0];
       const socket = new WebSocket("ws://127.0.0.1:" + address.port, { headers: { "x-goog-api-key": "synthetic-key" } });
-      return googleRealtimeAnswer(socket, "gemini-4-live", prompt, AbortSignal.timeout(2000), undefined, undefined, undefined, "interact");
+      return googleRealtimeAnswer(socket, "gemini-4-live", prompt, AbortSignal.timeout(2000), undefined, undefined, undefined, form, undefined, () => { others++; });
     };
     assert.deepEqual(await answer("twice"), { kind: "done", reply: "Selected." });
-    assert.equal(asked.length, 3);
+    assert.deepEqual([asked.length, others], [3, 0]);
     assert.match(asked[2], /Do not speak\. Call submit_interact once now/);
-    // One that goes on speaking is heard out: its form comes after the words.
+    // One that goes on speaking is heard out, since its form may come after the words, and the next model is asked beside it, once.
     assert.deepEqual(await answer("always"), { kind: "done", reply: "Selected." });
-    assert.equal(asked.length, 4);
+    assert.deepEqual([asked.length, others], [4, 1]);
+    // About a picture the next one is asked at the first sound.
+    await answer("twice", "moves");
+    assert.deepEqual([asked.length, others], [3, 1]);
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
 });
 
@@ -651,6 +655,10 @@ test("another Gemini Live model goes on when one reaches its limit per minute", 
     assert.deepEqual([asked.splice(0), waits.splice(0)], [[...all, "gemini-4-live"], [200]]);
     // Words that take the request back end the wait too.
     await assert.rejects(withinLimits("gemini-4-live", "four", ask(all), AbortSignal.timeout(20), 5_000, 9_000), { name: "AbortError" });
+    // About a picture the quicker text model is asked before the other.
+    asked.length = 0;
+    await assert.rejects(withinLimits("gemini-4-live", "five", ask(all), undefined, 200, 100, true), /quota or billing/);
+    assert.deepEqual(asked.splice(0), [...all.slice(0, 3), ...all.slice(3).reverse()]);
   } finally { unheard(); }
   // Any other failure is none of its business.
   await assert.rejects(withinLimits("gemini-4-live", "three", () => Promise.reject(closeReason(1008, Buffer.from("")))), /rejected the key/);
@@ -704,13 +712,15 @@ test("another Gemini Live model is asked beside one that says nothing, and the f
   assert(address && typeof address !== "string");
   const asked: string[] = [];
   // How long each model takes with its answer. One that is not listed says nothing at all.
-  let takes: Record<string, number> = {};
+  let takes: Record<string, number> = {}, heard = false;
   server.on("connection", client => {
     let model = "";
     client.on("message", data => {
       const { setup, clientContent } = JSON.parse(data.toString());
       if (setup) { model = setup.model.slice("models/".length); asked.push(model); client.send(JSON.stringify({ setupComplete: {} })); }
       else if (clientContent && model in takes) {
+        const noise = heard ? setInterval(() => client.send(JSON.stringify({ serverContent: {} })), 100) : undefined;
+        client.once("close", () => clearInterval(noise));
         setTimeout(() => client.send(JSON.stringify({ toolCall: { functionCalls: [{ name: "submit_decision", args: { kind: "press", index: asked.indexOf(model) } }] } })), takes[model]);
       }
     });
@@ -731,6 +741,13 @@ test("another Gemini Live model is asked beside one that says nothing, and the f
     // The silent one is left alone for a minute.
     assert.deepEqual(await ask(), { kind: "press", index: 0 });
     assert.deepEqual(asked.splice(0), ["gemini-3.8-live"]);
+    // About a picture the whole time counts, also where something comes all the time.
+    [takes, heard] = [{ "gemini-4-live": 9_000, "gemini-3.8-live": 0 }, true];
+    const from = Date.now();
+    assert.deepEqual(await withinLimits("gemini-4-live", "slow", (model, over, silent) =>
+      googleRealtimeAnswer(new WebSocket("ws://127.0.0.1:" + address.port), model, "What does it show?", AbortSignal.any([over, AbortSignal.timeout(5000)]),
+        undefined, undefined, undefined, "readWindow", 300, silent)), { kind: "press", index: 1 });
+    assert.deepEqual([asked.splice(0), Date.now() - from < 4_500], [["gemini-4-live", "gemini-3.8-live"], true]);
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
 });
 
@@ -744,6 +761,20 @@ test("a Gemini Live model that fails beside a silent one hands on, and the last 
   });
   assert.equal(await ask(() => Promise.resolve("done")), "done");
   assert.deepEqual(asked, ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview"]);
+  // A text model whose answer never comes gets a second try once the others have refused, and is asked again the next time: slow is not at its limit.
+  const { closeReason } = await import("../src/bob-master/google-realtime.js");
+  const hung = () => withinLimits("gemini-4-live", "hangs", (model, _over, silent) => {
+    asked.push(model);
+    if (model !== "gemini-3.5-flash-lite") return Promise.reject(closeReason(1011, Buffer.from("You exceeded your current quota")));
+    if (asked.filter(one => one === model).length > 1) return Promise.resolve("done");
+    silent();
+    return new Promise(() => undefined);
+  });
+  asked.length = 0;
+  assert.equal(await hung(), "done");
+  assert.deepEqual(asked.splice(0).slice(3), ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]);
+  assert.equal(await hung(), "done");
+  assert.deepEqual(asked, ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite"]);
   // With nobody left who may still answer, the request ends.
   await assert.rejects(withinLimits("gemini-4-live", "ends", (model, _over, silent) => {
     if (model !== "gemini-4-live") return Promise.reject(new Error("no answer from " + model));
