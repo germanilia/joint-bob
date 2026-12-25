@@ -9,7 +9,7 @@ const menus = [{ role: "AXMenuBarItem", label: "File", actions: ["inspectMenu"] 
 const shed = (more: object = {}) => interactionSchema.parse({ target: "com.example.slice-shed", appName: "Slice Shed", goal: "Slice the boat", plannerKey: plannerKey(settings),
   history: [], completed: [], controls: menus, moves: true, image: "aGk=", ...more });
 const press = { do: "click", what: "Slice", x: 835, y: 63, value: "", irreversible: false };
-// The decision model where a test asks it nothing.
+// The decision model where a test asks it nothing, and the second look at a finished window.
 const unsure = async () => undefined;
 // Gives the answers one after the other and keeps what was asked, with the pictures and the form.
 function planner(...answers: object[]) {
@@ -89,15 +89,15 @@ test("moves that cannot be carried out are asked for once more with the reason",
     [{ do: "menu", what: "export", value: "Export → As picture" }, /the menu bar has no menu “export”/],
   ] as const) {
     const { asked, plan } = planner({ kind: "act", moves: [move] }, { kind: "act", moves: [press] });
-    assert.deepEqual(await movesBySight(shed(), today, prompt => plan(undefined, prompt), unsure), { kind: "moves", moves: [press] });
+    assert.deepEqual(await movesBySight(shed(), today, prompt => plan(undefined, prompt), unsure, unsure), { kind: "moves", moves: [press] });
     assert.equal(asked.length, 2);
     assert.match(asked[1].prompt, reason);
   }
   // With a third one like it Bob asks the person.
   const stuck = planner({ kind: "act", moves: [] });
-  assert.equal((await movesBySight(shed(), today, prompt => stuck.plan(undefined, prompt), unsure)).kind, "blocked");
+  assert.equal((await movesBySight(shed(), today, prompt => stuck.plan(undefined, prompt), unsure, unsure)).kind, "blocked");
   assert.equal(stuck.asked.length, 3);
-  assert.match((await movesBySight(shed(), today, prompt => planner({ kind: "done", reply: "" }).plan(undefined, prompt), unsure) as { reply: string }).reply, /What should I do/);
+  assert.match((await movesBySight(shed(), today, prompt => planner({ kind: "done", reply: "" }).plan(undefined, prompt), unsure, unsure) as { reply: string }).reply, /What should I do/);
 });
 
 test("after a click that changed nothing the model sees its place enlarged", async () => {
@@ -113,13 +113,13 @@ test("after a click that changed nothing the model sees its place enlarged", asy
   assert.equal(again.asked.length, 1);
 });
 
-// One round of work by sight: the moves or the end, and what the model was told when an answer was refused.
-async function round(input: { goal?: string }, judge: (question: { instructions: string }, evidence: string) => boolean | undefined, ...answers: object[]) {
-  const { asked, plan } = planner(...answers), judged: string[] = [];
-  const answer = await movesBySight(shed(input), "Friday, 25 December 2026", prompt => plan(undefined, prompt), async (question, evidence) => { judged.push(evidence); return judge(question, evidence); },
-    input.goal?.endsWith("?"));
+// One round of work by sight: the moves or the end, and what the model was told when an answer was refused. `shows` is what a second look sees.
+async function round({ shows, ...input }: { goal?: string; shows?: string }, judge: (question: { instructions: string }, evidence: string) => boolean | undefined, ...answers: object[]) {
+  const { asked, plan } = planner(...answers), judged: string[] = [], looked: string[] = [];
+  const answer = await movesBySight(shed(input), "Friday, 25 December 2026", prompt => plan(undefined, prompt), async prompt => { looked.push(prompt); return shows && { seen: shows, answered: true, reply: "No" }; },
+    async (question, evidence) => { judged.push(evidence); return judge(question, evidence); }, input.goal?.endsWith("?"));
   return { answer: answer as { kind: string; reply?: string; moves?: { do: string; what: string; value?: string; keys?: string[]; x?: number; y?: number; says?: string }[] },
-    refused: asked.slice(1).map(({ prompt }) => prompt.split("was refused: ").at(-1)!.replace(" Answer again.", "")), judged, prompts: asked.map(({ prompt }) => prompt) };
+    refused: asked.slice(1).map(({ prompt }) => prompt.split("was refused: ").at(-1)!.replace(" Answer again.", "")), judged, looked, prompts: asked.map(({ prompt }) => prompt) };
 }
 
 test("a click is refused where the text it names stands elsewhere, or where it did nothing before", async () => {
@@ -141,7 +141,7 @@ test("the model's word that the work is done counts only where its own look at t
   const done = { kind: "done", reply: "The boat is built.", seen: "An empty view with a grid." }, stands = { kind: "done", reply: "The boat is built.", seen: "A boat with a mast." };
   const empty = (_: unknown, evidence: string) => evidence.includes("empty"), completed = [{ kind: "moves", label: "keys shift+a", changed: true }];
   const looked = await round({ goal: "Build a boat", completed }, empty, done, stands);
-  assert.deepEqual([looked.answer, looked.refused], [{ kind: "done", reply: "The boat is built." }, ["the picture does not show that it is done, by your own words: An empty view with a grid."]]);
+  assert.deepEqual([looked.answer, looked.refused], [{ kind: "done", reply: "The boat is built." }, ["the picture does not show that it is done: An empty view with a grid."]]);
   assert.deepEqual(JSON.parse(looked.judged[0]!), { goal: "Build a boat", seen: "An empty view with a grid." });
   // On its first look nothing was done yet, which the model hears too.
   assert.match((await round({ goal: "Build a boat" }, empty, done, stands)).refused[0]!, /^nothing was done yet, and the picture does not show/);
@@ -156,6 +156,46 @@ test("the model's word that the work is done counts only where its own look at t
   assert.deepEqual([button.answer, button.judged], [{ kind: "done", reply: "The project is restored." }, []]);
   assert.equal((await by("click Restore button at 818, 875", false)).answer!.kind, "blocked");
   assert.equal((await by("click File at 45, 11")).answer!.kind, "blocked");
+});
+
+test("after a longer row of moves a second look, told nothing of the work, has to find the result", async () => {
+  const done = { kind: "done", reply: "The boat is built.", seen: "A boat with a mast." }, cones = "Three grey cones. No boat is there.", goal = "Open the shed\nThe person then said: Build a boat";
+  const row = (label: string) => [{ kind: "moves", label, changed: true }], long = row("click Add at 1, 2; type “hull”; click Add at 1, 2; type “sail”");
+  const against = (_: unknown, evidence: string) => evidence.includes("cones");
+  const wrong = await round({ goal, completed: long, shows: cones }, against, done);
+  assert.deepEqual([wrong.answer, wrong.refused[0]], [{ kind: "blocked", reply: "I do not see the result in the window: " + cones + " What should I do?" }, "the picture does not show that it is done: " + cones]);
+  // It hears the last wish alone, and neither what was done nor what the model made of it.
+  assert.match(wrong.looked[0]!, /asks whether this is so in it now: "Build a boat"/);
+  assert.doesNotMatch(wrong.looked[0]!, /shed|hull|mast/);
+  assert.deepEqual(JSON.parse(wrong.judged[1]!), { goal: "Build a boat", seen: cones });
+  // The result is there, or no answer came in time.
+  for (const shows of ["A grey boat with a sail.", undefined]) assert.deepEqual((await round({ goal, completed: long, shows }, against, done)).answer, { kind: "done", reply: "The boat is built." });
+  // A press of a button stays quick, and a question is answered. In an app with recipes one move is a long row of keys.
+  assert.deepEqual((await round({ goal, completed: row("click Slice at 835, 63"), shows: cones }, against, done)).looked, []);
+  assert.deepEqual((await round({ goal: "Is the boat built?", completed: long, shows: cones }, against, done)).looked, []);
+  assert.equal((await round({ goal, completed: row("mast: add-object shape=cube"), shows: cones, target: "org.blenderfoundation.blender" }, against, done)).answer.kind, "blocked");
+  // It gets the picture and the form for what a window shows. When that fails the first answer stands.
+  const { asked, plan } = planner(done), broken = async (...args: Parameters<typeof plan>) => { const answer = await plan(...args); if (args[6] === "readWindow") throw new Error("no answer"); return answer; };
+  assert.equal((await decideInteraction(settings, shed({ goal, completed: long }), broken as never)).kind, "done");
+  assert.deepEqual(asked.map(({ schema, image }) => [schema, image]), [["moves", "aGk="], ["readWindow", "aGk="]]);
+});
+
+test("a view that was to be turned a bit is not turned for ever", async () => {
+  const turn = (what: string) => ({ kind: "act", moves: [{ do: "drag", what, x: 600, y: 500, toX: 500, toY: 500, value: "" }] }), goal = "Turn the boat a bit", moved = "A grey boat seen from its left side.", still = "The boat stands on the left. It is not on the right.";
+  const rows = (...labels: string[]) => labels.map(label => ({ kind: "moves", label, changed: true })), twice = rows("drag the view at 600, 500", "drag the view at 600, 550");
+  const missing = (_: unknown, evidence: string) => evidence.includes("not on the right");
+  assert.deepEqual((await round({ goal, completed: twice, shows: moved }, missing, turn("the view"))).answer, { kind: "done", reply: "Done so far. Say “more” to go on." });
+  // Other apps turn it with a key. A row of keys is work of another kind.
+  const key = (value: string) => ({ kind: "act", moves: [{ do: "keys", what: "Turn left", x: 600, y: 500, value }] }), keyed = rows("keys pad4 (Turn left)", "keys pad4 pad4 pad4 (Turn further left)");
+  assert.deepEqual((await round({ goal, completed: keyed, shows: moved }, missing, key("pad6 pad6"))).answer, { kind: "done", reply: "Done so far. Say “more” to go on." });
+  assert.deepEqual((await round({ goal, completed: keyed, shows: moved }, missing, key("g x 1 return"))).looked, []);
+  assert.deepEqual((await round({ goal, completed: rows("keys g x 1 return (Push it)", "keys pad4 (Turn left)"), shows: moved }, missing, key("pad4"))).looked, []);
+  // Something is still missing, no answer came, or it was moved once so far: the work goes on.
+  for (const [completed, shows] of [[twice, still], [twice, undefined], [twice.slice(1), moved], [rows("click Turn at 1, 2", "drag the view at 600, 500"), moved]] as const) {
+    assert.equal((await round({ goal, completed, shows }, missing, turn("the view"))).answer.kind, "moves");
+  }
+  // So does one in which the next move is another one.
+  assert.deepEqual((await round({ goal, completed: twice, shows: moved }, missing, { kind: "act", moves: [press] })).looked, []);
 });
 
 test("on its first look the model has to say twice that an order is carried out already", async () => {
@@ -265,7 +305,17 @@ test("a recipe of an app turns into its keys, with the values the model gave", a
   // Without its shape the first entry of the menu would be taken, and the same part is not made twice.
   assert.match((await cook("add-object width=0.2 depth=0.2 height=3")).refused[0]!, /needs a value “shape”/);
   assert.match((await cook("add-object shape=cube colour=red")).refused[0]!, /has no value “colour”/);
+  // Its own name is not the name of a thing: what stood under the place beside it would be changed.
+  assert.match((await cook("change-object back=0.5", {}, "change-object")).refused[0]!, /is the recipe: `what` has to be the name/);
   assert.match((await cook("shape=cylinder width=0.2 depth=0.2 height=3 z=1.5", { completed: [{ kind: "moves", label: mast.at(-1)!.says, changed: true }] })).refused[0]!, /was done already/);
+  // What else is in such an answer still counts: told that one part had been moved, the model left the other behind.
+  const both = { kind: "act", moves: [make("change-object back=0.5", "Hull"), make("change-object back=0.5", "Mast")] };
+  const rest = await round({ target, completed: [{ kind: "moves", label: "Hull: change-object back=0.5", changed: true }], texts: [["Hull", 930, 60], ["Mast", 930, 80]] }, unsure as never, both);
+  assert.deepEqual([rest.answer.moves!.map(({ what }) => what), rest.refused], [["Mast", "Mast"], []]);
+  // The same in the words of the list of what was done, copied whole into the recipe.
+  const copied = await round({ target, completed: [{ kind: "moves", label: "Hull: change-object back=0.5", changed: true }], texts: [["Hull", 930, 60], ["Mast", 930, 80]] }, unsure as never,
+    { kind: "act", moves: [make("Hull: change-object back=0.5", "Hull"), make("Mast: change-object back=0.5", "Mast")] });
+  assert.deepEqual(copied.answer.moves!.map(({ what, says }) => says || what), ["Mast", "Mast: change-object back=0.5"]);
   // A part is picked by its name in the list, which stands somewhere else than the part itself.
   const moved = (await cook("change-object back=0.5", { texts: [["Mast", 930, 80]] })).answer.moves!;
   assert.deepEqual([moved[0]!.do, moved[0]!.x, moved[0]!.y], ["click", 930, 80]);

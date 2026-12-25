@@ -1299,7 +1299,9 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     ?? await writesTable(input, likely, prompt => ask(settings.planner, prompt, signal, true, undefined, undefined, "table"))
     ?? await asksWho(input, likely) ?? await carriesOn(input, likely, prompt => ask(settings.planner, prompt, signal, true, undefined, undefined, "email"));
   if (direct) return direct;
-  const bySight = () => movesBySight(input, today(), prompt => ask(settings.planner, prompt, signal, true, undefined, input.detail ? [input.image!, input.detail.image] : input.image, "moves"), likely, wantsTelling.test(lastWords(input)));
+  // Without an answer of the second look in time the first one stands.
+  const look = (prompt: string) => ask(settings.planner, prompt, AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(4_000)]), true, undefined, input.image, "readWindow").catch(() => signal?.throwIfAborted());
+  const bySight = () => movesBySight(input, today(), prompt => ask(settings.planner, prompt, signal, true, undefined, input.detail ? [input.image!, input.detail.image] : input.image, "moves"), look, likely, wantsTelling.test(lastWords(input)));
   if (input.moves && input.image && (input.bySight || bare(input.controls))) return pressed(input, lastWords(input), begun(input)) ?? await bySight();
   const { target, goal, history, controls, completed, holding, before, after, image } = input;
   // Who came up for a name is not for the planning model while the person has not said who it is. With their list before it a planner chose one

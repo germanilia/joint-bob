@@ -54,9 +54,9 @@ function moves({ goal, completed }: { goal: string; completed: { moves: string; 
   if (goal.includes("turn the board")) return completed.length ? done : act({ do: "keys", what: "add a shape", value: "shift+a" }, { do: "drag", what: "the board", x: 200, y: 768, toX: 600, toY: 768, value: "" });
   if (goal.includes("round the edges")) {
     if (!completed.length) return act(click("Edges", 450, 375), click("Cut the board", 750, 375));
-    // The list lies over the second place now, so that click was left out.
+    // The list lies over the second place now, so that click was left out, and the model hears of it.
     if (completed.length === 1) {
-      assert.equal(last!.moves, "click Edges at 450, 375");
+      assert.deepEqual([last!.moves, last!.problem], ["click Edges at 450, 375", "The window looked different there by then, so this was not done: Cut the board."]);
       // What the click brought up is told, and nothing that was there before.
       assert.deepEqual(last!.appeared, ["Round", "Straight"]);
     }

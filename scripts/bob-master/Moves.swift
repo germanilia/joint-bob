@@ -96,12 +96,16 @@ extension Desktop {
         let pid = try processID(window), takenOver = takeovers()
         try await comeBack(to: pid)
         let before = try await captureApp(pid: pid, frame: seen.frame)
-        var done: [Move] = [], problem: String?, last: CGPoint?
+        // `left` is what a change of the window cut off. Not told of it, the model took a wing whose walls had moved for the whole wing.
+        var done: [Move] = [], left: ArraySlice<Move> = [], problem: String?, last: CGPoint?
         for (turn, move) in moves.enumerated() {
             try await checkpoint()
             guard takeovers() == takenOver, try bounds(window) == seen.frame else { break }
             let place = Move.point(move.x, move.y, in: seen.frame)
-            if move.kind != "keys", let place, try await !stands(seen, at: place, in: turn == 0 ? before : captureApp(pid: pid, frame: seen.frame)) { break }
+            if move.kind != "keys", let place, try await !stands(seen, at: place, in: turn == 0 ? before : captureApp(pid: pid, frame: seen.frame)) {
+                left = moves[turn...]
+                break
+            }
             var action = Step(kind: "click", target: target, control: "Place · \(move.what)", value: nil, ifMissing: nil, goal: goal)
             action.irreversible = move.irreversible
             // What the button itself says counts, whatever the model calls it.
@@ -136,6 +140,7 @@ extension Desktop {
                 Interaction.Detail(image: image.base64EncodedString(), part: [cut.left, cut.top, cut.right, cut.bottom].map { Int(($0 * 1000).rounded()) })
             }
         }
+        if let cut = left.first { problem = "The window looked different there by then, so this was not done: \(cut.what)" + (left.contains { $0.what != cut.what } ? " and what follows it." : ".") }
         let told = done.map(\.told).filter { !$0.isEmpty }, label = told.isEmpty ? moves.first?.name ?? "nothing" : told.joined(separator: "; ")
         return (.init(kind: "moves", label: String(decoding: label.utf16.prefix(1_200), as: UTF16.self), changed: changed,
                       problem: problem.map { String(decoding: $0.utf16.prefix(320), as: UTF16.self) }), detail)
