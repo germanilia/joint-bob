@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.414.2 — 2026-12-25
+
+- A project file path that contains a null byte now gets a clear “File path is invalid” answer. It used to end the request with an unexpected server error.
+
 ## 2.414.1 — 2026-12-25
 
 - **Model routing:** Claude Haiku 4.5 is no longer offered for new conversations or picked by Bob Auto, because Haiku 5.5 replaces it. Existing conversations can still resume, and Kiro keeps its own Haiku 4.5.

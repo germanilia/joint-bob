@@ -71,6 +71,15 @@ test("project files can be listed, deleted, and copied between folders", async (
     assert.equal(escape.status, 403);
     assert.equal((await escape.json() as { error: string }).error, "Directory is outside the project directory");
 
+    // fix: a null byte in a path made realpath throw, so the request ended as an unhandled 500.
+    const nullDir = await fetch(filesUrl("docs\0"), { headers });
+    assert.equal(nullDir.status, 400);
+    const nullFile = new URL(`${baseUrl}/api/projects/${project.id}/file-content`);
+    nullFile.searchParams.set("path", "/etc/passwd\0");
+    const nullContent = await fetch(nullFile, { headers });
+    assert.equal(nullContent.status, 400);
+    assert.equal((await nullContent.json() as { error: string }).error, "File path is invalid");
+
     const missingDir = await fetch(filesUrl("missing"), { headers });
     assert.equal(missingDir.status, 404);
     assert.equal((await missingDir.json() as { error: string }).error, "Directory not found");
