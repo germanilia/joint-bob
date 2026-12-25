@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.419.0 — 2026-12-25
+
+- **Bob Master works in apps that draw their own window**, such as slicers for 3D printing, 3D programs and film editors. macOS says next to nothing about what such a window shows, and Bob Master used to give up there. Now it looks at the window the way you do, clicks, drags, presses keys and fills in numbers, several moves at a time, and looks again. Try **Slice the plate**, **Set the layer height to 0.12** or **Go back to the prepare tab** in Bambu Studio. This needs a planning model that reads pictures, such as Gemini 4 Live or GPT Realtime.
+- In Blender, Bob Master knows the keys that add, name, move, size and turn simple objects, for requests such as **Build a small house**. We have tried this with Blender on Linux, not yet on a Mac.
+- When the app asks something your request does not settle, such as whether to save or to change a number, Bob Master passes the question on to you. Answer it with what to press: **Press Adjust**.
+- In such an app, Bob Master checks what the window shows before it says that something is done.
+- Bob Master sees windows sharply on a screen without Retina, and reads small print in windows as wide as a large screen. The planning model used to get them at half their size in the corner of an empty picture.
+- **Printing asks first.** Bob Master asks before it presses **Print**, and you can allow printing for good.
+- **Bob Master changes settings of your Mac.** Say **Turn on dark mode** or **Make the pointer bigger**. The right page of System Settings opens, Bob Master asks once, and then makes the change there. **How much memory does this Mac have?** and **How much free space is left on my disk?** are answered from their pages without a question. Pages that hold passwords, privacy, users or your Apple Account stay yours, and so do those that can lock you out or let someone else in: Bob Master opens them and leaves the rest to you.
+- After you say no to one of its questions, Bob Master still knows what you had asked for, so your next words can go on from there.
+- **Two jobs in one sentence are both done.** **Open the Wi-Fi settings and then open my calendar** used to open only the calendar.
+- **Rename this document to Budget** and **Call this file Summer plans** use the app’s own **Rename** command. When the name is taken, Bob Master asks you what to do.
+- **Open GitHub and show me the open pull requests** goes to that list at once.
+- **Show me the preview** stays in the app you are in when that app has a preview. It used to open Apple’s Preview.
+- **Open Safari** while Bob Master works in another app no longer throws that work off. When it needs the keyboard or the mouse there again, it brings its app back.
+- Bob Master no longer stops with **Bob Master stopped waiting for Joint Bob** on a Mac where its memory uses a connection or pool. Its helper had started Joint Bob’s own background work and was busy with it for up to half a minute.
+- Joint Bob’s own tests on a Mac no longer bring a window forward that takes your keyboard.
+
 ## 2.418.0 — 2026-12-25
 
 - The left bar takes less room and needs fewer clicks. **Home**, **Projects**, **Inbox**, **Automations**, **Control panel** and **More** sit two in a line, and **New** is a button beside the name.
