@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.419.2 — 2026-12-25
+
+- **Shorter waits for the model.** Google’s live model at times says its answer aloud instead of giving it, and Bob Master listened for up to 27 seconds. Now it asks the next model on your key as well and takes the answer that comes first. In apps that draw their own window it does so after two and a half seconds in any case.
+- **Done means done in such apps.** Before Bob Master reports a longer job as done, it looks at the window once more as somebody who does not know what was tried. It had reported a house in Blender where only cones stood.
+- When the window changes in the middle of a row of moves, Bob Master goes on with the ones that were left. **Push the wing back a little bit** could move the walls twice and leave the roof behind.
+- **Turn the view a bit** ends after a few steps, and **More** goes on from there. It could turn for minutes.
+
 ## 2.419.1 — 2026-12-25
 
 - **Blender works on a Mac.** We have now tried **Build a small house**, **Make the house bigger and add a new wing**, **Add a yard and a sidewalk**, **Push the wing back a little bit** and **Add a mailbox** there. Blender heeds a key held with **Shift**, a click or a typed word only when it comes the way it does from a real keyboard and mouse. Before, it took **Shift+A** for a plain **A**, missed clicks on its own questions and kept only the first letter of a word.
