@@ -257,6 +257,9 @@ struct AppControl: Encodable, Equatable {
             .allSatisfy { $0 } ? date : nil
     }
 
+    // Whether a name is one that only the app's makers use, such as "AX_CURSOR_SIZE".
+    static func coded(_ name: String) -> Bool { name.wholeMatch(of: #/[A-Z0-9]+(?:_[A-Z0-9]+)+/#) != nil }
+
     static func sensitive(_ labels: [String]) -> Bool {
         labels.contains { $0.range(of: #"password|passcode|secret|api[_ -]?key|token|verification code|credit card|card number|security code|\bcvv\b|\bcvc\b"#,
                                    options: [.regularExpression, .caseInsensitive]) != nil }
@@ -389,7 +392,7 @@ struct Interaction: Encodable {
     let target, goal, plannerKey: String
     let history: [MasterRequest.Message]
     let controls: [AppControl]
-    let completed: [Attempt]
+    var completed: [Attempt]
     let replayed: Bool
     let newVisibleText: [String]
     // A picture of the window as it is now, a JPEG in base64, for a planner that reads pictures.
@@ -669,7 +672,7 @@ extension Desktop {
     // from says what is chosen.
     private func describe(_ part: Part, role: String, section: String? = nil, page: Bool = false, beside: String? = nil) throws -> AppControl? {
         var labels = try names(part, role: role)
-        if labels.isEmpty, let beside { labels.append(beside) }
+        if let beside, labels.allSatisfy(AppControl.coded) { labels = [beside] }
         if role == "AXSearchField", labels.isEmpty { labels.append("Search") }
         if role == "AXStaticText", let text = try attribute(part, kAXValueAttribute) as? String, !text.isEmpty {
             labels.insert(text, at: 0)
@@ -884,11 +887,14 @@ extension Desktop {
         if !browser {
             _ = AXUIElementSetAttributeValue(AXUIElementCreateApplication(try processID(window)), "AXManualAccessibility" as CFString, kCFBooleanTrue)
         }
-        try menus(in: &result, selected: menu)
+        // In System Settings Bob stays on the page that is open. Its menus, its list of pages, its search and the way back lead away from it.
+        let settings = target == MacSettings.app
+        var pagesLeftOut = !settings
+        if !settings { try menus(in: &result, selected: menu) }
         let menuItems = result.controls.count
         var queue: [(item: AXUIElement, section: String?, parent: Int)] = [(window, nil, 0)], index = 0, area: AXUIElement?
         // The texts of the window, the parts of a form that go without a name, and the rows of its lists that do.
-        var texts: [FormText] = [], unnamed: [Found] = [], rows: [Int: Row] = [:]
+        var texts: [FormText] = [], unnamed: [Found] = [], coded: [Found] = [], rows: [Int: Row] = [:]
         // The rows that have a text so far: each takes one line of the list.
         var entries = Set<Int>(), cutShort = false
         // Bob reads no part twice: the search field of Outlook holds itself.
@@ -916,6 +922,7 @@ extension Desktop {
             if index.isMultiple(of: 8) { await Task.yield() }
             guard let part = try part(item, scrollAreas.contains(parent) ? Part.ofScrollArea : Part.ofWindow), let role = try role(of: part),
                   try attribute(part, "AXHidden") as? Bool != true else { continue }
+            if settings, role == "AXToolbar" { continue }
             // A browser's page is read after the browser's own controls, in the order of the page. An app that draws
             // its own window with a web engine is read like any other.
             if role == "AXWebArea", browser {
@@ -930,7 +937,7 @@ extension Desktop {
                 (result.controls, result.elements) = own.map { ([$0], [window]) } ?? ([], [])
                 result.controls.append(.init(role: role, label: AppControl.openMenu, actions: ["escapeKey"], state: nil))
                 result.elements.append(item)
-                (texts, unnamed, rows, entries, queue) = ([], [], [:], [], Array(queue[..<index]))
+                (texts, unnamed, coded, rows, entries, queue) = ([], [], [], [:], [], Array(queue[..<index]))
             }
             // An entry that holds a menu of its own gives way to what that one holds, as in `menus`.
             let held = menuOpen && role == "AXMenuItem" ? try menuEntries(of: item) : []
@@ -963,6 +970,7 @@ extension Desktop {
                 if dead { off[parent, default: 0] += 1 }
                 if room, !dead || off[parent]! <= AppControl.mostOff {
                     if role == "AXStaticText", !control.label.allSatisfy(\.isWhitespace) { texts.append(.init(label: control.label, from: found)) }
+                    if !browser, coded.count < 40, AppControl.formParts.contains(role), AppControl.coded(control.label) { coded.append(found) }
                     result.controls.append(control)
                     result.elements.append(item)
                 } else if lateFields < 12, control.actions.contains(where: { ["set", "add"].contains($0) }),
@@ -989,7 +997,9 @@ extension Desktop {
                writable(item, kAXSelectedAttribute) { rows[index - 1] = .init(item: item, selected: selected, selectable: true) }
             if role == "AXScrollArea" { scrollAreas.insert(index - 1) }
             if queue.count < 1200 {
-                let (parts, rowsLeftOut) = try parts(of: part, role: role, browser: browser), name = try sectionName(part, role: role, parent: section)
+                var (parts, rowsLeftOut) = try parts(of: part, role: role, browser: browser)
+                let name = try sectionName(part, role: role, parent: section)
+                if !pagesLeftOut, role == "AXSplitGroup" { (parts, pagesLeftOut) = (try settingsContent(parts), true) }
                 let new = parts.filter { known.insert($0).inserted }
                 if rowsLeftOut { cutShort = true }
                 if new.count + queue.count >= 1200 { result.visualAllowed = false }
@@ -1000,6 +1010,9 @@ extension Desktop {
         cutShort = cutShort || !entries.isEmpty && index < queue.count
         var late = try listEntries(rows, texts, parents: parents, unnamed: &unnamed, in: &result)
         if !unnamed.isEmpty { late += try nameByText(unnamed, texts, parents: parents) }
+        for named in try nameByText(coded, texts, parents: parents) {
+            if let place = result.elements.firstIndex(of: named.item) { result.controls[place] = named.control }
+        }
         for part in late.sorted(by: { $0.node > $1.node }) {
             result.controls.insert(part.control, at: min(part.at, result.controls.count))
             result.elements.insert(part.item, at: min(part.at, result.elements.count))
@@ -2155,7 +2168,7 @@ extension Desktop {
             }
         }
         if lines.joined().count < 20, let shot = await picture(of: window, in: target), let frame = try? bounds(window) {
-            for label in try VisualLabel.recognize(shot, window: frame) { keep(label.text) }
+            for label in try await VisualLabel.recognize(shot, window: frame) { keep(label.text) }
         }
         guard !lines.isEmpty else { throw MasterError("This window shows no text Bob can read.", recoverable: true) }
         return Self.held(lines, separator: "\n").text
@@ -2418,9 +2431,10 @@ extension Desktop {
         // The texts of the window that were seen to change by themselves.
         var restless = Set<AXUIElement>()
         // Jev never gets a picture of a browser window.
-        let looks = sight != nil && !Step.Browser.supports(target)
+        let looks = sight != nil && !Step.Browser.supports(target) && target != MacSettings.app
         // What the planning model saw last, for an app that lists nothing of what it shows.
-        var seen: Seen?, bySight = false, detail: Interaction.Detail?, rounds: [(moves: [Move], shot: CGImage)] = [], circles = 0
+        // `decidedOn` is the look at the window that the last moves were decided on.
+        var seen: Seen?, decidedOn: Seen?, bySight = false, detail: Interaction.Detail?, rounds: [(moves: [Move], shot: CGImage)] = [], circles = 0
         // The person's answer counts only while Bob may still work in the app with the same models.
         func confirm(_ action: Step) async throws -> Bool {
             guard await approve(action) else { return false }
@@ -2484,15 +2498,21 @@ extension Desktop {
                                               }.map(\.label).prefix(120)))
                 var unseen = "no picture"
                 // An app that draws its window itself is worked in by the picture, and in others what only the picture shows is.
-                let ownWay = browser == nil && !guiding && snapshot.dialog == nil, draws = ownWay && pictures && drawn(snapshot), frame = try? bounds(snapshot.window)
+                let ownWay = browser == nil && !guiding && snapshot.dialog == nil && target != MacSettings.app, draws = ownWay && pictures && drawn(snapshot), frame = try? bounds(snapshot.window)
                 let aims = draws || ownWay && bySight
                 if aims, let seen { _ = try await stepAside(from: seen, in: snapshot.window) }
                 let shot = mail ? nil : await picture(of: snapshot.window, in: target, withMenus: aims, missing: { unseen += ": " + $0 })
                 interaction.image = shot.flatMap { Sight.jpeg(Sight.plannerImage($0))?.base64EncodedString() }
                 seen = nil
                 if let shot, let frame {
-                    var now = Seen(shot: shot, frame: frame, windows: windows(of: try processID(snapshot.window)))
-                    if aims { now.texts = await Task.detached { (try? VisualLabel.recognize(shot, window: frame)) ?? [] }.value }
+                    var now = Seen(shot: shot, frame: frame, windows: Set(windows(of: try processID(snapshot.window)).keys))
+                    if aims { now.texts = (try? await VisualLabel.recognize(shot, window: frame)) ?? [] }
+                    // Not told that “Slicing Result” had come up, the model pressed “Slice plate” again beside it. In another window than before, such as
+                    // the one under a box that closed, all of it would count as new.
+                    if aims, let decidedOn, decidedOn.frame == frame, let last = completed.indices.last, completed[last].kind == "moves", completed[last].changed {
+                        completed[last].appeared = now.appeared(since: decidedOn)
+                        interaction.completed = completed
+                    }
                     interaction.texts = aims ? Array(now.readings.prefix(300)) : nil
                     seen = now
                 }
@@ -2714,6 +2734,7 @@ extension Desktop {
                 }
                 rounds.append((moves, seen.shot))
                 progress(first.what.prefix(1).uppercased() + first.what.dropFirst() + "…")
+                decidedOn = seen
                 let (attempt, place) = try await carryOut(moves, decidedOn: seen, in: snapshot.window, of: target, goal: goal, approve: confirm)
                 detail = place
                 unchanged = attempt.changed ? 0 : unchanged + 1
@@ -3055,8 +3076,12 @@ extension Desktop {
         return match
     }
 
-    private func typeInFocusedField(_ text: String, field: AXUIElement, app: String) async throws {
-        if let old = try attribute(field, kAXValueAttribute) as? String, !old.isEmpty {
+    // Returns the box around the field when no key came there. The box for a file's name belongs to another program of
+    // macOS, which gets nothing of the keys handed to the app, and its field takes the text through Accessibility.
+    private func typeInFocusedField(_ text: String, field: AXUIElement, app: String) async throws -> AXUIElement? {
+        let held = { try self.attribute(field, kAXValueAttribute) as? String }
+        let old = try held() ?? ""
+        if !old.isEmpty, try !Self.choseName(selectedRange(of: field), of: old) {
             var all = CFRange(location: 0, length: old.utf16.count)
             guard let range = AXValueCreate(.cfRange, &all),
                   AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, range) == .success else {
@@ -3064,7 +3089,33 @@ extension Desktop {
             }
         }
         try await typeText(text, into: field)
+        guard let box = try box(around: field) else { return nil }
+        for _ in 0..<40 {
+            guard try held() == old else { return nil }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        _ = AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, text as CFString)
+        guard try await settles(page: true, { try Self.holds(held(), text) }) else { throw FlowUnavailable(why: "\(app) took no text in its box.") }
+        return box
     }
+
+    // An app that gives a file a new name has chosen the old one without its ending, and the new name takes the place of that.
+    nonisolated static func choseName(_ chosen: CFRange?, of text: String) -> Bool {
+        guard let chosen, chosen.location == 0, chosen.length > 0, chosen.length < text.utf16.count else { return false }
+        return (text as NSString).substring(from: chosen.length).hasPrefix(".")
+    }
+
+    // The box that a window opened over itself and that this field belongs to.
+    private func box(around field: AXUIElement) throws -> AXUIElement? {
+        var item: AXUIElement? = field
+        for _ in 0..<8 {
+            guard let one = item else { return nil }
+            if ["AXPopover", "AXSheet"].contains(try attribute(one, kAXRoleAttribute) as? String ?? "") { return one }
+            item = try attribute(one, kAXParentAttribute).map { unsafeBitCast($0, to: AXUIElement.self) }
+        }
+        return nil
+    }
+
 
     // Types into the field a command puts the keyboard focus in: a search field, a quick switcher, a "go to" box.
     // Bob types only once the command has moved the focus into a field of one line, so the words never land in a
@@ -3104,10 +3155,11 @@ extension Desktop {
         }
         let shown = "“" + String(text.prefix(60)) + "”"
         guard let (field, role) = found else { throw FlowUnavailable(why: "\(name) showed no field to type \(shown) in.") }
+        var box: AXUIElement?
         if step.searchField != nil {
             try await typeOver(field, with: text, page: false)
         } else {
-            try await typeInFocusedField(text, field: field, app: name)
+            box = try await typeInFocusedField(text, field: field, app: name)
         }
         if role == "AXSearchField" {
             guard try await settles(page: true, { try Self.holds(attribute(field, kAXValueAttribute) as? String, text) }) else {
@@ -3119,9 +3171,22 @@ extension Desktop {
         guard !Step.sendsOnReturn(role: role, name: label) else {
             return "Typed \(shown) in \(name). Return there may send it, so pressing it is yours."
         }
-        // A list of matches under the field fills in a moment after the last key.
-        try await Task.sleep(for: .milliseconds(400))
-        try sendInput("returnKey", window: try window(for: step.target), element: field, visual: nil)
+        if box != nil {
+            _ = AXUIElementPerformAction(field, kAXConfirmAction as CFString)
+        } else {
+            // A list of matches under the field fills in a moment after the last key.
+            try await Task.sleep(for: .milliseconds(400))
+            try sendInput("returnKey", window: field, element: field, visual: nil)
+        }
+        if step.names == "file" {
+            // Another file can have that name. The app asks about it then, and that is answered in the window.
+            try await Task.sleep(for: .milliseconds(300))
+            if let window = try attribute(root, kAXFocusedWindowAttribute), try asksForAnswer(unsafeBitCast(window, to: AXUIElement.self)) {
+                throw FlowUnavailable(why: "\(name) asks about the name \(shown).")
+            }
+        }
+        // A box that no key comes to stays open once it has taken the text.
+        if let box { _ = AXUIElementPerformAction(box, kAXCancelAction as CFString) }
         guard step.names == "folder" else { return "Entered \(shown) in \(name)." }
         // A box for a folder, such as Finder's “Go to Folder”, closes once the app has found it.
         func closes(within tenths: Int) async throws -> Bool {
@@ -3140,11 +3205,11 @@ extension Desktop {
         if let path = await known.value {
             try await typeOver(field, with: path, page: false)
             try await Task.sleep(for: .milliseconds(400))
-            try sendInput("returnKey", window: try window(for: step.target), element: field, visual: nil)
+            try sendInput("returnKey", window: field, element: field, visual: nil)
             if try await closes(within: 20) { return "Went to \((path as NSString).abbreviatingWithTildeInPath) in \(name)." }
         }
         // The first Escape can go to the text or to the suggestions under it.
-        for _ in 0..<2 where (try? sendInput("escapeKey", window: try window(for: step.target), element: field, visual: nil)) != nil {
+        for _ in 0..<2 where (try? sendInput("escapeKey", window: field, element: field, visual: nil)) != nil {
             try await Task.sleep(for: .milliseconds(200))
         }
         throw FlowUnavailable(why: "\(name) found nothing by the name \(shown).")

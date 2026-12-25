@@ -116,10 +116,10 @@ test("a question about an app's window is answered from what it shows, and what 
   for (const reply of [told.reply, "The boat inspection at 3:30 PM."]) assert.deepEqual(await decideInteraction(settings, timed, planner({ ...told, reply }), undefined, says(true)), { kind: "done", reply });
   // Something is to be done as well, or Jev is not sure.
   for (const answer of [false, undefined]) assert.equal((await decideInteraction(settings, day(goal), planner(told), undefined, says(answer))).kind, "press");
-  // Nobody asks where the words hold no question, once something was done in the window, or where the work goes on in another place.
+  // Nobody asks where the last words hold no question, once something was done in the window, or where the work goes on in another place.
   const onlyAsks = judged[0].question, asked: unknown[] = [];
   const onlyThat: any = async (_: unknown, question: unknown) => { asked.push(question); return question === onlyAsks; };
-  for (const input of [day("Move the inspection to ten"), day(goal, { completed: [{ kind: "press", label: "Next day", changed: true }] }), day(goal, { after: ["Work inside Notes"] })]) {
+  for (const input of [day("Move the inspection to ten"), day(goal + "\nThe person then said: Move it to ten"), day(goal, { completed: [{ kind: "press", label: "Next day", changed: true }] }), day(goal, { after: ["Work inside Notes"] })]) {
     assert.equal((await decideInteraction(settings, input, planner(told), undefined, onlyThat)).kind, "press");
   }
   assert.ok(!asked.includes(onlyAsks));

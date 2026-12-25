@@ -209,6 +209,7 @@ export async function recall(question: string, kept: Preference[], ask: AskJev) 
 export async function preferredApp(request: string, apps: Preference[], ask: AskJev) {
   const defaults = apps.map(item => item.key.replaceAll("-", " "));
   const answers = await ask({ request, defaults }, defaultQuestions(defaults));
+  if (answers.otherJob && "noul" in answers.otherJob && answers.otherJob.noul >= thresholds.otherJob) return;
   const matches = apps.filter((_, i) => {
     const answer = answers["app" + i];
     return answer && "noul" in answer && answer.noul >= thresholds.defaultApp;

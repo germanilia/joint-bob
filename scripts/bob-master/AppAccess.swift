@@ -4,7 +4,8 @@ import ApplicationServices
 extension Desktop {
     // The app a step names: allowed, checked and in front.
     func front(_ id: String) async throws -> NSRunningApplication {
-        guard permits(id), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
+        // Of two copies of an app, such as two versions, the one that is open counts.
+        guard permits(id), let url = Self.running(id)?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
             throw MasterError("Could not find the requested app. Check its name and desktop permissions.")
         }
         try Self.checkApp(id, url: url)
@@ -27,7 +28,10 @@ extension Desktop {
             try Task.checkCancellation()
             if turn == 10, !started, let url = app.bundleURL { _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: .init()) }
             do {
-                if try attribute(root, kAXFocusedWindowAttribute) != nil { return }
+                if try attribute(root, kAXFocusedWindowAttribute) != nil {
+                    if id == MacSettings.app { try await settingsArrive(root) }
+                    return
+                }
                 busy = false
             } catch is AppUnreadable { busy = true }
             try await Task.sleep(for: .milliseconds(100))
@@ -46,6 +50,7 @@ extension Desktop {
         guard let window = try attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() else {
             throw MasterError("No focused window found in \(bundleID).")
         }
+        if bundleID == MacSettings.app { try checkSettings(unsafeBitCast(window, to: AXUIElement.self)) }
         return unsafeBitCast(window, to: AXUIElement.self)
     }
 

@@ -12,11 +12,14 @@ struct Move: Decodable {
     var value: String? = nil
     var keys: [String]? = nil
     var irreversible: Bool? = nil
+    // How it stands in the list of what was done, where it is a part of something larger: the last part names all of it, and the others are "".
+    var says: String? = nil
 
-    enum CodingKeys: String, CodingKey { case kind = "do", what, x, y, toX, toY, value, keys, irreversible }
+    enum CodingKeys: String, CodingKey { case kind = "do", what, x, y, toX, toY, value, keys, irreversible, says }
 
     // How it stands in the list of what was done. The model sees by the place whether it aimed right.
     var told: String {
+        if let says { return says }
         switch kind {
         case "keys": return "keys \(value ?? "") (\(what))"
         case "type": return "type “\((value ?? "").prefix(80))”"
@@ -26,6 +29,9 @@ struct Move: Decodable {
         default: return "\(kind) \(what) at \(Int(x ?? 0)), \(Int(y ?? 0))"
         }
     }
+
+    // The same in a message of its own, where every part needs a name.
+    var name: String { told.isEmpty ? what : told }
 
     // Whether it does the same at the same place, whatever the model calls it.
     func repeats(_ other: Move) -> Bool {
@@ -39,17 +45,24 @@ struct Move: Decodable {
     }
 }
 
-// The picture the planning model decides on, where the window was then and how many windows the app had, with the texts Bob read in the picture.
+// The picture the planning model decides on, where the window was then and which windows the app had, with the texts Bob read in the picture.
 struct Seen {
     let shot: CGImage
     let frame: CGRect
-    let windows: Int
+    let windows: Set<Int>
     var texts: [VisualLabel] = []
 
     // The model gets the picture small, and these at full size from the top left on, each with the middle of its place as in a move.
     var readings: [Interaction.Reading] {
         texts.map { .init(text: $0.text, x: Int((($0.frame.midX - frame.minX) / frame.width * 1000).rounded()), y: Int((($0.frame.midY - frame.minY) / frame.height * 1000).rounded())) }
             .sorted { ($0.y / 8, $0.x) < ($1.y / 8, $1.x) }
+    }
+
+    // The texts that came in since an earlier look, by their words alone: one that stayed is read with another sign before it at times.
+    func appeared(since earlier: Seen) -> [String] {
+        func words(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let known = Set(earlier.texts.map { words($0.text) })
+        return readings.map(\.text).filter { words($0).count > 2 && !known.contains(words($0)) }.prefix(12).map { String($0.prefix(120)) }
     }
 
     // What the thing at a place says, such as the name on a button.
@@ -83,7 +96,7 @@ extension Desktop {
         let pid = try processID(window), takenOver = takeovers()
         try await comeBack(to: pid)
         let before = try await captureApp(pid: pid, frame: seen.frame)
-        var done: [String] = [], problem: String?, last: CGPoint?
+        var done: [Move] = [], problem: String?, last: CGPoint?
         for (turn, move) in moves.enumerated() {
             try await checkpoint()
             guard takeovers() == takenOver, try bounds(window) == seen.frame else { break }
@@ -104,10 +117,13 @@ extension Desktop {
             if let place { try await reach(place, for: move.what, pid: pid) }
             do {
                 try await perform(move, at: place, frame: seen.frame, pid: pid, target: target, approve: approve)
-                done.append(move.told)
+                done.append(move)
                 last = place ?? last
             } catch let failed as MasterError {
-                problem = move.told + ": " + failed.message
+                problem = move.name + ": " + failed.message
+                break
+            } catch let missing as FlowUnavailable {
+                problem = move.name + ": " + missing.why
                 break
             }
         }
@@ -120,8 +136,8 @@ extension Desktop {
                 Interaction.Detail(image: image.base64EncodedString(), part: [cut.left, cut.top, cut.right, cut.bottom].map { Int(($0 * 1000).rounded()) })
             }
         }
-        let label = done.isEmpty ? moves.first?.told ?? "nothing" : done.joined(separator: "; ")
-        return (.init(kind: "moves", label: String(decoding: label.utf16.prefix(320), as: UTF16.self), changed: changed,
+        let told = done.map(\.told).filter { !$0.isEmpty }, label = told.isEmpty ? moves.first?.name ?? "nothing" : told.joined(separator: "; ")
+        return (.init(kind: "moves", label: String(decoding: label.utf16.prefix(1_200), as: UTF16.self), changed: changed,
                       problem: problem.map { String(decoding: $0.utf16.prefix(320), as: UTF16.self) }), detail)
     }
 
@@ -137,19 +153,26 @@ extension Desktop {
     }
 
     // A pointer that rests on a button opens a hint or a list over what the model has to see, in an app that is at work a while after the click.
-    // It goes to the edge of the window: a menu that a click opened stays without it.
+    // It passes over what opened and goes to the edge of the window. A button that has gone grey meanwhile tells its list nothing, and the list
+    // closes only once the pointer has left the list itself. A menu that a click opened stays without the pointer.
     func stepAside(from seen: Seen, in window: AXUIElement) async throws -> Bool {
-        let pid = try processID(window)
-        guard windows(of: pid) > seen.windows else { return false }
-        try mouse(.mouseMoved, at: CGPoint(x: seen.frame.minX + 3, y: seen.frame.midY), pid: pid)
-        try await Task.sleep(for: .milliseconds(150))
+        let pid = try processID(window), opened = windows(of: pid).filter { !seen.windows.contains($0.key) }
+        guard !opened.isEmpty else { return false }
+        for place in opened.values.map({ CGPoint(x: $0.midX, y: $0.midY) }) + [CGPoint(x: seen.frame.minX + 3, y: seen.frame.midY)] {
+            try mouse(.mouseMoved, at: place, pid: pid)
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        for _ in 0..<5 where !windows(of: pid).keys.allSatisfy(seen.windows.contains) { try await Task.sleep(for: .milliseconds(100)) }
         return true
     }
 
-    // How many windows an app has on the screen, its menus, lists and hints among them.
-    func windows(of pid: pid_t) -> Int {
+    // The windows an app has on the screen, its menus, lists and hints among them, and where they are.
+    func windows(of pid: pid_t) -> [Int: CGRect] {
         let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        return all.filter { $0[kCGWindowOwnerPID as String] as? pid_t == pid }.count
+        return all.filter { $0[kCGWindowOwnerPID as String] as? pid_t == pid }.reduce(into: [:]) { found, one in
+            guard let number = one[kCGWindowNumber as String] as? Int, let bounds = one[kCGWindowBounds as String] as? NSDictionary else { return }
+            found[number] = CGRect(dictionaryRepresentation: bounds)
+        }
     }
 
     // Waits up to five seconds for an app that is at work to show something else.

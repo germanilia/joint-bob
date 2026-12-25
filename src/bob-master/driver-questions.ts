@@ -47,6 +47,7 @@ export const thresholds = {
   writes: 0.5,    // words said after a dictated text are the next ones of it. Of 42 made-up sentences 40 gave 0.54 or more, and 46 wishes for the
                   // text or the Mac 0.48 or less
   writesSoFar: 0.7, // the same while the person may still go on. Of the first three words of 34 wishes one gave more, of the first five of 18 none
+  over: 0.6,      // the request before was a question that has its answer, and the words are an order
   shown: 0.5,     // words that lean on a request can be carried out on the page that request opened. Measured on 18
                   // follow-ups: the 9 for the page ("which one is the cheapest") gave 0.83 or more, the 9 that take
                   // something elsewhere or name another place ("put those links into a mail") 0.07 or less
@@ -66,6 +67,8 @@ export const thresholds = {
                   // more, and the 40 others 0.33 or less
   transfer: 0.75, // reuse of the same material across apps scored 0.79–0.92. Independent commands scored at most 0.50.
   defaultApp: 0.85, // the whole job belongs in this kind of app, and the person left the choice open
+  otherJob: 0.6,  // beside the job in the person's usual app another one is asked for: of 40 made-up requests the 20 that do gave 0.64 or more, and the others
+                  // 0.06 or less, but one that needs a search of the web first gave 0.66
   whole: 0.2,     // a plan that ends with a page or an app does all the person asked for: of 30 such plans, the 14 complete ones
                   // gave 0.34 or more, 13 of them 0.86 or more, and the 16 that stop too early 0.14 or less
   needsPage: 0.7, // what follows a page in a plan needs that page read: of 24 made-up plans the 12 that do gave 0.71 or more, and
@@ -74,6 +77,10 @@ export const thresholds = {
                   // or more, but "write down what …" 0.31, and the 20 that only want to be told something 0.08 or less
   links: 0.5,     // the person wants the links of a page themselves: of 48 made-up requests the 24 that do gave 0.76 or more, and the
                   // 24 that want something a page says 0.20 or less
+  settingsWork: 0.7, // something is to be changed or read on a page of System Settings: of 67 made-up requests the 39 that want that gave 0.78 or
+                  // more, and 26 of the 28 that want the page itself 0.65 or less
+  settingsPage: 0.7, // which page of System Settings: of 39 made-up requests that name something on one, the right page got 0.8 or more in all but
+                  // one, which got another page that stays with the person as well
   goesOn: 0.6,    // a request asks for more than what the person does in System Settings or Terminal: of 27 made-up ones the 12
                   // that do gave 0.69 or more and the others 0.42 or less
   ownText: 0.6,     // what the person wants written is a text of its own: of 116 made-up requests the 56 for one gave 0.61 or more,
@@ -191,15 +198,26 @@ export const heldQuestion: JevQuestion = { type: "noul",
       + "answer about them, a change to the text, its subject, its look or its recipient, something else written, or what is there sent, saved or closed.",
   } };
 
+// "Open the display settings and then my calendar" is for the calendar as well, and work in that app alone left the settings out.
+const otherJobQuestion: JevQuestion = { type: "noul",
+  instructions: "A person said `request` to an assistant that operates their Mac. `defaults` are kinds of apps the person uses. Does `request` ask for two "
+    + "jobs or more, and one of them has nothing to do with these apps?",
+  criteria: {
+    true: "Another job stands beside the one in the app, such as opening something else, changing a setting of the Mac, moving a window, playing music, "
+      + "starting a timer, searching the web for the person to see, or writing a note.",
+    false: "All that is asked for is one job in the app, or several there. What the email, the message or the event needs, such as a text, a name, or "
+      + "something from a page, a file or the web to put into it, belongs to that job.",
+  } };
+
 export function defaultQuestions(defaults: string[]): Record<string, JevQuestion> {
-  return Object.fromEntries(defaults.map((_, i) => ["app" + i, {
+  return { otherJob: otherJobQuestion, ...Object.fromEntries(defaults.map((_, i) => ["app" + i, {
     type: "noul",
     instructions: `Does \`request\` ask to open or work in the person’s usual \`defaults[${i}]\`? Count a request for that type of task even if they did not say the word app.`,
     criteria: {
       true: "Open the app by its purpose, or do a task that belongs entirely in it, such as finding an email in an email app.",
       false: "Looking for information ABOUT apps, another kind of job, a named destination, work across apps, a specific open item, or following up on earlier work.",
     },
-  }]));
+  } as JevQuestion])) };
 }
 
 export interface App { name: string; id?: string; browser?: boolean }
@@ -301,6 +319,7 @@ export const panes: Record<string, string> = {
   "Transfer or Reset": "com.apple.Transfer-Reset-Settings.extension",
   "Startup Disk": "com.apple.Startup-Disk-Settings.extension",
   Accessibility: "com.apple.Accessibility-Settings.extension",
+  "Accessibility Display": "com.apple.Accessibility-Settings.extension?Seeing_Display",
   Appearance: "com.apple.Appearance-Settings.extension",
   "Control Center": "com.apple.ControlCenter-Settings.extension",
   "Desktop & Dock": "com.apple.Desktop-Settings.extension",
@@ -326,6 +345,28 @@ export const panes: Record<string, string> = {
   "Apple Account": "com.apple.systempreferences.AppleIDSettings",
   Family: "com.apple.Family-Settings.extension",
 };
+
+// What a page holds, where its name alone does not say so. With it Jev picked the right page, and surely, for 24 of 24 made-up requests, and for 15 by the
+// names alone: a bigger pointer went to the mouse and the battery percentage in the menu bar to the battery.
+const paneHolds: Record<string, string> = {
+  Accessibility: "zoom, less motion, captions, VoiceOver, spoken text, voice control",
+  "Accessibility Display": "the size and color of the pointer, more contrast, less transparency, color filters",
+  "Control Center": "what the menu bar shows, such as the battery percentage, the clock or the sound",
+  "Desktop & Dock": "the dock, Stage Manager, hot corners, widgets, how windows behave, the default browser",
+  Displays: "resolution, brightness, night shift, True Tone, larger text, how several screens are arranged",
+  Keyboard: "key repeat, dictation, shortcuts, input languages",
+  Trackpad: "tap to click, gestures, scroll direction",
+  Sound: "the alert sound, speakers, headphones and microphones, balance",
+  "Lock Screen": "when the screen goes dark or locks, the screen saver",
+  "Touch ID & Password": "the login password, fingerprints",
+};
+const paneSays = (name: string) => paneHolds[name] ? name + ": " + paneHolds[name] : name;
+
+// The pages that stay with the person: they have to do with passwords, privacy, users and the Apple Account, or can lock somebody out of the Mac or let
+// others in. Bob opens them and does nothing there. The Mac keeps to the same list, in `MacSettings.swift`.
+export const theirPanes = new Set(["Network", "General", "Software Update", "Login Items", "Sharing", "Transfer or Reset", "Startup Disk", "Screen Time",
+  "Lock Screen", "Privacy & Security", "Touch ID & Password", "Users & Groups", "Internet Accounts", "Game Center", "Wallet & Apple Pay", "Apple Account",
+  "Family"]);
 
 export const folders = ["Downloads", "Documents", "Desktop", "Applications", "Home", "Pictures", "Movies", "Music"] as const;
 
@@ -434,7 +475,7 @@ function slotList(slot: RoutineSlot, apps: App[], textSpans: string[]): Options 
 function slotQuestions(apps: App[], textSpans: string[]) {
   const lists: Record<string, Options> = {
     app: listed("a", apps.map(app => [app, app.name]), "The next step involves no app from this list"),
-    pane: listed("p", Object.keys(panes).map(name => [name, name]), "The next step opens no settings page"),
+    pane: listed("p", Object.keys(panes).map(name => [name, paneSays(name)]), "The next step opens no settings page"),
     folder: listed("f", folders.map(name => [name, name]), "The next step opens no folder from this list"),
     site: listed("w", [...Object.keys(sites).map((name): [string, string] => [name, name]), ["other", "A website that is not in this list"]], "The next step involves no website"),
     query: listed("s", textSpans.map(text => [text, text]), "The next step searches for nothing"),
@@ -647,6 +688,16 @@ export function followQuestions(earlier: string, outcome: string, words: string)
         false: "`words` take something from the page to another place, such as an email, a message, a note, a document or a "
           + "spreadsheet, name another website or another app, or ask for something that has nothing to do with that page",
       } },
+    // An answered question is over once an order follows. Taken as one task, "is this ready to print" and "restore the unsaved project" ended at
+    // the button that prints. Measured on 24 made-up pairs: 0.93 and more against 0.25 and less.
+    over: { type: "noul", instructions: scene + " Was `earlier` only a question, which `outcome` answers, while `words` now tell the assistant to "
+      + "do something?",
+      criteria: {
+        true: "`earlier` asked to be told something, `outcome` tells it or says why it cannot be so yet, and `words` are an order: to press, "
+          + "open, close, restore, save, change, write, move or start something, also when they point at what the answer named.",
+        false: "`earlier` told the assistant to do something, or `words` go on with that question: they ask it again or in another way, about "
+          + "another thing, day or place, or narrow it down.",
+      } },
     remark: remark(scene),
   };
   return { state: { earlier, outcome, words }, questions };
@@ -741,7 +792,25 @@ export const linksQuestion: JevQuestion = { type: "noul",
       + "hours, a text, a summary or an answer.",
   } };
 
-// Asked where Bob took the person to a place he does not work in, such as System Settings.
+// Asked where Bob opens a page of System Settings it can work on: "turn on dark mode" wants the switch, "open the display settings" the page.
+export const settingsWorkQuestion: JevQuestion = { type: "noul",
+  instructions: "A person said `request` to an assistant that operates their Mac. The assistant has opened the page `page` of System Settings. Is something "
+    + "left for it to do on that page: a setting to change there, or something to read there and tell the person?",
+  criteria: {
+    true: "They say what is to be set there, such as on or off, a size, a speed, a place, a color or a name. Or they ask for something the page tells, "
+      + "such as a version, how much is left, or whether something is on.",
+    false: "They only want to get to the page: to open it, to see it or to go there. Or they name a setting without saying what it should be, so that they "
+      + "choose it themselves. What they ask for in other apps or on other pages does not count.",
+  } };
+
+// Asked where the work is in System Settings and no page is named: Bob sees one page and none of the others.
+export const settingsPageQuestion: JevQuestion = { type: "choice",
+  instructions: "A person said `request` to an assistant that operates their Mac. System Settings is open in front of them. Which of its pages is this about?",
+  criteria: { ...Object.fromEntries(Object.keys(panes).map(name => [name, paneSays(name)])),
+    none: "It does not say which: it only says \"it\", \"that\" or a position, so it is about what the open page shows, such as \"turn that off\", \"make it "
+      + "bigger\" or \"choose the second one\"." } };
+
+// Asked where Bob took the person to a place he does not work in, such as a page of System Settings that stays theirs.
 export const goesOnQuestion: JevQuestion = { type: "noul",
   instructions: "A person said `request` to an assistant that operates their Mac. The assistant opened `place`. It does not work there itself: whatever "
     + "`request` wants looked at, changed or done there, the person does. Does `request` also ask for something that happens in another place?",

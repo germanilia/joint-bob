@@ -54,7 +54,7 @@ struct Step: Codable, Equatable {
     var submit: Bool? = nil
     // What the person calls a window to close or to put away, when it is a name.
     var title: String? = nil
-    // What the text names: a “folder”, for a box that closes once the app has found it.
+    // What the text names: a “folder”, for a box that closes once the app has found it, or a “file” that gets this name.
     var names: String? = nil
     var searchField: String? = nil
     // A calendar turned to the “day”, the “week” or the “month” of the date in `value`, by the app's own commands.
@@ -100,12 +100,17 @@ struct Step: Codable, Equatable {
     // A tab shows another view, whatever its title says.
     static let tabRoles = ["AXRadioButton", "AXTabButton"]
 
-    // The kinds of thing Bob asks about that one answer can cover for a whole request.
+    // The kinds of thing Bob asks about that one answer can cover for a whole request. A print is asked about at its button, once all is set.
     static let requestFamilies = ["send", "delete", "money"]
 
-    // What the question is about, by kind: "send", "delete", "money" or "replace", and "other" where no word can be
+    // What the question is about, by kind: "send", "delete", "money", "print", "replace" or "settings", and "other" where no word can be
     // read. One answer then stands for the kind, for the request or for good. nil for an action that commits nothing.
     var approvalFamily: String? {
+        // Whatever Bob does on a page of System Settings changes this Mac.
+        commits ?? (target == MacSettings.app && Self.windowActions.contains(kind) ? "settings" : nil)
+    }
+
+    private var commits: String? {
         if kind == "menu" {
             return (control ?? "").components(separatedBy: " → ").lazy.compactMap { Self.commitFamily($0) }.first
         }
@@ -218,6 +223,8 @@ struct Step: Codable, Equatable {
         // A grouped control's action follows its section name.
         let label = command.components(separatedBy: " → ").last!.lowercased()
         if label.contains(#/^(?:(?:book|reserve)(?: now| this(?: .*)?)?|(?:confirm|complete) (?:booking|reservation))$/#) { return "money" }
+        // A print uses up paper or plastic and can run for hours. A name that ends in dots only opens the dialog for it.
+        if label.contains(#/^(?:(?:start|quick|\S+ and) )?print(?:ing)?(?: (?!preview|layout|area|titles?|settings?|options?|quality|queue|history|to)\S+){0,2}$/#) { return "print" }
         return (words.count <= 4 ? words : Array(words.prefix(2))).lazy.compactMap { commitWords[$0] }.first
     }
 
@@ -254,17 +261,17 @@ struct Step: Codable, Equatable {
         return ["ctrl", "opt", "shift", "cmd"].filter(parts.dropLast().contains).compactMap { held[$0] }.joined() + shown
     }
 
-    // Reading mail can be allowed for good, and so can sending, deleting and replacing a text. Spending money asks
+    // Reading mail can be allowed for good, and so can sending, deleting, printing and replacing a text. Spending money asks
     // every time, and so does an action with no name to go by, such as an unnamed button the planner marked.
     var canRememberApproval: Bool {
         if ["visibleInbox", "inbox"].contains(kind) { return true }
         let kinds = kind == "allow" ? allowedKinds : [approvalFamily].compactMap { $0 }
-        return !kinds.isEmpty && kinds.allSatisfy { ["send", "delete", "replace"].contains($0) }
+        return !kinds.isEmpty && kinds.allSatisfy { ["send", "delete", "print", "replace"].contains($0) }
     }
 
     // What the button that allows it for good says.
     var rememberLabel: String {
-        let names = ["send": "sending", "delete": "deleting", "replace": "replacing text"]
+        let names = ["send": "sending", "delete": "deleting", "print": "printing", "replace": "replacing text"]
         let kinds = kind == "allow" ? allowedKinds : [approvalFamily].compactMap { $0 }
         let named = kinds.compactMap { names[$0] }
         return named.isEmpty ? "Always allow" : "Always allow " + named.joined(separator: " and ")
@@ -290,6 +297,7 @@ struct Step: Codable, Equatable {
         let name = "“" + String((parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : parts[0]).prefix(120)) + "”"
         // A place Jev found in a picture of the window has no label of its own. Bob rings it on the screen.
         if parts[0] == "Sight" { return "Press the place ringed on the screen in \(app)? It should be \(name)." }
+        if approvalFamily == "settings" { return value.map { "Set \(name) to “\($0.prefix(120))” in \(app)?" } ?? "Change \(name) in \(app)?" }
         switch kind {
         case "set": return replaces == true ? "Replace the text in \(name) in \(app) with “\((value ?? "").prefix(120))”?"
                                             : "Type “\((value ?? "").prefix(120))” into \(name) in \(app)?"
@@ -1053,7 +1061,7 @@ struct Part {
         let types = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
         let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
         guard !schemes.contains(where: { ["http", "https"].contains($0.lowercased()) }),
-              !["com.joint-bob.master", "com.apple.Safari", "com.google.Chrome", "org.mozilla.firefox", "com.apple.Terminal", "com.googlecode.iterm2", "com.apple.systempreferences"]
+              !["com.joint-bob.master", "com.apple.Safari", "com.google.Chrome", "org.mozilla.firefox", "com.apple.Terminal", "com.googlecode.iterm2"]
                 .contains(where: { $0.caseInsensitiveCompare(bundleID) == .orderedSame }) else {
             throw MasterError("This app is outside Bob Master's desktop controls.")
         }

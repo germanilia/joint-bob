@@ -55,7 +55,11 @@ function moves({ goal, completed }: { goal: string; completed: { moves: string; 
   if (goal.includes("round the edges")) {
     if (!completed.length) return act(click("Edges", 450, 375), click("Cut the board", 750, 375));
     // The list lies over the second place now, so that click was left out.
-    if (completed.length === 1) assert.equal(last!.moves, "click Edges at 450, 375");
+    if (completed.length === 1) {
+      assert.equal(last!.moves, "click Edges at 450, 375");
+      // What the click brought up is told, and nothing that was there before.
+      assert.deepEqual(last!.appeared, ["Round", "Straight"]);
+    }
     return completed.length === 1 ? act(click("Round", 750, 330)) : done;
   }
   if (goal.includes("tidy the board")) {
@@ -95,6 +99,11 @@ function choose({ goal, site, controls, completed, before }: Snapshot) {
     assert(!controls.some(c => c.role === "AXTextField" && c.label === "Password"));
     assert(!controls.some(c => c.label === "Door code"), "A field that fails to say whether it holds a password was listed");
     return { ...named("set", "Street"), value: "Canal 5", then: [{ ...named("set", "Town"), value: "Delft" }, named("press", "Gift wrap"), named("press", "Add parcel")] };
+  }
+  if (goal.includes("turn the lamps dark")) {
+    if (controls.some(c => c.label === "The lamps are dark")) return { kind: "done", reply: "Verified" };
+    assert(!controls.some(c => ["Lamps page", "Sidebar"].includes(c.label) || c.role === "AXSearchField"), "The list of pages was read: " + controls.map(c => c.label));
+    return named("press", "Dark");
   }
   if (goal.includes("the note Harbour plans")) {
     if (controls.some(c => c.label === "Three boats")) return { kind: "done", reply: "Verified" };
@@ -369,6 +378,52 @@ function choose({ goal, site, controls, completed, before }: Snapshot) {
   return { kind, index: item.index, value: set ? goal.split(" ").at(-1) : undefined };
 }
 
+// The workbooks that the browser scenario wrote, and what it kept in Bob's history.
+async function checkWorkbooks(stdout: string) {
+  const unzip = promisify(execFile);
+  const path = (kind: string) => {
+    const name = new RegExp("^" + kind + ": (Bob Links [A-F0-9]+\\.xlsx)$", "m").exec(stdout)?.[1];
+    assert.ok(name);
+    return join(resolveDataDirectory(), name);
+  };
+  const sheet = async (kind: string, part = "xl/worksheets/sheet1.xml") => (await unzip("/usr/bin/unzip", ["-p", path(kind), part])).stdout;
+  assert.match(await sheet("Dates"), /Uploaded.*New film.*53m ago.*Older film.*2mo ago/s);
+  assert.match(await sheet("Counts"), /Views.*Sea.*1\.2M.*Forest.*810K/s);
+  await unzip("/usr/bin/unzip", ["-t", path("Workbook")]);
+  const rows = await sheet("Workbook");
+  assert.equal(rows.match(/<row /g)?.length, 11);
+  assert.equal(rows.match(/<hyperlink /g)?.length, 10);
+  assert.match(rows, /Result 1</);
+  assert.match(rows, /Result 10/);
+  assert.doesNotMatch(rows, /Result 11|<f>/);
+  assert.match(await sheet("Workbook", "xl/worksheets/_rels/sheet1.xml.rels"), /https:\/\/site.example\/item\/10"/);
+  const session = masterSessions(Number.MAX_SAFE_INTEGER).find(s => s.request === "Find ten links");
+  assert.ok(session);
+  assert.equal(masterHistory(session.sessionId)[0].result, "Ten rows");
+}
+
+// What the window test goes through, in two groups that run side by side.
+const groups = [
+  ["copies", "stream", "form", "flows", "row", "names", "list", "ways", "clock", "sliders", "week"],
+  ["keys", "people", "calendar", "painted", "dictation", "editor", "press", "busy", "field", "sections", "settings", "page", "browser"],
+];
+// How many actions were done at each question to the model. Four actions take one decision and a look at the result. A control that changed takes one more.
+const decisions: Record<string, Record<string, number[]>> = {
+  row: { "the guest list as written": [0, 4], "the guest list as changed": [0, 2, 4], "the guest list as interrupted": [0, 1, 3] },
+  ways: { "pick a colour": [0, 1, 2] },
+  list: { "the note Harbour plans": [0, 1], "the file Crew names": [0, 1], "the file Anchor list": [0, 1], "the shopping notes": [0, 2], "the folder Sent": [0, 1], "the message from Dana": [0, 1],
+    "what the list says": [0, 1, 0, 1], "sort the stones": [0, 1], "mark Stone 250": [0, 1, 2], "take care of the stones": [0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1], "Keel in the sidebar": [0, 1],
+    "Oars in the sidebar": [0, 1, 2, 3] },
+  flows: { "look into the menu Shapes": [0, 1, 2] },
+  clock: { "stop the clock": [0, 1] },
+  sliders: { "leave after ten": [0, 2] },
+  week: { "accept the Sail repair": [0, 1, 2] },
+};
+
+// The test answers the accessibility calls itself: its window is never seen and takes no key from the person at the Mac. JOINT_BOB_TEST_SCREEN=1 sends them
+// through macOS instead, with a window that comes forward and keeps the keyboard. JOINT_BOB_TEST_SCENARIOS=row,ways goes through only those.
+const onScreen = process.env.JOINT_BOB_TEST_SCREEN === "1", chosen = process.env.JOINT_BOB_TEST_SCENARIOS?.split(",");
+
 test("Mac AX workflows on a newly named app with the real CLI, saved route and revalidation",
   { skip: process.platform !== "darwin" }, async () => {
     const dir = await mkdtemp(join(tmpdir(), "master-app-"));
@@ -454,62 +509,20 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         <key>CFBundleIdentifier</key><string>org.fixture.workflow-${process.pid}</string>
         <key>CFBundlePackageType</key><string>APPL</string>
         </dict></plist>`);
-      const files = ["Desktop", "BrowserTab", "BrowserPage", "LinkWorkbook", "Bridge", "Interaction", "Visual", "Moves", "Sight", "Drawing", "Dictation", "MacActions", "MacControls", "Voice"];
+      const files = ["Desktop", "BrowserTab", "BrowserPage", "LinkWorkbook", "Bridge", "Interaction", "Visual", "Moves", "Sight", "Drawing", "Dictation", "MacActions", "MacControls", "MacSettings", "Voice"];
       await promisify(execFile)("xcrun", ["swiftc", "-swift-version", "5", "-parse-as-library", "-o", binary,
-        ...files.map(f => "scripts/bob-master/" + f + ".swift"), "test/bob-master-mac.swift"]);
-      // The fixture takes about eighty seconds on a Mac that is doing other work.
-      const { stdout } = await promisify(execFile)(binary,
-        [process.execPath, resolve("src/bob-master/cli.ts"), resolveDataDirectory()],
-        { timeout: 150_000, env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import tsx"].filter(Boolean).join(" ") } })
-        .catch(error => { throw new Error(error.stdout + error.message + (error.killed ? ' (fixture timed out)' : '')); });
-      const filename = /^Workbook: (Bob Links [A-F0-9]+\.xlsx)$/m.exec(stdout)?.[1];
-      assert.ok(filename);
-      const workbook = join(resolveDataDirectory(), filename);
-      const unzip = promisify(execFile);
-      const dated = /^Dates: (Bob Links [A-F0-9]+\.xlsx)$/m.exec(stdout)?.[1];
-      assert.ok(dated);
-      const dates = await unzip("/usr/bin/unzip", ["-p", join(resolveDataDirectory(), dated), "xl/worksheets/sheet1.xml"]);
-      assert.match(dates.stdout, /Uploaded.*New film.*53m ago.*Older film.*2mo ago/s);
-      const counted = /^Counts: (Bob Links [A-F0-9]+\.xlsx)$/m.exec(stdout)?.[1];
-      assert.ok(counted);
-      const result = await unzip("/usr/bin/unzip", ["-p", join(resolveDataDirectory(), counted), "xl/worksheets/sheet1.xml"]);
-      assert.match(result.stdout, /Views.*Sea.*1\.2M.*Forest.*810K/s);
-      await unzip("/usr/bin/unzip", ["-t", workbook]);
-      const { stdout: sheet } = await unzip("/usr/bin/unzip", ["-p", workbook, "xl/worksheets/sheet1.xml"]);
-      const { stdout: urls } = await unzip("/usr/bin/unzip", ["-p", workbook, "xl/worksheets/_rels/sheet1.xml.rels"]);
-      assert.equal(sheet.match(/<row /g)?.length, 11);
-      assert.equal(sheet.match(/<hyperlink /g)?.length, 10);
-      assert.match(sheet, /Result 1</);
-      assert.match(sheet, /Result 10/);
-      assert.doesNotMatch(sheet, /Result 11|<f>/);
-      assert.match(urls, /https:\/\/site.example\/item\/10"/);
-      const session = masterSessions(Number.MAX_SAFE_INTEGER).find(s => s.request === "Find ten links");
-      assert.ok(session);
-      assert.equal(masterHistory(session.sessionId)[0].result, "Ten rows");
-      assert.match(stdout, /Verified save, replay, filter, denial and changed control/);
-      assert.deepEqual(calls.filter(c => c.goal.endsWith("Green")).map(c => c.completed.length), [2]);
-      // Four actions take one decision and a look at the result. A control that changed takes one more.
-      const decided = (words: string) => calls.filter(c => c.goal.includes(words)).map(c => c.completed.length);
-      assert.deepEqual(decided("the guest list as written"), [0, 4]);
-      assert.deepEqual(decided("the guest list as changed"), [0, 2, 4]);
-      assert.deepEqual(decided("the guest list as interrupted"), [0, 1, 3]);
-      assert.deepEqual(decided("pick a colour"), [0, 1, 2]);
-      assert.deepEqual(decided("the note Harbour plans"), [0, 1]);
-      assert.deepEqual(decided("the file Crew names"), [0, 1]);
-      assert.deepEqual(decided("the file Anchor list"), [0, 1]);
-      assert.deepEqual(decided("the shopping notes"), [0, 2]);
-      assert.deepEqual(decided("the folder Sent"), [0, 1]);
-      assert.deepEqual(decided("the message from Dana"), [0, 1]);
-      assert.deepEqual(decided("what the list says"), [0, 1, 0, 1]);
-      assert.deepEqual(decided("sort the stones"), [0, 1]);
-      assert.deepEqual(decided("mark Stone 250"), [0, 1, 2]);
-      assert.deepEqual(decided("take care of the stones"), [0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1]);
-      assert.deepEqual(decided("Keel in the sidebar"), [0, 1]);
-      assert.deepEqual(decided("Oars in the sidebar"), [0, 1, 2, 3]);
-      assert.deepEqual(decided("look into the menu Shapes"), [0, 1, 2]);
-      assert.deepEqual(decided("stop the clock"), [0, 1]);
-      assert.deepEqual(decided("leave after ten"), [0, 2]);
-      assert.deepEqual(decided("accept the Sail repair"), [0, 1, 2]);
+        ...files.map(f => "scripts/bob-master/" + f + ".swift"), "test/bob-master-mac.swift", ...(onScreen ? [] : ["test/bob-master-mac-in-process.swift", "-D", "IN_PROCESS"])]);
+      // A group takes about eighty seconds, and longer on a Mac that is doing other work. Only one window at a time can have the keyboard.
+      const go = async (scenarios: string[]) => (await promisify(execFile)(binary, [process.execPath, resolve("src/bob-master/cli.ts"), resolveDataDirectory(), ...scenarios],
+        { timeout: 400_000, env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import tsx"].filter(Boolean).join(" ") } })
+        .catch(error => { throw new Error(error.stdout + error.message + (error.killed ? " (fixture timed out)" : "")); })).stdout;
+      const all = groups.flat(), stdout = (await Promise.all((chosen ? [chosen] : onScreen ? [all] : groups).map(go))).join("");
+      for (const scenario of chosen ?? all) {
+        assert.match(stdout, new RegExp("^Verified " + scenario + " in ", "m"));
+        for (const [words, done] of Object.entries(decisions[scenario] ?? {})) assert.deepEqual(calls.filter(c => c.goal.includes(words)).map(c => c.completed.length), done, scenario + ": " + words);
+      }
+      if ((chosen ?? all).includes("form")) assert.deepEqual(calls.filter(c => c.goal.endsWith("Green")).map(c => c.completed.length), [2]);
+      if ((chosen ?? all).includes("browser")) await checkWorkbooks(stdout);
     } finally {
       saveMasterSettings(original);
       server.close();

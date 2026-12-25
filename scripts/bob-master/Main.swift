@@ -30,6 +30,8 @@ import UniformTypeIdentifiers
     var looking: (browser: String, site: String)?
     // The text they were dictating as they began.
     var writing: MasterRequest.Writing?
+    // The commands in the menus of the app in front, once the quick look has read them.
+    var menu: (app: String?, commands: [String])?
 
     // Bob can bring another app forward for the first words, as in "open Notes and write down what this article says".
     // The page the rest is about is still the one the person began with.
@@ -171,6 +173,8 @@ struct StoppedWork {
     private var approval: CheckedContinuation<Bool, Never>?
     // The kinds of action the person allowed for the request in progress, before Bob started on it.
     private var allowedNow: Set<String> = []
+    // One yes covers all that a request changes in System Settings.
+    private var settingsAllowed = false
     private var deniedNow: Set<String> = []
     // Bob took its first picture since it opened.
     private var tookFirstPicture = false
@@ -259,6 +263,8 @@ struct StoppedWork {
     private var flow = FlowLog()
     private var pauseStart = Date()
     private var askedAt = Date()
+    // What the person said no to in this request.
+    private var refused = ""
     var inWindow = false
     private let speaker = AVSpeechSynthesizer()
     private let bridge: MasterBridge
@@ -413,6 +419,7 @@ struct StoppedWork {
         working = stopped?.resumes == true ? stopped : conversation && config?.jev == true ? StoppedWork(
             request: text, app: NSWorkspace.shared.menuBarOwningApplication?.bundleIdentifier ?? "com.apple.finder", did: [], remaining: [], begun: false) : nil
         allowedNow = []
+        settingsAllowed = false
         deniedNow = Step.intent(in: text).deny
         turn = Task { await handle(text, planned: planned, thought: thought, early: work, carrying: stopped) }
     }
@@ -652,6 +659,13 @@ struct StoppedWork {
         var workedIn: String?, inside: [String] = []
         // The request as Bob works on it: these words, together with the request they carry on.
         var asked = text
+        refused = ""
+        // A request that failed or got a no stays in the conversation: the next words often correct it, or say to try again or to
+        // keep the email as a draft.
+        func recallEnd(_ why: String) {
+            let place = workedIn.map { ["Worked in \($0)."] } ?? []
+            if !privateOutput { recall(asked, (place + inside + ["Stopped: " + why]).joined(separator: "\n")) }
+        }
         defer {
             entry.durationMs = max(0, Int(Date().timeIntervalSince(started) * 1000))
             entry.actions = work.steps.map(\.progress) + entry.actions
@@ -710,6 +724,7 @@ struct StoppedWork {
                 try Task.checkCancellation()
                 var request = planRequest(text, apps: apps, named: named, open: open, after: work)
                 if let stopped { request.unfinished = .init(request: stopped.request, app: stopped.app) }
+                if let menu = work.menu, menu.app == request.front { request.menu = menu.commands }
                 response = try await bridge.request(request, onStep: { [self] step, config in
                     try await checkpoint(false)
                     acted = true
@@ -1018,14 +1033,16 @@ struct StoppedWork {
             if let doing {
                 flow.note(doing.kind, doing.text, detail: "Stopped before it finished", since: doing.start, failed: true, turn: entry.id)
             }
-            if !Task.isCancelled { status = "Stopped" }
+            if !Task.isCancelled {
+                // Without the question mark: a mere "okay" after it answers nothing.
+                recallEnd(refused.isEmpty ? "the work was not finished." : "the person said no to “\(refused.prefix { $0 != "?" })”.")
+                lastApp = workedIn ?? lastApp
+                leaveWork(finished: false)
+                status = "Stopped"
+            }
         } catch {
             if !Task.isCancelled {
-                // A request that failed stays in the conversation: the next words often correct it or say to try again.
-                if !privateOutput {
-                    let place = workedIn.map { ["Worked in \($0)."] } ?? []
-                    recall(asked, (place + inside + ["Stopped: " + error.localizedDescription]).joined(separator: "\n"))
-                }
+                recallEnd(error.localizedDescription)
                 lastApp = workedIn
                 leaveWork(finished: false)
                 entry.status = "failed"
@@ -1128,7 +1145,7 @@ struct StoppedWork {
     // What the person allowed before the request started covers every action of that kind in it, and an action the
     // planner marked as final that has no name to go by.
     private func covered(_ step: Step) -> Bool {
-        if let family = step.approvalFamily { return allowedNow.contains(family) }
+        if let family = step.approvalFamily { return family == "settings" ? settingsAllowed : allowedNow.contains(family) }
         return step.irreversible == true && Step.windowActions.contains(step.kind) && !allowedNow.isEmpty && deniedNow.isEmpty
     }
 
@@ -1136,6 +1153,7 @@ struct StoppedWork {
         do { try await checkpoint(false) } catch { return false }
         if let family = step.approvalFamily, deniedNow.contains(family) {
             flow.note("step", "Skipped an action you ruled out", detail: step.progress)
+            refused = step.approvalQuestion
             return false
         }
         if step.asksFirst && !approvals.contains(step) && !covered(step) {
@@ -1148,9 +1166,10 @@ struct StoppedWork {
             if !Task.isCancelled {
                 flow.note("ask", step.approvalQuestion, detail: allowed ? "Allowed" : "Not allowed", since: askedAt, failed: !allowed)
             }
-            if !allowed { return false }
+            if !allowed { refused = step.approvalQuestion; return false }
         }
         if step.kind == "allow" { allowedNow.formUnion(step.allowedKinds) }
+        if step.approvalFamily == "settings" { settingsAllowed = true }
         if step.kind == "inspect" || step.kind == "visibleInbox" {
             do { try await prepareAccess([step]) } catch { return false }
         }
@@ -1993,6 +2012,7 @@ struct StoppedWork {
             let menu = await Task.detached { Desktop.menuTitles(pid: pid) }.value
             if !menu.isEmpty {
                 request.menu = menu
+                work.menu = (request.front, menu)
                 plan = try await bridge.request(request)
             }
         }
@@ -2344,6 +2364,24 @@ struct StoppedWork {
                 finishing = nil
                 nextUtterance()
             }
+        }
+    }
+
+    // Every change on a page of System Settings takes a yes, which is never kept for good. The pages with passwords and privacy are closed.
+    fileprivate static func verifySettings() {
+        func change(_ kind: String, _ control: String, _ value: String? = nil) -> Step {
+            Step(kind: kind, target: MacSettings.app, control: control, value: value, ifMissing: nil)
+        }
+        for step in [change("press", "AXButton · Dark"), change("press", "AXRadioButton · When scrolling"), change("select", "AXRow · Chess"), change("set", "AXSlider · Tracking speed", "7")] {
+            precondition(step.asksFirst && step.approvalFamily == "settings" && !step.canRememberApproval, step.summary + " did not ask")
+        }
+        precondition(change("press", "AXButton · Dark").approvalQuestion == "Change “Dark” in System Settings?")
+        precondition(change("set", "AXSlider · Tracking speed", "7").approvalQuestion == "Set “Tracking speed” to “7” in System Settings?")
+        precondition(change("press", "AXButton · Remove Printer").approvalFamily == "delete" && !change("scrollDown", "AXScrollArea · List").asksFirst)
+        precondition(!Step(kind: "press", target: "com.test", control: "AXButton · Dark", value: nil, ifMissing: nil).asksFirst)
+        precondition(MacSettings.open.isSuperset(of: MacSettings.belowGeneral.values))
+        for page in [MacSettings.general, "com.apple.settings.PrivacySecurity.extension", "com.apple.Touch-ID-Settings.extension", "com.apple.Users-Groups-Settings.extension"] {
+            precondition(!MacSettings.open.contains(page), page + " is open to Bob")
         }
     }
 
@@ -2714,6 +2752,14 @@ struct StoppedWork {
         model.recall("Email the links", "Worked in com.test.Letters.\n" + String(repeating: "Done in this app: set · Subject\n", count: 80) + "Stopped: Which Dana?")
         let told = model.history.last!.text
         precondition(told.count < 1_500 && told.hasPrefix("Worked in com.test.Letters.\n") && told.hasSuffix("\nStopped: Which Dana?"), "A long outcome: \(told)")
+        // So does a request that got a no.
+        model.draft = "mend"
+        model.send()
+        while model.busy && model.pending == nil { try! await Task.sleep(for: .milliseconds(20)) }
+        model.resolveApproval(false)
+        await model.turn?.value
+        let refused = model.history.suffix(2).map(\.text)
+        precondition(refused == ["send the sketch to Dana\nThe person then said: mend it", "Stopped: the person said no to “Allow sending for this request”."], "After a no: \(refused)")
         model.kill()
         precondition(model.holding.isEmpty, "The links outlived the call")
     }
@@ -2976,6 +3022,9 @@ struct StoppedWork {
                         .fontWeight(.semibold)
                     if pending.kind == "allow" {
                         Text("Asked once, before Bob starts. Say yes or no, or choose below.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if pending.approvalFamily == "settings" {
+                        Text("Asked once for this request. Say yes or no, or choose below.")
                             .font(.caption).foregroundStyle(.secondary)
                     } else if !["visibleInbox", "inbox"].contains(pending.kind) {
                         Text("Check the recipient, item or amount in the app first. Say yes or no, or choose below.")
@@ -3787,7 +3836,7 @@ struct StoppedWork {
         ("Password" as NSString).draw(at: NSPoint(x: 40, y: 30), withAttributes: font)
         fixtureImage.unlockFocus()
         let sample = fixtureImage.cgImage(forProposedRect: nil, context: nil, hints: nil)!
-        let labels = try! VisualLabel.recognize(sample, window: CGRect(origin: .zero, size: fixtureImage.size))
+        let labels = try! await VisualLabel.recognize(sample, window: CGRect(origin: .zero, size: fixtureImage.size))
         precondition(labels.contains { $0.text.localizedCaseInsensitiveContains("Search") && $0.frame.midY < 120 },
                      "Did not locate the search label in the synthetic image")
         precondition(!labels.contains { $0.text.localizedCaseInsensitiveContains("Password") })
@@ -4064,6 +4113,17 @@ struct StoppedWork {
                       "AXButton · Book now", "AXButton · Confirm reservation", "AXButton · Pay now", "AXButton · Place order"] {
             precondition(inWindow("press", label).approvalFamily == "money", label)
         }
+        // A print uses up paper or plastic. What only opens its dialog, its preview or its settings takes no question.
+        for label in ["AXButton · Print", "AXButton · Print plate", "AXButton · Start print", "AXButton · Slice and print", "AXButton · Print one copy"] {
+            precondition(inWindow("press", label).approvalFamily == "print", label)
+        }
+        for label in ["AXButton · Print…", "AXButton · Print...", "AXButton · Print preview", "AXButton · Printer", "AXRadioButton · Print",
+                      "AXButton · Print settings", "AXLink · Print on demand posters and cards"] {
+            precondition(!inWindow("press", label).asksFirst, label)
+        }
+        let printing = Step(kind: "click", target: "com.test", control: "Place · Print plate", value: nil, ifMissing: nil)
+        precondition(printing.asksFirst && printing.canRememberApproval && printing.rememberLabel == "Always allow printing"
+                     && printing.approvalQuestion == "Press “Print plate” in com.test?", printing.approvalQuestion)
 
         let allowing = Step.allowing(["send", "money"], request: "send it and buy one")
         precondition(allowing.asksFirst && allowing.allowedKinds == ["send", "money"] && !allowing.canRememberApproval
@@ -4309,16 +4369,17 @@ struct StoppedWork {
         precondition(Desktop.region("center", in: area, current: placed) == CGRect(x: 400, y: 275, width: 400, height: 300))
         precondition(Desktop.region("larger", in: area, current: placed) == CGRect(x: 700, y: 450, width: 500, height: 375))
         precondition(Desktop.region("elsewhere", in: area, current: placed) == nil)
-        // Bob may work inside Calculator and never inside System Settings. Both are named, so neither reads as a missing app.
+        // Bob may work inside Calculator and never inside Terminal. Both are named, so neither reads as a missing app.
         precondition(SystemApp.all.contains { $0.name == "Calculator" && $0.id == "com.apple.calculator" }, "Calculator is not among the apps of macOS")
-        precondition(SystemApp.all.contains { $0.name == "System Settings" && $0.id == nil }, "System Settings is open to Bob")
+        precondition(SystemApp.all.contains { $0.name == "Terminal" && $0.id == nil }, "Terminal is open to Bob")
+        MasterModel.verifySettings()
         let mentioned = await DesktopApp.available(nil, text: "quit terminal and open the calculator", lastApp: nil).named
         precondition(mentioned.contains("Terminal") && mentioned.contains("Calculator"), "An installed app the request names was not found")
-        for path in ["File → New Tab", "View → Reload Page", "File → Close Tab", "File → Print…", "Message → Reply", "Edit → Paste", "View → Enter Full Screen"] {
+        for path in ["File → New Tab", "View → Reload Page", "File → Close Tab", "File → Print…", "View → Print Layout", "Message → Reply", "Edit → Paste", "View → Enter Full Screen"] {
             precondition(Step.commitFamily(path, language: "en-US") == nil, path + " asked")
         }
         for path in ["Message → Send", "Edit → Delete", "File → Move to Trash", "Finder → Empty Trash…", "History → Clear History…",
-                     "File → Revert To → Last Opened", "Store → Buy Now", "File → Publish…"] {
+                     "File → Revert To → Last Opened", "Store → Buy Now", "File → Publish…", "File → Quick Print"] {
             precondition(Step.commitFamily(path, language: "en-GB") != nil, path + " did not ask")
         }
         precondition(Step.commitFamily("Ablage → Neuer Tab", language: "de-DE") != nil && Step.commitFamily("File → New Tab", language: nil) != nil,

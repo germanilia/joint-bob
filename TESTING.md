@@ -269,6 +269,24 @@ Existing agent sessions may retain the older executor-only instruction. After
 updating Joint Bob, open a fresh agent session to load the exception; a source edit
 or README change does not override instructions already loaded into a session.
 
+### Bob Master window test
+
+`test/bob-master-mac.test.ts` compiles Bob Master's Swift code with a window of its own and lets the real
+helper work in it, with a stand-in for the planning model. On a Mac it is part of `npm test`. It answers the
+accessibility calls itself (`test/bob-master-mac-in-process.swift`): its window is never seen, no app comes
+forward and no key of the person at the Mac is lost. It also runs while the screen is locked.
+
+```bash
+npm run test:file -- test/bob-master-mac.test.ts
+JOINT_BOB_TEST_SCENARIOS=row,names npm run test:file -- test/bob-master-mac.test.ts
+JOINT_BOB_TEST_SCREEN=1 npm run test:file -- test/bob-master-mac.test.ts
+```
+
+The second form runs only the scenarios it names; `verify` in `test/bob-master-mac.swift` lists them. The
+third sends the calls through macOS, as in real use. Its window comes forward and takes the keyboard for a
+few minutes, so run it only while nobody uses that Mac. Do that before a release that changes how Bob
+Master reads a window or sends keys and clicks.
+
 ### Bob Master live test
 
 `test/bob-master-live` runs written requests through the whole of Bob Master on a Mac: the real apps,

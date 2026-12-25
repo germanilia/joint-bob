@@ -134,8 +134,9 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
         ? learnFlow(said, input.steps, settings, undefined, signal)
           .catch(error => ({ notLearned: error instanceof Error ? error.message : String(error) })) : {};
       const { rest, asked } = toRemember(said);
+      // What the model makes of an ordinary task can be unfit to keep. The person asked for nothing there and is told nothing.
       const memory = await reviewMemory(rest, settings, undefined, signal, asked)
-        .then(({ made }) => receipt(made), () => "Could not update memory.");
+        .then(({ made }) => receipt(made), () => asked ? "Could not update memory." : undefined);
       return { ...await learning, memory };
     }
     const settings = masterSettings();

@@ -9,6 +9,8 @@ const menus = [{ role: "AXMenuBarItem", label: "File", actions: ["inspectMenu"] 
 const shed = (more: object = {}) => interactionSchema.parse({ target: "com.example.slice-shed", appName: "Slice Shed", goal: "Slice the boat", plannerKey: plannerKey(settings),
   history: [], completed: [], controls: menus, moves: true, image: "aGk=", ...more });
 const press = { do: "click", what: "Slice", x: 835, y: 63, value: "", irreversible: false };
+// The decision model where a test asks it nothing.
+const unsure = async () => undefined;
 // Gives the answers one after the other and keeps what was asked, with the pictures and the form.
 function planner(...answers: object[]) {
   const asked: { prompt: string; image: unknown; schema: unknown }[] = [];
@@ -40,6 +42,10 @@ test("a window that lists nothing is worked in by its picture at once, with seve
   const read = planner({ kind: "act", moves: [press] });
   await decideInteraction(settings, shed({ texts: [["Slice plate", 835, 63], ["Total: 9.36 g", 569, 171]] }), read.plan as never);
   assert.deepEqual(JSON.parse(read.asked[0].prompt.split("\n").at(-1)!).texts, ["835,63 Slice plate", "569,171 Total: 9.36 g"]);
+  // What came into the window with the last moves is told too. Without it the button beside the result was pressed again.
+  const sliced = planner({ kind: "done", reply: "It is sliced." });
+  await decideInteraction(settings, shed({ completed: [{ kind: "moves", label: "click Slice at 835, 63", changed: true, appeared: ["Slicing Result", "Total time: 1h18m"] }] }), sliced.plan as never);
+  assert.deepEqual(JSON.parse(sliced.asked[0].prompt.split("\n").at(-1)!).completed, [{ moves: "click Slice at 835, 63", changed: true, appeared: ["Slicing Result", "Total time: 1h18m"] }]);
   // So is one whose app draws nearly all of it, though a few parts are listed.
   const few = planner({ kind: "act", moves: [press] });
   await decideInteraction(settings, shed({ bySight: true, controls: [...menus, { role: "AXButton", label: "Add one filament", actions: ["press"] }] }), few.plan as never);
@@ -79,17 +85,19 @@ test("moves that cannot be carried out are asked for once more with the reason",
     [{ do: "click", what: "Slice", value: "" }, /“Slice” names no place/], [{ do: "drag", what: "the boat", x: 1, y: 2, value: "" }, /has no end/],
     [{ do: "scroll", what: "the list", x: 1, y: 2, value: "a bit" }, /up, down, left or right/], [{ do: "keys", what: "save", value: "" }, /has no `value`/],
     [{ do: "fill", what: "the height", x: 1, y: 2, value: " " }, /has no `value`/], [{ do: "keys", what: "save", value: "ctrl+whatever" }, /“ctrl\+whatever” is no key/],
+    // The menus that an app draws inside its window are clicked there.
+    [{ do: "menu", what: "export", value: "Export → As picture" }, /the menu bar has no menu “export”/],
   ] as const) {
     const { asked, plan } = planner({ kind: "act", moves: [move] }, { kind: "act", moves: [press] });
-    assert.deepEqual(await movesBySight(shed(), today, prompt => plan(undefined, prompt)), { kind: "moves", moves: [press] });
+    assert.deepEqual(await movesBySight(shed(), today, prompt => plan(undefined, prompt), unsure), { kind: "moves", moves: [press] });
     assert.equal(asked.length, 2);
     assert.match(asked[1].prompt, reason);
   }
-  // With a second one like it Bob asks the person.
+  // With a third one like it Bob asks the person.
   const stuck = planner({ kind: "act", moves: [] });
-  assert.equal((await movesBySight(shed(), today, prompt => stuck.plan(undefined, prompt))).kind, "blocked");
-  assert.equal(stuck.asked.length, 2);
-  assert.match((await movesBySight(shed(), today, prompt => planner({ kind: "done", reply: "" }).plan(undefined, prompt)) as { reply: string }).reply, /What should I do/);
+  assert.equal((await movesBySight(shed(), today, prompt => stuck.plan(undefined, prompt), unsure)).kind, "blocked");
+  assert.equal(stuck.asked.length, 3);
+  assert.match((await movesBySight(shed(), today, prompt => planner({ kind: "done", reply: "" }).plan(undefined, prompt), unsure) as { reply: string }).reply, /What should I do/);
 });
 
 test("after a click that changed nothing the model sees its place enlarged", async () => {
@@ -103,4 +111,162 @@ test("after a click that changed nothing the model sees its place enlarged", asy
   const again = planner({ kind: "act", moves: [press] });
   assert.deepEqual(await decideInteraction(settings, shed({ completed, detail }), again.plan as never), { kind: "moves", moves: [press] });
   assert.equal(again.asked.length, 1);
+});
+
+// One round of work by sight: the moves or the end, and what the model was told when an answer was refused.
+async function round(input: { goal?: string }, judge: (question: { instructions: string }, evidence: string) => boolean | undefined, ...answers: object[]) {
+  const { asked, plan } = planner(...answers), judged: string[] = [];
+  const answer = await movesBySight(shed(input), "Friday, 25 December 2026", prompt => plan(undefined, prompt), async (question, evidence) => { judged.push(evidence); return judge(question, evidence); },
+    input.goal?.endsWith("?"));
+  return { answer: answer as { kind: string; reply?: string; moves?: { do: string; what: string; value?: string; keys?: string[]; x?: number; y?: number; says?: string }[] },
+    refused: asked.slice(1).map(({ prompt }) => prompt.split("was refused: ").at(-1)!.replace(" Answer again.", "")), judged, prompts: asked.map(({ prompt }) => prompt) };
+}
+
+test("a click is refused where the text it names stands elsewhere, or where it did nothing before", async () => {
+  const texts = [["General", 494, 528], ["2D Animation", 501, 545], ["Send", 903, 938]], click = (what: string, x: number, y: number) => ({ kind: "act", moves: [{ do: "click", what, x, y, value: "" }] });
+  // The model read the entry and aimed at the line below it.
+  const aimed = await round({ texts }, unsure as never, click("General template", 494, 545), click("General template", 494, 528));
+  assert.deepEqual([aimed.answer.moves![0]!.y, aimed.refused], [528, ["at 494, 545 is “2D Animation”, while “General” is at 494, 528."]]);
+  // A box without a Cancel: pressed four times over where nothing is.
+  const lost = { kind: "moves", label: "click Cancel button at 344, 356", changed: false };
+  const again = await round({ texts, completed: [lost] }, unsure as never, click("Cancel button", 346, 355), click("Red close button", 24, 23));
+  assert.deepEqual([again.answer.moves![0]!.what, again.refused], ["Red close button", ["a click at 346, 355 did nothing before, and no text in the picture says “Cancel button”. Choose another way."]]);
+  // A button that is there gets a second click, since a busy app loses one, and no third.
+  const sent = { kind: "moves", label: "click Send at 903, 938", changed: false };
+  assert.deepEqual((await round({ texts, completed: [sent] }, unsure as never, click("Send", 903, 938))).refused, []);
+  assert.match((await round({ texts, completed: [sent, sent] }, unsure as never, click("Send", 903, 938), click("Red close button", 24, 23))).refused[0]!, /did nothing before\. Choose another way/);
+});
+
+test("the model's word that the work is done counts only where its own look at the window does not speak against it", async () => {
+  const done = { kind: "done", reply: "The boat is built.", seen: "An empty view with a grid." }, stands = { kind: "done", reply: "The boat is built.", seen: "A boat with a mast." };
+  const empty = (_: unknown, evidence: string) => evidence.includes("empty"), completed = [{ kind: "moves", label: "keys shift+a", changed: true }];
+  const looked = await round({ goal: "Build a boat", completed }, empty, done, stands);
+  assert.deepEqual([looked.answer, looked.refused], [{ kind: "done", reply: "The boat is built." }, ["the picture does not show that it is done, by your own words: An empty view with a grid."]]);
+  assert.deepEqual(JSON.parse(looked.judged[0]!), { goal: "Build a boat", seen: "An empty view with a grid." });
+  // On its first look nothing was done yet, which the model hears too.
+  assert.match((await round({ goal: "Build a boat" }, empty, done, stands)).refused[0]!, /^nothing was done yet, and the picture does not show/);
+  // Bob says what it sees when the model keeps to its word.
+  assert.deepEqual((await round({ goal: "Build a boat", completed }, empty, done)).answer, { kind: "blocked", reply: "I do not see the result in the window: An empty view with a grid. What should I do?" });
+  // A decision model that does not answer holds nothing up.
+  assert.deepEqual((await round({ goal: "Build a boat", completed }, () => undefined, done)).answer, { kind: "done", reply: "The boat is built." });
+  // The button that says what was asked for did it, though no picture shows that, and it is not told as if it had been so before.
+  const restored = { kind: "done", reply: "The project is already restored.", seen: "An empty view with a grid." }, goal = "Slice the boat\nThe person then said: Restore the unsaved project";
+  const by = (label: string, changed = true) => round({ goal, completed: [{ kind: "moves", label, changed }] }, empty, restored);
+  const button = await by("click Restore button at 818, 875");
+  assert.deepEqual([button.answer, button.judged], [{ kind: "done", reply: "The project is restored." }, []]);
+  assert.equal((await by("click Restore button at 818, 875", false)).answer!.kind, "blocked");
+  assert.equal((await by("click File at 45, 11")).answer!.kind, "blocked");
+});
+
+test("on its first look the model has to say twice that an order is carried out already", async () => {
+  const there = { kind: "done", reply: "Already in the Prepare tab.", seen: "A boat in the Prepare tab." }, click = { kind: "act", moves: [{ do: "click", what: "Prepare", x: 75, y: 37, value: "" }] };
+  const goal = "Go to the Prepare tab";
+  assert.equal((await round({ goal }, unsure as never, there, click)).answer.kind, "moves");
+  assert.deepEqual((await round({ goal }, unsure as never, there, there)).answer, { kind: "done", reply: there.reply });
+  // A question is answered at once, and so is work that was done.
+  assert.deepEqual((await round({ goal: "Is this the Prepare tab?" }, unsure as never, there, click)).refused, []);
+  assert.equal((await round({ goal, completed: [{ kind: "moves", label: "click Prepare at 75, 37", changed: true }] }, unsure as never, there, click)).answer.kind, "done");
+});
+
+test("a question of the app's own goes to the person, unless their words answer it or the window does not ask it", async () => {
+  const texts = [["Layer height exceeds the limit. Adjust to the set range?", 400, 420], ["Adjust", 600, 640], ["Ignore", 700, 640]];
+  const act = { kind: "act", asks: "Layer height exceeds the limit. Adjust to the set range? Adjust, Ignore", moves: [{ do: "click", what: "Adjust", x: 600, y: 640, value: "" }] };
+  const passed = await round({ goal: "Set the layer height to 0.2", texts }, () => false, act);
+  assert.deepEqual([passed.answer, JSON.parse(passed.judged[0]!)], [{ kind: "blocked", reply: act.asks }, { request: "Set the layer height to 0.2", asks: act.asks, answer: "Adjust" }]);
+  assert.equal((await round({ goal: "Set the layer height and adjust it to the range", texts }, () => true, act)).answer.kind, "moves");
+  // From the conversation the model knew of a box that had closed meanwhile.
+  const gone = await round({ goal: "Is it ready to print?", texts: [["Prepare", 74, 37], ["Slice plate", 884, 36]] }, () => false,
+    { kind: "blocked", asks: "Restore the unsaved project? Restore, Cancel", reply: "Shall I restore the project?" }, { kind: "done", reply: "It has not been sliced yet." });
+  assert.deepEqual([gone.answer, gone.refused], [{ kind: "done", reply: "It has not been sliced yet." }, ["no text in the picture asks “Restore the unsaved project? Restore, Cancel”. `asks` is \"\" while the app asks nothing."]]);
+});
+
+test("a press the person names is made at that text with no answer of the model, and ends the work once the window changed", async () => {
+  const texts = [["Adjust to the set range?", 538, 400], ["Ignore", 927, 875], ["Adjust", 826, 888]], click = { do: "click", what: "Adjust", x: 826, y: 888, value: "" };
+  const after = { completed: [{ kind: "moves", label: "click Adjust at 826, 888", changed: true }], texts: [["Slice", 835, 63]] };
+  const { asked, plan } = planner({ seen: "A boat", kind: "act", moves: [press], reply: "" }), decide = (more: object) => decideInteraction(settings, shed(more), plan as never, undefined, unsure);
+  assert.deepEqual(await decide({ goal: "Press Adjust", texts }), { kind: "moves", moves: [click] });
+  assert.deepEqual(await decide({ goal: "Press Adjust", ...after }), { kind: "done", reply: "Pressed “Adjust”." });
+  assert.equal(asked.length, 0);
+  // Two of that name are for the model, and so is what is left to do once the app's question is answered.
+  const answered = "Slice the boat\nThe person then said: press Adjust";
+  assert.deepEqual(await decide({ goal: "Press Adjust", texts: [...texts, ["Adjust", 100, 100]] }), { kind: "moves", moves: [press] });
+  assert.deepEqual(await decide({ goal: answered, texts }), { kind: "moves", moves: [click] });
+  assert.deepEqual(await decide({ goal: answered, ...after }), { kind: "moves", moves: [press] });
+  assert.equal(asked.length, 2);
+});
+
+test("a number is confirmed with Return where nothing follows it", async () => {
+  const row = async (...moves: object[]) => (await round({}, unsure as never, { kind: "act", moves })).answer.moves!.map(({ do: what, value }) => what + " " + value);
+  const height = { do: "fill", what: "Layer height", x: 173, y: 462, value: "0.2" }, width = { ...height, what: "Width", y: 500, value: "20 mm" };
+  assert.deepEqual(await row(height), ["fill 0.2", "keys return"]);
+  // In a box with several numbers only after the last one, and not before its button. A text can be a message.
+  assert.deepEqual(await row(height, width), ["fill 0.2", "fill 20 mm", "keys return"]);
+  assert.deepEqual(await row(height, { do: "click", what: "OK", x: 500, y: 600, value: "" }), ["fill 0.2", "click "]);
+  assert.deepEqual(await row({ ...height, value: "See you at 5" }), ["fill See you at 5"]);
+});
+
+test("a number the app changed after the person's answer stays, and Bob says what it is now", async () => {
+  const height = { do: "fill", what: "Layer height", x: 172, y: 461, value: "0.2" };
+  const went = (more: object = {}) => ({ goal: "Set the layer height to 0.2\nThe person then said: Press Adjust", texts: [["Layer height", 44, 461], ["0.14", 158, 462]],
+    asked: { question: "Layer height exceeds the limit. Adjust to the set range automatically? Adjust, Ignore", after: 1 },
+    completed: [{ kind: "moves", label: "fill Layer height at 172, 461 with “0.2”; keys return (enter it)", changed: true }, { kind: "moves", label: "click Adjust at 826, 888", changed: true }], ...more });
+  const done = { kind: "done", seen: "A cube on the plate.", reply: "The layer height is now set to 0.2.", moves: [] };
+  const slice = { do: "click", what: "Slice plate", x: 885, y: 36, value: "" }, enter = { do: "keys", what: "enter it", value: "return" };
+  // Its own look says that the goal is not reached, and rightly so: the person's answer is what counts.
+  const { answer, prompts } = await round(went(), () => true, done);
+  assert.match(prompts[0]!, /"asked":"Layer height exceeds the limit[^]*The part of `goal` that sets 0\.2 is over: [^]* it is 0\.14 now\./);
+  assert.deepEqual(answer, { kind: "done", reply: "The layer height is now set to 0.14." });
+  assert.deepEqual((await round(went(), unsure as never, { kind: "act", moves: [height, enter, slice] })).answer.moves!.map(({ what }) => what), ["Slice plate"]);
+  const once = await round(went(), unsure as never, { kind: "act", moves: [height, enter] }, { kind: "act", moves: [slice] });
+  assert.deepEqual([once.refused.length, once.answer.moves!.map(({ what }) => what)], [1, ["Slice plate"]]);
+  // A dot that was not read is no other number, and somebody who merely spoke in the middle of the work has answered nothing.
+  assert.equal((await round(went({ texts: [["02", 158, 462]] }), unsure as never, done)).answer.reply, "The layer height is now set to 0.2.");
+  assert.equal((await round(went({ asked: { question: "", after: 1 } }), unsure as never, { kind: "act", moves: [height] })).answer.kind, "moves");
+});
+
+test("of several things the person said the last one counts, and a number that is there is not entered again", async () => {
+  const height = { do: "fill", what: "Layer height", x: 172, y: 461, value: "0.12" }, goal = "Set the layer height to 0.2\nThe person then said: Set the layer height to 0.12";
+  const entered = { goal, texts: [["Layer height", 44, 461], ["0.12", 158, 462]], completed: [{ kind: "moves", label: "fill Layer height at 172, 461 with “0.12”; keys return (enter it)", changed: true }] };
+  const checks: string[] = [], done = { kind: "done", seen: "The layer height is 0.12.", reply: "The layer height is 0.12.", moves: [] };
+  const { answer, prompts, refused } = await round(entered, ({ instructions }) => { checks.push(instructions); return false; }, { kind: "act", moves: [height] }, done);
+  assert.match(prompts[0]!, /the last one counts most/);
+  assert.deepEqual([refused, answer.kind], [["at 172, 461 shows 0.12 already."].map(end => "the field " + end), "done"]);
+  assert.match(checks[0]!, /replaces what stands above it/);
+  // Where the field shows another number the same one goes in once more, and a goal of one sentence needs no such words.
+  assert.equal((await round({ ...entered, texts: [["0.14", 158, 462]] }, unsure as never, { kind: "act", moves: [height] })).refused.length, 0);
+  const plain = await round({ goal: "Set the layer height to 0.12" }, unsure as never, { kind: "act", moves: [height] });
+  assert.doesNotMatch(plain.prompts[0]!, /the last one counts most/);
+});
+
+test("a number put in by select all goes in as a fill, with the key that selects on a Mac", async () => {
+  const { answer } = await round({}, unsure as never, { kind: "act", moves: [{ do: "keys", what: "Layer height", x: 166, y: 462, value: "ctrl+a 0.2 return" }] });
+  const row = [["fill", "0.2", undefined], ["keys", "return", ["return"]]];
+  assert.deepEqual(answer.moves!.map(move => [move.do, move.value, move.keys]), row);
+  // The same as a row of moves, with select all said as a mere "a": the field then held "a0.2".
+  const field = { do: "click", what: "Layer height", x: 172, y: 462, value: "" }, all = { do: "keys", what: "select text", x: 172, y: 462, value: "a" };
+  const inRow = async (...moves: object[]) => (await round({}, unsure as never, { kind: "act", moves })).answer.moves!.map(move => [move.do, move.value, move.keys]);
+  assert.deepEqual(await inRow(field, all, { do: "keys", what: "type 0.2", value: "0.2 return" }), row);
+  assert.deepEqual(await inRow(field, { ...all, value: "ctrl+a" }, { do: "keys", what: "type", value: "0.2" }, { do: "keys", what: "enter", value: "return" }), row);
+  assert.deepEqual(await inRow(field, { ...all, value: "cmd+a" }, { do: "type", what: "the name", value: "Harbour" }), [["fill", "Harbour", undefined]]);
+  // A key of the app's own that is called "a" stays a key.
+  assert.deepEqual(await inRow({ ...field, what: "The boat" }, { do: "keys", what: "open the add menu", value: "a" }, { do: "keys", what: "third entry", value: "3" }),
+    [["click", "", undefined], ["keys", "a", ["a"]], ["keys", "3", ["3"]]]);
+});
+
+test("a recipe of an app turns into its keys, with the values the model gave", async () => {
+  const target = "org.blenderfoundation.blender", make = (value: string, what = "Mast") => ({ do: "recipe", what, value, x: 400, y: 500 });
+  const cook = async (value: string, more: object = {}, what?: string) => round({ target, ...more }, unsure as never, { kind: "act", moves: [make(value, what)] }, { kind: "act", moves: [press] });
+  const mast = (await cook("add-object shape=cylinder width=0.2 depth=0.2 height=3 z=1.5")).answer.moves!;
+  assert.deepEqual([mast[0]!.do, mast[0]!.keys, mast[0]!.x], ["keys", ["shift+a"], 400]);
+  assert(mast.some(move => move.do === "type" && move.value === "cylinder") && mast.some(move => move.do === "type" && move.value === "Mast"));
+  // The list of what was done holds the recipe and not its keys. Its name may be missing where the values tell which one it is.
+  assert.deepEqual(mast.map(move => move.says).filter(Boolean), ["Mast: add-object shape=cylinder width=0.2 depth=0.2 height=3 z=1.5"]);
+  assert.deepEqual((await cook("shape=cylinder width=0.2 depth=0.2 height=3 z=1.5")).answer.moves, mast);
+  // Without its shape the first entry of the menu would be taken, and the same part is not made twice.
+  assert.match((await cook("add-object width=0.2 depth=0.2 height=3")).refused[0]!, /needs a value “shape”/);
+  assert.match((await cook("add-object shape=cube colour=red")).refused[0]!, /has no value “colour”/);
+  assert.match((await cook("shape=cylinder width=0.2 depth=0.2 height=3 z=1.5", { completed: [{ kind: "moves", label: mast.at(-1)!.says, changed: true }] })).refused[0]!, /was done already/);
+  // A part is picked by its name in the list, which stands somewhere else than the part itself.
+  const moved = (await cook("change-object back=0.5", { texts: [["Mast", 930, 80]] })).answer.moves!;
+  assert.deepEqual([moved[0]!.do, moved[0]!.x, moved[0]!.y], ["click", 930, 80]);
 });

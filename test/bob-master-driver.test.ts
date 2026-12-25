@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { beginsInstruction, masterSettingsSchema, onlyReads, resolveMasterRequest, speechDestination, type Step } from "../src/bob-master/core.js";
 import { drive, goneOn, standardRoutines, type AskJev } from "../src/bob-master/driver.js";
-import { longestRun, numbersIn, panes, spans, thresholds, linksQuestion, wholeQuestion } from "../src/bob-master/driver-questions.js";
+import { longestRun, numbersIn, panes, spans, theirPanes, thresholds, linksQuestion, wholeQuestion } from "../src/bob-master/driver-questions.js";
 
 // Jev as a script: for each call, the option wanted per question, by its id or by the words Jev reads.
 // A question the script leaves out gets "none", and a yes/no gets 0, but a plan counts as whole and links as what the person wants. Bob asks for the words of a named action
@@ -20,7 +21,7 @@ function jev(...turns: Record<string, string | number | [string, number]>[]): As
       if (question.type === "noul") return [id, { noul: Number(want ?? (question === wholeQuestion || question === linksQuestion ? 1 : 0)) }];
       const [words, confidence] = Array.isArray(want) ? want : [want, 0.95];
       const choice = words === undefined ? "none" in question.criteria ? "none" : "think"
-        : Object.keys(question.criteria).find(option => option === words || question.criteria[option] === words);
+        : Object.keys(question.criteria).find(option => option === words || question.criteria[option] === words || question.criteria[option]!.startsWith(words + ": "));
       assert.ok(choice, id + ": no option for " + words);
       return [id, { choice, confidence, probabilities: { [choice]: confidence } }];
     }));
@@ -950,6 +951,105 @@ test("what a request asks for besides a setting of the Mac is still done", async
   assert.deepEqual(await ask(alone, async (state, questions) => { if ("sure" in questions) throw new Error("offline"); return silent(state, questions); }), { steps: [focus], reply: theirs, told: [] });
 });
 
+// The Mac gives System Settings an identifier when Bob can work there.
+const settingsId = "com.apple.systempreferences";
+async function inSettings(text: string, turns: Parameters<typeof jev>, more: { front?: string; plan?: Services["plan"]; onStep?: (step: Step) => void } = {}) {
+  const { front = "Notes", plan = noModel.plan, onStep } = more, apps = front === "Notes" ? desktop : [{ id: settingsId, name: front, active: true }];
+  const { steps, reply } = await resolveMasterRequest(text, { ...settings, allowAllApps: true }, [], { rank: async () => undefined, plan, jev: jev(...turns) }, undefined, undefined, apps,
+    undefined, undefined, onStep, [], undefined, undefined, { front, systemApps: [{ name: "System Settings", id: settingsId }, { name: "Maps", id: "com.apple.Maps" }] });
+  return { steps, reply };
+}
+const paged = (page: string) => ({ kind: "settings" as const, target: panes[page]!, value: page });
+const worked = (goal: string) => ({ kind: "operate" as const, target: settingsId, goal });
+const theirs = "The rest is inside System Settings, and that part is yours.";
+
+test("Bob changes a setting on its page, and leaves the pages about passwords, privacy and users to the person", async () => {
+  const inside = { family: "inside", next: "act" }, text = "my headphones need pairing";
+  assert.deepEqual(await inSettings(text, [{ family: "settings", pane: "Bluetooth" }, inside]), { steps: [paged("Bluetooth"), worked(text)], reply: undefined });
+  // Jev sees nothing left to do once the page is open. Whether the person wants something changed there is asked by itself.
+  for (const [sure, steps] of [[0.9, [paged("Sound"), worked("a higher alert sound")]], [0.3, [paged("Sound")]]] as const) {
+    assert.deepEqual(await inSettings("a higher alert sound", [{ family: "settings", pane: "Sound" }, { finished: 0.95 }, { sure }]), { steps, reply: undefined });
+  }
+  const shut = [{ family: "settings", pane: "Privacy & Security" }, inside, { sure: 0.1 }];
+  assert.deepEqual(await inSettings("let Chess listen to me", shut), { steps: [paged("Privacy & Security")], reply: theirs });
+  assert.deepEqual(await inSettings("let Chess listen to me", [shut[0], { finished: 0.95 }, { sure: 0.9 }]), { steps: [paged("Privacy & Security")], reply: theirs });
+  // The usual switches and questions need no model.
+  for (const [said, page] of [["Turn on dark mode", "Appearance"], ["switch the Mac back to light mode", "Appearance"], ["turn Bluetooth off", "Bluetooth"], ["Enable Night Shift", "Displays"],
+    ["How much memory does this Mac have?", "About this Mac"], ["Which macOS version do I have?", "About this Mac"], ["How much free space is left on my disk?", "Storage"]] as const) {
+    assert.deepEqual(await inSettings(said, []), { steps: [paged(page), worked(said.replace("?", ""))], reply: undefined }, said);
+  }
+  assert.deepEqual(await inSettings("open the display settings", []), { steps: [paged("Displays")], reply: undefined });
+});
+
+test("in System Settings Jev says which page the words are about, and else they are about the one in front", async () => {
+  const here = { family: "inside", within: 0.97 }, front = "System Settings";
+  assert.deepEqual(await inSettings("make the arrow bigger", [here, { sure: "Accessibility" }, { sure: 0.9 }], { front }), { steps: [paged("Accessibility"), worked("make the arrow bigger")], reply: undefined });
+  assert.deepEqual(await inSettings("take me to the keys", [here, { sure: "Keyboard" }, { sure: 0.1 }], { front }), { steps: [paged("Keyboard")], reply: undefined });
+  assert.deepEqual(await inSettings("put that one lower", [here, { sure: "none" }], { front }), { steps: [worked("put that one lower")], reply: undefined });
+});
+
+test("a plan of the model gets the page and the work in System Settings it leaves out", async () => {
+  const think = { family: "think" }, goal = "Make everything on the screen a little warmer", asked = (...steps: object[]) => async () => ({ steps });
+  const displays = { kind: "settings", target: "Displays" }, work = { kind: "operate", target: settingsId, goal };
+  const whole = { steps: [paged("Displays"), worked(goal)], reply: undefined };
+  assert.deepEqual(await inSettings(goal, [think], { plan: asked(displays, work) }), whole);
+  assert.deepEqual(await inSettings(goal, [think], { plan: asked(displays, { ...work, target: "System Settings" }) }), whole);
+  assert.deepEqual(await inSettings(goal, [think, { sure: 0.9 }], { plan: asked(displays) }), whole);
+  assert.deepEqual(await inSettings(goal, [think, { sure: "Displays" }, { sure: 0.9 }], { plan: asked(work) }), whole);
+  // On a page that stays with the person Bob does nothing, whatever the model plans.
+  assert.deepEqual(await inSettings(goal, [think], { plan: asked({ kind: "settings", target: "Network" }, work) }), { steps: [paged("Network")], reply: theirs });
+  // Neither the plan nor Jev says which page it is.
+  await assert.rejects(inSettings(goal, [think, { sure: "none" }, { sure: "none" }], { plan: asked(work) }), /Name the page of System Settings/);
+});
+
+test("what follows a page of System Settings starts once the work there is planned", async () => {
+  const early: Step[] = [], maps = { family: "app", "pick.app": "Open an app, or switch to it when it is already open", app: "Maps" };
+  const text = "a warmer screen, and Maps";
+  const made = await inSettings(text, [{ family: "settings", pane: "Displays" }, maps, { finished: 0.95 }, { sure: 0.9 }], { onStep: step => early.push(step) });
+  assert.deepEqual(made.steps, [paged("Displays"), worked(text), { kind: "open", target: "Maps" }]);
+  assert.deepEqual(early, [paged("Displays")]);
+});
+
+test("the Mac and the helper agree on the pages Bob works on", () => {
+  const swift = readFileSync(new URL("../scripts/bob-master/MacSettings.swift", import.meta.url), "utf8");
+  const open = /static let open: Set<String> = \[([^\]]*)\]/.exec(swift)![1]!.match(/[A-Za-z0-9.-]+(?=")/g)!;
+  assert.deepEqual([...open].sort(), [...new Set(Object.entries(panes).filter(([name]) => !theirPanes.has(name)).map(([, id]) => id.split("?")[0]!))].sort());
+  for (const name of theirPanes) assert.ok(panes[name], name);
+});
+
+test("what the rules can read at the end of a request is a job of its own", async () => {
+  const asked: string[] = [], script = jev({ family: "think" });
+  const plan = async (_config: unknown, prompt: string) => {
+    asked.push(JSON.parse(prompt.split("\n").at(-1)!).request);
+    return { steps: [{ kind: "operate", target: "com.apple.Notes", goal: "Write it" }] };
+  };
+  const text = "Write a list of three rivers here and then open the display settings", written = "Write a list of three rivers here";
+  const made = await inSettings(text, [{ family: "think" }], { plan });
+  assert.deepEqual(made.steps, [{ kind: "operate", target: "com.apple.Notes", goal: written }, paged("Displays")]);
+  assert.deepEqual(asked, [written]);
+  // The rules know both, and no model is asked.
+  assert.deepEqual((await inSettings("Turn on dark mode and show me the downloads folder", [])).steps, [paged("Appearance"), worked("Turn on dark mode"), { kind: "folder", target: "Downloads" }]);
+  // The window is placed beside other work. With a job of its own after it, the whole is no longer something done beside it.
+  const beside = async (request: string) => {
+    const { steps, aside } = await resolveMasterRequest(request, settings, [], noModel, undefined, undefined, desktop, undefined, undefined, undefined, [], undefined, undefined, { front: "Notes" });
+    return { steps, aside };
+  };
+  const placed = { kind: "window", target: "front", value: "left" } as const;
+  assert.deepEqual(await beside("Put this window on the left"), { steps: [placed], aside: true });
+  assert.deepEqual(await beside("Put this window on the left and go to the downloads folder"), { steps: [placed, { kind: "folder", target: "Downloads" }], aside: undefined });
+  // Words that point back need what was said before them, and so does an app nobody has.
+  for (const end of ["open the first one", "open it", "go to the next page", "open the red one from there"]) {
+    asked.length = 0;
+    await inSettings(written + " and " + end, [{ family: "think" }], { plan });
+    assert.deepEqual(asked, [written + " and " + end]);
+  }
+  // Asked ahead of the full request, the rules leave a beginning they cannot read.
+  assert.equal(script.calls, 0);
+  const ahead = await resolveMasterRequest(text, { ...settings, planner: { provider: "local" }, decision: { provider: "local" } }, [], noModel, undefined, undefined, desktop, undefined, undefined, undefined, [],
+    undefined, undefined, { front: "Notes", systemApps: [{ name: "System Settings", id: settingsId }], rules: true });
+  assert.equal(ahead.steps, undefined);
+});
+
 test("one thing on several websites is searched on each of them, with no plan of the model", async () => {
   const look = (names: string) => "Look for the same thing on " + names + ", and compare or tell what each of them shows";
   const picked = (names: string, more: object = {}) => jev({ routine: look(names), "fits.every-site": 0.9, "flow.every-site.input": "wool blanket", ...more });
@@ -1351,6 +1451,18 @@ test("words that lean on the request before them carry it on, and are no command
   const first = jev({ family: "sound", "pick.sound": "Mute the sound" }, { finished: 0.95 });
   assert.deepEqual((await ask("silence the speakers", first, outlook.id, undefined, [])).steps, quiet);
   assert.equal(first.calls, 2);
+});
+
+// Taken as one task with the question, the order went on to slice the model and pressed the button that prints.
+test("an order after a question that has its answer stands alone, in the app the question was about", async () => {
+  const shed = { id: "com.example.slice-shed", name: "Slice Shed", active: true }, order = "restore the unsaved project", question = "is this ready to print";
+  const ask = (over: number) => resolveMasterRequest(order, settings,
+    [{ role: "user", text: question }, { role: "assistant", text: "Not yet: a box asks whether to restore the unsaved project." }],
+    { rank: async () => undefined, jev: jev({ follows: 0.9, over }, { family: "think" }), plan: async () => assert.fail("the planning model was asked") },
+    undefined, undefined, [shed], shed.id, undefined, undefined, [], undefined, undefined, { front: shed.name });
+  const work = (goal: string) => [{ kind: "operate", target: shed.id, goal }], both = question + "\nThe person then said: " + order;
+  assert.deepEqual(await ask(thresholds.over), { steps: work(order) });
+  assert.deepEqual(await ask(thresholds.over - 0.01), { request: both, steps: work(both) });
 });
 
 test("an answer to what Bob asked goes on in the work it asked about, however long that was", async () => {
@@ -1860,8 +1972,7 @@ test("work that writes a new text brings the app's command for an empty editor",
   // The planning model chose the app.
   const plan = async () => ({ steps: [{ kind: "open", target: edit.name }, { kind: "operate", target: edit.id, goal: "Write it" }] });
   assert.equal(await opened("Write a short poem about the sea", { ...noModel, jev: jev({ family: "think" }), plan }, { ...chrome, active: true }), "File → New");
-  const more = async () => ({ steps: [...(await plan()).steps, { kind: "open", target: "Notes" }] });
-  const both = await ask("Write a short poem about the sea and then open Notes", { ...noModel, jev: jev({ family: "think" }), plan: more }, { ...chrome, active: true });
+  const both = await ask("Write a short poem about the sea and then open Notes", { ...noModel, jev: jev({ family: "think" }), plan }, { ...chrome, active: true });
   assert.deepEqual([both.steps?.map(step => step.kind), both.editor?.target], [["open", "operate", "open"], edit.id]);
   // Where the words do not show it, Jev says that the text is one of its own, for the planning model's plan as well.
   const said = (ownText: number, more: Services = {}) => ({ ...noModel, jev: jev({ family: more.plan ? "think" : "inside", within: 0.97, ownText }), ...more });

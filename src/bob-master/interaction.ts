@@ -3,7 +3,7 @@ import { z } from "zod";
 import { preferenceRules, readMemories } from "./memory.js";
 import { desktopVerb as verb, desktopTaskSchema, historySchema, mostActions, onlyReads, wantsWriting, type MasterSettings } from "./core.js";
 import type { askPlanner, Check, checkCandidate } from "./providers.js";
-import { movesBySight } from "./sight.js";
+import { movesBySight, pressed } from "./sight.js";
 
 const label = z.string().min(1).max(320);
 // The most actions that one answer of the planning model may add to its first.
@@ -31,8 +31,9 @@ export const interactionSchema = desktopTaskSchema.pick({ target: true, goal: tr
   repeatedTest: z.boolean().optional(),
   newVisibleText: z.array(label).max(120).optional(),
   completed: z.array(z.strictObject({
-    kind: z.union([verb, z.literal("collect"), z.literal("moves")]), label, changed: z.boolean(), newLabel: label.optional(), verifiedInput: z.string().max(8000).optional(),
-    appeared: z.array(label).max(4).optional(), closedWindow: label.optional(),
+    // Several moves by sight stand in one label.
+    kind: z.union([verb, z.literal("collect"), z.literal("moves")]), label: z.string().trim().min(1).max(1_200), changed: z.boolean(), newLabel: label.optional(), verifiedInput: z.string().max(8000).optional(),
+    appeared: z.array(label).max(12).optional(), closedWindow: label.optional(),
     // Who came up to choose from for a name that was typed into a field for people.
     offered: z.array(label).max(12).optional(),
     // Why the action did not work, in words for the planning model.
@@ -421,7 +422,8 @@ const madeUp = (reply: string, given: string) => (reply.match(/\d+(?:[:.,]\d+)*/
 
 async function readsWindow(input: Interaction, judge: Judge, ask: (prompt: string) => Promise<unknown>) {
   const { goal, site, appName, target, history, before, after, holding, heldBefore, completed, image } = input, place = appName ?? target;
-  if (site || completed.length || holding && !heldBefore || after?.length || !wantsTelling.test(goal)
+  // An order said after a question is no question: "is this ready to print", then "restore the project".
+  if (site || completed.length || holding && !heldBefore || after?.length || !wantsTelling.test(lastWords(input))
     || !await judge(onlyAsks, JSON.stringify({ goal, place, before }), 0.5)) return;
   const given = JSON.stringify({ goal, today: today(), history, before, shown: evidenceOf(input).shown });
   const answer = await ask("A person asked for `goal` with a window of " + place + " in front on their Mac. `before` lists what was done for it, `history` is the " +
@@ -1297,8 +1299,8 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     ?? await writesTable(input, likely, prompt => ask(settings.planner, prompt, signal, true, undefined, undefined, "table"))
     ?? await asksWho(input, likely) ?? await carriesOn(input, likely, prompt => ask(settings.planner, prompt, signal, true, undefined, undefined, "email"));
   if (direct) return direct;
-  const bySight = () => movesBySight(input, today(), prompt => ask(settings.planner, prompt, signal, true, undefined, input.detail ? [input.image!, input.detail.image] : input.image, "moves"));
-  if (input.moves && input.image && (input.bySight || bare(input.controls))) return bySight();
+  const bySight = () => movesBySight(input, today(), prompt => ask(settings.planner, prompt, signal, true, undefined, input.detail ? [input.image!, input.detail.image] : input.image, "moves"), likely, wantsTelling.test(lastWords(input)));
+  if (input.moves && input.image && (input.bySight || bare(input.controls))) return pressed(input, lastWords(input), begun(input)) ?? await bySight();
   const { target, goal, history, controls, completed, holding, before, after, image } = input;
   // Who came up for a name is not for the planning model while the person has not said who it is. With their list before it a planner chose one
   // of them all the same or wanted to discard the email, in 7 of 10 answers, and without it in none of 10. With no decision model it reads

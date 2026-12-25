@@ -226,9 +226,10 @@ test("while the person speaks on, Jev says once which of the kept apps is meant,
   assert.deepEqual(await read(first), ["menu", "subject: Lunch", "text: Hi Dana, are you free? Bring a jacket."]);
   const questions = asked.length;
   assert.deepEqual(await read(first + " It is", { ahead: true }), ["menu", "subject: Lunch", "text: Hi Dana, are you free? Bring a jacket. It is"]);
-  // Now the rules know both answers.
+  // Now the rules know the answers.
   assert.deepEqual(await read(first, { rules: true }), ["menu", "subject: Lunch", "text: Hi Dana, are you free? Bring a jacket."]);
-  assert.deepEqual([questions, asked.length], [2, 2]);
+  assert.deepEqual(asked, ["otherJob", "app0", "next"]);
+  assert.equal(questions, asked.length);
 });
 
 test("an empty email, letter or note is all that is asked for without a word of what it says", async () => {

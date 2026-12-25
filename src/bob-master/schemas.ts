@@ -14,7 +14,7 @@ const interactOutcomes = ["observed", "pass", "fail", "inconclusive"];
 const followKinds = ["press", "act", "set", "add", "select", "confirm", "increment", "decrement", "returnKey", "tabKey", "downKey", "upKey", "click"];
 
 // What Bob does with the mouse and the keyboard in a window he only sees, see `sight.ts`.
-export const moveKinds = ["click", "doubleClick", "rightClick", "drag", "scroll", "keys", "type", "fill", "menu"] as const, moveEnds = ["act", "done", "blocked", "wait"] as const;
+export const moveKinds = ["click", "doubleClick", "rightClick", "drag", "scroll", "keys", "type", "fill", "menu", "recipe"] as const, moveEnds = ["act", "done", "blocked", "wait"] as const;
 
 function strictObject(properties: Record<string, unknown>, required = Object.keys(properties)) {
   return { type: "object", properties, required, additionalProperties: false };
@@ -111,6 +111,7 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
     description: "Return what the picture shows about the goal, and what to do there next with the mouse and the keyboard, or a reply.",
     parameters: strictObject({
       seen: { type: "string" },
+      asks: { type: "string" },
       kind: { type: "string", enum: moveEnds },
       moves: { type: ["array", "null"], items: strictObject({
         do: { type: "string", enum: moveKinds }, what: { type: "string" }, x: { type: "integer" }, y: { type: "integer" },
@@ -371,8 +372,9 @@ const geminiDeclarations = [
   {
     name: "submit_moves",
     description: "Return what the picture shows about the goal, and what to do there next with the mouse and the keyboard, or a reply.",
-    parameters: { type: "OBJECT", required: ["seen", "kind"], properties: {
+    parameters: { type: "OBJECT", required: ["seen", "asks", "kind"], properties: {
       seen: { type: "STRING" },
+      asks: { type: "STRING" },
       kind: { type: "STRING", enum: moveEnds },
       moves: { type: "ARRAY", items: { type: "OBJECT", required: ["do", "what", "value", "irreversible"], properties: {
         do: { type: "STRING", enum: moveKinds }, what: { type: "STRING" }, x: { type: "INTEGER" }, y: { type: "INTEGER" },

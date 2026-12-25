@@ -27,8 +27,9 @@ const flowStep = z.union([
   z.strictObject({ keys: chord }),
   // Text for the field that `via` puts the keyboard focus in: a search field, a quick switcher. `names` says that the
   // text names a folder, for a box that closes once the app has found it. When it stays open, Bob looks the folder up on
-  // the Mac and gives the box its path. When there is none either, he goes on in the app's window.
-  z.strictObject({ type: template, via: z.union([chord, menuPaths]), submit: z.literal(true).optional(), names: z.literal("folder").optional(),
+  // the Mac and gives the box its path. When there is none either, he goes on in the app's window. It can also name the
+  // file that gets this name: when the app asks about the name, that is answered in the window.
+  z.strictObject({ type: template, via: z.union([chord, menuPaths]), submit: z.literal(true).optional(), names: z.enum(["folder", "file"]).optional(),
     searchField: z.string().trim().min(1).max(160).optional() }),
   z.strictObject({ link: template }),
   z.strictObject({ page: template }),
@@ -63,6 +64,15 @@ const flowSchema = z.strictObject({
   // Offered whichever app is in front, when this Mac has the app. A phrase with words to fill in is then Jev's to pick.
   anywhere: z.literal(true).optional(),
 });
+// What people do in an app again and again, as a row of keys and texts with values in it: "s x {{width/2}} return" takes half of `width`, and
+// {{what}} is the thing it is for, which `click` picks by its name. A step whose value was not given is left out.
+const recipeSchema = z.strictObject({
+  id: slug,
+  say: z.string().trim().min(3).max(300),
+  values: z.record(z.string().regex(/^[a-z]+$/), z.string().trim().min(1).max(160)),
+  steps: z.array(z.union([z.strictObject({ keys: template }), z.strictObject({ type: template }), z.strictObject({ click: z.literal("what") })])).min(1).max(24),
+});
+export type Recipe = z.output<typeof recipeSchema>;
 export const flowTopicSchema = z.strictObject({
   app: z.string().trim().min(1).max(60),
   // "app" flows belong to one app or website, "front" flows to whichever app is in front, "mac" flows to no app.
@@ -81,6 +91,9 @@ export const flowTopicSchema = z.strictObject({
   }).optional(),
   // A calendar: its commands, or the address of its page for a {{view}} and a date.
   calendar: z.union([calendarCommands, z.strictObject({ page: template })]).optional(),
+  // How people who know the app well work in it, for an app that Bob works in by sight (`sight.ts`).
+  hints: z.string().trim().min(1).max(3_000).optional(),
+  recipes: z.array(recipeSchema).max(6).optional(),
   flows: z.array(flowSchema).min(1).max(120),
 });
 export type Flow = z.output<typeof flowSchema>;
@@ -131,7 +144,8 @@ export function compilePhrase(phrase: string): Phrase {
         slots[slot[1]] = slot[2] ? "digits" : "words";
         source += " (?<" + slot[1] + ">" + (slot[2] ? "\\d[\\d -]*" : ".+?") + ")";
       } else {
-        source += article + " " + literal(token).replace(/'/g, "'?");
+        // "Show me the downloads folder" asks for what "show the downloads folder" does.
+        source += article + " " + literal(token).replace(/'/g, "'?") + (token === "show" ? "(?: me)?" : "");
         starts = [heard(token)];
       }
       if (starts && depth === 0) needs.push(starts);
@@ -162,6 +176,8 @@ export interface FlowContext {
   browser?: Extract<Step, { kind: "browser" }>["browser"];
   // The browser Bob works in, by its identifier, for work in a page a flow opened.
   works?: string;
+  // System Settings by its identifier, when Bob can work on its pages.
+  settings?: string;
   // The commands in the menus of the app in front, as paths, when the Mac has listed them.
   menu?: string[];
   // For a request about a calendar: the first day of the week, 1 for Sunday, the calendar the person uses, by name, and the apps
@@ -247,7 +263,8 @@ const titled = (path: string) => path.split(" → ").map(part => part.replace(/\
 function offeredIn(topic: FlowTopic, flow: Flow, context: FlowContext) {
   if (topic.scope !== "front") return true;
   const listed = new Set((context.menu ?? []).map(titled));
-  return flow.steps.every(step => !("menu" in step) || step.menu.some(path => listed.has(titled(path))));
+  const commands = (step: Flow["steps"][number]) => "menu" in step ? step.menu : "type" in step && typeof step.via !== "string" ? step.via : undefined;
+  return flow.steps.every(step => commands(step)?.some(path => listed.has(titled(path))) ?? true);
 }
 
 // A value that holds a further instruction is not one value: "jazz and then turn it up", or a second sentence. A
@@ -369,6 +386,10 @@ function build(topic: FlowTopic, flow: Flow, values: Record<string, string>, pla
       const level = step.volume === "{{level}}" ? values.level : step.volume;
       if (step.volume === "{{level}}" && !(/^\d{1,3}$/.test(level ?? "") && Number(level) <= 100)) return;
       steps.push({ kind: "volume", target: "output", value: level });
+    } else if ("work" in step && topic.scope === "mac") {
+      // What the Mac itself is asked, Bob looks up or changes on that page of System Settings.
+      if (!context.settings) return;
+      steps.push({ kind: "operate", target: context.settings, goal: request });
     } else if ("work" in step && site) {
       if (!context.works || !context.permits(context.works)) return;
       steps.push({ kind: "operate", target: context.works, goal: request });
@@ -415,6 +436,11 @@ function worded(match: FlowMatch, topic: FlowTopic, flow: Flow, phrase: Phrase, 
 
 let shipped: FlowTopic[] | undefined;
 const library = (topics?: FlowTopic[]) => topics ?? (shipped ??= loadAppFlows());
+// How to work in an app by sight, as far as its topic tells.
+export function knowHow(app: string) {
+  const topic = library().find(({ ids }) => ids.includes(app));
+  return { hints: topic?.hints, recipes: topic?.recipes ?? [] };
+}
 // Reads the library while the process waits for its request.
 export const prepareAppFlows = () => { library(); };
 

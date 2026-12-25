@@ -19,18 +19,69 @@ struct VisualLabel {
             && frame.contains(CGPoint(x: other.frame.midX, y: other.frame.midY))
     }
 
-    static func recognize(_ image: CGImage, window: CGRect) throws -> [VisualLabel] {
+    // The texts in a picture of a window, line by line. It is read in columns side by side: read as a whole, a window as wide as a large screen gave
+    // 22 of its 130 texts, and most of those were wrong. A text where two columns meet belongs to the one that holds its middle.
+    static func recognize(_ image: CGImage, window: CGRect) async throws -> [VisualLabel] {
+        let count = (image.width + 1199) / 1200, step = image.width / count, shared = 120
+        let found = try await withThrowingTaskGroup(of: [VisualLabel].self) { columns in
+            for turn in 0..<count {
+                columns.addTask {
+                    let column = CGRect(x: turn * step, y: 0, width: min(step + shared, image.width - turn * step), height: image.height)
+                    let from = turn == 0 ? -1 : column.minX + CGFloat(shared) / 2, to = turn == count - 1 ? .infinity : column.maxX - CGFloat(shared) / 2
+                    guard let part = image.cropping(to: column) else { return [] }
+                    return try texts(in: part).filter { (from..<to).contains(column.minX + $0.box.midX) }.map { text, box in
+                        let place = box.offsetBy(dx: column.minX, dy: 0)
+                        let share = CGRect(x: place.minX / CGFloat(image.width), y: 1 - place.maxY / CGFloat(image.height),
+                                           width: place.width / CGFloat(image.width), height: place.height / CGFloat(image.height))
+                        return VisualLabel(text: text, frame: project(share, into: window))
+                    }
+                }
+            }
+            return try await columns.reduce(into: []) { $0 += $1 }
+        }
+        return found.sorted { (Int($0.frame.midY / 8), $0.frame.minX) < (Int($1.frame.midY / 8), $1.frame.minX) }
+    }
+
+    // What one picture says, each text with its place in pixels from the top left.
+    private static func texts(in image: CGImage) throws -> [(text: String, box: CGRect)] {
         // The quick way takes a tenth of the time and reads “Print plate” as “Pwint plats” on a screen with one pixel a point.
-        let request = VNRecognizeTextRequest()
+        let request = VNRecognizeTextRequest(), size = CGSize(width: image.width, height: image.height)
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: image).perform([request])
-        return (request.results ?? []).compactMap { observation in
-            guard let match = observation.topCandidates(1).first, match.confidence >= 0.5 else { return nil }
-            let text = match.string.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty, text.utf16.count <= 160, !AppControl.sensitive([text]) else { return nil }
-            return VisualLabel(text: text, frame: project(observation.boundingBox, into: window))
+        return (request.results ?? []).flatMap { observation -> [(text: String, box: CGRect)] in
+            guard let match = observation.topCandidates(1).first, match.confidence >= 0.5 else { return [] }
+            return pieces(match, in: project(observation.boundingBox, into: CGRect(origin: .zero, size: size)), of: image)
+                .filter { !$0.text.isEmpty && $0.text.utf16.count <= 160 && !AppControl.sensitive([$0.text]) }
         }
+    }
+
+    // A line as the texts it holds. The names in a row of menus are often read as one line. The boxes of its words touch each other whatever lies
+    // between them, so the picture tells: a gap without ink that is almost as wide as the line is high parts two texts. The space between two words
+    // of a text takes a third of that, and two thirds in the letters of an editor for code.
+    private static func pieces(_ line: VNRecognizedText, in whole: CGRect, of image: CGImage) -> [(text: String, box: CGRect)] {
+        let text = line.string, size = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let words = text.split(whereSeparator: \.isWhitespace).compactMap { word in
+            (try? line.boundingBox(for: word.startIndex..<word.endIndex)).map { (range: word.startIndex..<word.endIndex, box: project($0.boundingBox, into: size)) }
+        }
+        let area = whole.integral.intersection(size)
+        guard let first = words.first, words.count > 1, let gaps = image.cropping(to: area).flatMap(Sight.gaps) else {
+            return [(text.trimmingCharacters(in: .whitespacesAndNewlines), whole)]
+        }
+        var found = [first]
+        for word in words.dropFirst() {
+            // Words that run from right to left, or overlap, have no gap in this order.
+            let last = found[found.count - 1], between = last.box.maxX - 8 ..< max(last.box.maxX - 8, word.box.minX + 8)
+            let gap = gaps.map { (from: area.minX + CGFloat($0.lowerBound), to: area.minX + CGFloat($0.upperBound)) }
+                .first { $0.to - $0.from >= whole.height * 0.8 && between.overlaps($0.from..<$0.to) }
+            if let gap {
+                found[found.count - 1].box.size.width = max(1, gap.from - last.box.minX)
+                found.append((word.range, CGRect(x: gap.to, y: whole.minY, width: max(1, word.box.maxX - gap.to), height: whole.height)))
+            } else {
+                found[found.count - 1] = (last.range.lowerBound..<word.range.upperBound, last.box.union(word.box))
+            }
+        }
+        return found.map { (String(text[$0.range]), $0.box) }
     }
 
     // Several windows of one app can cover the same rectangle, such as two snapped to one half of the screen. The title
@@ -123,7 +174,7 @@ struct VisualLabel {
     static func read(pid: pid_t, frame: CGRect) async throws -> [VisualLabel] {
         let image = try await capture(pid: pid, frame: frame)
         try Task.checkCancellation()
-        return try recognize(image, window: frame)
+        return try await recognize(image, window: frame)
     }
 }
 

@@ -127,6 +127,21 @@ struct Sight {
         return right - left > 5 && bottom - top > 5
     }
 
+    // The columns of a picture of one line that hold no ink, as runs from left to right.
+    static func gaps(_ line: CGImage) -> [Range<Int>] {
+        guard let drawn = canvas(line, width: line.width, height: line.height), let data = drawn.data else { return [] }
+        let dots = data.assumingMemoryBound(to: UInt8.self), (width, height) = (line.width, line.height)
+        let empty = (0..<width).map { column in
+            let shades = (0..<height).map { Int(dots[($0 * width + column) * 4 + 1]) }
+            return shades.max()! - shades.min()! < 24
+        }
+        var runs: [Range<Int>] = [], from: Int?
+        for column in 0...width {
+            if column < width, empty[column] { from = from ?? column } else if let begin = from { runs.append(begin..<column); from = nil }
+        }
+        return runs
+    }
+
     // Whether a picture still shows around a place what another did, in the 160 by 100 points around it. A view that is being drawn finer and
     // finer looks the same in its large parts, and a menu that opened there does not.
     static func stands(_ place: Box, of size: CGSize, in one: CGImage, and other: CGImage) -> Bool {

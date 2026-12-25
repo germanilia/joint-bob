@@ -5,7 +5,7 @@ import { cleanTopic, rankTopics } from "../control-center/memory-store.js";
 import { save, settingsDatabase, value } from "../settings-store.js";
 import { appAliases, appRoutines, calendarCommands, calendarOf, chord, linkSchemes, matchFlow, namedApps, namedWebsites, otherSite, pageInFront, placedFlow, searchSite, siteHome, siteSearch, type FlowContext, type FlowMatch } from "./app-flows.js";
 import { browsers, drive, leansOn, looksUp, mediaPrefix, saidValues, searchedSite, searchPage, standardRoutines, type AskJev, type Drive } from "./driver.js";
-import { doingQuestion, folders, goesOnQuestion, heldQuestion, hereQuestion, linksQuestion, needsPageQuestion, nextWordsQuestion, panes, unfinishedQuestions, thresholds, wholeQuestion, windowValues, type App, type JevQuestion, type Routine } from "./driver-questions.js";
+import { doingQuestion, folders, goesOnQuestion, heldQuestion, hereQuestion, linksQuestion, needsPageQuestion, nextWordsQuestion, panes, settingsPageQuestion, settingsWorkQuestion, theirPanes, unfinishedQuestions, thresholds, wholeQuestion, windowValues, type App, type JevQuestion, type Routine } from "./driver-questions.js";
 import { GOOGLE_REALTIME_MODELS } from "./google-realtime.js";
 import { calendarRequest, periodIn, periodOf, type Period } from "./calendar.js";
 import { dictatedFields, dictation, sendsNow, withEnd } from "./dictation.js";
@@ -101,7 +101,7 @@ const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("keys"), target: bundleId, value: chord }),
   z.strictObject({ kind: z.literal("type"), target: bundleId, value: fieldValue.min(1), control: menuPath,
     options: z.array(menuPath).max(7).optional(), searchField: label.optional(), submit: z.boolean().optional(),
-    names: z.literal("folder").optional() }),
+    names: z.enum(["folder", "file"]).optional() }),
   z.strictObject({ kind: z.literal("link"), target: bundleId,
     value: z.string().max(1000).regex(new RegExp("^(?:" + linkSchemes.join("|") + "):[^\\s\\p{Cc}]*$", "u")) }),
   z.strictObject({ kind: z.literal("media"), target: z.literal("playback"), value: z.enum(["play", "pause", "toggle", "next", "previous"]) }),
@@ -109,7 +109,7 @@ const stepSchema = z.discriminatedUnion("kind", [
   // What every Mac offers, whichever app is open. The window is the one of the app in front.
   // `title` is what the person calls a window to close or to put away: one that has no such name stays.
   z.strictObject({ kind: z.literal("window"), target: z.literal("front"), value: z.enum(windowValues), title: label.optional() }),
-  z.strictObject({ kind: z.literal("settings"), target: z.string().regex(/^com\.apple\.[A-Za-z\d.-]{1,120}$/), value: label }),
+  z.strictObject({ kind: z.literal("settings"), target: z.string().regex(/^com\.apple\.[A-Za-z\d.-]{1,120}(?:\?[A-Za-z_]{1,40})?$/), value: label }),
   z.strictObject({ kind: z.literal("volume"), target: z.literal("output"), value: z.string().regex(/^(?:up|down|mute|unmute|\d{1,2}|100)$/) }),
   z.strictObject({ kind: z.literal("folder"), target: z.enum(folders) }),
   // With "window" only the window in front goes when the app has more than one.
@@ -745,6 +745,16 @@ function directSteps(text: string, prior?: BrowserStep, apps: DesktopApps = [], 
     prior = step.kind === "browser" ? step : undefined;
   }
   return steps;
+}
+
+// "… and then open my calendar": the request goes on with a job that begins with opening or showing something. Words that point back, such as "the
+// first one", need what was said before them.
+function lastJob(text: string): { before: string; job: string } | undefined {
+  const joined = [...text.matchAll(/,? (?:(?:then|and|also|next|after that),? )+(?=(?:open|launch|start|show|switch to|go to|bring up|pull up|take me to) )/gi)].at(-1);
+  if (!joined) return;
+  const job = text.slice(joined.index + joined[0].length);
+  const back = /\b(?:its?|that|this|those|these|them|there|here|ones?|first|second|next|last|newest|latest|results?)\b/i;
+  return back.test(job.replace(/\b(?:this|next|last) (?:week|month|year|weekend|morning|afternoon|evening)\b/gi, "")) ? undefined : { before: text.slice(0, joined.index), job };
 }
 
 async function findWorkflow(text: string, workflows: Workflow[], config: ProviderConfig, rank: typeof rankCandidates | undefined, signal?: AbortSignal) {
@@ -1782,6 +1792,8 @@ export async function resolveMasterRequest(
   const places: FlowContext = { apps: [...apps, ...have.filter(app => !mentioned.includes(app))], front: mac?.front, lastApp,
     site: mac?.site?.replace(/^www\./, ""), browser: namedBrowser(text) ?? (lastBrowser ?? prior)?.browser, works: mac?.browser, menu,
     page: mac?.bobPage ? "Joint Bob" : undefined,
+    // System Settings, when the Mac says that Bob can work there.
+    settings: mac?.systemApps?.find(app => app.name === "System Settings" && app.id !== undefined && (config.allowAllApps || config.allowedApps.includes(app.id)))?.id,
     calendar: mac?.weekStart === undefined ? undefined : { weekStart: mac.weekStart, open: (mac.open ?? []).map(app => app.id),
       own: mac.preferences?.find(item => item.key === "calendar-app")?.value },
     permits: id => config.allowAllApps || config.allowedApps.includes(id) };
@@ -1838,7 +1850,7 @@ export async function resolveMasterRequest(
     for (const step of windows.steps) onStep?.(step);
     route?.("Windows, by the wording");
     const plan = await resolveMasterRequest(windows.rest!, config, history, services, signal, lastBrowser, given, lastApp, progress, onStep, memory, route, menu, mac);
-    return { ...plan, steps: [...windows.steps, ...(plan.steps ?? [])] };
+    return { ...plan, ...(windows.steps.some(closes) ? { aside: undefined } : {}), steps: [...windows.steps, ...(plan.steps ?? [])] };
   }
   if (mac?.unfinished && !carriesOn.test(text)) {
     const flow = matchFlow(text, places);
@@ -1946,12 +1958,46 @@ export async function resolveMasterRequest(
     note?.("Jev is not sure of the words for: " + said.action);
   }
   // How likely Jev says yes to a question about this request. Nothing when Jev is not in use or gives no answer in time.
-  async function likely(question: JevQuestion, state: object): Promise<number | undefined> {
+  async function judged(question: JevQuestion, state: object) {
     if (config.decision.provider !== "jev") return;
     const patience = AbortSignal.timeout(2_000), waiting = signal ? AbortSignal.any([signal, patience]) : patience;
     const ask = services?.jev ?? (async (state, questions) => (await import("./providers.js")).askJev(config.decision, state, questions, waiting));
     const answers = await ask({ request: whole ?? text, ...state }, { sure: question }).catch(() => { signal?.throwIfAborted(); return undefined; });
-    return answers && (answers.sure as { noul: number }).noul;
+    return answers?.sure;
+  }
+  const likely = async (question: JevQuestion, state: object) => (await judged(question, state) as { noul: number } | undefined)?.noul;
+  // A place Bob does not work in: it has taken the person there, and says the rest is theirs.
+  const yours = (place: string) => "The rest is inside " + place + ", and that part is yours.";
+  // Whether Bob can work on the page of System Settings that a step opens. The others stay with the person.
+  const settingsPage = (step?: Step) => step?.kind === "settings" && places.settings !== undefined && !theirPanes.has(step.value);
+  const inSettings = (step?: Step) => step?.kind === "operate" && step.target === places.settings;
+  // Work in System Settings happens on one page, and Bob sees none of the others. When no step opens it first, Jev says which one it is, or that it is
+  // the one in front. Without that there is no plan. "Turn on dark mode" wants more than the page, and "open the display settings" does not.
+  async function withSettings(steps: Step[]): Promise<{ steps: Step[]; reply?: string } | undefined> {
+    const begins = places.settings ? steps.findIndex(step => step.kind === "settings" || inSettings(step)) : -1;
+    if (begins < 0) return { steps };
+    if (inSettings(steps[begins])) {
+      const said = await judged(settingsPageQuestion, {}) as { choice: string; confidence: number } | undefined;
+      if (!said) return;
+      const { choice, confidence } = said;
+      if (choice !== "none" && confidence >= thresholds.settingsPage) {
+        steps = [...steps.slice(0, begins), { kind: "settings", target: panes[choice], value: choice }, ...steps.slice(begins + 1)];
+      } else if (front?.id !== places.settings) return;
+    }
+    let reply: string | undefined;
+    const made = await Promise.all(steps.map(async (step, index): Promise<Step[]> => {
+      const about = (other: Step) => other.kind === "settings" || inSettings(other);
+      const page = inSettings(step) ? steps.slice(0, index).reverse().find(about) : step;
+      const works = inSettings(step) || step.kind === "settings" && !inSettings(steps.slice(index + 1).find(about))
+        && (await likely(settingsWorkQuestion, { page: step.value }) ?? 0) >= thresholds.settingsWork;
+      if (!works || !page) return [step];
+      if (page.kind === "settings" && !settingsPage(page)) {
+        reply = yours("System Settings");
+        return inSettings(step) ? [] : [step];
+      }
+      return inSettings(step) ? [step] : [step, { kind: "operate", target: places.settings!, goal: whole ?? text }];
+    }));
+    return { steps: made.flat(), ...(reply ? { reply } : {}) };
   }
   // The search of a website by its name: what Bob calls the website, and the page that shows the results for some words.
   function searchOf(name: string) {
@@ -2095,9 +2141,11 @@ export async function resolveMasterRequest(
   const installed = [...apps, ...(mac?.systemApps ?? [])].map(app => app.name).concat(mac?.named ?? []).flatMap(appNames).concat(apps.flatMap(called));
   const missing = (step: Step) => step.kind === "open" && !installed.includes(normalize(step.target));
   const everyApp = [...apps, ...(mac?.systemApps ?? []).filter(app => !apps.some(({ name }) => name === app.name)).map(app => ({ id: "", active: false, ...app }))];
+  // What the Mac itself does, whichever app is in front.
+  const ofMac = (flow: FlowMatch) => !flow.said && flow.steps.every(step => ["folder", "settings", "volume", "media", "window"].includes(step.kind) || inSettings(step));
   const steps = (/^run .+ with /i.test(text) ? undefined : directSteps(previous ? spokenCommand(previous.text) : text, lastBrowser ?? prior, everyApp, mailApp, part => {
     const flow = matchFlow(part, places);
-    return flow && !flow.said && flow.steps.every(step => ["folder", "settings", "volume", "media"].includes(step.kind)) ? flow.steps : undefined;
+    return flow && ofMac(flow) && flow.steps.every(step => step.kind !== "window") ? flow.steps : undefined;
   }))?.map(step => {
     // "Open Etsy" is the website when this Mac has no app of that name.
     const home = mac && missing(step) ? siteHome(normalize(step.target)) : undefined;
@@ -2117,6 +2165,22 @@ export async function resolveMasterRequest(
   // "Continue" after "scroll down" scrolls on, and is no command for the music.
   const scrolling = scrollMore.test(normalize(text)) && priorRequest !== undefined && scrollRequest(normalize(spokenCommand(priorRequest))) !== undefined;
   const asked = scrolling ? undefined : matchFlow(text, places);
+  // "Set a higher resolution and then open my calendar": what the rules can read at the end, with nothing in front, is a job of its own. The rest is
+  // planned without it, and no model leaves either out.
+  const parted = mac && !steps && !navigation && (!asked || asked.said) ? lastJob(text) : undefined;
+  if (parted) {
+    const alone = given.map(app => ({ ...app, active: false })), local = { provider: "local" as const };
+    const end = await resolveMasterRequest(parted.job, { ...config, planner: { ...config.planner, ...local }, decision: { ...config.decision, ...local } }, [], services, signal, lastBrowser, alone, undefined, undefined, undefined, memory, undefined, undefined,
+      { ...mac, front: undefined, site: undefined, bobPage: undefined, unfinished: undefined, heldLinks: undefined, writing: undefined, drawn: undefined, rules: true });
+    if (end.steps?.length && !end.reply) {
+      const plan = await resolveMasterRequest(parted.before, config, history, services, signal, lastBrowser, given, lastApp, progress, onStep, memory, route, menu, mac);
+      if (!plan.steps?.length && (!plan.reply || mac!.rules || mac!.ahead)) return plan;
+      route?.("Then a job of its own: " + parted.job);
+      // It is done beside other work only when both parts can be.
+      const { fallback, aside, ...made } = plan;
+      return { ...made, steps: [...(plan.steps ?? []), ...end.steps], ...(aside && end.aside ? { aside } : {}), ...(!fallback && end.fallback ? { fallback: end.fallback } : {}) };
+    }
+  }
   // Right after a dictated sentence the next one needs no "say" before it. An app or a command by its name goes before.
   const searchesWeb = steps?.length === 1 && steps[0]!.kind === "browser" && URL.parse(steps[0]!.target)?.search;
   if (mac?.writing?.field === "text" && mac.writing.text && !mac.unfinished && (!steps || searchesWeb) && (!asked || asked.said) && !navigation && !mac.rules
@@ -2166,7 +2230,7 @@ export async function resolveMasterRequest(
   // rules alone must not commit to the app in front.
   // "In my calendar, create …" says once more where that is.
   const placeless = (item: Preference) => text.replace(new RegExp("^(?:in|on|from|using) (?:my |the )?(?:" + plainWords(item).join("|") + ")(?: app)?,? ", "i"), "");
-  if (defaults.length + online.length && !navigation && !steps && !explicit
+  if (defaults.length + online.length && !navigation && !steps && !explicit && !(asked && ofMac(asked))
       && !namedBrowser(text) && !requestedWebsites(text).length && !/^run /i.test(text)) {
     const usual = [...defaults, ...online].map(choice => choice.item), choice = JSON.stringify([text, usual]);
     if (mac?.rules && !answers.has(choice)) return {};
@@ -2323,7 +2387,8 @@ export async function resolveMasterRequest(
   }
   // The other apps of the flow library on this Mac. The planning model is told, so "start a timer" finds Clock.
   const otherApps = config.allowAllApps && config.planner.provider !== "local"
-    ? (mac?.have ?? []).filter(app => !browsers[app.name.toLowerCase()] && ![...desktopApps, ...openApps].some(known => known.id === app.id)) : [];
+    ? [...(mac?.have ?? []).filter(app => !browsers[app.name.toLowerCase()]), ...(places.settings ? [{ name: "System Settings", id: places.settings }] : [])]
+      .filter(app => ![...desktopApps, ...openApps].some(known => known.id === app.id)) : [];
   const target = desktopTarget(text, desktopApps, lastApp);
   // A destination can come before a final instruction, such as "leave the calendar unchanged".
   const severalApps = namedDestinations(text, desktopApps).length > 1;
@@ -2429,6 +2494,10 @@ export async function resolveMasterRequest(
   // other request there the seconds the planning model takes to say no.
   let mayDo: string[] | undefined;
   async function insideApp(id: string, name?: string): Promise<Plan | undefined> {
+    if (id === places.settings) {
+      const made = await withSettings([{ kind: "operate", target: id, goal: text }]);
+      return made && via("Work in System Settings", made);
+    }
     const flow = await reading(placedFlow(text, id, places));
     if (flow) return builtFlow(flow);
     if (config.planner.provider === "local") return { reply: "Choose a planning model in Settings → Bob Master to work inside apps." };
@@ -2456,16 +2525,22 @@ export async function resolveMasterRequest(
     const held: Step[] = [];
     let open = earlier !== undefined && outcome?.role === "assistant" && earlier.text.length + text.length < 5_900;
     // Whether Jev says the words can be carried out on the page the earlier request opened, and whether they ask for nothing.
-    let shown = false, remark = false;
+    let shown = false, over = false, remark = false;
     const leaning = !open ? Promise.resolve(false)
-      : (ontoDrawing ? ontoIt(ask) : leansOn(earlier!.text.slice(0, 600), outcome!.text, text, ask)).catch(() => ({ leans: false, shown: false, remark: false })).then(answer => {
-        ({ leans, shown, remark } = answer);
+      : (ontoDrawing ? ontoIt(ask) : leansOn(earlier!.text.slice(0, 600), outcome!.text, text, ask)).catch(() => ({ leans: false, shown: false, over: false, remark: false })).then(answer => {
+        ({ leans, shown, over, remark } = answer);
         open = false;
         if (!leans && !remark) for (const step of held.splice(0)) onStep?.(step);
       });
     // Words that begin on a website Bob knows wait for the whole answer: "in Gmail, reply to the email" opened Mail first.
     const begun = steps ? undefined : beginsOnSite(text);
-    const emit = onStep && !begun ? (step: Step) => { if (open) held.push(step); else if (!leans && !remark) onStep(step); } : undefined;
+    // What follows a page of System Settings waits for the plan: work on that page comes before it.
+    let onSettings = false;
+    const emit = onStep && !begun ? (step: Step) => {
+      if (onSettings) return;
+      onSettings = settingsPage(step);
+      if (open) held.push(step); else if (!leans && !remark) onStep(step);
+    } : undefined;
     // Jev also says whether the whole request stays inside one app: the one the rules read it as, or the one in front.
     const [drove] = await Promise.all([
       jevDrive(text, mac, apps, routines, ask, emit, inApp ? desktopApps.find(app => app.id === target)?.name : front?.name), leaning]);
@@ -2478,8 +2553,9 @@ export async function resolveMasterRequest(
     if (leans) {
       route?.("These words carry on the request before them");
       // Bob works on the two as one request: what was asked, then what was said after. Read alone, a correction such
-      // as "try searching just for Dana" went into the app's own search, measured with gpt-realtime-2.1.
-      whole = earlier!.text + "\nThe person then said: " + text;
+      // as "try searching just for Dana" went into the app's own search, measured with gpt-realtime-2.1. An order after a
+      // question that has its answer stands alone, with the conversation beside it.
+      if (!over) whole = earlier!.text + "\nThe person then said: " + text;
       if (mac.browser && (lastApp === mac.browser || !lastApp && lastBrowser) && config.planner.provider !== "local") {
         const change = switchPage(earlier!.text, text, places);
         if (change) return via("Carry the task to another website", change);
@@ -2496,7 +2572,7 @@ export async function resolveMasterRequest(
       const samePage = shown && !outcome!.text.startsWith("Stopped:") && !navigate && (!lastApp || lastApp === mac.browser) && front?.id === mac.browser
         && opened !== undefined && opened.target !== "default" && new URL(opened.target).hostname === mac.site;
       if (front && ((!front.browser && front.id === lastApp) || samePage) && !namesAnotherApp(front.id) && config.planner.provider !== "local") {
-        return { request: whole, steps: [{ kind: "operate", target: front.id, goal: whole }] };
+        return { ...(whole ? { request: whole } : {}), steps: [{ kind: "operate", target: front.id, goal: whole ?? text }] };
       }
     }
     // "Take a note about this article" is about the page in front, and the note is not in it.
@@ -2517,9 +2593,10 @@ export async function resolveMasterRequest(
     const last = drove.steps.at(-1);
     const covered = drove.inside && last?.kind === "operate" && last.goal === text && !namesAnotherApp(last.target);
     if ((drove.finished || searched || covered) && !leans) {
-      const flow = picked as FlowMatch | undefined;
+      const flow = picked as FlowMatch | undefined, made = await withSettings(drove.steps) ?? { steps: drove.steps };
+      const reply = drove.reply ?? made.reply;
       return via(flow ? "A built-in flow, chosen by Jev: " + flow.name : relearned ? "A flow Bob learned, chosen by Jev: " + relearned : "Standard actions, chosen by Jev",
-        { ...(drove.steps.length ? { steps: appWork(drove.steps, text, places).steps } : {}), ...(drove.reply ? { reply: drove.reply } : {}),
+        { ...(drove.steps.length ? { steps: appWork(made.steps, text, places).steps } : {}), ...(reply ? { reply } : {}),
           ...(flow ? { flow: flow.name, ...(flow.fallback ? { fallback: flow.fallback } : {}) } : {}) });
     }
     if (!leans) route?.("Jev passed it on: " + drove.why);
@@ -2554,27 +2631,30 @@ export async function resolveMasterRequest(
   // further down, once the planning model has seen what is left.
   const opened = (mac?.systemApps ?? []).flatMap(({ id, name }) => id && (config.allowAllApps || config.allowedApps.includes(id)) ? [{ id, name }] : []);
   const page = taken?.steps.at(-1)!.kind === "browser";
-  const workplace = taken && !page ? [...desktopApps, ...opened, ...openApps].find(app => app.name === taken.app) : undefined;
+  // In System Settings Bob works on the page Jev opened, unless that one is for the person alone.
+  const settled = taken?.app !== "System Settings" || settingsPage(taken.steps.at(-1));
+  const workplace = taken && !page && settled ? [...desktopApps, ...opened, ...openApps].find(app => app.name === taken.app) : undefined;
   // "Inside" places only the next step. Leave any work beyond that app to the planner.
   // "Write a summary of this article in TextEdit": Jev sees that this leaves the app. All it leaves for is the page to
   // read, and with nothing else asked for the planning model has nothing to add.
   const readsPage = mac?.site !== undefined && onlyReads(text);
-  const goesFurther = workplace && (namesAnotherApp(workplace.id) || (elsewhere && !readsPage && workplace.id === (inApp ? target : front?.id)));
+  // "Turn on night shift and open Notes" goes on in another place than the page of System Settings that is open now.
+  const goesOn = async () => (await likely(goesOnQuestion, { place: taken!.done.at(-1)!.replace(/^Opened (?:the app )?/, "") }) ?? 0) >= thresholds.goesOn;
+  const goesFurther = workplace && (namesAnotherApp(workplace.id) || (elsewhere && !readsPage && workplace.id === (inApp ? target : front?.id))
+    || (workplace.id === places.settings && await goesOn()));
   if (taken && workplace && !goesFurther && (taken.inside || (taken.act && taken.steps.length === 1 && taken.steps[0].kind === "open"))) {
     route?.("Work inside " + workplace.name);
     if (config.planner.provider === "local") return { steps: taken.steps, reply: "Choose a planning model in Settings → Bob Master to work inside apps." };
     return appWork([...taken.steps, { kind: "operate", target: workplace.id, goal: text }], text, places, writes);
   }
-  // An app Bob does not work in, such as System Settings: Bob has taken the person there, and says the rest is theirs.
+  // A place Bob does not work in, such as a page of System Settings that is for the person alone: Bob has taken them there, and says the rest is theirs.
   // What is left after a web page goes to the planning model, which can work on in that page or put its results
   // into a spreadsheet.
-  const yours = (place: string) => "The rest is inside " + place + ", and that part is yours.";
   // What else they asked for is still Bob's: "turn on dark mode and open Spotify".
   let theirs: string | undefined;
   if (taken?.inside && !page && !workplace) {
     theirs = yours(taken.app);
-    const place = taken.done.at(-1)!.replace(/^Opened (?:the app )?/, "");
-    if ((await likely(goesOnQuestion, { place }) ?? 0) < thresholds.goesOn) return via("Standard actions, chosen by Jev", { steps: taken.steps, reply: theirs });
+    if (!await goesOn()) return via("Standard actions, chosen by Jev", { steps: taken.steps, reply: theirs });
   }
   if (inApp && !severalApps && !taken && (!elsewhere || readsPage) && !leans) {
     const inside = desktopApps.find(app => app.id === target);
@@ -2650,7 +2730,12 @@ export async function resolveMasterRequest(
     // Bob gives the work in an app the person's own words, so a goal the model left out is not missed, and one it gave
     // an app or a page to open is that of the work after it there: measured with gemini-4-live on 5 of about 60 plans
     // that were right.
-    if (raw.kind === "operate") raw.goal ??= text;
+    const known = (as: "id" | "name") => [...desktopApps, ...openApps, ...otherApps].find(app => app[as] === raw.target);
+    // The app is told by its bundle ID, and the model gives its name at times.
+    if (raw.kind === "operate") {
+      raw.goal ??= text;
+      raw.target = known("name")?.id ?? raw.target;
+    }
     // Its value says all of it, and the model gives it a goal as well at times.
     if (raw.kind === "draw") delete raw.goal;
     delete raw.people;
@@ -2659,11 +2744,21 @@ export async function resolveMasterRequest(
     // An app opens by its name. The model may give its bundle ID, or leave it to the work after it to say which app.
     if (raw.kind === "open") {
       raw.target ??= works[0]?.target;
-      raw.target = [...desktopApps, ...openApps, ...otherApps].find(app => app.id === raw.target)?.name ?? raw.target;
+      raw.target = known("id")?.name ?? raw.target;
+      // "… and then open my calendar": the app they use for it opens with its calendar, and not with the mail it shows first.
+      const words = defaults.filter(({ app }) => app.name === raw.target && !works.some(step => step.target === app.id))
+        .flatMap(({ item, app }) => plainWords(item).map(word => ({ word, app })));
+      const said = words.find(({ word }) => new RegExp("\\b(?:my|the) " + word + "\\b", "i").test(text));
+      const flow = said && placedFlow("open my " + said.word, said.app.id, places);
+      if (flow) {
+        picked = flow;
+        for (const step of flow.steps) fromFlows.add(stepKey(step));
+        return flow.steps;
+      }
     }
     // The page the model picked opens in the browser the person named, if they named one.
-    const picked = browserActions.filter(step => step.kind === "browser" && step.target === raw.target);
-    if (raw.kind === "browser" && !("browser" in raw || "goal" in raw) && picked.length === 1) return picked;
+    const listed = browserActions.filter(step => step.kind === "browser" && step.target === raw.target);
+    if (raw.kind === "browser" && !("browser" in raw || "goal" in raw) && listed.length === 1) return listed;
     const search = z.strictObject({ kind: z.literal("search"), site: site.default("google"), query: words }).safeParse(raw);
     if (search.success) {
       const page = searchable(search.data.query) ? searchAction("search " + search.data.site + " for " + search.data.query, working, lastBrowser ?? prior) : undefined;
@@ -2748,6 +2843,9 @@ export async function resolveMasterRequest(
   function validate(step: Step) {
     if (fromFlows.has(stepKey(step))) return;
     if (step.kind === "bob" && step.target === "navigate" && !copied(step.value)) throw new Refused("the place in Joint Bob has to be in words of the request.");
+    if (step.kind === "bob" && step.target !== "new-conversation" && /^(?:please )?(?:start|begin|create|make|build|add|set up) /i.test(text) && !/\bbob\b/i.test(text)) {
+      throw new Refused("Joint Bob only shows what is there already. Something new, such as a project, is made in the app in front with one operate step.");
+    }
     if (step.kind === "exportLinks" && !tables.has(stepKey(step))) throw new Refused("links are taken with a collect.");
     if (["shortcut", "inbox", "readWindow", "guide", "overlay", "press", "set", "expect", "menu", "scroll", "keys", "type", "link", "media", "erase", "calendar", "dictate", ...(mac?.drawn ? [] : ["draw"])].includes(step.kind)) {
       throw new Refused('"' + step.kind + '" is no step described above. Work inside a window is one operate step.');
@@ -2759,6 +2857,7 @@ export async function resolveMasterRequest(
       option.kind === "browser" && option.target === step.target && option.browser === step.browser && option.goal === step.goal)) {
       throw new Refused("an address is opened only with a search, a site, a flow or an exact copy of an object from browserActions.");
     }
+    if (step.kind === "operate" && step.target === places.settings) return;
     if (step.kind === "operate" && step.target !== mac?.browser && !allowedApps.includes(step.target) && ![...openApps, ...otherApps].some(app => app.id === step.target)) {
       // Asked to look for typos, the model made up the bundle ID of a Word by Apple.
       if (config.allowAllApps) throw new Refused("the app of an operate step has to be a bundle ID of desktopApps, allowedApps or otherApps, or the one supplied as browser.",
@@ -2823,6 +2922,13 @@ export async function resolveMasterRequest(
     }));
     return read.flat();
   }
+  // The plan with the reading and the work in System Settings it leaves out.
+  async function complete(made: ReturnType<typeof checkedPlan>) {
+    const full = await withSettings(await withReading(made.steps!));
+    if (!full) throw new Refused("work in System Settings needs the settings step that opens its page before it.", "Name the page of System Settings this is on.");
+    const reply = made.reply ?? full.reply;
+    return { ...made, steps: full.steps, ...(reply ? { reply } : {}) };
+  }
   async function fromModel() {
     const ask = (note = "") => plan(config.planner, `${format}\n${plannerRules}${mac?.drawn ? drawingRule : ""}${preferences.length ? preferenceRules : ""}${pages}${note}\n${context}`, signal, true, streaming ? send : undefined, undefined, streaming ? undefined : "plan");
     // `doubted` is an answer Bob can carry out and Jev has his doubts about. It stands when no better one comes.
@@ -2842,7 +2948,7 @@ export async function resolveMasterRequest(
       if (!issued.size && made.steps.some(step => step.kind === "exportLinks") && (await likely(linksQuestion, {}) ?? 1) < thresholds.links) {
         throw new Refused("a collect only takes links with their titles, and the person wants something the page says. Read that with an operate step for BROWSER on the page, and put it where it goes with an operate step for that app.");
       }
-      return { ...made, steps: await withReading(made.steps) };
+      return await complete(made);
     } catch (error) {
       // A step that came ahead of the refused plan has run. Work in the app's window needs no plan.
       if (!(error instanceof Refused) || issued.size || window) throw error;
@@ -2851,7 +2957,7 @@ export async function resolveMasterRequest(
       const last = answer === undefined ? "" : " " + JSON.stringify(answer).slice(0, 600);
       const again = ask(`\nYour last plan${last} was refused: ${error.tell} Return another plan.`).then(checkedPlan);
       const made = await (doubted ? again.catch(() => { signal?.throwIfAborted(); return doubted!; }) : again);
-      return made.steps ? { ...made, steps: await withReading(made.steps) } : made;
+      return made.steps ? complete(made) : made;
     }
   }
   // The steps of the planning model's answer, each of them checked here.
@@ -2872,7 +2978,7 @@ export async function resolveMasterRequest(
     // Bob has a browser to work in.
     if (taken && planned.success && !planned.data.steps.length) {
       if (taken.inside && page && mac?.browser) return { steps: [...taken.steps, { kind: "operate", target: mac.browser, goal: text }] };
-      return { steps: taken.steps, ...(taken.inside ? { reply: yours(page ? "the web page" : taken.app) } : {}) };
+      return { steps: taken.steps, ...(taken.inside && !settingsPage(taken.steps.at(-1)) ? { reply: yours(page ? "the web page" : taken.app) } : {}) };
     }
     const made = planned.success ? planned.data.steps.flatMap(modelSteps) : undefined;
     const parsed = replySchema.safeParse(made ? { ...planned.data, steps: made } : result);
@@ -2921,7 +3027,7 @@ export async function resolveMasterRequest(
       : !fromFlows.has(stepKey(step)) ? { kind: "operate" as const, target: step.target, goal: whole ?? text }
       : whole ? { ...step, goal: whole } : step)]
       // The plan may start with the app Jev just opened, or with the work his flow ends with. Keep a return to it after other work.
-      .filter((step, i, steps) => step.kind !== "open" && step.kind !== "operate" || i === 0 || stepKey(step) !== stepKey(steps[i - 1]));
+      .filter((step, i, steps) => !["open", "operate", "settings"].includes(step.kind) || i === 0 || stepKey(step) !== stepKey(steps[i - 1]));
     const flow = picked as FlowMatch | undefined, learned = relearned as string | undefined;
     if (fromFlows.size) route?.("With a flow Bob knows: " + (flow?.name ?? learned));
     // A built-in flow that is the whole plan keeps its name and the work in the window that stands in for it.

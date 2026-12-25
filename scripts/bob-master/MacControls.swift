@@ -216,10 +216,11 @@ extension Desktop {
 
     func openSettings(_ step: Step) throws -> String {
         // A saved workflow can hold anything, so the page's identifier is checked again here.
-        guard step.target.wholeMatch(of: #/com\.apple\.[A-Za-z0-9.-]{1,120}/#) != nil,
-              let page = URL(string: "x-apple.systempreferences:" + step.target), NSWorkspace.shared.open(page) else {
-            throw MasterError("Could not open that page of System Settings.")
-        }
+        guard step.target.wholeMatch(of: #/com\.apple\.[A-Za-z0-9.-]{1,120}(\?[A-Za-z_]{1,40})?/#) != nil,
+              let page = URL(string: "x-apple.systempreferences:" + step.target) else { throw MasterError("Could not open that page of System Settings.") }
+        let place = step.target.split(separator: "?")
+        MacSettings.asked = (String(place[0]), place.count > 1, Date(), settingsTitle())
+        guard NSWorkspace.shared.open(page) else { throw MasterError("Could not open that page of System Settings.") }
         return "Opened \(step.value ?? "the page") in System Settings."
     }
 

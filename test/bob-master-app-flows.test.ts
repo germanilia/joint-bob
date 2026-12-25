@@ -39,6 +39,7 @@ const mac = topic("mac", { app: "This Mac", scope: "mac", flows: [
 ] });
 const any = topic("any-app", { app: "The app in front", scope: "front", flows: [
   { id: "undo", say: "Undo the last change", phrases: ["undo [it|that]"], steps: [{ menu: ["Edit → Undo"], keys: "cmd+z" }] },
+  { id: "rename", say: "Give the document another name", front: true, phrases: ["rename [document|it] to {input}"], steps: [{ type: "{{input}}", via: ["File → Rename"], submit: true }] },
 ] });
 const library = [any, club, films, mac, pad, tunes];
 const player = { id: "org.test.Tunes", name: "Tunes", active: false };
@@ -130,6 +131,10 @@ test("flows of the Mac and of whichever app is in front", () => {
   assert.equal(find("undo that", at([other])), undefined);
   assert.equal(find("undo that", at([other], { menu: ["Edit → Undo Typing"] })), undefined);
   assert.equal(find("undo that", at([], listed)), undefined);
+  // So does one that takes words, by the command that opens the field for them.
+  assert.deepEqual(find("Rename this document to Harbour plan", at([other], { menu: ["File → Rename…"] }))?.steps,
+    [{ kind: "type", target: other.id, control: "File → Rename", value: "Harbour plan", submit: true }]);
+  assert.equal(find("Rename this document to Harbour plan", at([other], listed)), undefined);
   // Two topics that fit equally well leave the choice to Jev.
   assert.equal(matchFlow("next song", at([]), [mac, { ...mac, name: "mac-too" }]), undefined);
 });
@@ -352,13 +357,13 @@ function saying(phrase: string, pick: number, full: boolean): string {
 const sayings = (phrase: string) => [...new Set([0, 1, 2, 3, 4, 5, 6, 7].flatMap(pick => [saying(phrase, pick, false), saying(phrase, pick, true)]))];
 
 // Every menu command the topic's flows name: the menus of an app that has them all.
-const commandsOf = (topic: FlowTopic) => topic.flows.flatMap(flow => flow.steps.flatMap(step => "menu" in step ? step.menu : []));
+const commandsOf = (topic: FlowTopic) => topic.flows.flatMap(flow => flow.steps.flatMap(step => "menu" in step ? step.menu : "type" in step ? [step.via].flat() : []));
 
 // Where a topic's own app is in front.
 function home(topic: FlowTopic): FlowContext {
   const works = "com.apple.Safari";
   if (topic.scope === "front") return at([{ id: "org.test.Front", name: "Front", active: true }], { menu: commandsOf(topic) });
-  if (topic.scope === "mac") return at([]);
+  if (topic.scope === "mac") return at([], { settings: "com.apple.systempreferences" });
   if (topic.ids.length) return at([{ id: topic.ids[0], name: topic.app, active: true }], { front: topic.app, works });
   return at([], { front: topic.sites.length ? "Safari" : topic.app, site: topic.sites[0], works });
 }
@@ -381,7 +386,7 @@ function stepProblems(topic: FlowTopic, flow: FlowTopic["flows"][number]): strin
     if (shortcut && (shortcut.endsWith("+q") || shortcut === "cmd+opt+escape")) found.push(`"${shortcut}" quits, locks or logs out`);
     if ("link" in step && !linkSchemes.some(scheme => step.link.startsWith(scheme + ":"))) found.push(`"${step.link}" is not a link of ${linkSchemes.join(", ")}`);
     const kind = Object.keys(step).find(key => !["keys", "stay", "else", "via", "submit"].includes(key)) ?? "keys";
-    const allowed = topic.scope === "mac" ? ["media", "volume", "window", "folder", "settings"]
+    const allowed = topic.scope === "mac" ? ["media", "volume", "window", "folder", "settings", "work"]
       : topic.scope === "front" ? ["menu", "keys", "type"]
       : own ? ["menu", "keys", "type", "link", "open", "work", "media", "page"] : ["page", "work", "bob", "view"];
     if (!allowed.includes(kind)) found.push(`a "${kind}" step does not belong in ${own ? "an app's" : topic.scope === "app" ? "a website's" : "this"} topic`);
@@ -436,7 +441,7 @@ function topicProblems(topic: FlowTopic): string[] {
   }
   for (const flow of topic.flows) {
     const problems = [...stepProblems(topic, flow), ...flow.phrases.flatMap(phrase => phraseProblems(topic, flow, phrase))];
-    if ((flow.front !== undefined || flow.anywhere) && topic.scope !== "app") problems.push("front and anywhere are for an app's topic");
+    if (flow.anywhere && topic.scope !== "app" || flow.front !== undefined && topic.scope === "mac") problems.push("front and anywhere are for an app's topic");
     // What a native app offers can be asked for from anywhere, and so can a place in Joint Bob, which Bob opens itself.
     if (flow.anywhere && !own && !flow.steps.every(step => "bob" in step || "view" in step)) problems.push("anywhere needs an installed app");
     const slots = new Set(flow.phrases.flatMap(phrase => [...phrase.matchAll(/\{([a-z]+)(?::digits)?\}/g)].map(match => match[1])));
@@ -495,7 +500,7 @@ test("no two apps of the library answer to the same name or the same words", () 
   const away = (entry: FlowTopic) => at([...entry.ids.slice(0, 1).map(id => ({ id, name: entry.app, active: false })), front], { works: "com.apple.Safari" });
   // A Mac that has every app of the library, with another app in front whose menus hold every general command.
   const full = at([...shipped.flatMap(entry => entry.ids.slice(0, 1).map(id => ({ id, name: entry.app, active: false }))), front],
-    { works: "com.apple.Safari", menu: shipped.filter(entry => entry.scope === "front").flatMap(commandsOf) });
+    { works: "com.apple.Safari", settings: "com.apple.systempreferences", menu: shipped.filter(entry => entry.scope === "front").flatMap(commandsOf) });
   for (const entry of shipped) {
     for (const flow of entry.flows) {
       for (const phrase of flow.phrases) {

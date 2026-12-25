@@ -301,14 +301,14 @@ test("the calendar is the app the person uses, not the one of macOS that is call
 
 // What the person uses for an app or a website by the kept preferences. Jev says which kind of app a request is for. `page` is the address
 // in front, and `opened` the one Bob opened last.
-async function forUsual(text: string, preferences: typeof usual, kind = "", page?: string, opened?: string) {
+async function forUsual(text: string, preferences: typeof usual, kind = "", page?: string, opened?: string, otherJob = 0.02, steps?: object[]) {
   const told = ownApps({ text, front: "TextEdit", have: [...system, have[0]], systemApps: system }, preferences);
   const plan = await resolveMasterRequest(text, { ...settings, allowAllApps: true }, [], {
-    plan: async () => assert.fail("asked the planning model for “" + text + "”"), rank: async () => undefined,
+    plan: async () => steps ? { steps } : assert.fail("asked the planning model for “" + text + "”"), rank: async () => undefined,
     jev: async state => {
       const { defaults } = state as { defaults?: string[] };
       if (!kind || !defaults) throw new Error("No other decisions");
-      return Object.fromEntries(defaults.map((name, index) => ["app" + index, { noul: name.startsWith(kind) ? 0.95 : 0.02 }]));
+      return { otherJob: { noul: otherJob }, ...Object.fromEntries(defaults.map((name, index) => ["app" + index, { noul: name.startsWith(kind) ? 0.95 : 0.02 }])) };
     },
   }, undefined, opened ? { kind: "browser", target: opened } : undefined, [], undefined, undefined, undefined, [], undefined, undefined,
   { ...told, browser: "com.apple.Safari", preferences, ...(page ? { site: new URL(page).hostname } : {}) });
@@ -320,6 +320,17 @@ test("what is called a calendar or mail opens in the app the person uses, at tha
   for (const text of ["open mail", "go to my mail", "open my email"]) assert.deepEqual(await forUsual(text, usual), ["menu View → Go To → Mail"], text);
   assert.deepEqual(await forUsual("open my notes", usual), ["open Notes"]);
   assert.deepEqual(await forUsual("in my calendar, create an event tomorrow at ten called standup", usual, "calendar"), ["menu File → New → Event", "operate com.microsoft.Outlook"]);
+});
+
+test("a job beside the one in the app the person uses is not left out", async () => {
+  // The rules read both.
+  const calendar = "menu View → Go To → Calendar";
+  assert.deepEqual(await forUsual("open the wifi settings and then open my calendar", usual, "calendar"), ["settings com.apple.wifi-settings-extension", calendar]);
+  assert.deepEqual(await forUsual("turn the volume down and go to my email", usual, "email"), ["volume output", "menu View → Go To → Mail"]);
+  // Jev says that there is another job, and the planning model gets all of it. It names the app alone, which opens at what they asked to see.
+  const both = "open my calendar and play some jazz", plan = [{ kind: "open", target: "Microsoft Outlook" }, { kind: "open", target: "Notes" }];
+  assert.deepEqual(await forUsual(both, usual, "calendar", undefined, undefined, 0.9, plan), [calendar, "open Notes"]);
+  assert.deepEqual(await forUsual(both, usual, "calendar", undefined, undefined, 0.3), ["operate com.microsoft.Outlook"]);
 });
 
 test("a website can be what the person uses for their mail or their calendar", async () => {

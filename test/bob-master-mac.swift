@@ -1,6 +1,19 @@
 import AppKit
 import ApplicationServices
 
+// The window a scenario works in, and the one in it that has the keyboard: a dialog, or the window itself.
+@MainActor var fixtureWindow: NSWindow?
+@MainActor var shownWindow: NSWindow? { fixtureWindow?.attachedSheet ?? fixtureWindow }
+
+// A part of an app whose handler fails. Who asked it gets an error.
+func refuse(_ reason: String) {
+    #if IN_PROCESS
+    InProcess.refused = true
+    #else
+    NSException(name: .genericException, reason: reason, userInfo: nil).raise()
+    #endif
+}
+
 // Link the same interaction loop to our own process instead of launching or inspecting other apps.
 extension Desktop {
     func front(_ id: String) async throws -> NSRunningApplication {
@@ -23,7 +36,7 @@ extension Desktop {
     // some part of the test window, when the point lies in it.
     func onScreen(at point: CGPoint) -> AXUIElement? {
         let place = NSPoint(x: point.x, y: NSScreen.screens[0].frame.height - point.y)
-        guard NSApp.keyWindow?.frame.contains(place) == true,
+        guard shownWindow?.frame.contains(place) == true,
               let window = try? attribute(AXUIElementCreateApplication(getpid()), kAXFocusedWindowAttribute),
               let parts = try? attribute(window as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
         return parts.first
@@ -31,7 +44,7 @@ extension Desktop {
 
     // A test program may take no picture of a window. It draws its own window's content instead.
     func capture(pid: pid_t, frame: CGRect, title: String? = nil) async throws -> CGImage {
-        guard let view = NSApp.keyWindow?.contentView, let drawn = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+        guard let view = shownWindow?.contentView, let drawn = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
             throw MasterError("No window to draw")
         }
         view.cacheDisplay(in: view.bounds, to: drawn)
@@ -40,7 +53,7 @@ extension Desktop {
 
     // The same with room for the title bar: a place counts from the top left corner of the window.
     func captureApp(pid: pid_t, frame: CGRect) async throws -> CGImage {
-        let content = try await capture(pid: pid, frame: frame), height = NSApp.keyWindow!.contentView!.bounds.height
+        let content = try await capture(pid: pid, frame: frame), height = shownWindow!.contentView!.bounds.height
         let context = CGContext(data: nil, width: Int(frame.width), height: Int(frame.height), bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.draw(content, in: CGRect(x: 0, y: 0, width: frame.width, height: height))
@@ -51,13 +64,17 @@ extension Desktop {
     // queue of events, as they would arrive.
     func post(_ event: CGEvent, to pid: pid_t) {
         precondition(pid == getpid())
-        guard let window = NSApp.keyWindow, var made = NSEvent(cgEvent: event) else { return }
+        guard let window = shownWindow, var made = NSEvent(cgEvent: event) else { return }
         if [.leftMouseDown, .leftMouseUp, .leftMouseDragged].contains(made.type) {
             let clicks = made.clickCount, place = window.convertPoint(fromScreen: NSPoint(x: event.location.x, y: NSScreen.screens[0].frame.height - event.location.y))
             made = NSEvent.mouseEvent(with: made.type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
         }
+        #if IN_PROCESS
+        DispatchQueue.main.async { [made] in InProcess.deliver(made, to: window) }
+        #else
         NSApp.postEvent(made, atStart: false)
+        #endif
     }
 }
 
@@ -70,8 +87,7 @@ final class LateButton: NSView {
     override func accessibilityLabel() -> String? { opened ? "Draft opened" : "New draft" }
     override func accessibilityPerformPress() -> Bool {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.opened = true }
-        // The sender of the press gets an error for a handler that raises.
-        NSException(name: .genericException, reason: "late", userInfo: nil).raise()
+        refuse("late")
         return true
     }
 }
@@ -153,8 +169,7 @@ final class BusyButton: NSView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     override func accessibilityLabel() -> String? {
-        // A reader gets an error for a label that raises.
-        if Date() < readableFrom { NSException(name: .genericException, reason: "busy", userInfo: nil).raise() }
+        if Date() < readableFrom { refuse("busy") }
         return pressed ? "Report ready" : "New report"
     }
     override func accessibilityPerformPress() -> Bool {
@@ -300,6 +315,22 @@ final class FileName: NSView {
     override func accessibilityPerformAction(_ action: NSAccessibility.Action) { opened() }
 }
 
+// The box for a file's name, which belongs to another program of macOS: no key handed to the app comes to its field. The field takes a name and a
+// Return through Accessibility, and the box stays open until it is closed.
+final class NameBox: NSView {
+    final class Field: NSTextView {
+        var entered: (String) -> Void = { _ in }
+        override func accessibilityRole() -> NSAccessibility.Role? { .textField }
+        override func setAccessibilityValue(_ accessibilityValue: Any?) { string = accessibilityValue as? String ?? "" }
+        override func accessibilityPerformConfirm() -> Bool { entered(string); return true }
+        override func keyDown(with event: NSEvent) {}
+    }
+    let field = Field(frame: NSRect(x: 5, y: 5, width: 140, height: 20))
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .popover }
+    override func accessibilityPerformCancel() -> Bool { removeFromSuperview(); return true }
+}
+
 // A name in a sidebar that goes somewhere once it is clicked.
 final class Place: NSTextField {
     var clicked: () -> Void = {}
@@ -399,8 +430,7 @@ final class OddPart: NSView {
     override func accessibilityRole() -> NSAccessibility.Role? { role }
     override func accessibilityLabel() -> String? { role == .group ? nil : "Door code" }
     override func accessibilitySubrole() -> NSAccessibility.Subrole? {
-        // A reader gets an error for a kind that raises.
-        NSException(name: .genericException, reason: "no kind", userInfo: nil).raise()
+        refuse("no kind")
         return nil
     }
 }
@@ -491,8 +521,10 @@ final class Meeting: NSView {
             view.frame = NSRect(x: 20, y: 20 + index * 50, width: 300, height: 32)
             window.contentView!.addSubview(view)
         }
+        #if !IN_PROCESS
         NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        #endif
+        bring(window)
         try await Task.sleep(for: .milliseconds(300))
     }
 
@@ -1242,7 +1274,14 @@ final class Meeting: NSView {
     }
 
     // The window the person is in from now on.
-    func bring(_ other: NSWindow) { other.makeKeyAndOrderFront(nil) }
+    func bring(_ other: NSWindow) {
+        fixtureWindow = other
+        #if IN_PROCESS
+        other.orderFront(nil)
+        #else
+        other.makeKeyAndOrderFront(nil)
+        #endif
+    }
 
     // A new message takes a moment to come up. Until then its words wait: the one in front is another message.
     func verifyNewMessage() async throws {
@@ -1625,6 +1664,18 @@ final class Meeting: NSView {
         window.contentView!.addSubview(box)
         window.makeFirstResponder(box)
     }
+    let nameBox = NameBox(frame: NSRect(x: 330, y: 60, width: 150, height: 30)), question = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 60),
+                                                                                                       styleMask: [.titled], backing: .buffered, defer: false)
+    var named: [String] = []
+    @objc func openNameBox(_ item: NSMenuItem) {
+        nameBox.field.string = "Old kite.txt"
+        nameBox.addSubview(nameBox.field)
+        nameBox.field.entered = { [self] name in
+            if name == "Taken" { window.beginSheet(question) } else { named.append(name) }
+        }
+        window.contentView!.addSubview(nameBox)
+        window.makeFirstResponder(nameBox.field)
+    }
     @objc func goTo(_ field: NSTextField) { if ["Harbour", "/Stones/Far shelf"].contains(field.stringValue) { field.removeFromSuperview() } }
     @objc func sorted(_ button: NSButton) { button.title = "Stones sorted" }
     let found = NSTextField(labelWithString: "Nothing found yet")
@@ -1647,6 +1698,7 @@ final class Meeting: NSView {
         add("Stamp", #selector(choose(_:)), key: "9")
         add("Find Shape", #selector(find(_:)), key: "8")
         add("Go to Shape", #selector(openBox(_:)))
+        add("Name Shape", #selector(openNameBox(_:)))
         add("New Page", #selector(turnPage(_:)))
         add("Harbour view", #selector(choose(_:)))
         add("Harbour (north shelf)", #selector(choose(_:)))
@@ -1783,7 +1835,23 @@ final class Meeting: NSView {
             throw MasterError("A box that stayed open counted as done: \(reply)")
         } catch is FlowUnavailable {}
         try await wait { self.box.superview == nil }
-        precondition(box.stringValue == "Nowhere", "The words for the box: “\(box.stringValue)”")
+        precondition(box.superview == nil && box.stringValue == "Nowhere", "A box that nobody closed, with “\(box.stringValue)”")
+        // A box that no key comes to gets the name all the same and is closed. When the app asks about the name, the work goes on in the window.
+        func give(_ name: String) async throws -> String {
+            var step = Step(kind: "type", target: Self.target, control: "Shapes → Name Shape", value: name, ifMissing: nil)
+            step.submit = true
+            step.names = "file"
+            return try await desktop.execute(step) { _ in true }
+        }
+        reply = try await give("Kite")
+        precondition(named == ["Kite"] && nameBox.superview == nil, "A name for a box that gets no keys: \(named), \(reply)")
+        do {
+            reply = try await give("Taken")
+            throw MasterError("A name the app asks about counted as given: \(reply)")
+        } catch is FlowUnavailable {}
+        precondition(named == ["Kite"] && window.attachedSheet === question, "A name that is taken: \(named)")
+        window.endSheet(question)
+        nameBox.removeFromSuperview()
     }
 
     // An app that has a calendar beside its letters. The calendar's commands come on a moment after it is shown, and the menu
@@ -2009,6 +2077,77 @@ final class Meeting: NSView {
         page.setAccessibilityChildren(before)
     }
 
+    // A window built as the one of System Settings: a list of pages, a bar, and the chosen page. Bob asks before he changes something there, sees nothing
+    // of what leads to another page, and stays off the pages that are the person's.
+    let settingsRow = PagePart(frame: .zero)
+    var searchEnded = false
+    @objc func endSearch(_ sender: Any?) {
+        searchEnded = true
+        settingsRow.setAccessibilityIdentifier("com.apple.Sound-Settings.extension")
+    }
+
+    func verifySettings() async throws {
+        let app = MacSettings.app, title = window.title, room = window.contentView!.bounds
+        let split = PagePart(frame: room), pages = PagePart(frame: NSRect(x: 0, y: 0, width: 150, height: 250)), bar = PagePart(frame: NSRect(x: 150, y: 0, width: 2, height: 250))
+        let page = PagePart(frame: NSRect(x: 330, y: 0, width: 150, height: 250)), row = PagePart(frame: NSRect(x: 0, y: 200, width: 150, height: 20)), dark = PagePart(frame: NSRect(x: 0, y: 40, width: 60, height: 20))
+        for (part, role, label) in [(split, .splitGroup, ""), (pages, .outline, "Sidebar"), (row, .row, ""), (settingsRow, .staticText, "Lamps page"), (bar, .splitter, ""), (page, .group, ""), (dark, .button, "Dark")] as [(PagePart, NSAccessibility.Role, String)] {
+            (part.role, part.label) = (role, label)
+        }
+        settingsRow.frame = row.bounds
+        dark.pressed = { self.status.stringValue = "The lamps are dark" }
+        let look = NSSearchField(frame: NSRect(x: 0, y: 225, width: 150, height: 24))
+        look.stringValue = "lamps"
+        (look.cell as! NSSearchFieldCell).cancelButtonCell!.target = self
+        (look.cell as! NSSearchFieldCell).cancelButtonCell!.action = #selector(endSearch(_:))
+        row.addSubview(settingsRow)
+        pages.addSubview(row)
+        pages.setAccessibilitySelectedRows([row])
+        page.addSubview(dark)
+        for part in [pages, look, bar, page] as [NSView] { split.addSubview(part) }
+        split.setAccessibilityChildren([pages, look.cell!, bar, page])
+        window.contentView!.addSubview(split)
+        MacSettings.app = Self.target
+        defer {
+            MacSettings.app = app
+            split.removeFromSuperview()
+            (window.title, status.stringValue) = (title, "Ready")
+        }
+        let root = AXUIElementCreateApplication(getpid())
+        func check(_ pages: [(identifier: String, title: String, open: Bool)]) throws {
+            for page in pages {
+                settingsRow.setAccessibilityIdentifier(page.identifier)
+                window.title = page.title
+                var open = true
+                do { try desktop.checkSettings(try desktop.attribute(root, kAXFocusedWindowAttribute) as! AXUIElement) }
+                catch let shut as MasterError where shut.message.hasPrefix("This part of System Settings is yours.") { open = false }
+                precondition(open == page.open, "\(page.title) is \(open ? "open to" : "closed for") Bob")
+            }
+        }
+        let looks = (identifier: "com.apple.Appearance-Settings.extension", title: "Appearance", open: true), secrets = (identifier: "com.apple.settings.PrivacySecurity.extension", title: "Privacy & Security", open: false)
+        try check([looks, secrets, (MacSettings.general, "Date & Time", true), (MacSettings.general, "Sharing", false), ("", "Appearance", false)])
+        // A box over the page belongs to it.
+        let box = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 90), styleMask: .titled, backing: .buffered, defer: false)
+        window.beginSheet(box, completionHandler: { _ in box.orderOut(nil) })
+        try await Task.sleep(for: .milliseconds(300))
+        try check([looks, secrets])
+        window.endSheet(box)
+        // The page Bob asked for comes a moment later, and the rest of a search goes before it.
+        settingsRow.setAccessibilityIdentifier("com.apple.Sound-Settings.extension&alert&Alert sound")
+        MacSettings.asked = (looks.identifier, false, Date(), nil)
+        Task {
+            try await Task.sleep(for: .milliseconds(500))
+            settingsRow.setAccessibilityIdentifier(looks.identifier)
+        }
+        try await desktop.settingsArrive(root)
+        precondition(settingsRow.accessibilityIdentifier() == looks.identifier && searchEnded && MacSettings.asked == nil, "Bob went on at \(settingsRow.accessibilityIdentifier()), search ended \(searchEnded)")
+        var asked: [String] = []
+        _ = try await run("In \(appName), turn the lamps dark") { step in
+            if step.asksFirst { asked.append(step.approvalQuestion) }
+            return true
+        }
+        precondition(status.stringValue == "The lamps are dark" && asked.count == 1 && asked[0].hasPrefix("Change “Dark”"), "Bob asked \(asked), and the page says “\(status.stringValue)”")
+    }
+
     func verifyStreaming() async throws {
         var issued: [Step] = []
         var request = MasterRequest(op: "plan", text: "Bring up Notes followed by Calendar")
@@ -2049,10 +2188,7 @@ final class Meeting: NSView {
         precondition(Desktop.seen([hidden]) == nil && Desktop.seen([Copy(.regular, ended: true)]) == nil && Desktop.seen([]) == nil)
     }
 
-    func verify() async throws {
-        verifyCopies()
-        try await verifyStreaming()
-        try await show()
+    func verifyForm() async throws {
         // Reuse our running process with its existing window and unfinished edit.
         let identifier = Bundle.main.bundleIdentifier!
         precondition(identifier.hasPrefix("org.fixture.workflow-"))
@@ -2144,37 +2280,60 @@ final class Meeting: NSView {
         _ = try await run("In \(appName), extend the message with World")
         precondition(composer.string == "Hello World", "Added text replaced the selection: \(composer.string)")
         composer.removeFromSuperview()
-        try await verifyKeysAndMouse()
-        try await verifyPeople()
-        try await verifyFlows()
-        try await verifyCalendar()
-        try await verifyRow()
-        try await verifyNames()
-        try await verifyList()
-        try await verifyOtherWays()
-        try await verifyClock()
-        try await verifySliders()
-        try await verifyPainted()
-        try await verifyDictation()
-        try await verifySlowEditor()
-        try await verifyLatePress()
-        try await verifyBusyApp()
-        try await verifyWeek()
-        try await verifyLateField()
-        try await verifySections()
-        try await verifyPage()
-        try await verifyBrowser()
-        print("Verified save, replay, filter, denial and changed control")
+    }
+
+    // Every scenario starts from the same window and leaves it as it was.
+    func verify(_ scenario: String) async throws {
+        switch scenario {
+        case "copies": verifyCopies()
+        case "stream": try await verifyStreaming()
+        case "form": try await verifyForm()
+        case "keys": try await verifyKeysAndMouse()
+        case "people": try await verifyPeople()
+        case "flows": try await verifyFlows()
+        case "calendar": try await verifyCalendar()
+        case "row": try await verifyRow()
+        case "names": try await verifyNames()
+        case "list": try await verifyList()
+        case "ways": try await verifyOtherWays()
+        case "clock": try await verifyClock()
+        case "sliders": try await verifySliders()
+        case "painted": try await verifyPainted()
+        case "dictation": try await verifyDictation()
+        case "editor": try await verifySlowEditor()
+        case "press": try await verifyLatePress()
+        case "busy": try await verifyBusyApp()
+        case "week": try await verifyWeek()
+        case "field": try await verifyLateField()
+        case "sections": try await verifySections()
+        case "settings": try await verifySettings()
+        case "page": try await verifyPage()
+        case "browser": try await verifyBrowser()
+        default: throw MasterError("There is no scenario “\(scenario)”")
+        }
     }
 }
 
 @main struct TestMac {
     @MainActor static func main() {
         let app = NSApplication.shared
+        #if IN_PROCESS
+        app.setActivationPolicy(.accessory)
+        InProcess.hide()
+        #else
         app.setActivationPolicy(.regular)
+        #endif
         Task { @MainActor in
-            do { try await Fixture().verify(); exit(0) }
-            catch { print(error.localizedDescription); exit(1) }
+            do {
+                let fixture = Fixture()
+                try await fixture.show()
+                for scenario in CommandLine.arguments.dropFirst(4) {
+                    let began = Date()
+                    try await fixture.verify(scenario)
+                    print("Verified \(scenario) in \(Int(Date().timeIntervalSince(began) * 1000)) ms")
+                }
+                exit(0)
+            } catch { print(error.localizedDescription); exit(1) }
         }
         app.run()
     }

@@ -10,6 +10,7 @@
 - [[bambu-studio]] — Bambu Studio — projects, import, save, export G-code and 3MF, camera views, overhang and labels, clone, presets, settings, help
 - [[best-buy]] — Best Buy website — search products, cart
 - [[bing]] — Bing — web, image, news and video searches
+- [[blender]] — Blender — save, undo, redo, open and new files, preferences, and how to build things from simple objects by keys
 - [[booking]] — Booking.com website — look for stays in a place (dates and guests chosen in the page), show trips
 - [[books]] — Apple Books — new collection, add files to the library, sidebar, bigger or smaller text, bookmark the page, search, settings
 - [[calculator]] — Calculator — basic, scientific and programmer modes, converter, RPN mode, math notes, paper tape and history
