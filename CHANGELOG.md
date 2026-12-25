@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.418.0 — 2026-12-25
+
+- The left bar takes less room and needs fewer clicks. **Home**, **Projects**, **Inbox**, **Automations**, **Control panel** and **More** sit two in a line, and **New** is a button beside the name.
+- **Recents** shows the five conversations you opened last, in every project, and stays in the bar on every page.
+- **Projects** in the left bar unfold in place: each shows its newest conversations, one click away, a **+** for a new conversation and, when its AWS costs are followed, what it spent this month, which opens its Control panel. That takes the place of the list under **Control panel**. **All** opens the whole list of projects, with its search and filters.
+- A conversation you had just opened could disappear from Recents again. It stays now.
+- **More** opens beside the left bar, not over it.
+
 ## 2.417.0 — 2026-12-25
 
 - **Control panel** is the new name of Control plane, and it has a place of its own in the left bar, before any project's AWS costs are followed too. One click opens it, on the phone from the menu, and the search and Bob know it by that name.
