@@ -21,6 +21,7 @@ test("every text size keeps the desktop columns inside the window and beside eac
     await exit.click();
   }
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   await page.locator(".session-card", { hasText: "Thread-Based Agent Builder" }).first().click();
   // The details start collapsed below 1920 px; the columns are measured with them open.

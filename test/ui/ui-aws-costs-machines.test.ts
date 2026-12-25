@@ -110,7 +110,8 @@ test("costs whose keys were deleted move from the laptop to the server with ever
   const listed = page.waitForResponse((response) => response.url().endsWith("/api/aws-costs/projects?everywhere=1"));
   await at("aws-close").click();
   assert.deepEqual((await (await listed).json()).projects.map(({ projectId }: any) => projectId), [app.project.id]);
-  await at("control-panel-project").filter({ hasText: /^Internal Assistant\$[\d,.]+$/ }).click();
+  await at("workspace-projects-button").click();
+  await at("bar-project-costs").filter({ hasText: /^\$[\d,.]+$/ }).click();
   await at("aws-account-row").first().waitFor(READING);
   createUser("mallory");
   await isTold("mallory");

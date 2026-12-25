@@ -14,12 +14,14 @@ const HOLDERS: Array<[selector: string, opener: string]> = [
   ["#detailsStory", "details-story-tab"],
 ];
 
-/** The list of projects, in sight: an open project's conversations take the same column, and ‹ goes back to the projects. */
+/** The list of projects, in sight: an open project's conversations take the same column, and ‹ goes back to the recent ones, whose All lists every project. */
 export async function showProjects(page: Page): Promise<void> {
   await page.locator(".project-card").first().waitFor({ state: "attached" });
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const back = page.getByTestId("chats-back-button");
   if (await back.isVisible()) await back.click();
+  const all = page.getByTestId("workspace-recent-all");
+  if (await all.isVisible()) await all.click();
 }
 
 /** The button with this test id, made visible: its menu opened, or its details pane shown (opening the column first). */

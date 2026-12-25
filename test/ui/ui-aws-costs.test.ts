@@ -38,7 +38,6 @@ test("the Control panel is one click away before any costs are followed, and eve
   assert.equal(await page.getByTestId("aws-costs").isVisible(), false, "the projects are still being read");
   await key.waitFor();
   assert.equal(await place.getAttribute("aria-pressed"), "true");
-  assert.equal(await page.getByTestId("control-panel-fold").isVisible(), false, "there is no list to fold yet");
   await page.getByTestId("aws-project").click();
   const { body } = await api<any>(app.node, app.session, "GET", "/projects");
   assert.deepEqual((await page.getByTestId("aws-project-option").allInnerTexts()).sort(), body.projects.map(({ name }: any) => name).sort());
@@ -89,33 +88,32 @@ test("costs are set up from the project's menu: what there is to get in with is 
   assert.deepEqual([security.instant, scanSeconds, bill.enabled], [true, 60, false]);
 });
 
-test("a project that is set up is in the left bar under Control panel, one click from its page, and comes first in the list on it", async () => {
-  const fold = page.getByTestId("control-panel-fold"), project = page.getByTestId("control-panel-project"), choice = page.getByTestId("aws-project-option");
-  const isMarked = () => project.evaluate((row) => row.classList.contains("on"));
-  await project.filter({ hasText: /^Internal Assistant\$[\d,.]+$/ }).waitFor();
-  await page.keyboard.press("Escape");
-  await page.getByTestId("aws-costs").waitFor({ state: "hidden" });
-  assert.equal(await project.count(), 1);
-  await fold.click();
-  assert.equal(await project.isVisible(), false, "the list folds");
-  await fold.click();
-  await project.click();
+test("what a project that is set up spent is beside its name in the left bar, one click from its page, and it comes first in the list on it", async () => {
+  const place = page.getByTestId("control-panel-button"), amount = page.getByTestId("bar-project-costs"), choice = page.getByTestId("aws-project-option");
+  const leave = async () => { await page.keyboard.press("Escape"); await page.getByTestId("aws-costs").waitFor({ state: "hidden" }); };
+  await leave();
+  await page.getByTestId("workspace-projects-button").click();
+  await amount.filter({ hasText: /^\$[\d,.]+$/ }).click();
   await page.getByTestId("aws-forecast-total").waitFor();
-  assert.equal(await isMarked(), true);
-  await fold.click();
-  assert.equal(await page.getByTestId("aws-costs").isVisible(), true, "folding the list keeps the page");
-  await fold.click();
+  assert.equal(await amount.count(), 1);
+  assert.match((await amount.getAttribute("aria-label"))!, /^Internal Assistant, Control panel: \$[\d,.]+ this month$/);
+  assert.equal(await place.getAttribute("aria-pressed"), "true");
+  // The page's code is loaded now and opens it at once: the click that opens the page does not close it.
+  for (const way of [amount, place]) {
+    await leave();
+    await way.click();
+    await page.waitForTimeout(500);
+    assert.equal(await page.getByTestId("aws-forecast-total").isVisible(), true);
+  }
   await page.getByTestId("aws-project").click();
   assert.match(await choice.first().innerText(), /^Internal Assistant\s+\$[\d,]+ this month$/);
   await choice.filter({ hasText: "Infra Scripts" }).click();
   await isAbout("Infra Scripts");
   await page.getByTestId("aws-choice").waitFor();
-  assert.equal(await isMarked(), false);
   await page.getByTestId("aws-project").click();
   await choice.first().click();
   await isAbout("Internal Assistant");
   assert.equal(await page.getByTestId("aws-forecast-total").isVisible(), true, "what was read of a project is there at once");
-  assert.equal(await isMarked(), true);
 });
 
 test("an account is changed in place: its access is tried, and its name, its pace and its bill are saved", async () => {
@@ -407,7 +405,7 @@ test("Bob knows the page and is in reach on it, and another place takes its room
 
 test("everything fits and can be read on a phone and a desktop, in every theme", async () => {
   const phone = await app.enter("/", PHONE);
-  await phone.getByTestId("control-panel-project").waitFor({ state: "attached" });
+  await phone.getByTestId("bar-project-costs").waitFor({ state: "attached" });
   await phone.getByTestId("focus-controls-button").tap();
   await phone.getByTestId("focus-control-panel").tap();
   await phone.getByTestId("aws-forecast-total").waitFor();
@@ -451,6 +449,6 @@ test("stopping forgets everything and leads back to the start", async () => {
   await page.getByTestId("aws-tab-overview").waitFor({ state: "hidden" });
   await page.getByTestId("aws-choice").waitFor();
   assert.equal(await app.ask({ action: "status" }), null);
-  await page.getByTestId("control-panel-project").filter({ hasText: "Internal Assistant" }).waitFor({ state: "detached" });
+  await page.getByTestId("bar-project-costs").waitFor({ state: "detached" });
   assert.deepEqual([app.errors, app.refusals], [[], []], "no page had an error");
 });

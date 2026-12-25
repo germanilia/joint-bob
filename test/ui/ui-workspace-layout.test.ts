@@ -88,7 +88,7 @@ test("the app is a sidebar of places, a list and the content: Inbox lists Needs 
   }
   assert.deepEqual(
     await page.locator('[data-testid="workspace-places"] .ws-place > .ws-place-label').allInnerTexts(),
-    ["New", "Home", "Inbox", "Projects", "Automations", "Control panel", "More"],
+    ["Home", "Projects", "Inbox", "Automations", "Control panel", "More"],
   );
   assert.equal(await visible("workspace-groups"), false, "Home has no list beside it");
   await page.getByTestId("workspace-inbox-button").click();
@@ -264,6 +264,7 @@ test("the title, the worktree, the project and the state stay clear of Listen, M
 async function openDetailsConversation() {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   await page.locator(".session-card").first().click();
   await page.locator("#messages .message.assistant").first().waitFor();
@@ -439,6 +440,7 @@ const box = (selector: string) => page.locator(selector).evaluate((element) => {
 
 test("Projects lists the projects, and the chosen project's conversations take the same column", async () => {
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   await page.locator("#projectsPanel").waitFor();
   assert.equal(await page.locator("#chatsPanel").isVisible(), false, "one list at a time");
   const side = await box("#workspaceSide");
@@ -464,8 +466,8 @@ test("Projects lists the projects, and the chosen project's conversations take t
     return { left: Math.round(rect.left), top: Math.round(rect.top), cut: label.scrollWidth > label.clientWidth, shown: label.getClientRects().length > 0 };
   }));
   assert.ok(places.every((place) => place.shown && !place.cut), "every place shows its whole name");
-  assert.equal(new Set(places.map((place) => place.left)).size, 1, "the places are one column");
-  assert.equal(new Set(places.map((place) => place.top)).size, places.length, "one place per row");
+  assert.equal(new Set(places.map((place) => place.left)).size, 2, "the places are two to a line");
+  assert.equal(new Set(places.map((place) => place.top)).size, Math.ceil(places.length / 2));
   // The list is one long scroll inside its column (no pages); its rows share one height.
   for (const list of ["#sessionList"]) {
     const rows = await page.locator(`${list} .list-row`).evaluateAll((items, selector) => {
@@ -526,13 +528,16 @@ test("Projects lists the projects, and the chosen project's conversations take t
   await page.getByTestId("conversations-tab").click();
   // Back shows the projects again. The recent projects take the list's place on Home, one click away.
   await page.getByTestId("chats-back-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   await page.locator(".project-card", { hasText: "Joint Bob" }).click();
   await page.locator("#projectName", { hasText: "Joint Bob" }).waitFor();
   const recent = page.getByTestId("workspace-recent-project");
   assert.equal(await recent.first().isVisible(), false, "one list at a time");
   await page.getByTestId("workspace-nav-home-button").click();
   await recent.filter({ hasText: "Joint Bob" }).waitFor();
-  await recent.filter({ hasText: "Internal Assistant" }).click();
+  const group = page.locator(".bar-project", { hasText: "Internal Assistant" });
+  if (await group.getByTestId("bar-project-all").count() === 0) await group.getByTestId("workspace-recent-project").click();
+  await group.getByTestId("bar-project-all").click();
   await page.locator("#projectName", { hasText: "Internal Assistant" }).waitFor();
   await page.locator("#sessionList .session-card", { hasText: "Thread-Based Agent Builder" }).waitFor();
   assert.equal(await page.evaluate((key) => localStorage.getItem(key), WORKSPACE_COLUMN_KEY), "projects", "the column remembers the choice");
@@ -542,6 +547,7 @@ test("Projects lists the projects, and the chosen project's conversations take t
   assert.ok((await box("#workspaceSide")).width < 80, "the bar folds to the rail");
   assert.equal(await visible("conversation-list-search-input"), false, "with its list");
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   assert.ok((await box("#workspaceSide")).width > 240, "a place with a list opens the bar");
   await page.locator(".project-card", { hasText: "Internal Assistant" }).click();
   await page.getByTestId("conversation-list-search-input").waitFor();
@@ -557,6 +563,7 @@ test("Projects lists the projects, and the chosen project's conversations take t
 
 test("every project and conversation row has its ⋯ in view without hover, apart from the pin, and the open menu keeps off the pin", async () => {
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   await showProjects(page);
   for (const [list, row] of [["#projectList", ".list-row"], ["#sessionList", ".list-row-main"]] as const) {
     if (list === "#sessionList") await page.locator(".project-card", { hasText: "Internal Assistant" }).click();
@@ -769,6 +776,7 @@ test("the left bar never clips and stays whole at every width while there is roo
   await page.setViewportSize({ width: 1440, height: 900 });
   await frames();
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   await showProjects(page);
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   await page.locator("#sessionList .list-row").first().waitFor();
@@ -946,6 +954,7 @@ test("the left columns hold their width at every window width and in every theme
   }
   await setTheme(page, "", "");
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   await showProjects(page);
   await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
   await page.locator("#sessionList .list-row").first().waitFor();

@@ -865,8 +865,8 @@ body.focus-ui #conversationSearchCreateButton { display: none; }
   .ws-title { display: flex; align-items: baseline; gap: 7px; }
   .ws-name { flex: none; font: 650 17px/1.2 var(--sans); }
   .ws-brand .ws-icon-button { width: 32px; min-width: 32px; height: 32px; }
-  body:not(.focus-ui) .ws-places { gap: 2px; }
-  body:not(.focus-ui) .ws-places .ws-place { height: 34px; min-height: 34px; padding-inline: 8px; border-radius: 9px; }
+  body:not(.focus-ui) .ws-places { gap: 1px; }
+  body:not(.focus-ui) .ws-places .ws-place { height: 32px; min-height: 32px; padding-inline: 8px; border-radius: 9px; }
   body:not(.focus-ui) .ws-places .ws-place, body:not(.focus-ui) .ws-places .ws-place .ws-place-label { font: 450 14px/1.3 var(--sans); }
   body:not(.focus-ui) .ws-places .ws-place > svg { width: 17px; height: 17px; color: var(--text); }
   .ws-places #workspaceProjectNote { display: none; }
@@ -1033,27 +1033,21 @@ body.focus-ui #aidlcWorkspaceDialog .ghost { background: var(--field); }
   body.focus-ui :is(.row-menu button, .ws-menu button, .dialog-actions > button, #focusControlsButton):focus-visible { outline: none; box-shadow: none; }
 }
 
-/* ---------- the Control panel in the left bar: a place, and under it the projects whose costs are followed ---------- */
+/* ---------- the places: two to a line, so the list below has the room ---------- */
 .cp-places { display: none; }
 @media (min-width: 701px) {
-  .cp-places:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-  .cp-places > .ws-place { grid-area: 1 / 1 / 2 / -1; }
-  .cp-places > .cp-projects { grid-column: 1 / -1; }
-  /* The button that folds the list lies on the end of the place, which leads to the page. */
-  body:not(.focus-ui) .cp-fold:not([hidden]) { display: grid; grid-area: 1 / 2; place-content: center; width: 30px; min-width: 30px; height: 34px; min-height: 34px; padding: 0; border: 0; border-radius: 9px; background: none; box-shadow: none; }
-  body:not(.focus-ui) .cp-fold:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+  body:not(.focus-ui, .projects-collapsed, .ws-auto-rail) .ws-places { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 4px; }
+  .ws-places .ws-place { width: 100%; min-width: 0; }
+  body:not(.focus-ui) .ws-places .ws-place { gap: 8px; }
+  .cp-places:not([hidden]) { display: contents; }
   .cp-chevron { width: 6px; height: 6px; border: solid var(--muted); border-width: 1.5px 1.5px 0 0; transform: rotate(135deg); transition: transform .15s; }
-  .cp-places.folded .cp-chevron { transform: rotate(45deg); }
-  .cp-projects { display: grid; max-height: 160px; overflow-y: auto; overscroll-behavior: contain; }
-  .cp-places.folded > .cp-projects, body:is(.projects-collapsed, .ws-auto-rail):not(.focus-ui) :is(.cp-projects, .cp-fold) { display: none; }
-  body:not(.focus-ui) .cp-project { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; height: 30px; min-height: 30px; padding: 0 8px 0 33px; border: 0; border-radius: 9px; background: none; box-shadow: none; color: var(--text); font: 450 13.5px/1.3 var(--sans); }
+  .cp-projects { display: grid; }
+  body:not(.focus-ui) .cp-project { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; height: 28px; min-height: 28px; padding: 0 8px 0 33px; border: 0; border-radius: 8px; background: none; box-shadow: none; color: var(--text); font: 450 13.5px/1.3 var(--sans); }
   .cp-project > span { flex: 1; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
   .cp-project > small { flex: none; font-weight: 450; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-  .cp-project.warn > small { color: var(--amber); }
   body:not(.focus-ui) .cp-project:hover { background: var(--field); }
   body:not(.focus-ui) .cp-project.on { background: color-mix(in srgb, var(--ink) 10%, transparent); font-weight: 550; }
   /* While the list shows the project that is open, that is the one place that is marked. */
-  body:not(.focus-ui, .projects-collapsed, .ws-auto-rail) .cp-places:not(.folded):has(.cp-project.on) > .ws-place.on:not(:hover) { background: none; }
 
   /* ---------- a project's list: its name and New on one line, filters in two, worktrees in one ---------- */
   body:not(.focus-ui) #chatsPanel > .panel-bar { flex-wrap: wrap; row-gap: 2px; }
@@ -1078,16 +1072,30 @@ body.focus-ui #aidlcWorkspaceDialog .ghost { background: var(--field); }
 .worktree-subsection-title > .other-worktrees { min-width: 0; font-weight: 400; }
 .worktree-subsection-title > .other-worktrees[open] { flex: 1 1 100%; order: 9; }
 
-/* ---------- Recents in the left bar ---------- */
+/* ---------- the left bar's own list: the recent conversations, then the projects with theirs ---------- */
 .sidebar-recents { display: none; }
 @media (min-width: 701px) {
-  .sidebar-recents:not([hidden]) { display: grid; margin-top: 8px; }
-  body:is(.projects-collapsed, .ws-auto-rail) .sidebar-recents:not([hidden]), .sidebar-recents.folded > .cp-projects { display: none; }
+  body:not(.focus-ui) .ws-recent { padding-top: 4px; scrollbar-width: thin; }
+  .sidebar-recents:not([hidden]) { display: grid; flex: none; margin-bottom: 6px; }
+  .sidebar-recents.folded > .cp-projects { display: none; }
   .sidebar-recents-head { display: flex; justify-content: space-between; }
   body:not(.focus-ui) .sidebar-recents-head > button { display: inline-flex; align-items: center; min-height: 26px; padding: 0 8px; border: 0; border-radius: 7px; background: none; box-shadow: none; color: var(--muted); font: 500 13px/1.3 var(--sans); }
   body:not(.focus-ui) .sidebar-recents-head > button:hover { background: var(--field); color: var(--text); }
   .sidebar-recents-head .cp-chevron { margin: -3px 0 0 8px; }
   .sidebar-recents.folded .cp-chevron { margin-top: 0; transform: rotate(45deg); }
-  body:not(.focus-ui) .cp-project.sidebar-recent { padding-left: 8px; }
+  body:not(.focus-ui) .cp-project.sidebar-recent { width: 100%; padding-left: 8px; }
   .cp-project.sidebar-recent > small { max-width: 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cp-project.sidebar-recent > .ws-dot { margin: 0; }
+  .bar-project-head { display: flex; align-items: center; }
+  body:not(.focus-ui) .bar-project-head > .ws-recent-row { flex: 1; min-width: 0; height: 30px; min-height: 30px; gap: 8px; padding: 0 8px; font-weight: 550; }
+  body:not(.focus-ui) .bar-project-head > .bar-project-costs { flex: none; height: 28px; min-height: 28px; padding: 0 6px; border: 0; border-radius: 8px; background: none; box-shadow: none; color: var(--muted); font: 450 12px/1.3 var(--sans); font-variant-numeric: tabular-nums; }
+  body:not(.focus-ui) .bar-project-head > .bar-project-costs:hover { background: var(--field); }
+  body:not(.focus-ui) .bar-project-head > .bar-project-costs.warn { color: var(--amber); }
+  .sidebar-recents-head > h2 { margin: 0; padding: 0 8px; line-height: 26px; }
+  .bar-chevron { flex: none; width: 6px; height: 6px; margin: 0 2px 0 1px; border: solid var(--muted); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); transition: transform .15s; }
+  .ws-recent-row[aria-expanded="true"] > .bar-chevron { transform: rotate(135deg); }
+  body:not(.focus-ui) .bar-project-new { flex: none; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; box-shadow: none; color: var(--muted); font: 400 18px/1 var(--sans); }
+  body:not(.focus-ui) .bar-project-new:hover { background: var(--field); color: var(--text); }
+  body:not(.focus-ui) .bar-project > .cp-project { width: 100%; padding-left: 26px; }
+  body:not(.focus-ui) .bar-project > .bar-project-all { margin-bottom: 4px; color: var(--muted); font-size: 12.5px; }
 }

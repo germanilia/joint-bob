@@ -13,7 +13,7 @@
 
 import { api } from "./api.js";
 import "./control-panel.js";
-import "./recents-bar.js";
+import { initRecents } from "./recents-bar.js";
 import { addMasterInbox } from "./inbox-master.js";
 import { AUTOMATION_GROUPS } from "./automation-groups.js";
 import { openAppearance, themeLabel } from "./appearance.js";
@@ -152,13 +152,13 @@ new MutationObserver(() => {
 
 /* ---------- the column's mode: Inbox or Projects ---------- */
 
-/** The list column shows the Inbox, or in Projects the project list and then the chosen project's conversations. */
+/** The list column shows the recent conversations with the projects, the Inbox, or in Projects the project list and then the chosen project's conversations. */
 let column = readColumn();
 /** The desktop's Projects shows the list of projects again although one is chosen. */
 let choosingProject = false;
 
 function readColumn() {
-  try { return localStorage.getItem(COLUMN_KEY) === "projects" ? "projects" : "inbox"; } catch { return "inbox"; }
+  try { const kept = localStorage.getItem(COLUMN_KEY); return ["projects", "recent"].includes(kept) ? kept : "inbox"; } catch { return "inbox"; }
 }
 function setColumn(next) {
   column = next;
@@ -177,6 +177,9 @@ function groupsShown() {
 }
 
 function syncColumn() {
+  // The phone has no Recents column: its Projects tab is the nearest.
+  if (column === "recent" && !desktop.matches) column = "projects";
+  body.classList.toggle("ws-column-recent", column === "recent");
   body.classList.toggle("ws-column-inbox", column === "inbox");
   body.classList.toggle("ws-column-projects", column === "projects");
   body.classList.toggle("ws-picker", column === "projects" && (choosingProject || !state.activeProjectId));
@@ -190,7 +193,7 @@ function syncPlaces() {
   const control = view === "control";
   // On Bob's page "Bob" is lit for his own chat; his other pages light their place in his sub-menu instead.
   const shown = currentControlView();
-  const active = body.classList.contains("aws-costs-page") ? "control-panel" : body.classList.contains("costs-page") ? "costs" : control ? (shown === "automations" ? "automations" : shown === "live" ? "bob" : "") : body.classList.contains("ws-home") ? "home" : column;
+  const active = body.classList.contains("aws-costs-page") ? "control-panel" : body.classList.contains("costs-page") ? "costs" : control ? (shown === "automations" ? "automations" : shown === "live" ? "bob" : "") : body.classList.contains("ws-home") ? "home" : column === "recent" ? "projects" : column;
   for (const placeButton of document.querySelectorAll(":is(.ws-places, .ws-side) [data-place]")) {
     const on = placeButton.dataset.place === active;
     placeButton.classList.toggle("on", on);
@@ -207,13 +210,19 @@ byId("workspaceInboxButton").addEventListener("click", () => {
   // From Bob's pages the Inbox is the way back: the person leaves the control center by choosing it.
   if (currentMobileView() === "control") elements.controlCenterCloseButton.click();
 });
+/** The middle goes back to the conversation, and the list column stays on the recent ones. */
+function leavePage() {
+  closeGroupPage();
+  setColumn("recent");
+  if (currentMobileView() === "control") elements.controlCenterCloseButton.click();
+}
 /** The projects themselves in the list column; the open conversation stays beside them. */
 function chooseProject() {
   closeGroupPage();
   choosingProject = desktop.matches;
   setColumn("projects");
 }
-byId("backToProjectsButton").addEventListener("click", () => { if (desktop.matches) chooseProject(); });
+byId("backToProjectsButton").addEventListener("click", () => { if (desktop.matches) setColumn("recent"); });
 // The open project is chosen again: it is selected already, so nothing else announces it.
 elements.projectList.addEventListener("click", (event) => {
   if (!choosingProject || !event.target.closest(".project-card.active")) return;
@@ -222,10 +231,14 @@ elements.projectList.addEventListener("click", (event) => {
 });
 byId("workspaceProjectsButton").addEventListener("click", () => {
   openSidebar();
+  leavePage();
+});
+/** The list of all projects, with its search, filters and actions. */
+function showAllProjects() {
   chooseProject();
   if (currentMobileView() === "control") elements.controlCenterCloseButton.click();
   if (body.classList.contains("ws-picker")) elements.projectSearchInput.focus({ preventScroll: true });
-});
+}
 
 /* ---------- the left bar: the places, and under them the list of the open one ---------- */
 
@@ -416,7 +429,7 @@ window.addEventListener("workspace-place", (event) => {
 
 /* ---------- New and More ---------- */
 
-/** A popover menu opens under its button, or beside it when the button is a row of the bar, inside the window. */
+/** A popover menu opens under its button, or beside the bar when the button is one of its places, inside the window. */
 function anchorMenu(menu, button) {
   menu.addEventListener("toggle", (event) => {
     button.setAttribute("aria-expanded", String(event.newState === "open"));
@@ -427,7 +440,7 @@ function anchorMenu(menu, button) {
     const zoom = menu.currentCSSZoom || 1;
     const box = menu.getBoundingClientRect();
     const beside = button.matches(".ws-place");
-    const left = Math.max(8, Math.min(beside ? anchor.right + 6 : anchor.left, innerWidth - box.width - 8));
+    const left = Math.max(8, Math.min(beside ? byId("workspaceSide").getBoundingClientRect().right + 6 : anchor.left, innerWidth - box.width - 8));
     const below = beside ? anchor.top - 6 : anchor.bottom + 6;
     const above = beside ? innerHeight - box.height - 8 : anchor.top - box.height - 6;
     const top = below + box.height > innerHeight - 8 ? Math.max(8, above) : below;
@@ -1197,7 +1210,8 @@ function renderModeList() {
 function syncInboxNote() {
   const needs = cardsIn("needs-you").length + cardsIn("automations-needs-you").length;
   const note = byId("workspaceInboxNote");
-  note.textContent = needs ? `${needs} need${needs === 1 ? "s" : ""} you` : "";
+  note.textContent = needs ? String(needs) : "";
+  note.title = needs ? `${needs} need${needs === 1 ? "s" : ""} you` : "";
   note.classList.toggle("needs", needs > 0);
 }
 
@@ -1348,6 +1362,8 @@ pageList.before(pageToolbar.root);
 /** Home (home.js) draws the cards in the middle: the same ones the column's groups list, so a team's or an automation's only when it needs the person. */
 function announceCards() {
   window.dispatchEvent(new CustomEvent("workspace-cards", { detail: { cards: cards.filter(shownCard).filter(forThePerson) } }));
+  // The left bar lists every conversation of the person's projects (recents-bar.js, recent-projects.js).
+  window.dispatchEvent(new CustomEvent("workspace-conversations", { detail: { cards: [...cards, ...earlierRows].filter((card) => !card.team && !card.teamAlert && forThePerson(card)) } }));
   window.dispatchEvent(new CustomEvent("team-conversation-cards", { detail: { cards: [...cards, ...earlierRows].filter((card) => card.team && !card.teamAlert) } }));
 }
 onInboxView(() => {
@@ -1610,10 +1626,21 @@ window.addEventListener("running-refreshed", () => {
   scheduleGroupsRefresh(0);
 });
 
+function openFromBar(card) {
+  leavePage();
+  openConversation(card, { overBoard: false }).catch((error) => toast.error(error.message));
+  markReadOnOpen(card);
+}
+initRecents({ open: openFromBar, leavePage });
 initRecentProjects({
-  open: (project) => {
+  open: openFromBar,
+  start: (project) => {
+    leavePage();
+    startConversationInProject(project.id).catch((error) => toast.error(error.message));
+  },
+  openProject: (project) => {
     if (currentMobileView() === "control") elements.controlCenterCloseButton.click();
     inProject(project).catch((error) => toast.error(error.message));
   },
-  all: () => byId("workspaceProjectsButton").click(),
+  all: showAllProjects,
 });

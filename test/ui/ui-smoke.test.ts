@@ -147,6 +147,7 @@ test("the sidebar and the conversations have independent collapse and expand sho
   await page.keyboard.press("Control+Alt+]");
   assert.equal(await details.getAttribute("aria-expanded"), open);
   await page.getByTestId("chats-back-button").click();
+  await page.getByTestId("workspace-recent-all").click();
 });
 
 test("other toolbar actions advertise their shortcuts", async () => {

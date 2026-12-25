@@ -153,7 +153,7 @@ test("pinned conversations stay above the other Inbox groups until unpinned", { 
   assert.equal(await pinned.evaluate((section) => section.parentElement?.firstElementChild === section), true);
   assert.equal(await pinned.locator(".ws-lab span").first().textContent(), "Pinned");
   assert.equal(await pinned.locator(".ws-dot.need").count(), 1, "keep the real status on the row");
-  assert.equal(await page.getByTestId("workspace-inbox-note").textContent(), "1 needs you");
+  assert.equal(await page.getByTestId("workspace-inbox-note").getAttribute("title"), "1 needs you");
 
   // A fresh board moves the conversation to Done, but its row stays at the top.
   await page.evaluate(async () => {

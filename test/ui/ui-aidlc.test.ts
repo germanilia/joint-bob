@@ -243,6 +243,7 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
 
   // Reopening a configured project lands on the flow, where one automation is changed and saved.
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   const newProjectMenu = page.locator(".project-card", { hasText: "Aidlc E2E App" }).first().locator("..").getByTestId("project-menu-button");
   await newProjectMenu.click();
   await page.getByTestId("project-aidlc-button").click();
@@ -349,6 +350,7 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
     await teamToggle.click();
   }
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   await page.getByTestId("project-list-search-input").fill(legacyProject.name);
   const legacyMenuBtn = page.locator(`[data-project-id="${legacyProject.id}"] [data-testid="project-menu-button"]`);
   await legacyMenuBtn.waitFor({ state: "visible" });

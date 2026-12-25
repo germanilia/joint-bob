@@ -117,6 +117,7 @@ test("a narrow window keeps creation in New and switches conversations and notes
   await page.setViewportSize({ width: 720, height: 844 });
   const projectId = node.projects.find((project) => project.name === "Internal Assistant")!.id;
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   await page.locator(`[data-project-id="${projectId}"] .project-card`).click();
   await page.getByTestId("session-list-loading-bar").waitFor({ state: "hidden" });
 
@@ -161,6 +162,7 @@ test("quick note project picker filters every project and changes the note desti
 test("a quick note can move, start a conversation, and be deleted", async () => {
   const activeProjectId = node.projects.find((project) => project.name === "Internal Assistant")!.id;
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   await page.locator(`[data-project-id="${activeProjectId}"] .project-card`).click();
   await page.getByTestId("session-list-loading-bar").waitFor({ state: "hidden" });
   const conversationCount = await page.locator("#sessionList .session-card").count();
@@ -209,6 +211,7 @@ test("a quick note can move, start a conversation, and be deleted", async () => 
   assert.equal(await movedItem.getByTestId("quick-note-start-button").isVisible(), true, "each note has a start shortcut");
 
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   await page.locator(`[data-project-id="${jointBobId}"] .project-card`).click();
   assert.equal(await page.getByTestId("conversations-tab").getAttribute("aria-selected"), "true", "a project opens on conversations");
   await page.getByTestId("notes-tab").click();
@@ -237,6 +240,7 @@ test("a quick note can move, start a conversation, and be deleted", async () => 
 async function openNotesTab(projectId: string) {
   await showProjects(page);
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   await page.locator(`[data-project-id="${projectId}"] .project-card`).click();
   await page.getByTestId("session-list-loading-bar").waitFor({ state: "hidden" });
   await page.getByTestId("notes-tab").click();

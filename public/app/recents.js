@@ -40,15 +40,24 @@ export function sessionMatchesRecent(session, entry) {
 
 const announce = () => window.dispatchEvent(new CustomEvent("recents-updated"));
 
+/** How often this window changed the list, and its last change on the way to the server. */
+let changes = 0, saving = Promise.resolve();
+
 export async function loadRecentSessions() {
-  const body = await api("/api/recents");
+  let body, before;
+  // An answer read before this window's last change would take the conversation just opened off the list again.
+  do {
+    before = changes;
+    await saving;
+    body = await api("/api/recents");
+  } while (before !== changes);
   state.recentSessions = body.recentSessions || [];
   announce();
   if (elements.recentSessionsDialog.open) renderRecentSessionsDialog();
 }
 
 function saveRecentSessionInBackground(entry) {
-  api("/api/recents", { method: "PUT", body: JSON.stringify(entry), background: true })
+  saving = api("/api/recents", { method: "PUT", body: JSON.stringify(entry), background: true })
     .catch((error) => console.warn("Could not save recent conversation", error));
 }
 
@@ -81,6 +90,7 @@ export function rememberRecentSession(session) {
   };
   const others = state.recentSessions.filter((candidate) => recentSessionKey(candidate) !== recentSessionKey(entry));
   state.recentSessions = [entry, ...others].slice(0, RECENT_SESSIONS_LIMIT);
+  changes++;
   announce();
   if (state.preferencesLoaded) saveRecentSessionInBackground(entry);
 }
@@ -167,6 +177,7 @@ function recentSessionSearchText(entry) {
  */
 function forgetRecentSession(entry) {
   state.recentSessions = state.recentSessions.filter((candidate) => recentSessionKey(candidate) !== recentSessionKey(entry));
+  changes++;
   announce();
   const identity = entry.engine && entry.sessionId ? { projectId: entry.projectId, engine: entry.engine, sessionId: entry.sessionId } : null;
   if (identity) {
@@ -174,7 +185,7 @@ function forgetRecentSession(entry) {
       !(pin.projectId === identity.projectId && pin.engine === identity.engine && pin.sessionId === identity.sessionId));
   }
   if (state.preferencesLoaded) {
-    api("/api/recents", { method: "DELETE", body: JSON.stringify({ projectId: entry.projectId, engine: entry.engine, sessionId: entry.sessionId }) })
+    saving = api("/api/recents", { method: "DELETE", body: JSON.stringify({ projectId: entry.projectId, engine: entry.engine, sessionId: entry.sessionId }) })
       .catch((error) => { console.warn("Could not remove recent conversation", error); toast.error("Could not remove recent conversation"); });
     // A conversation that is already gone answers 404 here; the row is removed either way.
     if (identity) void savePin({ kind: "conversation", ...identity }, false).catch((error) => console.warn("Could not clear the conversation pin", error));

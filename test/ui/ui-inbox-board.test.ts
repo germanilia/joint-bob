@@ -257,6 +257,7 @@ test("Bob's chat has his own page, and his button reaches him from every other o
   const side = (await page.getByTestId("workspace-side").boundingBox())!;
   assert.ok(chat.x >= side.x + side.width - 1, "the chat sits beside the places");
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   await page.locator("body.ws-column-projects").waitFor();
   await page.locator(".bob-fab").waitFor();
   await openControlCenter(page);

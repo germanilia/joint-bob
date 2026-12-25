@@ -84,7 +84,7 @@
   body:not(.focus-ui) .shell > :is(#projectsPanel, #chatsPanel) { display: none; min-width: 0; min-height: 0; max-height: none; animation: none; }
   body:not(.focus-ui) .shell > :is(#projectsPanel, #chatsPanel) { grid-area: side-body; margin: 0; }
   /* Where the bar holds a list, the recent projects give it their place. */
-  body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view) .shell > .ws-recent { display: none; }
+  body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view, .ws-column-recent) .shell > .ws-recent { display: none; }
   /* Projects drills down in one column: the projects, then the chosen project's conversations. */
   body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view).ws-column-projects.ws-picker .shell > #projectsPanel,
   body:not(.focus-ui, .view-control, .ws-home, .costs-page, .teams-view).ws-column-projects:not(.ws-picker) .shell > #chatsPanel { display: flex; }

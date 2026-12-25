@@ -405,9 +405,9 @@ dialog.addEventListener("close", () => { document.body.classList.remove("aws-cos
 new ResizeObserver(measure).observe(side);
 // Another place takes the middle, whether it was chosen in the column, in the search or by Bob.
 const makeRoom = () => { if (document.body.classList.contains("aws-costs-page")) dialog.close(); };
-// A project chosen under Control panel draws the list there again, in Safari before its click gets here: the path still knows where it was.
-const controlPanel = document.querySelector("#controlPanel");
-for (const column of document.querySelectorAll(".shell > :is(.ws-side, .ws-recent, .ws-foot)")) column.addEventListener("click", (event) => { if (event.target.closest("button") && !event.composedPath().includes(controlPanel)) makeRoom(); });
+// What opens this page is drawn anew by it, in Safari before its click gets here: the path still knows what was clicked.
+const opensCosts = (event) => event.composedPath().some((node) => node instanceof Element && node.matches("#controlPanel, .bar-project-costs"));
+for (const column of document.querySelectorAll(".shell > :is(.ws-side, .ws-recent, .ws-foot)")) column.addEventListener("click", (event) => { if (event.target.closest("button") && !opensCosts(event)) makeRoom(); });
 window.addEventListener("app-view-changed", makeRoom);
 window.addEventListener("workspace-places-changed", () => { if (usage.open) makeRoom(); });
 document.addEventListener("keydown", (event) => {

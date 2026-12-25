@@ -45,7 +45,10 @@ async function openApp(viewport: { width: number; height: number }, startKey: st
 async function openFirstConversation(page: Page, touch: boolean) {
   const act = (locator: ReturnType<Page["locator"]>) => touch ? locator.tap() : locator.click();
   if (touch) await act(page.getByTestId("phone-tab-projects"));
-  else await act(page.getByTestId("workspace-projects-button"));
+  else {
+    await act(page.getByTestId("workspace-projects-button"));
+    await act(page.getByTestId("workspace-recent-all"));
+  }
   await act(page.locator(".project-card").first());
   await act(page.locator(".session-card").first());
 }

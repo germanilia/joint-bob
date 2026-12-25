@@ -27,6 +27,7 @@ test("steps and btw are discoverable and markers reveal steps from other panes",
     await page.getByTestId("login-submit-button").click();
     await page.locator("#loginDialog[open]").waitFor({ state: "detached" });
     await page.getByTestId("workspace-projects-button").click();
+    await page.getByTestId("workspace-recent-all").click();
     await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
     await page.locator(".session-card").first().click();
     await page.locator("body.view-chat").waitFor();

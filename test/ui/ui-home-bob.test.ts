@@ -126,6 +126,7 @@ test("Home nav button sits above Inbox and Home lets you pick Activity, Automati
 
   // Pressing Home from Projects or Bob's page brings the user back to Home.
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   await page.getByTestId("home-page").waitFor({ state: "hidden" });
   await homeNav.click();
   await page.getByTestId("home-page").waitFor({ state: "visible" });
@@ -357,7 +358,7 @@ test("Bob's page: his chat is his own place, the head carries his switch and set
   assert.equal(await page.getByTestId("workspace-groups").isVisible(), false);
   // Bob is not a place of the column: his floating button is the way to him, and it steps aside on his own page.
   assert.equal(await page.getByTestId("projects-open-control-center-button").isVisible(), false);
-  assert.equal(await page.locator('[data-testid="workspace-places"] .ws-place').first().getAttribute("data-testid"), "workspace-new-button");
+  assert.equal(await page.locator('[data-testid="workspace-places"] .ws-place').first().getAttribute("data-testid"), "workspace-nav-home-button");
   // Dashboards and Assistants open from More; his memory opens from his chat.
   const stage = page.locator(".ws-more-places");
   await page.getByTestId("workspace-more-button").click();

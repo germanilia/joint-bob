@@ -179,6 +179,7 @@ test('team conversations stay out of Inbox and appear in Teams conversations', {
   await page.getByTestId('workspace-mode-project').click();
   assert.ok(!(await page.locator('#workspaceGroups').innerText()).includes('Folder check'), 'not in Inbox project view');
   await page.getByTestId('workspace-projects-button').click();
+  await page.getByTestId("workspace-recent-all").click();
   await page.evaluate(async projectId => {
     const { selectProject } = await import('/app/project-selection.js');
     await selectProject(projectId);

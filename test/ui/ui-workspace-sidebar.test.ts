@@ -81,6 +81,7 @@ test("the desktop sidebar resizes, collapses, and restores its width", { timeout
   await page.setViewportSize({ width: 1740, height: 900 });
   assert.equal(await width(), saved, "widening the window restores the preferred size");
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   assert.ok(await toggle.isVisible(), "Projects uses the same sidebar toggle");
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await toggle.isHidden());
@@ -106,6 +107,7 @@ test("the bar holds one list at a time, and Projects remembers its fold", { time
   await page.getByTestId("workspace-recent-project").first().waitFor();
 
   await projectsPlace.click();
+  await page.getByTestId("workspace-recent-all").click();
   await projectList.getByText("Joint Bob", { exact: true }).waitFor();
   assert.ok(await page.getByTestId("workspace-recent-project").first().isHidden(), "one list at a time");
   assert.equal(await projects.getAttribute("aria-expanded"), "true");
@@ -118,6 +120,7 @@ test("the bar holds one list at a time, and Projects remembers its fold", { time
 
   await page.reload({ waitUntil: "domcontentloaded" });
   await projectsPlace.click();
+  await page.getByTestId("workspace-recent-all").click();
   assert.equal(await projects.getAttribute("aria-expanded"), "false");
   assert.ok(await projectList.isHidden());
   await projects.click();
@@ -126,6 +129,7 @@ test("the bar holds one list at a time, and Projects remembers its fold", { time
 
   await page.reload({ waitUntil: "domcontentloaded" });
   await projectsPlace.click();
+  await page.getByTestId("workspace-recent-all").click();
   assert.equal(await projects.getAttribute("aria-expanded"), "true");
 });
 
@@ -166,6 +170,7 @@ test("New creates empty workspaces and shows them in the Projects sidebar", { ti
   await page.getByTestId("login-submit-button").click();
 
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   const sidebar = page.locator("#projectList");
   await sidebar.getByText("Joint Bob", { exact: true }).waitFor();
   const iconColor = (selector: string) => page.locator(selector).evaluate((icon) => getComputedStyle(icon).fill);
@@ -206,32 +211,51 @@ test("New creates empty workspaces and shows them in the Projects sidebar", { ti
   await emptyWorkspaces.getByText("Phone workspace", { exact: true }).waitFor();
 });
 
-test("Recents in the left bar lists the conversations opened last, in every project, and opens them", { timeout: 120_000 }, async (t) => {
+test("the left bar's Recents opens any project's conversation in one click and stays", { timeout: 120_000 }, async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
   await page.goto(node.url, { waitUntil: "domcontentloaded" });
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  const rows = page.getByTestId("sidebar-recent"), section = page.getByTestId("sidebar-recents");
-  await page.getByTestId("workspace-projects-button").waitFor();
-  assert.equal(await section.isVisible(), false, "nothing was opened yet");
+  const place = page.getByTestId("workspace-projects-button"), rows = page.getByTestId("sidebar-recent");
+  const project = (name: string) => page.locator(".bar-project", { has: page.getByTestId("workspace-recent-project").filter({ hasText: name }) });
+  const unfold = async (name: string) => {
+    const row = project(name).getByTestId("workspace-recent-project");
+    if (await row.getAttribute("aria-expanded") === "false") await row.click();
+  };
+  await place.click();
+  await page.getByTestId("workspace-recent").waitFor();
+  assert.equal(await rows.count(), 0, "nothing was opened yet");
+
+  // Two projects are unfolded beside each other: a conversation of either is one click.
   for (const [index, name] of ["Internal Assistant", "Joint Bob"].entries()) {
-    await page.getByTestId("workspace-projects-button").click();
-    await page.locator(".project-card", { hasText: name }).first().click();
-    await page.locator("#projectName", { hasText: name }).waitFor();
-    await page.locator("#sessionList .session-card").first().click();
+    await unfold(name);
+    const conversation = project(name).getByTestId("bar-project-conversation").first();
+    await conversation.click();
+    await page.waitForFunction((wanted) => document.querySelector("#chatPanel .chat-project-name")?.textContent?.includes(wanted), name);
     await rows.nth(index).waitFor();
+    assert.equal(await place.getAttribute("aria-pressed"), "true", "the bar keeps its list");
+    assert.equal(await project("Internal Assistant").getByTestId("bar-project-conversation").first().isVisible(), true);
   }
   const shown = await rows.allTextContents();
   assert.deepEqual([/Joint Bob$/.test(shown[0]), /Internal Assistant$/.test(shown[1])], [true, true], shown.join(" | "));
   await rows.nth(1).click();
-  await page.locator("#projectName", { hasText: "Internal Assistant" }).waitFor();
-  await page.waitForFunction(() => document.querySelectorAll(".sidebar-recent")[1]?.classList.contains("on"));
+  await page.waitForFunction(() => document.querySelectorAll("#sidebarRecentsList .sidebar-recent")[1]?.classList.contains("on"));
   assert.deepEqual(await rows.allTextContents(), shown, "opening a listed conversation moves no row");
+
+  // From another page too, and the way to everything a project has.
+  await page.getByTestId("workspace-automations-button").click();
+  await page.locator("body.view-control").waitFor();
+  await rows.first().click();
+  await page.locator("body:not(.view-control) #chatPanel").waitFor();
+  await project("Joint Bob").getByTestId("bar-project-all").click();
+  await page.locator("#projectName", { hasText: "Joint Bob" }).waitFor();
+  await page.getByTestId("conversation-list-search-input").waitFor();
+  await place.click();
   await page.getByTestId("sidebar-recents-toggle").click();
   assert.equal(await rows.first().isVisible(), false);
   await page.reload({ waitUntil: "domcontentloaded" });
-  await section.waitFor();
+  await page.getByTestId("sidebar-recents").waitFor();
   assert.equal(await rows.first().isVisible(), false, "it stays folded");
   await page.getByTestId("sidebar-recents-all").click();
   await page.getByTestId("recent-sessions-dialog").waitFor();

@@ -75,6 +75,7 @@ test("the project picker fits the sidebar and shares its selection with Projects
   await page.getByTestId("inboxColumn-projects-options").getByRole("option", { name: project, exact: true }).click();
   await page.keyboard.press("Escape");
   await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
   const toggle = page.getByTestId("project-filters-toggle");
   if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
   const picker = page.getByTestId("project-list-projects-trigger");
