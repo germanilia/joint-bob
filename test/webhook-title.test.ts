@@ -45,3 +45,16 @@ test("template snapshots and capability tokens are scoped to one conversation an
   assert.equal(webhookTitleAgentIdentity(env.JOINT_BOB_WEBHOOK_TITLE_TOKEN!), undefined);
   assert.equal(webhookConversationTitle(identity.projectId, identity.conversationId), undefined);
 });
+
+test("a conversation's agents reuse one title token instead of writing node.db at every turn", () => {
+  const identity = { projectId: "webhook-title-reuse", engine: "claude" as const, conversationId: "webhook-title-reuse-conversation" };
+  const first = webhookTitleAgentEnvironment(identity).JOINT_BOB_WEBHOOK_TITLE_TOKEN!;
+  assert.equal(webhookTitleAgentEnvironment(identity).JOINT_BOB_WEBHOOK_TITLE_TOKEN, first);
+  const otherEngine = webhookTitleAgentEnvironment({ ...identity, engine: "pi" }).JOINT_BOB_WEBHOOK_TITLE_TOKEN!;
+  assert.notEqual(otherEngine, first, "the token names its harness");
+  assert.deepEqual(webhookTitleAgentIdentity(otherEngine), { ...identity, engine: "pi" });
+  revokeWebhookTitleAgentTokens(identity.projectId, identity.conversationId);
+  const after = webhookTitleAgentEnvironment(identity).JOINT_BOB_WEBHOOK_TITLE_TOKEN!;
+  assert.notEqual(after, first, "a revoked conversation's next agent gets a new token");
+  assert.deepEqual(webhookTitleAgentIdentity(after), identity);
+});

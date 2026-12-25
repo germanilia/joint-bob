@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.415.4 — 2026-12-25
+
+- **Fewer freezes when an agent starts a turn:** every turn wrote a new 30-day sign-in token for automation conversation titles and for MCP servers into the node's database on the main thread, after clearing out the expired ones. The Mac had about 90,000 title tokens and froze for 5.5 seconds there. A conversation now keeps these tokens for a day, as it already does for background tasks.
+
 ## 2.415.3 — 2026-12-25
 
 - **AWS costs**: saving the settings or testing access when an account still uses an AWS access key that was deleted from Secrets, or that you may not use, now says so and asks you to choose other credentials for that account, as a warning. It used to show “Secret account not found” as an error and send an error report. Other refusals of the AWS costs page, such as settings changed somewhere else in the meantime, are warnings now too.

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { AgentCapabilityIdentity } from "./agent-capabilities.js";
 import { settingsDatabase } from "./settings-store.js";
+import { ReusedAgentTokens } from "./agent-token-reuse.js";
 
 export const TITLE_LIMIT = 200;
 
@@ -68,11 +69,16 @@ export function webhookConversationTitle(projectId: string, conversationId: stri
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 
+const reusedTokens = new ReusedAgentTokens();
 export function webhookTitleAgentEnvironment(identity: AgentCapabilityIdentity): NodeJS.ProcessEnv {
-  const db = database();
-  db.prepare("DELETE FROM webhook_title_agent_tokens WHERE expires_at <= ?").run(Date.now());
-  const token = randomBytes(32).toString("hex");
-  db.prepare("INSERT INTO webhook_title_agent_tokens VALUES (?, ?, ?, ?, ?)").run(hash(token), identity.projectId, identity.engine, identity.conversationId, Date.now() + 30 * 24 * 60 * 60 * 1000);
+  const { projectId, engine, conversationId } = identity;
+  const token = reusedTokens.token(projectId, conversationId, JSON.stringify([projectId, engine, conversationId]), () => {
+    const db = database();
+    db.prepare("DELETE FROM webhook_title_agent_tokens WHERE expires_at <= ?").run(Date.now());
+    const minted = randomBytes(32).toString("hex");
+    db.prepare("INSERT INTO webhook_title_agent_tokens VALUES (?, ?, ?, ?, ?)").run(hash(minted), projectId, engine, conversationId, Date.now() + 30 * 24 * 60 * 60 * 1000);
+    return minted;
+  });
   return {
     JOINT_BOB_WEBHOOK_TITLE_CLI: fileURLToPath(new URL("../bin/joint-bob-webhook-title.mjs", import.meta.url)),
     JOINT_BOB_WEBHOOK_TITLE_URL: `http://127.0.0.1:${process.env.PORT || 8790}/api/webhook-title/agent`,
@@ -87,6 +93,7 @@ export function webhookTitleAgentIdentity(token: string): AgentCapabilityIdentit
 }
 
 export function revokeWebhookTitleAgentTokens(projectId: string, conversationId?: string): void {
+  reusedTokens.forget(projectId, conversationId);
   const db = database();
   if (conversationId) {
     db.prepare("DELETE FROM webhook_title_agent_tokens WHERE project_id=? AND conversation_id=?").run(projectId, conversationId);
