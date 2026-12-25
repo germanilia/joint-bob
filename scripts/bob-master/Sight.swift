@@ -63,8 +63,8 @@ struct Sight {
     }
 
     // The part of a window a close-up shows: up to 480 by 300 points around a place, inside the window.
-    static func cut(around box: Box, in size: CGSize) -> Box {
-        let width = min(480, Double(size.width)) / Double(size.width), height = min(300, Double(size.height)) / Double(size.height)
+    static func cut(around box: Box, in size: CGSize, of part: CGSize = CGSize(width: 480, height: 300)) -> Box {
+        let width = min(part.width, size.width) / size.width, height = min(part.height, size.height) / size.height
         let left = min(max(0, (box.left + box.right) / 2 - width / 2), 1 - width)
         let top = min(max(0, (box.top + box.bottom) / 2 - height / 2), 1 - height)
         return Box(left: left, top: top, right: left + width, bottom: top + height)
@@ -104,6 +104,42 @@ struct Sight {
             index += 1
         }
         return Double(differing) / Double(count)
+    }
+
+    // Whether two pictures of a window show something else.
+    static func differs(_ one: CGImage, _ other: CGImage) -> Bool { difference(whole(one), whole(other)) > noise }
+
+    // Whether a person would find anything else in the second picture, down to one digit. A text cursor that blinks is a mere line and does not count.
+    static func altered(_ one: CGImage, _ other: CGImage) -> Bool {
+        guard one.width == other.width, one.height == other.height, let first = canvas(one, width: one.width, height: one.height),
+              let second = canvas(other, width: one.width, height: one.height), let a = first.data, let b = second.data else { return true }
+        let (one, two, width) = (a.assumingMemoryBound(to: UInt8.self), b.assumingMemoryBound(to: UInt8.self), one.width)
+        var (left, right, top, bottom) = (Int.max, -1, -1, -1), pixel = 0
+        while pixel < width * other.height {
+            let at = pixel * 4
+            if abs(Int(one[at]) - Int(two[at])) > 24 || abs(Int(one[at + 1]) - Int(two[at + 1])) > 24 || abs(Int(one[at + 2]) - Int(two[at + 2])) > 24 {
+                let (column, row) = (pixel % width, pixel / width)
+                (left, right, bottom) = (min(left, column), max(right, column), row)
+                if top < 0 { top = row }
+            }
+            pixel += 1
+        }
+        return right - left > 5 && bottom - top > 5
+    }
+
+    // Whether a picture still shows around a place what another did, in the 160 by 100 points around it. A view that is being drawn finer and
+    // finer looks the same in its large parts, and a menu that opened there does not.
+    static func stands(_ place: Box, of size: CGSize, in one: CGImage, and other: CGImage) -> Bool {
+        let (width, height) = (160 / Double(size.width), 100 / Double(size.height)), (across, down) = (32, 20)
+        let cut = Box(left: max(0, place.left - width / 2), top: max(0, place.top - height / 2), right: min(1, place.right + width / 2), bottom: min(1, place.bottom + height / 2))
+        func small(_ image: CGImage) -> CGContext? {
+            let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+            return image.cropping(to: cut.rect(in: bounds).integral.intersection(bounds)).flatMap { canvas($0, width: across, height: down) }
+        }
+        guard let first = small(one), let second = small(other), let a = first.data, let b = second.data else { return false }
+        let count = across * down * 4, one = a.assumingMemoryBound(to: UInt8.self), two = b.assumingMemoryBound(to: UInt8.self)
+        let other = stride(from: 0, to: count, by: 4).filter { at in (0..<3).contains { abs(Int(one[at + $0]) - Int(two[at + $0])) > 32 } }
+        return other.count * 4 < across * down
     }
 
     // Whether a press changed what the window shows. Near the place a small change counts, because the close-up is

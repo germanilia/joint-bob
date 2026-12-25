@@ -67,4 +67,9 @@ extension Desktop {
     func capture(pid: pid_t, frame: CGRect, title: String? = nil) async throws -> CGImage {
         try await VisualLabel.capture(pid: pid, frame: frame, title: title)
     }
+
+    // The same with the menus and lists that the app opened over it in windows of their own.
+    func captureApp(pid: pid_t, frame: CGRect) async throws -> CGImage {
+        try await VisualLabel.captureApp(pid: pid, frame: frame)
+    }
 }

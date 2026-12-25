@@ -20,8 +20,9 @@ struct VisualLabel {
     }
 
     static func recognize(_ image: CGImage, window: CGRect) throws -> [VisualLabel] {
+        // The quick way takes a tenth of the time and reads “Print plate” as “Pwint plats” on a screen with one pixel a point.
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .fast
+        request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: image).perform([request])
         return (request.results ?? []).compactMap { observation in
@@ -44,7 +45,19 @@ struct VisualLabel {
         return matches.first { title != nil && windows[$0].1 == title } ?? matches.first
     }
 
-    // A picture of one window, without its shadow or the pointer, at up to two pixels a point.
+    // Pictures have the pixels the screen has, up to 2400 along the longer side but never fewer than one for each point, for small text to stay
+    // readable in a window as wide as the screen. ScreenCaptureKit enlarges nothing: a picture of more pixels than the screen has there shows its
+    // content in a corner, and all that is found in it lies somewhere else in the window.
+    @available(macOS 14, *) private static func size(_ frame: CGRect, of filter: SCContentFilter, most: CGFloat? = nil) -> SCStreamConfiguration {
+        let config = SCStreamConfiguration(), longer = max(frame.width, frame.height)
+        let scale = min(CGFloat(filter.pointPixelScale), (most ?? max(2400, longer)) / longer)
+        config.width = Int(frame.width * scale)
+        config.height = Int(frame.height * scale)
+        config.showsCursor = false
+        return config
+    }
+
+    // A picture of one window, without its shadow or the pointer.
     static func capture(pid: pid_t, frame: CGRect, title: String? = nil) async throws -> CGImage {
         guard #available(macOS 14, *) else { throw MasterError("Reading a window from a picture of it needs macOS 14 or later.") }
         // macOS would ask in the middle of the request. The person allows it from Bob → Permissions.
@@ -55,18 +68,27 @@ struct VisualLabel {
         // The window server's own list runs from front to back. The list of windows for pictures promises no order.
         let shown = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         let order = shown.compactMap { $0[kCGWindowNumber as String] as? CGWindowID }
-        let windows = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
-            .sorted { (order.firstIndex(of: $0.windowID) ?? order.count) < (order.firstIndex(of: $1.windowID) ?? order.count) }
+        // A dialog can stand in a layer of its own above the app's other windows.
+        func place(_ window: SCWindow) -> (Int, Int) { (window.windowLayer == 0 ? 0 : 1, order.firstIndex(of: window.windowID) ?? order.count) }
+        let windows = content.windows.filter { $0.owningApplication?.processID == pid }.sorted { place($0) < place($1) }
         guard let index = windowIndex(windows.map { ($0.frame, $0.title) }, frame: frame, title: title) else {
             throw MasterError("The window is not among the \(windows.count) windows of the app on the screen. Bring the app forward and try again.")
         }
-        let filter = SCContentFilter(desktopIndependentWindow: windows[index])
-        let config = SCStreamConfiguration()
-        let scale = min(2, 2400 / max(frame.width, frame.height))
-        config.width = Int(frame.width * scale)
-        config.height = Int(frame.height * scale)
-        config.showsCursor = false
+        let filter = SCContentFilter(desktopIndependentWindow: windows[index]), config = size(frame, of: filter)
         config.ignoreShadowsSingleWindow = true
+        try Task.checkCancellation()
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
+    // A picture of all that an app shows in the rectangle of its window: a menu or a list it opened there has a window of its own.
+    static func captureApp(pid: pid_t, frame: CGRect) async throws -> CGImage {
+        guard #available(macOS 14, *), CGPreflightScreenCaptureAccess() else { throw MasterError("Bob may not take a picture of this window.") }
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        let windows = content.windows.filter { $0.owningApplication?.processID == pid && $0.frame.intersects(frame) }
+        func shared(_ display: SCDisplay) -> CGFloat { let part = display.frame.intersection(frame); return part.isNull ? 0 : part.width * part.height }
+        guard !windows.isEmpty, let display = content.displays.max(by: { shared($0) < shared($1) }) else { throw MasterError("The window is not on the screen.") }
+        let filter = SCContentFilter(display: display, including: windows), config = size(frame, of: filter)
+        config.sourceRect = frame.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
         try Task.checkCancellation()
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
@@ -81,11 +103,7 @@ struct VisualLabel {
         let number = NSScreen.screens.first { $0.frame == frame }?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
         guard let display = content.displays.first(where: { $0.displayID == number }) else { throw MasterError("The screen changed. Ask again.") }
         let filter = SCContentFilter(display: display, excludingApplications: content.applications.filter { $0.processID == getpid() }, exceptingWindows: [])
-        let config = SCStreamConfiguration(), scale = CGFloat(Sight.plannerLimit) / max(frame.width, frame.height)
-        config.width = Int(frame.width * scale)
-        config.height = Int(frame.height * scale)
-        config.showsCursor = false
-        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: size(frame, of: filter, most: CGFloat(Sight.plannerLimit)))
     }
 
     // macOS confirms an app that takes pictures of windows in a dialog of its own, with the first picture and from
@@ -211,6 +229,7 @@ extension Desktop {
         var follows = follows, shown = false
         func send(_ code: CGKeyCode, _ flags: CGEventFlags, _ units: [UniChar]) async throws {
             let before = follows ? held() : nil
+            try await comeBack(to: pid)
             try key(code, flags, units)
             guard let before else {
                 if !units.isEmpty { try await Task.sleep(for: .milliseconds(12)) }

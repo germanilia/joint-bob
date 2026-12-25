@@ -36,6 +36,38 @@ function told(prompt: string) {
   return { ...JSON.parse(lines[start - 1]!), controls };
 }
 
+// The moves in a window that only its picture shows, by the place of each part of it.
+function moves({ goal, completed }: { goal: string; completed: { moves: string; changed: boolean }[] }, prompt: string) {
+  const click = (what: string, x: number, y: number) => ({ do: "click", what, x, y, value: "" }), last = completed.at(-1);
+  const act = (...moves: object[]) => ({ kind: "act", moves }), done = { kind: "done", reply: "Verified" };
+  if (goal.includes("cut the board")) {
+    if (!completed.length) return act({ do: "fill", what: "the depth", x: 200, y: 375, value: "0.2" }, { do: "keys", what: "enter it", value: "return" }, click("Cut the board", 750, 375));
+    if (completed.length === 1) {
+      assert.deepEqual([last!.changed, last!.moves], [true, "fill the depth at 200, 375 with “0.2”; keys return (enter it); click Cut the board at 750, 375"]);
+      return act(click("Cut the board", 750, 375));
+    }
+    // It has turned grey, so the second click did nothing, and the model gets its place enlarged.
+    assert.equal(last!.changed, false);
+    assert.match(prompt, /The second picture shows its place, enlarged/);
+    return done;
+  }
+  if (goal.includes("turn the board")) return completed.length ? done : act({ do: "drag", what: "the board", x: 200, y: 768, toX: 600, toY: 768, value: "" });
+  if (goal.includes("round the edges")) {
+    if (!completed.length) return act(click("Edges", 450, 375), click("Cut the board", 750, 375));
+    // The list lies over the second place now, so that click was left out.
+    if (completed.length === 1) assert.equal(last!.moves, "click Edges at 450, 375");
+    return completed.length === 1 ? act(click("Round", 750, 330)) : done;
+  }
+  if (goal.includes("tidy the board")) {
+    // The window's words come along, read on the Mac, each after the middle of its place.
+    const texts = JSON.parse(prompt.slice(prompt.indexOf("\n{") + 1).split("\n")[0]).texts as string[], [, x, y] = /^(\d+),(\d+) Delete$/.exec(texts.find(text => text.endsWith(" Delete"))!)!;
+    assert.ok(texts.some(text => text.endsWith(" Cut the board")), texts.join("; "));
+    return act(click("the tidy button", Number(x), Number(y)));
+  }
+  assert.ok(goal.includes("throw the board away"));
+  return act({ ...click("the board", 300, 768), irreversible: true });
+}
+
 // Only the model is scripted. It must find each target in the latest real AX snapshot.
 function choose({ goal, site, controls, completed, before }: Snapshot) {
   const named = (kind: string, label: string) => ({ kind, label, index: controls.find(c => c.label === label && c.actions.includes(kind))?.index ?? -1 });
@@ -356,6 +388,12 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         return;
       }
       const prompt = body.messages[0].content;
+      if (prompt.startsWith("Work on `goal` in the app of the picture")) {
+        const painted = JSON.parse(prompt.split("\n").find((line: string) => line.startsWith("{"))!);
+        calls.push(painted);
+        res.end(JSON.stringify({ message: { content: JSON.stringify(moves(painted, prompt)) } }));
+        return;
+      }
       const snapshot = told(prompt);
       if (prompt.includes("Describe the job.")) {
         assert.ok(snapshot.request.includes("Blue"));
@@ -416,7 +454,7 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         <key>CFBundleIdentifier</key><string>org.fixture.workflow-${process.pid}</string>
         <key>CFBundlePackageType</key><string>APPL</string>
         </dict></plist>`);
-      const files = ["Desktop", "BrowserTab", "BrowserPage", "LinkWorkbook", "Bridge", "Interaction", "Visual", "Sight", "Drawing", "Dictation", "MacActions", "MacControls", "Voice"];
+      const files = ["Desktop", "BrowserTab", "BrowserPage", "LinkWorkbook", "Bridge", "Interaction", "Visual", "Moves", "Sight", "Drawing", "Dictation", "MacActions", "MacControls", "Voice"];
       await promisify(execFile)("xcrun", ["swiftc", "-swift-version", "5", "-parse-as-library", "-o", binary,
         ...files.map(f => "scripts/bob-master/" + f + ".swift"), "test/bob-master-mac.swift"]);
       // The fixture takes about eighty seconds on a Mac that is doing other work.

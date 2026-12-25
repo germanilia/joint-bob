@@ -1,6 +1,6 @@
 import { ModelOutput } from "./output.js";
 
-export type PlannerSchema = "interact" | "guide" | "plan" | "memory" | "learn" | "selectLinks" | "readPage" | "readWindow" | "table" | "email" | "text" | "export" | "reply" | "appStep";
+export type PlannerSchema = "interact" | "guide" | "plan" | "memory" | "learn" | "selectLinks" | "readPage" | "readWindow" | "moves" | "table" | "email" | "text" | "export" | "reply" | "appStep";
 
 const interactKinds = [
   "press", "act", "set", "add", "done", "blocked", "wait", "look", "collect", "find", "report",
@@ -12,6 +12,9 @@ const interactOutcomes = ["observed", "pass", "fail", "inconclusive"];
 
 // What may follow an action in one answer, see `following` in interaction.ts.
 const followKinds = ["press", "act", "set", "add", "select", "confirm", "increment", "decrement", "returnKey", "tabKey", "downKey", "upKey", "click"];
+
+// What Bob does with the mouse and the keyboard in a window he only sees, see `sight.ts`.
+export const moveKinds = ["click", "doubleClick", "rightClick", "drag", "scroll", "keys", "type", "fill", "menu"] as const, moveEnds = ["act", "done", "blocked", "wait"] as const;
 
 function strictObject(properties: Record<string, unknown>, required = Object.keys(properties)) {
   return { type: "object", properties, required, additionalProperties: false };
@@ -102,6 +105,18 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
       seen: { type: "string" },
       answered: { type: "boolean" },
       reply: { type: "string" },
+    }),
+  },
+  moves: {
+    description: "Return what the picture shows about the goal, and what to do there next with the mouse and the keyboard, or a reply.",
+    parameters: strictObject({
+      seen: { type: "string" },
+      kind: { type: "string", enum: moveEnds },
+      moves: { type: ["array", "null"], items: strictObject({
+        do: { type: "string", enum: moveKinds }, what: { type: "string" }, x: { type: "integer" }, y: { type: "integer" },
+        toX: { type: "integer" }, toY: { type: "integer" }, value: { type: "string" }, irreversible: { type: "boolean" },
+      }, ["do", "what", "value", "irreversible"]) },
+      reply: { type: ["string", "null"] },
     }),
   },
   table: {
@@ -354,6 +369,19 @@ const geminiDeclarations = [
     } },
   },
   {
+    name: "submit_moves",
+    description: "Return what the picture shows about the goal, and what to do there next with the mouse and the keyboard, or a reply.",
+    parameters: { type: "OBJECT", required: ["seen", "kind"], properties: {
+      seen: { type: "STRING" },
+      kind: { type: "STRING", enum: moveEnds },
+      moves: { type: "ARRAY", items: { type: "OBJECT", required: ["do", "what", "value", "irreversible"], properties: {
+        do: { type: "STRING", enum: moveKinds }, what: { type: "STRING" }, x: { type: "INTEGER" }, y: { type: "INTEGER" },
+        toX: { type: "INTEGER" }, toY: { type: "INTEGER" }, value: { type: "STRING" }, irreversible: { type: "BOOLEAN" },
+      } } },
+      reply: { type: "STRING" },
+    } },
+  },
+  {
     name: "submit_table",
     description: "Return a table: the name of each column, and the values of each row in the same order.",
     parameters: { type: "OBJECT", required: ["columns", "rows"], properties: {
@@ -441,6 +469,7 @@ export function geminiToolNameFor(schema?: PlannerSchema): string {
     case "selectLinks": return "submit_links";
     case "readPage": return "submit_page";
     case "readWindow": return "submit_window";
+    case "moves": return "submit_moves";
     case "table": return "submit_table";
     case "email": return "submit_email";
     case "text": return "submit_text";

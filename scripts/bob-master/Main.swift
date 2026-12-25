@@ -424,7 +424,8 @@ struct StoppedWork {
         return Desktop(bobURL: bobURL, allowedApps: config?.allowedApps ?? [], allowAllApps: config?.allowAllApps == true,
                 readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook),
                 navigate: navigateJointBob, draw: { self.draw($0, for: work) }, handoff: beside ? { _ in try Task.checkCancellation(); return false } : checkpoint, takeovers: { self.takeovers }, ownTab: ownTab, dictation: dictation, pageAccess: pageAccess,
-                sight: config?.sight == true ? Sight(mark: ring.show) : nil, pictures: config?.pictures == true, guide: guide)
+                sight: config?.sight == true ? Sight(mark: ring.show) : nil, pictures: config?.pictures == true,
+                lookThrough: { through in NSApp.windows.filter { $0 is VoiceOverlayWindow }.forEach { $0.ignoresMouseEvents = through } }, guide: guide)
     }
 
     private func draw(_ step: Step, for work: EarlyWork?) -> String {

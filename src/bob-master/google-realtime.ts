@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { googleRealtimeCredential } from "../secrets.js";
-import { ModelOutput, tellWait, Unanswered, watchSilence } from "./output.js";
+import { ModelOutput, tellWait, Unanswered, watchSilence, pictures, type Pictures } from "./output.js";
 import { extractGeminiToolArgs, geminiLiveTools, geminiToolNameFor, normalizeStructuredArgs, type PlannerSchema } from "./schemas.js";
 
 export const GOOGLE_REALTIME_MODELS = [
@@ -185,7 +185,10 @@ export function prepareGoogleRealtime(model: string, accountId: string, apiKey?:
   idleTimer.unref();
 }
 
-const inWindow: PlannerSchema[] = ["interact", "email", "text", "readPage", "readWindow", "table"];
+// What is asked while Bob works in a window, and the question that follows it there. Moves by sight are followed by the next ones.
+const nextInWindow: Partial<Record<PlannerSchema, PlannerSchema>> = {
+  interact: "interact", email: "interact", text: "interact", readPage: "interact", readWindow: "interact", table: "interact", moves: "moves",
+};
 
 export function askGoogleRealtime(
   chosen: string,
@@ -193,7 +196,7 @@ export function askGoogleRealtime(
   prompt: string,
   output: ModelOutput,
   signal?: AbortSignal,
-  image?: string,
+  image?: Pictures,
   schema?: PlannerSchema,
   autoWarm = false,
   silence?: number,
@@ -212,15 +215,17 @@ export function askGoogleRealtime(
     const line = open ?? connect(model, accountId, apiKey, scopeKey, schema);
     // Pre-warm the next clean session immediately in persistent mode so back-to-back steps skip the handshake. What is asked
     // for in a window, such as a table, is followed by the next decision there.
-    if (autoWarm && !signal?.aborted) prepareGoogleRealtime(chosen, accountId, apiKey, scopeKey, schema && inWindow.includes(schema) ? "interact" : "plan");
+    if (autoWarm && !signal?.aborted) prepareGoogleRealtime(chosen, accountId, apiKey, scopeKey, schema && nextInWindow[schema] || "plan");
     return googleRealtimeAnswer(line.socket, model, prompt, active, output, image, line.setup, schema, silence, silent);
   }, signal);
 }
 
+const inline = (image?: Pictures) => pictures(image).map(data => ({ inlineData: { mimeType: "image/jpeg", data } }));
+
 // One question to a model that answers over HTTP, in the form the live models fill in.
-export async function googleTextAnswer(model: string, apiKey: string, prompt: string, signal: AbortSignal, output = new ModelOutput(), image?: string, schema?: PlannerSchema,
+export async function googleTextAnswer(model: string, apiKey: string, prompt: string, signal: AbortSignal, output = new ModelOutput(), image?: Pictures, schema?: PlannerSchema,
   silent: () => void = () => undefined, url = GEMINI_TEXT_URL) {
-  const parts = [{ text: prompt }, ...(image ? [{ inlineData: { mimeType: "image/jpeg", data: image } }] : [])], late = setTimeout(silent, SLOW_MS);
+  const parts = [{ text: prompt }, ...inline(image)], late = setTimeout(silent, SLOW_MS);
   try {
     const response = await fetch(url + model + ":generateContent", { method: "POST", redirect: "error", signal, headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({ contents: [{ role: "user", parts }], tools: geminiLiveTools(schema), toolConfig: { functionCallingConfig: { mode: "ANY" } },
@@ -255,16 +260,16 @@ export async function googleRealtimeAnswer(
   prompt: string,
   signal: AbortSignal,
   output = new ModelOutput(),
-  image?: string,
+  image?: Pictures,
   given?: Promise<void>,
   schema?: PlannerSchema,
   silence?: number,
   silent: () => void = () => undefined,
 ) {
   const toolName = geminiToolNameFor(schema), setup = given ?? setupReady(socket, model, schema);
-  const parts: object[] = [{ text: `Call ${toolName} once. ${prompt}` }];
-  // Send screenshots inside clientContent inlineData; live models ignored frames sent via realtimeInput.video.
-  if (image) parts.push({ inlineData: { mimeType: "image/jpeg", data: image } });
+  // Send screenshots inside clientContent inlineData; live models ignored frames sent via realtimeInput.video. Work by sight
+  // has two of them at times, and what is asked about them follows them: 10 of 11 answers were right that way and 2 of 10 the other.
+  const asked = { text: `Call ${toolName} once. ${prompt}` }, parts: object[] = schema === "moves" ? [...inline(image), asked] : [asked, ...inline(image)];
   const request = {
     clientContent: {
       turns: [{ role: "user", parts }],

@@ -1,6 +1,6 @@
 import { WebSocket } from "ws";
 import { realtimeCredential } from "../secrets.js";
-import { ModelOutput, Unanswered, watchSilence } from "./output.js";
+import { ModelOutput, Unanswered, watchSilence, pictures, type Pictures } from "./output.js";
 import { normalizeStructuredArgs, openAiToolFor, type PlannerSchema } from "./schemas.js";
 
 type Line = { key: string; socket: WebSocket; session: Promise<void> };
@@ -76,14 +76,14 @@ export function prepareRealtime(model: string, accountId: string, apiKey?: strin
   idleTimer.unref();
 }
 
-// `image` is a JPEG in base64: a picture of the window the question is about.
+// `image`: a picture of the window the question is about, or several.
 export function askRealtime(
   model: string,
   accountId: string,
   prompt: string,
   output: ModelOutput,
   signal?: AbortSignal,
-  image?: string,
+  image?: Pictures,
   schema?: PlannerSchema,
   reuse = false,
   silence?: number,
@@ -151,7 +151,7 @@ export async function realtimeAnswer(
   prompt: string,
   signal: AbortSignal,
   output = new ModelOutput(),
-  image?: string,
+  image?: Pictures,
   session = sessionReady(socket),
   schema?: PlannerSchema,
   onReuse?: (socket: WebSocket) => void,
@@ -160,8 +160,7 @@ export async function realtimeAnswer(
   let text = "";
   let succeeded = false;
   let sawDone = false;
-  const content: object[] = [{ type: "input_text", text: prompt }];
-  if (image) content.push({ type: "input_image", image_url: "data:image/jpeg;base64," + image });
+  const content: object[] = [{ type: "input_text", text: prompt }, ...pictures(image).map(data => ({ type: "input_image", image_url: "data:image/jpeg;base64," + data }))];
   const request = {
     type: "response.create",
     response: {

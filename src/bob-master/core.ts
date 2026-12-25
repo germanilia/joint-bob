@@ -2391,6 +2391,9 @@ export async function resolveMasterRequest(
   const later = builtIn && steps.length > 1 && steps.some(isSearch);
   // "Open wifi settings" reads like an app to open. When this Mac has no app of that name, Jev says what was meant.
   const misread = builtIn && steps.some(missing);
+  // "The preview" is a part of the app in front at times, and "the notes" of a presentation are no app either. Jev says which.
+  const partly = builtIn && steps.length === 1 && steps[0].kind === "open" && front !== undefined && front.name !== steps[0].target
+    && text.toLowerCase().endsWith(" the " + steps[0].target.toLowerCase());
   // A search that names no website and no browser may be meant for what is in front: "search for the emails from
   // Dana" in a mail app, or a search of the website whose page is in front. Jev says which, so the rules alone do not
   // answer it.
@@ -2439,7 +2442,7 @@ export async function resolveMasterRequest(
   }
   const fact = await answered;
   if (fact) return via("Long-term memory", { reply: fact });
-  if (mac && config.decision.provider === "jev" && (!builtIn || misread || openSearch || later) && !completed) {
+  if (mac && config.decision.provider === "jev" && (!builtIn || misread || openSearch || later || partly) && !completed) {
     // Jev answers in a fraction of a second. A drive that takes longer is given up, and the planning model decides.
     const patience = AbortSignal.timeout(2_500), waiting = signal ? AbortSignal.any([signal, patience]) : patience;
     const ask = services?.jev ?? (async (state, questions) => (await import("./providers.js")).askJev(config.decision, state, questions, waiting));
@@ -2540,7 +2543,7 @@ export async function resolveMasterRequest(
       && !inApp && !elsewhere && !leans;
     // Jev places the whole request inside the app in front, and the rules named no other app. A request that goes on
     // in another app, such as "take the links from this sheet and put them in an email", is for the planning model.
-    if (inFront && front && !severalApps && (!builtIn || openSearch || misread) && config.planner.provider !== "local") {
+    if (inFront && front && !severalApps && (!builtIn || openSearch || misread || partly) && config.planner.provider !== "local") {
       route?.("Work inside " + front.name + ", the app in front");
       const inside = await insideApp(front.id, front.name);
       if (inside) return inside;
@@ -2589,7 +2592,7 @@ export async function resolveMasterRequest(
   // An app this Mac does not have is at times a word cut off in the middle: "open n" for "open Notes". In the full
   // request it is mostly a website Bob has no topic for, and the planning model knows its address. Opening an app by
   // such a name can only fail, so that is left to a Mac without a planning model.
-  const unsettled = mac?.rules ? misread || openSearch
+  const unsettled = mac?.rules ? misread || openSearch || partly
     : mac !== undefined && misread && (mac.ahead === true || config.planner.provider !== "local") || mac?.ahead === true && openSearch && (inFront || onPage);
   if (builtIn && misread && mac?.early) return {};
   if (builtIn && !window && !taken && !leans && !unread && !waits && !unsettled) {

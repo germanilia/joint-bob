@@ -1,4 +1,4 @@
-import { askTwice, LineOutput, ModelOutput } from "./output.js";
+import { askTwice, LineOutput, ModelOutput, type Pictures } from "./output.js";
 import { askRealtime, closeRealtime, prepareRealtime } from "./realtime.js";
 import { askGoogleRealtime, closeGoogleRealtime, googleRealtimeReady, prepareGoogleRealtime } from "./google-realtime.js";
 import type { PlannerSchema } from "./schemas.js";
@@ -216,9 +216,9 @@ export function warmPlanner(config: ProviderConfig, ctx?: ProviderExecutionConte
   }
 }
 
-// `image` is a JPEG in base64, a picture of the window the prompt is about. Only a planner that reads pictures gets it.
+// `image`: a picture of the window the prompt is about, or several. Only a planner that reads pictures gets it.
 export async function askPlanner(config: ProviderConfig, prompt: string, signal?: AbortSignal, streamAction = false, onStep?: (step: unknown) => void,
-  image?: string, schema?: PlannerSchema, ctx?: ProviderExecutionContext): Promise<unknown> {
+  image?: Pictures, schema?: PlannerSchema, ctx?: ProviderExecutionContext): Promise<unknown> {
   const output = new ModelOutput(onStep);
   const realtime = config.provider === "openai-realtime" ? askRealtime : config.provider === "google-realtime" ? askGoogleRealtime : undefined;
   // A realtime planner fills in a typed form. Asked for JSON as well, Gemini says its answer aloud first, which takes longer.

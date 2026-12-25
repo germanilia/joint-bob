@@ -3,6 +3,7 @@ import { z } from "zod";
 import { preferenceRules, readMemories } from "./memory.js";
 import { desktopVerb as verb, desktopTaskSchema, historySchema, mostActions, onlyReads, wantsWriting, type MasterSettings } from "./core.js";
 import type { askPlanner, Check, checkCandidate } from "./providers.js";
+import { movesBySight } from "./sight.js";
 
 const label = z.string().min(1).max(320);
 // The most actions that one answer of the planning model may add to its first.
@@ -11,6 +12,9 @@ export const interactionSchema = desktopTaskSchema.pick({ target: true, goal: tr
   visual: z.boolean().optional(),
   guidance: z.boolean().optional(),
   focus: z.int().nonnegative().optional(),
+  // The Mac app clicks and presses keys by what the planning model sees in the picture, see sight.ts. `bySight`: it does so in this window already.
+  moves: z.boolean().optional(),
+  bySight: z.boolean().optional(),
   // Jev may look at a picture of the window, so a control without a label can be found by a description.
   sight: z.boolean().optional(),
   appName: z.string().max(320).optional(),
@@ -27,7 +31,7 @@ export const interactionSchema = desktopTaskSchema.pick({ target: true, goal: tr
   repeatedTest: z.boolean().optional(),
   newVisibleText: z.array(label).max(120).optional(),
   completed: z.array(z.strictObject({
-    kind: z.union([verb, z.literal("collect")]), label, changed: z.boolean(), newLabel: label.optional(), verifiedInput: z.string().max(8000).optional(),
+    kind: z.union([verb, z.literal("collect"), z.literal("moves")]), label, changed: z.boolean(), newLabel: label.optional(), verifiedInput: z.string().max(8000).optional(),
     appeared: z.array(label).max(4).optional(), closedWindow: label.optional(),
     // Who came up to choose from for a name that was typed into a field for people.
     offered: z.array(label).max(12).optional(),
@@ -38,6 +42,10 @@ export const interactionSchema = desktopTaskSchema.pick({ target: true, goal: tr
   site: z.string().max(253).optional(),
   // A picture of the window as it is now, a JPEG in base64, for a planner that reads pictures.
   image: z.string().min(1).max(4_000_000).optional(),
+  // The place of the last move by sight, enlarged, when that changed nothing, and which part of the picture it is: left, top, right and bottom from 0 to 1000.
+  detail: z.object({ image: z.string().min(1).max(4_000_000), part: z.array(z.number()).length(4) }).optional(),
+  // What stands in that picture, read on the Mac at full size, each text with the middle of its place from 0 to 1000 across and down.
+  texts: z.array(z.tuple([z.string().max(160), z.number(), z.number()])).max(300).optional(),
   // Text Bob collected earlier for this person, such as the links of a page, to enter here. Of several places, each part
   // says where it is from.
   holding: z.string().max(12000).optional(),
@@ -914,7 +922,7 @@ const entered = (value: string, holding?: string) => {
 // Whether `value` is the text a completed action lists. A long text is listed by its first 120 characters.
 const listed = (shown: string, value: string) => shown.trim() === value.trim() || (value.length > 160 && shown.startsWith(value.slice(0, 120) + "…"));
 
-type Interaction = z.infer<typeof interactionSchema>;
+export type Interaction = z.infer<typeof interactionSchema>;
 
 // Continue a calendar advance the planner already chose. Each press needs a new observation
 // showing the next consecutive month in the same picker. The planner chooses the dates.
@@ -954,6 +962,9 @@ function followUp({ goal, target, history }: Interaction) {
 const plain = (text: string) => text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? text.trim();
 // What a model may call a control: its label, or what follows the section in it, as in "Guests → Add".
 const callings = (label: string) => [plain(label), plain(label.split(" → ").at(-1)!)];
+
+// Whether an app lists nothing in its window that Bob could use, only its menus and the window itself.
+const bare = (controls: Interaction["controls"]) => controls.every(({ role, actions }) => /^(?:AXMenu|AXWindow$|Window$)/.test(role) || !actions.length);
 
 // The index of the control an action means, or nothing where that is unclear. The planning model gives the start of the
 // control's label next to its index, and where the two disagree the label counts when one control alone goes by it:
@@ -1144,10 +1155,10 @@ function slip(answer: unknown, input: Interaction) {
   }
   if (index === undefined) {
     return { tell: (read.data.index < 0 ? "" : "control " + read.data.index + " does not go by “" + read.data.label!.slice(0, 80) + "”, and ") +
-      "no single control that offers this goes by “" + read.data.label!.slice(0, 80) + "”. Copy the label from the list.", end: cannot };
+      "no single control that offers this goes by “" + read.data.label!.slice(0, 80) + "”. Copy the label from the list.", end: cannot, unlisted: true };
   }
   const control = controls[index];
-  if (!control) return { tell: "no control has index " + index + ".", end: cannot };
+  if (!control) return { tell: "no control has index " + index + ".", end: cannot, unlisted: true };
   if (input.searched && control.role === "AXSearchField" && (read.data.kind === "set" || read.data.kind === "add")
     && read.data.value.trim() === input.searched.trim()) {
     return { tell: "Bob already searched for these words. Inspect the results. If there is no match, ask for a different name.",
@@ -1286,6 +1297,8 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     ?? await writesTable(input, likely, prompt => ask(settings.planner, prompt, signal, true, undefined, undefined, "table"))
     ?? await asksWho(input, likely) ?? await carriesOn(input, likely, prompt => ask(settings.planner, prompt, signal, true, undefined, undefined, "email"));
   if (direct) return direct;
+  const bySight = () => movesBySight(input, today(), prompt => ask(settings.planner, prompt, signal, true, undefined, input.detail ? [input.image!, input.detail.image] : input.image, "moves"));
+  if (input.moves && input.image && (input.bySight || bare(input.controls))) return bySight();
   const { target, goal, history, controls, completed, holding, before, after, image } = input;
   // Who came up for a name is not for the planning model while the person has not said who it is. With their list before it a planner chose one
   // of them all the same or wanted to discard the email, in 7 of 10 answers, and without it in none of 10. With no decision model it reads
@@ -1449,7 +1462,9 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     && (["wait", "continue", "inspectMenu", "raise"].includes((answer as { kind?: string }).kind ?? "") || slip(answer, input))) return { kind: "done" as const, reply: "Read the text." };
   // A slip of the model must not end the person's request: it is told what was wrong and asked again, twice at most.
   // The third answer in a row that Bob has to refuse ends the request.
-  let wrong: { tell: string; end: string; restart?: boolean; over?: boolean } | undefined = await refusal(answer, true);
+  let wrong: { tell: string; end: string; restart?: boolean; over?: boolean; unlisted?: boolean } | undefined = await refusal(answer, true);
+  // What it names is in the picture and not in the list: the app draws that itself.
+  if (input.moves && image && (kind === "look" || wrong?.unlisted)) return bySight();
   const over = wrong?.over;
   for (let again = 0; wrong && again < 2; again++) {
     const retry = await decide(rules + " Your last answer " + JSON.stringify(answer).slice(0, 300) + " was refused: " + wrong.tell + " Choose again.");

@@ -310,6 +310,27 @@ struct Interaction: Encodable {
     let visual: Bool
     // Jev may look at a picture of this window, so the model may ask for a control by a description of it.
     let sight: Bool?
+    // The planning model may answer with moves by what it sees in the picture. `bySight`: only the picture shows what is in this window.
+    var moves: Bool? = nil
+    var bySight: Bool? = nil
+    // The place of the last of them, enlarged, when they changed nothing, and which part of the picture it is: its left, top, right and bottom edge.
+    struct Detail: Encodable {
+        let image: String
+        let part: [Int]
+    }
+    var detail: Detail? = nil
+    // What Bob read in the picture himself. The helper takes a list for each: the text and the middle of its place, from 0 to 1000 across and down.
+    struct Reading: Encodable {
+        let text: String
+        let x, y: Int
+        func encode(to encoder: Encoder) throws {
+            var list = encoder.unkeyedContainer()
+            try list.encode(text)
+            try list.encode(x)
+            try list.encode(y)
+        }
+    }
+    var texts: [Reading]? = nil
     let appName: String?
     struct Attempt: Encodable {
         let kind, label: String
@@ -441,6 +462,8 @@ struct AppDecision: Decodable {
     // With "draft": the subject of an email and who it is for. Its text is the `value`.
     var subject: String? = nil
     var to: [String]? = nil
+    // With "moves": what to do in a window that only its picture shows.
+    var moves: [Move]? = nil
 }
 
 private enum ObservationError: LocalizedError {
@@ -1906,6 +1929,7 @@ extension Desktop {
         if control.role == "AXMenu" {
             _ = AXUIElementPerformAction(element, kAXCancelAction as CFString)
         } else if decision.kind == "click" || decision.kind.hasSuffix("Key") {
+            try await comeBack(to: processID(current.window))
             try sendInput(decision.kind, window: current.window, element: element, visual: label)
         } else {
             // The row of an entry takes the selection, and what names it everything else. An action of the app's own can belong
@@ -2090,9 +2114,10 @@ extension Desktop {
     // A picture of a window for the planner, a browser's window too, or nil where Bob takes none: a planner that reads
     // no pictures, or a Mac that has not allowed Bob to take pictures of windows. `missing` hears why a picture the
     // planner should have had is not there.
-    private func picture(of window: AXUIElement, in target: String, missing: ((String) -> Void)? = nil) async -> CGImage? {
+    private func picture(of window: AXUIElement, in target: String, withMenus: Bool = false, missing: ((String) -> Void)? = nil) async -> CGImage? {
         guard pictures else { return nil }
         do {
+            if withMenus { return try await captureApp(pid: processID(window), frame: bounds(window)) }
             let title = try attribute(window, kAXTitleAttribute) as? String
             return try await capture(pid: processID(window), frame: bounds(window), title: title)
         } catch {
@@ -2323,6 +2348,7 @@ extension Desktop {
         try bridge.prepare(warm: true)
         defer { if !Task.isCancelled { bridge.discardPrepared() } }
         try await openForTask(target)
+        Self.leftInFront = nil
         let guiding = task.kind == "guide"
         if !guiding && !Step.Browser.supports(target) { try await focusWorkWindow(target) }
         let browser = Step.Browser.supports(target) ? try processID(window(for: target)) : nil
@@ -2393,6 +2419,8 @@ extension Desktop {
         var restless = Set<AXUIElement>()
         // Jev never gets a picture of a browser window.
         let looks = sight != nil && !Step.Browser.supports(target)
+        // What the planning model saw last, for an app that lists nothing of what it shows.
+        var seen: Seen?, bySight = false, detail: Interaction.Detail?, rounds: [(moves: [Move], shot: CGImage)] = [], circles = 0
         // The person's answer counts only while Bob may still work in the app with the same models.
         func confirm(_ action: Step) async throws -> Bool {
             guard await approve(action) else { return false }
@@ -2445,7 +2473,7 @@ extension Desktop {
                 decision = .init(kind: browser == nil ? "look" : "wait", index: nil, value: nil, reply: nil)
             } else {
                 replay.removeAll()
-                progress(mail ? "Writing the email…" : "Checking \(target) · \(snapshot.controls.count) controls…")
+                progress(mail ? "Writing the email…" : "Looking at \(appName ?? target) · \(snapshot.controls.count) controls…")
                 let began = Date()
                 var interaction = Interaction(visual: visual || unreadable, sight: looks ? true : nil, appName: appName, target: target, goal: goal,
                                               plannerKey: key, history: history,
@@ -2455,8 +2483,23 @@ extension Desktop {
                                                   ["AXStaticText", "AXRow"].contains($0.role) && !initialLabels.contains($0.label)
                                               }.map(\.label).prefix(120)))
                 var unseen = "no picture"
-                let shot = mail ? nil : await picture(of: snapshot.window, in: target, missing: { unseen += ": " + $0 })
+                // An app that draws its window itself is worked in by the picture, and in others what only the picture shows is.
+                let ownWay = browser == nil && !guiding && snapshot.dialog == nil, draws = ownWay && pictures && drawn(snapshot), frame = try? bounds(snapshot.window)
+                let aims = draws || ownWay && bySight
+                if aims, let seen { _ = try await stepAside(from: seen, in: snapshot.window) }
+                let shot = mail ? nil : await picture(of: snapshot.window, in: target, withMenus: aims, missing: { unseen += ": " + $0 })
                 interaction.image = shot.flatMap { Sight.jpeg(Sight.plannerImage($0))?.base64EncodedString() }
+                seen = nil
+                if let shot, let frame {
+                    var now = Seen(shot: shot, frame: frame, windows: windows(of: try processID(snapshot.window)))
+                    if aims { now.texts = await Task.detached { (try? VisualLabel.recognize(shot, window: frame)) ?? [] }.value }
+                    interaction.texts = aims ? Array(now.readings.prefix(300)) : nil
+                    seen = now
+                }
+                interaction.moves = ownWay && seen != nil ? true : nil
+                interaction.bySight = draws ? true : nil
+                interaction.detail = detail
+                detail = nil
                 if guiding {
                     interaction.guidance = true
                     let app = AXUIElementCreateApplication(try processID(snapshot.window))
@@ -2495,7 +2538,7 @@ extension Desktop {
                 let response = try await bridge.request(.init(op: "interact", interaction: interaction), onProgress: progress)
                 if let choice = response.decision {
                     let what = [choice.kind, choice.index.flatMap { snapshot.controls.indices.contains($0) ? snapshot.controls[$0].label : nil },
-                                choice.value.map { "“" + $0.prefix(80) + "”" }, choice.then.map { "then \($0.count) more" }]
+                                choice.value.map { "“" + $0.prefix(80) + "”" }, choice.then.map { "then \($0.count) more" }, choice.moves?.map(\.told).joined(separator: "; ")]
                         .compactMap { $0 }.joined(separator: " · ")
                     decided(what, "\(planner) · \(snapshot.controls.count) controls · \(shot == nil ? unseen : "with a picture")", began)
                 }
@@ -2523,7 +2566,7 @@ extension Desktop {
             func finished(_ reply: String) -> (String, Step) {
                 answered = true
                 // An email that opened written needs no way through the window.
-                return (reply, learn(task, route: people != nil || rewrote || browser != nil && site == nil ? [] : route, inputs: inputs, site: site))
+                return (reply, learn(task, route: people != nil || rewrote || bySight || browser != nil && site == nil ? [] : route, inputs: inputs, site: site))
             }
             if decision.kind == "report", let reply = decision.reply {
                 // A test has to look at the result again next time. Never turn its actions into a shortcut.
@@ -2626,6 +2669,11 @@ extension Desktop {
                 guard waits < 8 else { throw MasterError("Still waiting for a result. Check the window before continuing.") }
                 waits += 1
                 progress(snapshot.page == nil ? "Waiting for the app…" : "Waiting for the page…")
+                if bySight, let seen {
+                    try await looksNew(since: seen, in: snapshot.window)
+                    snapshot = try await observe(target)
+                    continue
+                }
                 let next = try await change(from: snapshot, in: target, visual: visual)
                 if let last = completed.last, !last.changed, last.problem == nil, next.controls != snapshot.controls {
                     var updated = Interaction.Attempt(kind: last.kind, label: last.label, changed: true)
@@ -2652,6 +2700,28 @@ extension Desktop {
                 } catch let failed as MasterError where failed.recoverable && completed.last?.problem == nil {
                     completed.append(.init(kind: "collect", label: browser == nil ? "Window text" : "Page", changed: false, problem: failed.message))
                 }
+                continue
+            }
+            if decision.kind == "moves" {
+                guard let moves = decision.moves, let seen, let first = moves.first else { throw invalid }
+                (bySight, acted) = (true, nil)
+                // The same moves from the same window lead to the same end. The model hears that once.
+                if rounds.contains(where: { round in round.moves.count == moves.count && zip(round.moves, moves).allSatisfy { $0.repeats($1) } && !Sight.altered(round.shot, seen.shot) }) {
+                    circles += 1
+                    guard circles < 3 else { throw MasterError("I keep coming back to the same place after “\(first.what)”. Look at the app and tell me how to go on.") }
+                    before.append("These moves were made in this very window before and led back to it: \(moves.map(\.told).joined(separator: "; ")). What came up after them says why. Take another way, or tell the person what is in the way.")
+                    continue
+                }
+                rounds.append((moves, seen.shot))
+                progress(first.what.prefix(1).uppercased() + first.what.dropFirst() + "…")
+                let (attempt, place) = try await carryOut(moves, decidedOn: seen, in: snapshot.window, of: target, goal: goal, approve: confirm)
+                detail = place
+                unchanged = attempt.changed ? 0 : unchanged + 1
+                guard unchanged < 3 else { throw MasterError(attempt.problem ?? "“\(first.what)” changed nothing here. Look at the app before you ask again.") }
+                completed.append(attempt)
+                if attempt.changed { did("Done in this app: " + attempt.label) }
+                snapshot = try await observe(target)
+                (waits, moved) = (0, 0)
                 continue
             }
             guard let index = decision.kind == "find" ? -1 : decision.index, index < 0 || snapshot.controls.indices.contains(index) else { throw invalid }
@@ -3254,6 +3324,15 @@ enum Shortcut {
         "f5": (kVK_F5, .maskSecondaryFn), "f6": (kVK_F6, .maskSecondaryFn), "f7": (kVK_F7, .maskSecondaryFn), "f8": (kVK_F8, .maskSecondaryFn),
         "f9": (kVK_F9, .maskSecondaryFn), "f10": (kVK_F10, .maskSecondaryFn), "f11": (kVK_F11, .maskSecondaryFn), "f12": (kVK_F12, .maskSecondaryFn),
     ]
+    // The rest of them, for work by sight only: with Command, Return sends and Delete deletes in many apps, so no shortcut of a flow holds one.
+    private static let further: [String: (code: Int, marks: CGEventFlags)] = [
+        "return": (kVK_Return, []), "delete": (kVK_Delete, []), "forwarddelete": (kVK_ForwardDelete, .maskSecondaryFn),
+        "home": (kVK_Home, .maskSecondaryFn), "end": (kVK_End, .maskSecondaryFn), "pageup": (kVK_PageUp, .maskSecondaryFn), "pagedown": (kVK_PageDown, .maskSecondaryFn),
+        "pad0": (kVK_ANSI_Keypad0, .maskNumericPad), "pad1": (kVK_ANSI_Keypad1, .maskNumericPad), "pad2": (kVK_ANSI_Keypad2, .maskNumericPad),
+        "pad3": (kVK_ANSI_Keypad3, .maskNumericPad), "pad4": (kVK_ANSI_Keypad4, .maskNumericPad), "pad5": (kVK_ANSI_Keypad5, .maskNumericPad),
+        "pad6": (kVK_ANSI_Keypad6, .maskNumericPad), "pad7": (kVK_ANSI_Keypad7, .maskNumericPad), "pad8": (kVK_ANSI_Keypad8, .maskNumericPad),
+        "pad9": (kVK_ANSI_Keypad9, .maskNumericPad), "padperiod": (kVK_ANSI_KeypadDecimal, .maskNumericPad),
+    ]
     static let signs: [String: Character] = ["comma": ",", "period": ".", "slash": "/", "backslash": "\\", "minus": "-", "equal": "=",
                                              "semicolon": ";", "quote": "'", "leftbracket": "[", "rightbracket": "]", "grave": "`"]
     // Where a U.S. keyboard has each character, for a keyboard layout that cannot be read.
@@ -3289,19 +3368,25 @@ enum Shortcut {
         return found ?? usual
     }
 
+    // With Command or Control a key is a command wherever the keyboard focus is, and never text.
     @MainActor static func keys(_ chord: String) -> (code: CGKeyCode, flags: CGEventFlags)? {
+        guard let last = chord.split(separator: "+").last, further[String(last)] == nil, let key = key(chord),
+              key.flags.contains(.maskCommand) || key.flags.contains(.maskControl) else { return nil }
+        return (key.code, key.flags)
+    }
+
+    // Any key by its name, with what is held along with it and the character it writes.
+    @MainActor static func key(_ chord: String) -> (code: CGKeyCode, flags: CGEventFlags, character: Character?)? {
         let parts = chord.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count >= 2, let last = parts.last else { return nil }
+        guard let last = parts.last else { return nil }
         var flags: CGEventFlags = []
         for part in parts.dropLast() {
             guard let held = modifiers[part] else { return nil }
             flags.insert(held)
         }
-        // With Command or Control a key is a command wherever the keyboard focus is, and never text.
-        guard flags.contains(.maskCommand) || flags.contains(.maskControl) else { return nil }
-        if let key = placed[last] { return (CGKeyCode(key.code), flags.union(key.marks)) }
+        if let key = placed[last] ?? further[last] { return (CGKeyCode(key.code), flags.union(key.marks), nil) }
         guard let character = signs[last] ?? (last.count == 1 ? last.first : nil), let code = key(for: character) else { return nil }
-        return (code, flags)
+        return (code, flags, character)
     }
 }
 

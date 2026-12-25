@@ -1,5 +1,9 @@
 import type { EventEmitter } from "node:events";
 
+// One JPEG in base64, or several.
+export type Pictures = string | string[];
+export const pictures = (image?: Pictures) => image === undefined ? [] : [image].flat();
+
 // The model gave no whole answer: its connection dropped or went silent, or what came was cut short. Nothing was done
 // with it, so Bob may ask once more.
 export class Unanswered extends Error {}

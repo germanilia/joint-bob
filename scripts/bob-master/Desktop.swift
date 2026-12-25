@@ -432,7 +432,7 @@ struct Step: Codable, Equatable {
                     "previous": "Going back a track…"][value ?? ""] ?? "Pressing play or pause…"
         }
         if kind == "scroll" { return "Scrolling in \(app)…" }
-        return "Running action in \(target)…"
+        return "Working in \(app)…"
     }
 }
 
@@ -624,6 +624,10 @@ struct Part {
     var sight: Sight?
     // The planner reads a picture of the window with each decision.
     var pictures = false
+    // The app that the last step left in front. A step done beside work in a window can put it over the app of that work.
+    static var leftInFront: pid_t?
+    // Lets clicks through Bob's own panel to what lies below it, or no longer.
+    var lookThrough: @MainActor (Bool) -> Void = { _ in }
     var guide: ScreenGuide?
 
     @discardableResult func checkpoint() async throws -> Bool {
@@ -683,6 +687,7 @@ struct Part {
     func execute(_ step: Step, after previous: Step? = nil, reused: (Step.Browser) -> Void = { _ in },
                  approve: @MainActor (Step) async -> Bool) async throws -> String {
         try await checkpoint()
+        defer { Self.leftInFront = NSWorkspace.shared.frontmostApplication?.processIdentifier }
         switch step.kind {
         case "window":
             return try await moveWindow(step, after: previous, approve: approve)
@@ -1010,6 +1015,15 @@ struct Part {
             try await Task.sleep(for: .milliseconds(40))
         }
         throw MasterError("macOS did not bring the existing app forward. Select its window and try again.")
+    }
+
+    // Keys and clicks need their app in front. Where a step beside the work left another one there, this one comes back. One that the
+    // person went to stays.
+    func comeBack(to pid: pid_t) async throws {
+        guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, front != pid, front == Self.leftInFront,
+              let app = NSRunningApplication(processIdentifier: pid) else { return }
+        Self.leftInFront = nil
+        try await Self.activate(app)
     }
 
     private func open(_ name: String) async throws -> String {

@@ -177,3 +177,19 @@ Evidence: tried on 2026-12-24 after a story in a document, "make it shorter" wor
 "Send it" presses the one button called Send, after the usual question, and so does a message that was just written in a chat and has to go out (`sends` in `src/bob-master/interaction.ts`). No planning model is asked. With several such buttons, a name nobody checked or something left to do first, the planning model decides as before.
 
 Evidence: told "Send it", the planning model pressed the text field twice instead. Measured on 2026-12-24 with the real Jev on 30 made-up requests with their message: those that are to go out gave 0.79 or more, and those with something left to do 0.28 or less, but for two that never say to send anything · Added 2026-12-25
+
+## r-bmBySight
+
+In an app that draws its window itself, the planning model works from the picture: it names several moves with their places, Bob Master makes them with the real mouse and keyboard, and then it looks again (`movesBySight` in `src/bob-master/sight.ts`, `drawn` and `carryOut` in `scripts/bob-master/Moves.swift`). A window counts as drawn when it lists nothing that takes an action, or fewer than sixty parts on less than a tenth of its area. In other windows Bob Master works this way once the model looks for something the list does not hold. Each of these parts was measured, so change one only with a new measurement against the real model on recorded windows:
+
+- The words of the picture are read on the Mac at full size and go along with their places. The model sees a picture of about a thousand tokens, whatever its size.
+- A place counts only while the window still shows there what the model saw. What a move opened ends the row.
+- A move that cannot be taken back goes alone, after a new look, and Bob Master asks first. What the button says in the picture counts, not only what the model calls it.
+- After moves that changed nothing the model also gets the place enlarged, and is told which part of the first picture that is.
+- A question the app asks and the request does not settle goes to the person.
+- A field is chosen with three clicks. ⌘A comes only where no menu command takes it: in a drawing it selects every shape.
+- What lies over a place is named and ends the work. The third return to the same place and three moves without any change end it too.
+
+Take the picture at the scale of the screen (`size` in `scripts/bob-master/Visual.swift`). ScreenCaptureKit enlarges nothing: a picture asked for at twice the size of a plain screen shows the window at half its size in one corner, and every place found in it is wrong. A dialog can be a window of another layer, so take the windows of every layer.
+
+Evidence: on 2026-12-24 the user showed a video in which another assistant works in a film editor, a slicer and a 3D program, and said "pay attention how fat it works and what takss and which parts it is able to perform". Measured on 2026-12-25 with `gemini-4-live` on recorded windows: with the words and their places 12 of 12 aims were right and without them 8 of 12, both in 1.1 to 1.5 s. One wrong aim had pressed Print in place of Slice. Told that something covers the button and to take another way, the model made up a shortcut that saves in 3 of 4 tries. Without the sentence about questions it pressed "No" for "save before continuing?" in 2 of 3 · Added 2026-12-25

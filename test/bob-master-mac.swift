@@ -38,15 +38,24 @@ extension Desktop {
         return drawn.cgImage!
     }
 
+    // The same with room for the title bar: a place counts from the top left corner of the window.
+    func captureApp(pid: pid_t, frame: CGRect) async throws -> CGImage {
+        let content = try await capture(pid: pid, frame: frame), height = NSApp.keyWindow!.contentView!.bounds.height
+        let context = CGContext(data: nil, width: Int(frame.width), height: Int(frame.height), bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(content, in: CGRect(x: 0, y: 0, width: frame.width, height: height))
+        return context.makeImage()!
+    }
+
     // macOS lets only a trusted app send input, which a test program is not. Its keys and clicks go into its own
     // queue of events, as they would arrive.
     func post(_ event: CGEvent, to pid: pid_t) {
         precondition(pid == getpid())
         guard let window = NSApp.keyWindow, var made = NSEvent(cgEvent: event) else { return }
-        if [.leftMouseDown, .leftMouseUp].contains(made.type) {
-            let place = window.convertPoint(fromScreen: NSPoint(x: event.location.x, y: NSScreen.screens[0].frame.height - event.location.y))
+        if [.leftMouseDown, .leftMouseUp, .leftMouseDragged].contains(made.type) {
+            let clicks = made.clickCount, place = window.convertPoint(fromScreen: NSPoint(x: event.location.x, y: NSScreen.screens[0].frame.height - event.location.y))
             made = NSEvent.mouseEvent(with: made.type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
         }
         NSApp.postEvent(made, atStart: false)
     }
@@ -83,6 +92,58 @@ final class Dial: NSView {
     }
     override func accessibilityPerformIncrement() -> Bool { move(by: 1) }
     override func accessibilityPerformDecrement() -> Bool { move(by: -1) }
+}
+
+// A window that its app draws itself. It tells Accessibility nothing: not of its box for a number, its two buttons, the list one of them opens, or the
+// board below them.
+final class Painted: NSView {
+    var depth = "0.1", chosen = false, edges = "", listed = false, cuts = 0, pressed = 0, turned = 0.0, from = 0.0
+    // A field the app draws itself takes three clicks as one, and ⌘A for all it holds. In another app ⌘A marks every shape.
+    var plain = true, marked = false
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.white.setFill()
+        bounds.fill()
+        func box(_ rect: NSRect, _ color: NSColor, _ text: String) {
+            color.setFill()
+            rect.fill()
+            (text as NSString).draw(at: NSPoint(x: rect.minX + 6, y: rect.minY + 6), withAttributes: [.font: NSFont.systemFont(ofSize: 13)])
+        }
+        box(NSRect(x: 50, y: 50, width: 100, height: 50), .lightGray, depth)
+        box(NSRect(x: 180, y: 50, width: 90, height: 50), .systemOrange, "Edges")
+        box(NSRect(x: 300, y: 50, width: 150, height: 50), cuts > 0 ? .lightGray : .systemGreen, "Cut the board")
+        if listed { for (at, name) in ["Round", "Straight"].enumerated() { box(NSRect(x: 300, y: 50 + at * 25, width: 150, height: 25), .systemYellow, name) } }
+        box(NSRect(x: 40 + turned / 4, y: 150, width: 200, height: 60), .brown, edges)
+        box(NSRect(x: 50, y: 212, width: 100, height: 28), .white, "Delete")
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let place = convert(event.locationInWindow, from: nil)
+        (pressed, from, chosen) = (pressed + 1, place.x, event.clickCount == 3 && !plain)
+        if listed, NSRect(x: 300, y: 50, width: 150, height: 50).contains(place) { (edges, listed) = (place.y < 75 ? "Round" : "Straight", false) }
+        else if NSRect(x: 180, y: 50, width: 90, height: 50).contains(place) { listed = true }
+        else if cuts == 0, NSRect(x: 300, y: 50, width: 150, height: 50).contains(place) { cuts += 1 }
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        turned += convert(event.locationInWindow, from: nil).x - from
+        needsDisplay = true
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.characters == "a" else { return false }
+        if plain { chosen = true } else { marked = true }
+        return true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard event.keyCode != 36, let typed = event.characters else { return }
+        (depth, chosen) = ((chosen ? "" : depth) + typed, false)
+        needsDisplay = true
+    }
 }
 
 // A button whose app cannot be read for a moment after the press, as with an app that is busy opening a window.
@@ -968,6 +1029,58 @@ final class Meeting: NSView {
         precondition(status.stringValue == "Stopped")
         stop.removeFromSuperview()
         clock.removeFromSuperview()
+    }
+
+    // An app that draws its window itself is worked in by its picture, with several moves at a time. A place counts while it still shows what the
+    // model saw there.
+    func verifyPainted() async throws {
+        let board = Painted(frame: window.contentView!.bounds), others = window.contentView!.subviews
+        for view in others { view.isHidden = true }
+        window.contentView!.addSubview(board)
+        desktop.pictures = true
+        _ = try await run("In \(appName), cut the board at 0.2")
+        precondition(board.depth == "0.2" && board.cuts == 1 && board.pressed == 5, "The board: \(board.depth), \(board.cuts) cuts after \(board.pressed) clicks")
+        // With a command for ⌘A in the menus, that key would mark every shape and leave the field as it is.
+        let menus = NSApp.mainMenu, bar = NSMenu(), own = NSMenuItem(), edit = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+        (own.submenu, edit.submenu) = (NSMenu(title: appName), NSMenu(title: "Edit"))
+        edit.submenu!.addItem(NSMenuItem(title: "Select All", action: nil, keyEquivalent: "a"))
+        [own, edit].forEach(bar.addItem)
+        NSApp.mainMenu = bar
+        (board.plain, board.depth, board.cuts) = (false, "0.1", 0)
+        board.needsDisplay = true
+        _ = try await run("In \(appName), cut the board at 0.2")
+        precondition(board.depth == "0.2" && board.cuts == 1 && !board.marked, "The second board: \(board.depth), \(board.cuts) cuts, marked \(board.marked)")
+        NSApp.mainMenu = menus
+        _ = try await run("In \(appName), turn the board")
+        precondition(board.turned == 200, "Turned by \(board.turned)")
+        board.cuts = 0
+        board.needsDisplay = true
+        _ = try await run("In \(appName), round the edges")
+        precondition(board.edges == "Round" && board.cuts == 0, "The edges: \(board.edges) and \(board.cuts) cuts")
+        // What cannot be taken back is asked about first.
+        var asked: [String] = []
+        let pressed = board.pressed
+        do {
+            _ = try await run("In \(appName), throw the board away", approve: { step in
+                guard step.irreversible == true else { return true }
+                asked.append(step.control ?? "")
+                return false
+            })
+            throw MasterError("Thrown away without a yes")
+        } catch is CancellationError {}
+        precondition(asked == ["Place · the board"] && board.pressed == pressed, "Asked \(asked), then \(board.pressed - pressed) clicks")
+        // So is a button that says so itself, whatever the model calls it.
+        do {
+            _ = try await run("In \(appName), tidy the board", approve: { step in
+                asked.append(step.control ?? "")
+                return step.approvalFamily == nil
+            })
+            throw MasterError("Pressed without a yes")
+        } catch is CancellationError {}
+        precondition(asked.last == "Place · Delete" && board.pressed == pressed, "Asked \(asked), then \(board.pressed - pressed) clicks")
+        desktop.pictures = false
+        board.removeFromSuperview()
+        for view in others { view.isHidden = false }
     }
 
     // A slider goes to the number it was given in one action, and to its end when the number lies beyond it.
@@ -1876,7 +1989,7 @@ final class Meeting: NSView {
                 last.asked = { last.asked = {}; open(after: 0.7, own: own) }
             }
             _ = try await desktop.operate(step, config: config, history: [], bridge: bridge, approve: { _ in true }, progress: {
-                if $0.hasPrefix("Checking") { looks += 1 }
+                if $0.hasPrefix("Looking at") { looks += 1 }
                 print($0)
             })
             precondition(presses == 1 && looks == 2, "Bob pressed \(presses) times and asked about the page \(looks) times")
@@ -2041,6 +2154,7 @@ final class Meeting: NSView {
         try await verifyOtherWays()
         try await verifyClock()
         try await verifySliders()
+        try await verifyPainted()
         try await verifyDictation()
         try await verifySlowEditor()
         try await verifyLatePress()

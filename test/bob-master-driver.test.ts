@@ -645,6 +645,17 @@ test("the wording of a request names an action, and Jev reads the words the acti
   assert.deepEqual((await ask("open zorblax", jevOnly, { ...noModel, jev: jev() })).steps, [{ kind: "open", target: "zorblax" }]);
 });
 
+test("“the” before an app's name can mean a part of the app in front, and Jev says which", async () => {
+  const words = "show me the calculator", app = [{ kind: "open", target: "Calculator" }];
+  assert.deepEqual((await resolve(words, { ...noModel, jev: jev({ family: "inside", within: 0.9 }) })).steps, [{ kind: "operate", target: "com.apple.Notes", goal: words }]);
+  // Where Jev is not sure, it is the app.
+  assert.deepEqual((await resolve(words, { ...noModel, jev: jev({ family: "think" }) })).steps, app);
+  // Said without it, the name is the app's, and nobody has to ask.
+  const unasked = jev();
+  assert.deepEqual((await resolve("show me Calculator", { ...noModel, jev: unasked })).steps, app);
+  assert.equal(unasked.calls, 0);
+});
+
 test("the planning model gets what Jev did and adds only what is left", async () => {
   const early: Step[] = [];
   const window = { family: "window", "pick.window": left };
