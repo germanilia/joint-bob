@@ -194,6 +194,8 @@ async function resolveProjectFile(projectId: string, requestedPath: string, dead
   const pathValue = requestedPath.trim();
   if (!pathValue) throw new ProjectFileError(400, "File path is required");
   if (pathValue.length > 2000) throw new ProjectFileError(400, "File path is too long");
+  // A null byte cannot be part of a file name; fs calls would throw instead of answering.
+  if (pathValue.includes("\0")) throw new ProjectFileError(400, "File path is invalid");
   if (portablePathParts(pathValue).includes("..")) throw new ProjectFileError(403, "File is outside the project directory");
   const projectRoot = await resolutionRoot(projectId, project.path);
   const directPath = pathValue.replace(/\\/g, path.sep);
@@ -235,7 +237,7 @@ async function projectFileResolution(projectId: string, requestedPath: string, w
   const pathValue = requestedPath.trim();
   // The worktree and then the project folder are searched within one limit.
   const deadline = Date.now() + SEARCH_LIMIT_MS;
-  if (worktreeId && pathValue && !path.isAbsolute(pathValue) && !portablePathParts(pathValue).includes("..")) {
+  if (worktreeId && pathValue && !pathValue.includes("\0") && !path.isAbsolute(pathValue) && !portablePathParts(pathValue).includes("..")) {
     const inWorktree = await worktreeFileResolution(projectId, pathValue, worktreeId, deadline);
     if (inWorktree) return inWorktree;
   }
@@ -636,6 +638,7 @@ async function resolveProjectDirectory(projectId: string, requestedDir: string):
   if (!project) throw new ProjectFileError(404, "Project not found");
   const dirValue = requestedDir.trim();
   if (dirValue.length > 2000) throw new ProjectFileError(400, "Directory path is too long");
+  if (dirValue.includes("\0")) throw new ProjectFileError(400, "Directory path is invalid");
   if (portablePathParts(dirValue).includes("..")) throw new ProjectFileError(403, "Directory is outside the project directory");
   const projectRoot = await resolutionRoot(projectId, project.path);
   const candidate = path.resolve(projectRoot, dirValue.replace(/\\/g, path.sep) || ".");
@@ -678,6 +681,8 @@ async function resolveExactProjectFile(projectId: string, requestedPath: string)
   const pathValue = requestedPath.trim();
   if (!pathValue) throw new ProjectFileError(400, "File path is required");
   if (pathValue.length > 2000) throw new ProjectFileError(400, "File path is too long");
+  // A null byte cannot be part of a file name; fs calls would throw instead of answering.
+  if (pathValue.includes("\0")) throw new ProjectFileError(400, "File path is invalid");
   if (path.isAbsolute(pathValue)) throw new ProjectFileError(400, "File path must be relative");
   if (portablePathParts(pathValue).includes("..")) throw new ProjectFileError(403, "File is outside the project directory");
   const projectRoot = await resolutionRoot(projectId, project.path);
