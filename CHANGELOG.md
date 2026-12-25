@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.415.0 — 2026-12-25
+
+- **Bob Master draws on your screen.** Say **Draw a sailing boat on my desktop**, and the drawing appears above all windows, one part after the other, starting a second or two after your words. **Make the boat bigger** and **Erase the sun** change it, and **Erase that** takes it away. **Circle the total on this page** draws around what you see. Your clicks go through, and you can go on with something else meanwhile.
+- **Dictate into a message.** Say **Compose a new email. The subject will be lunch on Friday. The body will say, hi Dana, are we still on for Friday?** The email opens, gets its subject and fills with your words while you speak, without a planning model. New paragraphs, an address such as **dana at boats dot example** and **Send it** work the same way, and **Compose a new email to Dana Levi** enters the name. Sending still asks you first.
+- **Make it shorter**, **Add a title** and **Put it into Spanish** now change any text Bob Master wrote for you: in a document, a note or a message, also one you dictated. That used to work in emails only.
+- **Your calendar goes to the day you name.** **Go to the week of the 14th** and **What do I have on Wednesday?** turn Outlook, Apple Calendar or Google Calendar there at once, with the calendar's own commands. A model used to look for the week in a picture of the window and could go back and forth for half a minute.
+- **My calendar** and **my email** mean the app or the website you use for them. **In the calendar** used to open the Calendar app of macOS even when Bob Master knew that yours is in Outlook.
+- **Remember that my brother’s birthday is on the ninth of May** is kept, and the answer says what is remembered now. Ask **When is my brother’s birthday?** and the answer comes from memory, where a web search used to open. **Remember that** right after you said something keeps that, and **Forget my brother’s birthday** removes it.
+- **Continue** goes on with the last request where it ended, and **Try again** starts it once more. Both used to reach the music player.
+- **Open a new Safari window with the Work profile** takes a moment instead of a search through the menus. After Bob Master opened a link from a message, **Open it here** opens that page in the browser window in front.
+- **Send it** presses the Send button of the message in front, after the usual question. A model used to look for the button first and could press the text field instead.
+- **Ask about the window in front.** **Is this ready to print?**, **What do I have on Monday?** and **What does Dana want?** get an answer from what the window shows in one to two seconds, also in apps that show Bob Master nothing but their picture. For **What do I have on Monday?** it used to turn the calendar on to other days.
+- **Google’s limit no longer stops the work.** When the Gemini Live models refuse, Google’s quick text models on the same key go on. Requests used to wait for up to a minute or end there. A key on Google’s free tier reaches the limit after about four decisions a minute, and the settings now say what turning on billing changes.
+- Dictation also works in the message of a web page, such as Gmail, in Safari and Chrome.
+- A slider goes to the number you name in one step.
+- When a Gemini Live model gives an answer that cannot be used, the next one on your key answers. The reply used to be lost with an error.
+
 ## 2.414.3 — 2026-12-25
 
 - Asking for a project file whose path is in a folder this machine may not read, such as another machine's `/root` home, now gives a clean “File not found” or the matching copy on this machine. It used to end the request with an unexpected server error.
