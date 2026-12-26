@@ -227,7 +227,8 @@ export class RelayServer {
 
   handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): boolean {
     if (relayTransportOf(socket)) return false;
-    const pathname = new URL(request.url ?? "/", "http://relay").pathname;
+    // URL.parse: a malformed target such as "//a:b" from the network must not throw.
+    const pathname = URL.parse(request.url ?? "/", "http://relay")?.pathname;
     if (pathname === CONNECT_PATH && !this.gatewayLabel(request)) {
       if (!this.enabled) { refuseUpgrade(socket, 404, "Relay serving is off"); return true; }
       this.sockets.handleUpgrade(request, socket, head, (ws) => this.accept(ws, clientAddress(request)));
@@ -802,7 +803,8 @@ export class RelayServer {
     if (!label) {
       const hook = this.webhookRoute(request);
       if (hook) { this.handleWebhook(request, response, hook); return true; }
-      const pathname = new URL(request.url ?? "/", "http://relay").pathname;
+      // URL.parse: a malformed target such as "//a:b" from the network must not throw.
+      const pathname = URL.parse(request.url ?? "/", "http://relay")?.pathname;
       if (pathname === SKILL_BUNDLE_PATH && this.enabled) { void serveSkillBundle(this.db, this.nodeId, request, response, () => this.onSkillDigestStale?.()); return true; }
       if (pathname !== POLL_PATH) return false;
       if (!this.enabled) { response.writeHead(404).end(); return true; }

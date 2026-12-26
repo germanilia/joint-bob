@@ -1262,3 +1262,14 @@ test("a relay out of reach is tried rarely, and at once when the machine wakes o
   await eventually(() => assert.ok(tries() > before), 500);
   await eventually(() => assert.equal(away.runtime.networkTick(true, "utun9=172.16.4.9"), 1, "waking tries it now"), 5_000);
 });
+
+test("a malformed request target from the network is passed on instead of crashing the relay", async () => {
+  for (const target of ["//a:b", "//[::1"]) {
+    const status = await new Promise<number>((resolve, reject) => {
+      const request = http.request({ host: "127.0.0.1", port: relayPort, path: target }, (response) => { response.resume(); resolve(response.statusCode ?? 0); });
+      request.on("error", reject);
+      request.end();
+    });
+    assert.equal(status, 200, `${target} reaches the node's own handler`);
+  }
+});

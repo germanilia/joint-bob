@@ -129,7 +129,7 @@ export interface LocalPromptStartup { connection?: { socket: WebSocket; opening:
 export const localPromptStartups = new Map<string, LocalPromptStartup>();
 server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
   for (const handle of upgradeHandlers) if (handle(request, socket, head)) return;
-  if (new URL(request.url ?? "/", "http://localhost").pathname !== "/ws") {
+  if (URL.parse(request.url ?? "/", "http://localhost")?.pathname !== "/ws") {
     socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
     return;
   }

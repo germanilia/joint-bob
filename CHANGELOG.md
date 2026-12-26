@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.419.6 — 2026-12-26
+
+- **Relay**: a request with a malformed address, such as `//a:b`, no longer stops a machine that serves as a relay. It used to throw “Invalid URL” and the node exited.
+
 ## 2.419.5 — 2026-12-26
 
 - **Flights with dates and travellers open with everything filled in.** **Find a nonstop flight to Rome in mid-May for two weeks, two adults and two children** opens the results on Google Flights at once, and Bob Master tells you how it read the dates. Before, it could get lost in the calendar of the page.
