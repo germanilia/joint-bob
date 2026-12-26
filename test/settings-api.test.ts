@@ -53,6 +53,20 @@ test("settings API persists runtime choices without returning secrets", async ()
     assert.ok(library.some((item: {title: string; source: string}) => item.source === "Built in" && item.title.startsWith("YouTube · ")));
     assert.ok(library.every((item: {source: string}) => ["Shared", "Built in"].includes(item.source)));
     assert.doesNotMatch(JSON.stringify(library), /route|goal|steps|https:/);
+    // What Bob Master learned is listed by app and website. A note goes alone, and a place with all of it.
+    const { savePlace } = await import("../src/bob-master/places.js");
+    const note = (id: string, text: string) => ({ id, text, at: "2026-12-01T10:00:00.000Z" }), shed = "com.example.paint-shed";
+    savePlace({ place: shed, name: "Paint Shed", notes: [note("a", "The theme is in Settings under Look."), note("b", "Sync is in Settings beside Look.")] });
+    const learned = async (query: string, method: string) => {
+      const answer = await fetch(node!.baseUrl + "/api/bob-master/learned" + query, { method, headers });
+      assert.equal(answer.status, 200);
+      return (await answer.json()).places;
+    };
+    assert.deepEqual(await learned("", "GET"), [{ place: shed, name: "Paint Shed", flows: [],
+      notes: [{ id: "a", text: "The theme is in Settings under Look." }, { id: "b", text: "Sync is in Settings beside Look." }] }]);
+    assert.deepEqual((await learned("?place=" + shed + "&item=a", "DELETE"))[0].notes.map(({ id }: { id: string }) => id), ["b"]);
+    assert.deepEqual(await learned("?place=" + shed, "DELETE"), []);
+    assert.equal((await fetch(node.baseUrl + "/api/bob-master/learned", { method: "DELETE", headers })).status, 400);
     const initialSettings = await (await fetch(`${node.baseUrl}/api/settings`, { headers })).json();
     assert.equal(initialSettings.strictResourceIsolation, true);
     assert.equal(initialSettings.newConversationWorktree, true, "new conversations default to their own worktree");

@@ -66,6 +66,8 @@ struct Step: Codable, Equatable {
     var here: Bool? = nil
     // Who the email in front goes to, by their names. Once they are entered, the work in it is done.
     var people: [String]? = nil
+    // All the person wants is a search, and it is typed. What is left is to make the app look everywhere they mean.
+    var everywhere: Bool? = nil
 
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
@@ -184,7 +186,7 @@ struct Step: Codable, Equatable {
                 }
                 named = true
                 let forbidden = forbids != nil && (forbids != "and" || gerunds[word] != nil)
-                guard let family = families[forbidden ? gerunds[word] ?? word : word] else { continue }
+                guard word != "order" || buys(orderAt: index, in: parts), let family = families[forbidden ? gerunds[word] ?? word : word] else { continue }
                 if forbidden { forbid.insert(family) }
                 else { asked.insert(family); denied.remove(family) }
             }
@@ -195,6 +197,16 @@ struct Step: Codable, Equatable {
             asked.subtract(forbid)
         }
         return (requestFamilies.filter(asked.contains), denied)
+    }
+
+    // "Order a pizza" and "place the order" buy something. "The order confirmations" and "in alphabetical order" do not.
+    private static func buys(orderAt index: Int, in parts: [String]) -> Bool {
+        let before = index > 0 ? parts[index - 1] : ".", after = index + 1 < parts.count ? parts[index + 1] : "."
+        if ["confirmation", "confirmations", "history", "number", "numbers", "status", "details", "email", "emails", "of"].contains(after) { return false }
+        guard ["the", "my", "this", "that", "an", "our", "your"].contains(before) else {
+            return [".", ",", ";", "!", "?", "and", "or", "then", "to", "please", "you", "also", "just", "now", "not", "never", "don't", "dont", "bob"].contains(before)
+        }
+        return index > 1 && ["place", "placing", "submit", "submitting", "confirm", "complete", "finish", "make", "pay"].contains(parts[index - 2])
     }
 
     // The question Bob asks once, before it starts on a request that asks for one of these kinds.

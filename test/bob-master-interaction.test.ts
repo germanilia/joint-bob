@@ -125,6 +125,9 @@ test("a question about an app's window is answered from what it shows, and what 
     assert.equal((await decideInteraction(settings, input, planner(told), undefined, onlyThat)).kind, "press");
   }
   assert.ok(!asked.includes(onlyAsks));
+  // A command of the menus that opened what holds the answer is no work in the window.
+  const counted = day("How many meetings do I have", { completed: [{ kind: "press", label: "View → Show Totals…", changed: true }], commands: ["View → Show Totals…"] });
+  assert.deepEqual(await decideInteraction(settings, counted, planner({ ...told, reply: "One." }), undefined, says(true)), { kind: "done", reply: "One." });
 });
 
 test("at the last place of a comparison the planner only writes the answer, once the page shows what it needs", async () => {
@@ -505,6 +508,47 @@ test("memory spans CLI processes, receives only requests Bob understood and runs
     // A request that failed after Bob had begun on it was understood, and its words count too.
     assert.deepEqual(await send({ op: "record", turn: { ...turn, id: crypto.randomUUID(), status: "failed" } }, [], env), {});
     assert.deepEqual(calls, ["jev", "manager", "jev", "manager"]);
+  } finally {
+    saveMasterSettings(original);
+    server.close();
+    await once(server, "close");
+  }
+});
+
+test("the companion CLI notes how an app works once its work there is over, and not without learning", async () => {
+  const asked: string[] = [];
+  const server = createServer(async (req, res) => {
+    asked.push(JSON.parse(await text(req)).messages[0].content);
+    const answer = asked.length === 2 ? { kind: "set", index: 0, value: "boats" } : { notes: [{ text: "The theme is in Settings under Look.", by: [1] }], gone: [] };
+    res.end(JSON.stringify({ message: { content: JSON.stringify(answer) } }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const original = masterSettings();
+  try {
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const config = masterSettingsSchema.parse({ planner: { ...settings.planner, endpoint: "http://127.0.0.1:" + address.port }, allowAllApps: true });
+    saveMasterSettings(config);
+    const turn = (status: string) => ({ id: crypto.randomUUID(), sessionId: crypto.randomUUID(), startedAt: new Date().toISOString(), request: "Make the theme dark", durationMs: 300,
+      result: "The theme is dark.", actions: ["press Look"], status, planner: "fixture" });
+    const work = [{ place: "com.example.paint-shed", name: "Paint Shed", goal: "Make the theme dark", done: true, looks: 4, tried: [
+      { kind: "press", role: "AXMenuItem", label: "View → Colours", changed: false, problem: "It is greyed out." },
+      { kind: "press", role: "AXButton", label: "Look", changed: true, brought: [{ role: "AXPopUpButton", label: "Theme" }] }, { kind: "set", role: "AXTextField", label: "Name", typed: "private-text", changed: true }] }];
+    assert.deepEqual(await send({ op: "record", turn: turn("completed"), work }), { noted: "Learned about Paint Shed: The theme is in Settings under Look." });
+    assert.equal(asked.length, 1);
+    assert.doesNotMatch(asked[0], /private-text/);
+    // The next decision there comes with the note. The work of a request that failed counts too, and what is known already is no news.
+    const window = { ...state, target: "com.example.paint-shed", appName: "Paint Shed", plannerKey: plannerKey(config) };
+    assert.deepEqual((await send({ op: "interact", interaction: window })).decision, { kind: "set", index: 0, value: "boats" });
+    assert.match(asked[1], /"notes":\["The theme is in Settings under Look\."\]/);
+    assert.deepEqual(await send({ op: "record", turn: turn("failed"), work }), {});
+    assert.equal(asked.length, 3);
+    for (const [status, learnFlows] of [["interrupted", true], ["completed", false]] as const) {
+      saveMasterSettings({ ...config, learnFlows });
+      assert.deepEqual(await send({ op: "record", turn: turn(status), work }), {});
+    }
+    assert.equal(asked.length, 3);
   } finally {
     saveMasterSettings(original);
     server.close();
@@ -1966,6 +2010,10 @@ test("a planner that goes on after the goal is reached looks once more", async (
   assert.deepEqual(await run([again, tick], true, { image }), { result: tick, planned: 2, asked: once });
   assert.deepEqual(await run([again, again], true, { image }), { result: over, planned: 2, asked: twice });
   assert.deepEqual(await run([tick, tick], true, { image, completed: closed }), { result: { kind: "done", reply: "Closed “Trip notes”." }, planned: 2, asked: twice });
+  // A command of the menus that was chosen before is not chosen again either.
+  const command = { kind: "command", value: "File → New…" }, chosen = { image, commands: ["File → New…"], completed: [{ kind: "press", label: "File → New…", changed: true }, { kind: "press", label: "Start", changed: true }] };
+  assert.deepEqual(await run([command, command], true, chosen), { result: over, planned: 2, asked: twice });
+  assert.deepEqual(await run([command, command], true, { ...chosen, completed: chosen.completed.slice(1) }), { result: command, planned: 2, asked: once });
   for (const verdict of [false, undefined]) assert.deepEqual(await run([again], verdict), { result: again, planned: 1, asked: once });
   // There is nothing to ask before the first action, after one that changed nothing or in one part of a longer request.
   for (const change of [{ completed: [] }, { completed: [{ kind: "press", label: "Vegetarian", changed: false }] }, { after: ["Work in Notes"] }]) {
@@ -2175,4 +2223,93 @@ test("the planner reads what else the row of an entry shows", async () => {
     assert.match(prompt, /\n0\|Row\|Harbour plans\|select\|\|2 pages · Monday$/);
     return { kind: "select", index: 0 };
   });
+});
+
+test("of a list that Bob read on below what is in view the planner reads the first entries, and hears once that it goes on", async () => {
+  const entries = (list: number, count: number, name: string) => Array.from({ length: count }, (_, at) => ({ role: "AXRow", label: `${name} ${at + 1}`, actions: ["select"], list }));
+  const goesOn = (list: number) => ({ role: "AXStaticText", label: "This list has more entries.", actions: [], list });
+  const told = async (count: number) => {
+    const controls = [...entries(4, count, "Parcel"), goesOn(4), ...entries(9, 3, "Folder"), goesOn(9), { role: "AXButton", label: "Forward", actions: ["press"] }];
+    let read: string[] = [];
+    await decideInteraction(settings, interactionSchema.parse({ ...state, controls }), async (_config, prompt) => {
+      read = prompt.split("\n").filter(line => /^\d+\|/.test(line));
+      return { kind: "press", index: count + 5 };
+    });
+    return read;
+  };
+  // What a window shows by itself is told in full, as it always was.
+  assert.equal((await told(40)).length, 40 + 1 + 3 + 1);
+  const read = await told(300), at = (index: number) => read.find(line => line.startsWith(index + "|"));
+  assert.deepEqual([read.length, at(59), at(60)], [60 + 1 + 3 + 1, "59|Row|Parcel 60|select", undefined]);
+  // Every number still names the same control.
+  assert.deepEqual([at(300), at(301), at(305)], ["300|StaticText|This list has more entries.", "301|Row|Folder 1|select", "305|Button|Forward|press"]);
+});
+
+test("a step that cannot be done is named to the person, and another command is no way around it", async () => {
+  const label = "File → Compress", gone = "The app does not offer this command now: it is greyed out or gone from the menu.", goal = "Put the invoices in this folder into one zip";
+  const files = (marked: boolean) => ["Invoice Boat Yard.txt", "Invoice Ferry Office.txt"].map(name => ({ role: "AXRow", label: name, actions: marked ? [] : ["select"], ...(marked ? { state: "selected" } : {}), list: 0 }));
+  const completed = [{ kind: "select", label: "2 entries", changed: true }, { kind: "press", label, changed: false, problem: gone }], ways: string[] = [];
+  const next = (done: number) => decideInteraction(withJev, interactionSchema.parse({ target, appName: "Garden Files", goal, plannerKey: plannerKey(withJev), history: [], completed: completed.slice(0, done),
+    commands: [label, "File → New Folder with Selection"], controls: files(done > 0) }), async (_config, prompt, _signal, _json, _key, _image, form) => {
+    if (form === "text") {
+      ways.push(prompt);
+      return { text: prompt.includes("does not work here") ? "1. Choose File → New Folder with Selection." : "1. Select the invoices.\n2. Choose File → Compress." };
+    }
+    return form === "asked" ? { what: "invoices", from: "", to: "" } : form === "entries" ? { lines: [0, 1] } : { kind: "command", value: label, irreversible: false };
+  }, undefined, async (_config, { instructions }: any, evidence) => /marking several entries|with the marked entries/.test(instructions) || /go to the end of the job/.test(instructions) && !evidence.includes("New Folder"),
+  async (state, questions) => {
+    const step = JSON.parse(state).way?.findIndex((one: string) => /^\d+\. Select /.test(one)), choice = "which" in questions && "criteria" in questions.which! && /does it mark/.test(questions.which.instructions) ? "step " + (step + 1) : "none";
+    return { which: { choice, probabilities: { [choice]: 1 } } } as never;
+  });
+  assert.deepEqual(await next(0), { kind: "select", index: 0, also: [1], keep: false, irreversible: false });
+  assert.deepEqual(await next(1), { kind: "command", value: label, irreversible: false });
+  assert.deepEqual(await next(2), { kind: "blocked", reply: "I could not do “" + label + "” here. " + gone + " Tell me another way, or do that step yourself and say “go on”." });
+  assert.ok(ways.some(prompt => prompt.includes("does not work here")), "nobody asked for another way");
+});
+
+test("a step is done once the planning model gives its command a third time", async () => {
+  const label = "File → Duplicate", goal = "Make copies of the invoices in this folder", completed = [{ kind: "select", label: "2 entries", changed: true }, { kind: "press", label, changed: true }, { kind: "press", label, changed: true }];
+  const files = ["Invoice Boat Yard.txt", "Invoice Ferry Office.txt"].map(name => ({ role: "AXRow", label: name, actions: [], state: "selected", list: 0 })), first = files.map(row => ({ ...row, actions: ["select"], state: undefined }));
+  const next = (done: number) => decideInteraction(withJev, interactionSchema.parse({ target, appName: "Garden Files", goal, plannerKey: plannerKey(withJev), history: [], completed: completed.slice(0, done), commands: [label], controls: done ? files : first }),
+    async (_config, _prompt, _signal, _json, _key, _image, form) => form === "text" ? { text: "1. Select the invoices.\n2. Make a copy of each of them." } : form === "asked" ? { what: "invoices", from: "", to: "" } : form === "entries" ? { lines: [0, 1] } : { kind: "command", value: label, irreversible: false },
+    undefined, async (_config, { instructions }: any) => /marking several entries|with the marked entries|go to the end of the job/.test(instructions), async (_state, questions) => {
+      const { instructions = "" } = ("which" in questions ? questions.which : {}) as { instructions?: string }, choice = /does it mark/.test(instructions) ? "step 1" : /comes next/.test(instructions) ? "step 2" : "none";
+      return { which: { choice, probabilities: { [choice]: 1 } } } as never;
+    });
+  assert.deepEqual(await next(0), { kind: "select", index: 0, also: [1], keep: false, irreversible: false });
+  for (const done of [1, 2]) assert.deepEqual(await next(done), { kind: "command", value: label, irreversible: false }, String(done));
+  assert.deepEqual(await next(3), { kind: "done", reply: "Done with these 2: “Invoice Boat Yard.txt”, “Invoice Ferry Office.txt”." });
+});
+
+test("a command that does nothing for good loses the mark the planning model gave it, and only then", async () => {
+  const goal = "Compress the folder Boats", controls = [{ role: "AXButton", label: "Invite", actions: ["press"] }], commands = ["File → Compress “Boats”"];
+  for (const [answer, says] of [[{ kind: "command", value: "File → Compress" }, false], [{ kind: "press", index: 0 }, false], [{ kind: "press", index: 0 }, true], [{ kind: "press", index: 0 }, undefined]] as const) {
+    const buttons: string[] = [], input = interactionSchema.parse({ target, goal, plannerKey: plannerKey(withJev), history: [], completed: [], controls, commands, image: "c2lhbGw=" });
+    const decided = await decideInteraction(withJev, input, async () => ({ ...answer, irreversible: true }), undefined, async (_config, question: any, evidence) => {
+      if (!/about to press the button/.test(question.instructions ?? question)) return undefined;
+      buttons.push(JSON.parse(evidence).button);
+      return says;
+    }, async () => ({}) as never);
+    assert.deepEqual(decided, { ...answer, ...("value" in answer ? { value: commands[0] } : {}), irreversible: says !== false });
+    assert.deepEqual(buttons, ["value" in answer ? commands[0] : "Invite"]);
+  }
+});
+
+test("a job for several entries is not done while none of them was marked, unless the planning model says so again", async () => {
+  const goal = "Put the invoices into a new folder", rows = ["Invoice 1", "Invoice 2"].map(label => ({ role: "AXRow", label, actions: ["select"], list: 0 })), made = { kind: "press", label: "File → New Folder", changed: true };
+  const end = async (completed: object[], several: boolean, words = goal) => {
+    const prompts: string[] = [], input = interactionSchema.parse({ target, goal: words, plannerKey: plannerKey(withJev), history: [], completed, controls: rows, image: "c21hbGw=" });
+    const answer = await decideInteraction(withJev, input, async (_config, prompt, _signal, _json, _key, _image, form) => {
+      if (form !== "interact") return {};
+      prompts.push(prompt);
+      return { kind: "done", reply: "All of them are in the new folder." };
+    }, undefined, async (_config, question: any) => /marking several entries/.test(question.instructions ?? question) ? several : undefined, async () => ({}) as never);
+    assert.deepEqual(answer, { kind: "done", reply: "All of them are in the new folder." });
+    return prompts;
+  };
+  const twice = await end([made], true);
+  assert.equal(twice.length, 2);
+  assert.match(twice[1]!, /none of them was marked so far/);
+  assert.equal((await end([{ kind: "select", label: "2 entries", changed: true }, made], true, goal + " Old")).length, 1);
+  assert.equal((await end([made], false, "Make a new folder")).length, 1);
 });

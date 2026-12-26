@@ -6,6 +6,7 @@ import { applyTopicText, cleanTopic, listTopics, readTopic, searchTopics, topicT
 import { resolveDataDirectory } from "../data-directory.js";
 import { decrypt, encrypt } from "../settings-store.js";
 import { masterStepsSchema, onlyResults, slotMark, stepTexts, unseen, workflowSchema, type MasterSettings, type Step } from "./core.js";
+import { sameHost } from "./places.js";
 import type { askPlanner } from "./providers.js";
 
 type Workflow = MasterSettings["workflows"][number];
@@ -317,9 +318,9 @@ export async function learnFlow(request: string, steps: Steps, settings: MasterS
   const taken = steps.map(step => step.kind).lastIndexOf("exportLinks") + 1;
   const run = typedRoutes(steps.slice(taken).filter(step => !beside.includes(step.kind)));
   // Nothing is new in a run without a way through a window, in one that went the way of a flow Bob keeps (the Mac
-  // app hands such a task back as it came, still saying that its route is only a beginning), or in one through the
-  // very controls of a kept flow.
-  if (!run.some(step => step.kind === "operate" && step.route) || run.some(step => step.kind === "operate" && step.partial)) return {};
+  // app hands such a task back as it came, still saying that its route is only a beginning), in one through the very
+  // controls of a kept flow, or in a search that a built-in flow makes look everywhere each time.
+  if (!run.some(step => step.kind === "operate" && step.route) || run.some(step => step.kind === "operate" && (step.partial || step.everywhere))) return {};
   if (flowLibrary(settings).some(flow => follows(run, flow.steps))) return {};
   if (run.some(step => !learnable.includes(step.kind))) return { notLearned: "Bob keeps its work in windows, and this request took a step of another kind." };
   if (settings.planner.provider === "local") return { notLearned: "Keeping a flow takes a planning model." };
@@ -369,16 +370,30 @@ function sharedWorkflow(topic: MemoryTopic): Workflow {
   return portableTemplate(steps)!;
 }
 
+// The flows Bob learned by itself, each with the app or the website it works in.
+export function learnedFlows(): { id: string; place: string; does: string }[] {
+  return listTopics(learnedRoot).flatMap(topic => {
+    const flow = keptFlow(topic);
+    if (!flow) return [];
+    const [first] = flow.steps, task = flow.steps.find(step => step.kind === "operate");
+    return [{ id: topic.name, place: sameHost(task?.site ?? task?.target ?? new URL(first.target).hostname), does: flow.name + taking(flow) }];
+  });
+}
+
+export const forgetFlow = (id: string) => applyTopicText(learnedRoot, id, null);
+
+const taking = ({ slots = {} }: Workflow) => {
+  const names = Object.keys(slots).map(name => "<" + name + ">").join(", ");
+  return names && " with " + names;
+};
+
 export function flowCatalog(settings: MasterSettings, query = "") {
   const entries = flowLibrary(settings).map(flow => {
     const step = flow.steps[0];
     const tasks = flow.steps.flatMap(task => task.kind === "operate" ? [task] : []);
     const tags = tasks.length ? ["app", ...new Set(tasks.flatMap(task => (task.route ?? []).map(a => a.kind)))] : ["search", "spreadsheet"];
     // A flow Bob learned by itself is listed by what it does and the values it takes.
-    if (flow.slots) {
-      const takes = Object.keys(flow.slots).map(name => "<" + name + ">").join(", ");
-      return { title: [...new Set(tasks.map(task => task.target))].join(", ") + " · " + flow.name + (takes ? " with " + takes : ""), tags, source: "This Mac" };
-    }
+    if (flow.slots) return { title: [...new Set(tasks.map(task => task.target))].join(", ") + " · " + flow.name + taking(flow), tags, source: "This Mac" };
     const app = step.kind === "operate";
     const portable = app && step.target === "app.placeholder";
     const shared = portable || (!app && flow.steps[1]?.kind === "exportLinks" && !flow.steps[1].limit);

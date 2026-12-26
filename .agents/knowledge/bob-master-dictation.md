@@ -8,6 +8,8 @@ Words to be written down go into the message without a planning model and while 
 
 The helper says how many steps are certain while the person speaks on (`ready`), because only it knows whether a further word can still change one. A subject is over when words follow it, and a text counts from the fourth word. An order after the text waits for the rest: with the line to OpenAI a voice rests only after 1.3 s, and "minimize" is read before "Safari" arrives. A sentence that can be for Bob Master or for the text goes to Jev (`nextWordsQuestion`), once for each sentence. The rules alone must leave it out: "Now go" typed into a letter cannot be taken back.
 
+What is said before the dictated words is planned by the rules and Jev alone, because it only opens the message. Where that takes the planning model, the model gets the request as a whole. In "put the invoices of May into one email to robin@boats.example" the address was read as a field to fill in, and it was to be entered before there was any message.
+
 Evidence: on 2026-12-24 the user showed a video in which another assistant writes a dictated email about a second behind the voice, and said "In the above YouTube is a good demonstrate of how it should work". Measured that night with recorded speech on both recognizers, and with the real Jev on made-up sentences: 40 of 42 next sentences of a text gave 0.54 or more, 46 wishes for the text or the Mac 0.48 or less. Of the first three words only, one wish of 34 passed 0.7, and of the first five none · Added 2026-12-25
 
 ## r-bmPageText

@@ -15,6 +15,7 @@ import { dictatedFields, dictation } from "./dictation.js";
 import { goneOn, locate } from "./driver.js";
 import { drawSchema } from "./drawing.js";
 import { onWait } from "./output.js";
+import { learnPlaces, workSchema } from "./places.js";
 import { randomUUID } from "node:crypto";
 
 // Without this every model seems to be down on a slow network, and no request gets a plan.
@@ -26,7 +27,7 @@ const boxSchema = z.strictObject({ left: share, top: share, right: share, bottom
 const inputSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("config") }),
   z.strictObject({ op: z.literal("navigate"), steps: masterStepsSchema.length(1) }),
-  z.strictObject({ op: z.literal("record"), turn: historyTurn, steps: masterStepsSchema.optional() }),
+  z.strictObject({ op: z.literal("record"), turn: historyTurn, steps: masterStepsSchema.optional(), work: z.array(workSchema).max(8).optional() }),
   z.strictObject({ op: z.literal("allowApp"), text: bundleId }),
   z.strictObject({ op: z.literal("selectLinks"), text: z.string().trim().min(1).max(6000), limit: z.int().min(1).max(50).optional(),
     linkTitles: z.array(z.string().min(1).max(500)).min(1).max(120), plannerKey: z.string().length(64) }),
@@ -129,15 +130,17 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
       const { status, actions } = input.turn, done = status === "completed";
       if (!done && !(status === "failed" && actions.length) || said !== input.turn.request || memoryCommand(said)) return {};
       loadEnvironment();
-      // Both run after the action. A slow or failed memory update must not hold up the next request or flow learning.
+      // All of it runs after the action. A slow or failed memory update must not hold up the next request or flow learning.
       const learning = done && !testing && settings.learnFlows && input.steps
         ? learnFlow(said, input.steps, settings, undefined, signal)
           .catch(error => ({ notLearned: error instanceof Error ? error.message : String(error) })) : {};
+      // A request that failed shows as well how an app works.
+      const noting = !testing && settings.learnFlows && input.work ? learnPlaces(input.work, said, settings, undefined, signal) : undefined;
       const { rest, asked } = toRemember(said);
       // What the model makes of an ordinary task can be unfit to keep. The person asked for nothing there and is told nothing.
       const memory = await reviewMemory(rest, settings, undefined, signal, asked)
         .then(({ made }) => receipt(made), () => asked ? "Could not update memory." : undefined);
-      return { ...await learning, memory };
+      return { ...await learning, noted: await noting, memory };
     }
     const settings = masterSettings();
     if (input.op === "allowApp" && !settings.allowedApps.includes(input.text)) {

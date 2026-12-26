@@ -7,7 +7,7 @@ import ApplicationServices
 enum InProcess {
     // An element stands for a part of the window by a process number that no process has.
     private static let first: pid_t = 1_000_000
-    nonisolated(unsafe) private static var numbers: [ObjectIdentifier: pid_t] = [:]
+    nonisolated(unsafe) private static var numbers: [NSObject: pid_t] = [:]
     nonisolated(unsafe) private static var parts: [pid_t: NSObject] = [:]
     nonisolated(unsafe) private static var titles: [String: NSObject] = [:]
     // Set by a part whose handler fails. macOS makes an error of the exception it raises.
@@ -21,8 +21,9 @@ enum InProcess {
             part = titles[known] ?? made
             titles[known] = part
         }
-        let id = ObjectIdentifier(part), number = numbers[id] ?? first + pid_t(numbers.count)
-        numbers[id] = number
+        // The row of a list is a new object each time as well, and equal to the one before.
+        let number = numbers[part] ?? first + pid_t(numbers.count)
+        numbers[part] = number
         parts[number] = part
         return ApplicationServices.AXUIElementCreateApplication(number)
     }
@@ -163,8 +164,13 @@ enum InProcess {
             guard AXValueGetValue(value as! AXValue, .cfRange, &range) else { return .illegalArgument }
             given = NSValue(range: NSRange(location: range.location, length: range.length))
         }
+        if let elements = value as? [AXUIElement] { given = elements.compactMap(Self.part) }
         guard isOwn(part), let own = part as? NSView else {
             guard name == kAXFocusedAttribute else {
+                if name == kAXSelectedAttribute, let list = older(part, kAXParentAttribute) as? OneByOne, let row = older(part, kAXIndexAttribute) as? Int {
+                    list.selectRowIndexes([row], byExtendingSelection: false)
+                    return .success
+                }
                 part.perform(Selector(("accessibilitySetValue:forAttribute:")), with: given, with: name)
                 return .success
             }

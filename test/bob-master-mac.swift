@@ -4,6 +4,8 @@ import ApplicationServices
 // The window a scenario works in, and the one in it that has the keyboard: a dialog, or the window itself.
 @MainActor var fixtureWindow: NSWindow?
 @MainActor var shownWindow: NSWindow? { fixtureWindow?.attachedSheet ?? fixtureWindow }
+// The rows of a list whose entries are marked together, for a click on one of them.
+@MainActor var fixtureRows: [AXUIElement] = []
 // The events that say no key such as Shift is held.
 @MainActor var unheld = 0
 
@@ -41,7 +43,7 @@ extension Desktop {
         guard shownWindow?.frame.contains(place) == true,
               let window = try? attribute(AXUIElementCreateApplication(getpid()), kAXFocusedWindowAttribute),
               let parts = try? attribute(window as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
-        return parts.first
+        return fixtureRows.first { frame($0)?.contains(point) == true } ?? parts.first
     }
 
     // A test program may take no picture of a window. It draws its own window's content instead.
@@ -70,7 +72,7 @@ extension Desktop {
         guard let window = shownWindow, var made = NSEvent(cgEvent: event) else { return }
         if [.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged].contains(made.type) {
             let clicks = made.type == .mouseMoved ? 0 : made.clickCount, place = window.convertPoint(fromScreen: NSPoint(x: event.location.x, y: NSScreen.screens[0].frame.height - event.location.y))
-            made = NSEvent.mouseEvent(with: made.type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            made = NSEvent.mouseEvent(with: made.type, location: place, modifierFlags: made.modifierFlags, timestamp: ProcessInfo.processInfo.systemUptime,
                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
         }
         #if IN_PROCESS
@@ -350,6 +352,23 @@ final class Place: NSTextField {
     override func mouseDown(with event: NSEvent) { clicked() }
 }
 
+// An entry that is marked by a click. With the Command key held it is added to those that are marked.
+final class Parcel: NSTextField {
+    override func mouseDown(with event: NSEvent) {
+        var above = superview
+        while let view = above, !(view is NSTableView) { above = view.superview }
+        guard let list = above as? NSTableView else { return }
+        list.selectRowIndexes([list.row(for: self)], byExtendingSelection: event.modifierFlags.contains(.command))
+    }
+}
+
+// A list that says yes when it is told which of its rows are marked and does nothing, as the messages in Outlook do. A row that is told to be marked is the only one then.
+final class OneByOne: NSTableView {
+    override func accessibilitySetValue(_ value: Any?, forAttribute attribute: NSAccessibility.Attribute) {
+        if attribute != .selectedRows { super.accessibilitySetValue(value, forAttribute: attribute) }
+    }
+}
+
 // A cell that says what its row is and opens it when it is pressed, as for a message in Outlook.
 final class NamedCell: NSTableCellView {
     var name = "", opened: () -> Void = {}
@@ -374,13 +393,14 @@ final class LoopField: NSView {
 
 // The rows of a list. What a row shows, by row and column, is made when the list asks for it.
 final class Entries: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-    let count: Int, view: (Int, Int) -> NSView
+    var count: Int
+    let view: (Int, Int) -> NSView
     var chosen: (Int) -> Void = { _ in }, clicked: (Int) -> Void = { _ in }
     init(_ count: Int, view: @escaping (Int, Int) -> NSView) { (self.count, self.view) = (count, view) }
     @objc func click(_ table: NSTableView) { clicked(table.clickedRow) }
     // The list in a pane that shows four or five of its rows.
-    func pane(_ widths: [CGFloat]) -> NSScrollView {
-        let table = NSTableView(), pane = NSScrollView(frame: NSRect(x: 330, y: 40, width: 150, height: 90))
+    func pane(_ widths: [CGFloat], in table: NSTableView = NSTableView()) -> NSScrollView {
+        let pane = NSScrollView(frame: NSRect(x: 330, y: 40, width: 150, height: 90))
         for width in widths {
             let column = NSTableColumn()
             column.width = width
@@ -546,12 +566,13 @@ final class Meeting: NSView {
     }
 
     func run(_ text: String, known: Step? = nil, editor: Step? = nil, told: String = "Verified",
-             approve: @MainActor (Step) async -> Bool = { _ in true }, hold: @MainActor ([Desktop.Taken]) -> Void = { _ in }) async throws -> Step {
+             approve: @MainActor (Step) async -> Bool = { _ in true }, hold: @MainActor ([Desktop.Taken]) -> Void = { _ in },
+             worked: @MainActor ([PlaceWork]) -> Void = { _ in }) async throws -> Step {
         let apps = [DesktopApp(id: Self.target, name: appName, active: true)]
         let plan = try await bridge.request(.init(op: "plan", text: text, apps: apps))
         guard let step = plan.steps?.first, step.kind == "operate" else { throw MasterError(plan.reply ?? "Missing plan") }
         let (reply, learned) = try await desktop.operate(known ?? step, config: plan.config, history: [], editor: editor, overText: editor != nil, bridge: bridge,
-                                                         approve: approve, hold: hold, progress: { print($0) })
+                                                         approve: approve, hold: hold, worked: worked, progress: { print($0) })
         guard reply == told else { throw MasterError(reply) }
         return learned
     }
@@ -1035,6 +1056,113 @@ final class Meeting: NSView {
         list.removeFromSuperview()
         try await verifyScroll()
         try await verifyCircle()
+    }
+
+    // Several entries of a list are marked together: some lists take all of them at once, and others add one for a click with the Command key held. One that is out of
+    // view comes into view for it. A command can stay off until each marked entry was open by itself, as "Forward" does in Outlook.
+    func verifySeveral() async throws {
+        #if !IN_PROCESS
+        return
+        #endif
+        let menus = NSApp.mainMenu, bar = NSMenu(), own = NSMenuItem(), holder = NSMenuItem(title: "Parcels", action: nil, keyEquivalent: ""), pack = NSMenuItem(title: "Pack Together", action: nil, keyEquivalent: "")
+        (own.submenu, holder.submenu) = (NSMenu(title: appName), NSMenu(title: "Parcels"))
+        holder.submenu!.autoenablesItems = false
+        holder.submenu!.addItem(pack)
+        bar.items = [own, holder]
+        NSApp.mainMenu = bar
+        defer { NSApp.mainMenu = menus }
+        for table in [NSTableView(), OneByOne()] {
+            let parcels = Entries(40) { row, _ in Parcel(labelWithString: "Parcel \(row + 1)") }, pane = parcels.pane([120], in: table)
+            table.allowsMultipleSelection = true
+            pane.hasVerticalScroller = true
+            pane.setAccessibilityIdentifier("parcels")
+            window.contentView!.addSubview(pane)
+            var open = Set<Int>()
+            parcels.chosen = { [weak table] _ in
+                guard let table else { return }
+                pack.isEnabled = !table.selectedRowIndexes.isEmpty && table.selectedRowIndexes.allSatisfy(open.contains)
+                let alone = table.selectedRowIndexes
+                guard alone.count == 1 else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if table.selectedRowIndexes == alone { open.formUnion(alone) } }
+            }
+            let seen = try await desktop.observe(Self.target)
+            guard let list = try seen.elements.first(where: { try desktop.attribute($0, kAXIdentifierAttribute) as? String == "parcels" }).flatMap({ try desktop.attribute($0, kAXContentsAttribute) as? [AXUIElement] })?.first,
+                  let rows = try desktop.attribute(list, kAXRowsAttribute) as? [AXUIElement], rows.count == 40 else { throw MasterError("The list of the parcels was not found") }
+            fixtureRows = rows
+            func mark(_ places: [Int], adding: Bool = false) async throws -> IndexSet {
+                try await desktop.mark(places.map { rows[$0] }, adding: adding, in: seen, unless: desktop.takeovers())
+                return table.selectedRowIndexes
+            }
+            // What was marked before is let go, but for more of the same list.
+            table.selectRowIndexes([7], byExtendingSelection: false)
+            let first = try await mark([1, 2, 30])
+            precondition(first == [1, 2, 30], "Marked \(Array(first))")
+            let more = try await mark([33, 12], adding: true)
+            precondition(more == [1, 2, 12, 30, 33], "Marked \(Array(more)) in the end")
+            _ = try await mark([4, 28])
+            precondition(!pack.isEnabled)
+            let woken = try await desktop.wake([4, 28].map { rows[$0] }, for: "Parcels → Pack Together", in: seen, unless: desktop.takeovers(), progress: { _ in })
+            precondition(woken && pack.isEnabled && table.selectedRowIndexes == [4, 28], "The command stayed off, with \(Array(table.selectedRowIndexes)) marked")
+            fixtureRows = []
+            pane.removeFromSuperview()
+        }
+    }
+
+    // A list is read on below what is in view, and one that loads more once its end is in view until nothing more comes.
+    func verifyFurther() async throws {
+        // Bob may not read three in a row, nor the last two.
+        let kept = [71, 72, 73, 119, 120], name = { (number: Int) in kept.contains(number) ? "Password of parcel \(number)" : "Parcel \(number)" }
+        var late = false, silent = Int.max
+        let parcels = Entries(40) { row, _ in Parcel(labelWithString: row >= silent ? "" : late && row == 9 ? "Parcel of today" : name(late && row > 9 ? row : row + 1)) }, table = NSTableView(), pane = parcels.pane([120], in: table)
+        table.allowsMultipleSelection = true
+        pane.hasVerticalScroller = true
+        pane.contentView.postsBoundsChangedNotifications = true
+        window.contentView!.addSubview(pane)
+        let loading = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: pane.contentView, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                guard parcels.count < 120, pane.contentView.bounds.maxY > table.frame.maxY - 4 else { return }
+                parcels.count += 40
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { table.noteNumberOfRowsChanged() }
+            }
+        }
+        defer {
+            NotificationCenter.default.removeObserver(loading)
+            pane.removeFromSuperview()
+        }
+        var seen = try await desktop.observe(Self.target), reads = 0
+        let ours = { (control: AppControl) in control.role == "AXRow" && control.label.hasPrefix("Parcel") }
+        let list = seen.controls.first(where: ours)?.list
+        precondition(seen.controls.filter(ours).count < 10 && seen.controls.contains { $0.label == AppControl.moreEntries && $0.list == list && list != nil },
+                     "The list has no note of its own: \(seen.controls.filter(ours).count) entries of list \(list ?? -1), notes of \(seen.controls.filter { $0.label == AppControl.moreEntries }.map { $0.list ?? -1 }), \(seen.controls.count) controls")
+        while let last = seen.controls.lastIndex(where: ours), let next = try await desktop.further(below: last, in: seen, of: Self.target) { (seen, reads) = (next, reads + 1) }
+        let named = seen.controls.filter(ours)
+        precondition(named.map(\.label) == (1...120).filter { !kept.contains($0) }.map(name) && named.allSatisfy { $0.list == list && $0.actions.contains("select") }, "Read \(named.count) entries in \(reads) goes")
+        precondition(!seen.controls.contains { $0.label.hasPrefix("Password") }, "A protected entry is listed")
+        precondition(reads == 3, "It took \(reads) goes")
+        // One more came in between, and the list is read once more from its top.
+        (late, parcels.count) = (true, 121)
+        table.reloadData()
+        let now = try await desktop.observe(Self.target)
+        guard let last = now.controls.lastIndex(where: ours), let again = try await desktop.further(below: last, in: now, of: Self.target, again: 60) else { preconditionFailure("The list was not read again") }
+        let all = again.controls.filter(ours).map(\.label)
+        precondition(all == (1...9).map(name) + ["Parcel of today"] + (10...59).map(name), "Read again: \(all.count) entries, \(all.prefix(12))")
+        precondition(again.controls.count == again.elements.count && again.controls.filter { $0.role != "AXRow" } == now.controls.filter { $0.role != "AXRow" }, "Something else is listed now")
+        // The end of a list that is still filling says nothing yet. It is waited for, and when it stays silent the list is one to go through page by page.
+        table.scrollRowToVisible(0)
+        let shown = table.rows(in: table.visibleRect).length
+        (late, silent, parcels.count) = (false, shown, shown + 2)
+        table.reloadData()
+        let filling = try await desktop.observe(Self.target)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { (silent = .max, table.reloadData()) }
+        guard let end = filling.controls.lastIndex(where: ours), let filled = try await desktop.further(below: end, in: filling, of: Self.target) else { preconditionFailure("The list was not waited for") }
+        precondition(filled.controls.filter(ours).map(\.label) == (1...shown + 2).map(name), "Read \(filled.controls.filter(ours).count) of \(shown + 2) entries")
+        silent = shown
+        table.reloadData()
+        let still = try await desktop.observe(Self.target)
+        do {
+            _ = try await desktop.further(below: still.controls.lastIndex(where: ours)!, in: still, of: Self.target)
+            preconditionFailure("A silent list was taken for its end")
+        } catch let failed as MasterError { precondition(failed.recoverable, failed.message) }
     }
 
     // A press that always leads back to the same view is made once. The model hears so when it chooses the press again, and at the third time the person does.
@@ -1789,6 +1917,51 @@ final class Meeting: NSView {
     let found = NSTextField(labelWithString: "Nothing found yet")
     @objc func narrowed(_ field: NSSearchField) { found.stringValue = "Found " + field.stringValue }
 
+    @objc func drawStar(_ item: NSMenuItem) {
+        chosen.append(item.title)
+        let paint = NSButton(title: "Paint the star", target: nil, action: nil)
+        paint.frame = NSRect(x: 330, y: 200, width: 150, height: 28)
+        window.contentView!.addSubview(paint)
+    }
+
+    // Every command of the menus is before the model from its first look on, also one in a menu inside a menu. Bob goes down to it by himself, tells the
+    // model when the app does not offer it now, and reports what he tried with what came of it.
+    func verifyCommands() async throws {
+        let menus = NSApp.mainMenu, bar = NSMenu(), own = NSMenuItem(), shapes = NSMenu(title: "Shapes"), holder = NSMenuItem(title: "Shapes", action: nil, keyEquivalent: "")
+        let more = NSMenu(title: "More"), inside = NSMenuItem(title: "More", action: nil, keyEquivalent: "")
+        for menu in [shapes, more] { menu.autoenablesItems = false }
+        func add(_ title: String, to menu: NSMenu, _ action: Selector, enabled: Bool = true) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "s")
+            item.keyEquivalentModifierMask = [.command, .shift]
+            (item.target, item.isEnabled) = (self, enabled)
+            menu.addItem(item)
+        }
+        add("Square", to: shapes, #selector(choose(_:)), enabled: false)
+        // A long menu inside a menu is looked into by itself.
+        for number in 1...14 { add("Dot \(number)", to: more, #selector(choose(_:))) }
+        add("Star…", to: more, #selector(drawStar(_:)))
+        (own.submenu, holder.submenu, inside.submenu) = (NSMenu(title: appName), shapes, more)
+        shapes.addItem(inside)
+        [own, holder].forEach(bar.addItem)
+        NSApp.mainMenu = bar
+        defer { NSApp.mainMenu = menus }
+        chosen = []
+        var works: [PlaceWork] = []
+        let learned = try await run("In \(appName), draw a star from the menus", worked: { works = $0 })
+        precondition(chosen == ["Star…"], "From the menus: \(chosen)")
+        // The way Bob keeps leads through the menus as before.
+        precondition(learned.route?.map(\.label) == ["Shapes", "Shapes → More", "Shapes → More → Star…"], "The way to it: \(learned.route?.map(\.label) ?? [])")
+        guard works.count == 1, let work = works.first, let tried = work.tried.first else { preconditionFailure("The report of the work: \(works)") }
+        precondition(work.place == Self.target && work.done && work.looks == 2 && work.tried.count == 1, "The report of the work: \(work)")
+        precondition(tried.kind == "press" && tried.role == "AXMenuItem" && tried.changed && tried.label == "Shapes → More → Star…" && tried.brought == [.init(role: "AXButton", label: "Paint the star")], "What was tried: \(tried)")
+        do {
+            _ = try await run("In \(appName), draw a square from the menus", worked: { works = $0 })
+            preconditionFailure("A command that is off was chosen")
+        } catch let said as MasterError { precondition(said.message == "Nothing is selected to draw a square around.", said.message) }
+        precondition(chosen == ["Star…"] && works.first?.done == false && works.first?.tried.first?.problem?.contains("greyed out") == true, "A command that is off: \(works)")
+        window.contentView!.subviews.filter { ($0 as? NSButton)?.title == "Paint the star" }.forEach { $0.removeFromSuperview() }
+    }
+
     func verifyFlows() async throws {
         let shapes = NSMenu(title: "Shapes")
         shapes.autoenablesItems = false
@@ -2409,9 +2582,13 @@ final class Meeting: NSView {
         case "flows": try await verifyFlows()
         case "calendar": try await verifyCalendar()
         case "row": try await verifyRow()
+        case "commands": try await verifyCommands()
         case "names": try await verifyNames()
         case "list": try await verifyList()
         case "ways": try await verifyOtherWays()
+        case "several":
+            try await verifySeveral()
+            try await verifyFurther()
         case "clock": try await verifyClock()
         case "sliders": try await verifySliders()
         case "painted": try await verifyPainted()

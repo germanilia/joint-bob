@@ -59,6 +59,8 @@ struct MasterResponse: Decodable {
     // After a turn is saved: the flow Bob learned from it, by what it does, or why Bob kept none.
     var learned: String? = nil
     var notLearned: String? = nil
+    // What Bob noted about how an app or a website works.
+    var noted: String? = nil
     var memory: String? = nil
 }
 
@@ -190,6 +192,8 @@ struct MasterRequest: Encodable {
     var linkTitles: [String]? = nil
     var limit: Int? = nil
     var turn: MasterTurn? = nil
+    // What Bob did for that turn in each app and on each website, with what came of it.
+    var work: [PlaceWork]? = nil
     // Only the built-in rules answer, at once. Asked while the person may still be speaking.
     var probe: Bool? = nil
     // The commands in the menus of the app in front, for a request that names one.

@@ -43,18 +43,21 @@ struct PageExcerpt {
         self.collectViews = collectViews
     }
 
+    // Prepared once: these are asked of every text of a page.
+    private static let viewed = #/(?i)([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?[KMB]?)\s+views?\b/#, counted = #/(?i)([0-9]+(?:\.[0-9]+)?[KMB])/#
+    private static let aged = #/(?i)(?:[0-9.,KMB]+(?: views?)?\s*[·•]\s*)?(?:streamed |premiered )?(([0-9]{1,5})\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w|months?|mo|years?|yrs?|y)\s+ago)/#
+    private static let lasting = #/[0-9]+ (?:hours?|minutes?|seconds?)(?:,? [0-9]+ (?:hours?|minutes?|seconds?))*/#
+
     // Count metadata is separate from the title, which can itself claim any number of views.
     private static func views(in text: String) -> String? {
-        let explicit = #/(?i)([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?[KMB]?)\s+views?\b/#
-        if let count = text.prefixMatch(of: explicit)?.1 { return count.uppercased() }
+        if let count = text.prefixMatch(of: viewed)?.1 { return count.uppercased() }
         // Some layouts list the count alone and in small letters: "1.1m", "15k".
-        return text.wholeMatch(of: #/(?i)([0-9]+(?:\.[0-9]+)?[KMB])/#).map { $0.1.uppercased() }
+        return text.wholeMatch(of: counted).map { $0.1.uppercased() }
     }
 
     // Only age metadata, never claims in a linked title. Equal ages retain the page order.
     private static func uploadAge(_ text: String) -> (String, Int)? {
-        let pattern = #/(?i)(?:[0-9.,KMB]+(?: views?)?\s*[·•]\s*)?(?:streamed |premiered )?(([0-9]{1,5})\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w|months?|mo|years?|yrs?|y)\s+ago)/#
-        guard let match = text.wholeMatch(of: pattern), let amount = Int(match.2) else { return nil }
+        guard let match = text.wholeMatch(of: aged), let amount = Int(match.2) else { return nil }
         let unit = match.3.lowercased()
         let scale: Int
         switch unit.first {
@@ -114,7 +117,7 @@ struct PageExcerpt {
 
     // A link to a video is named with its length after the title: "… 28 minutes", "… 1 hour, 2 minutes".
     private static func spokenLength(_ text: Substring) -> Bool {
-        text.wholeMatch(of: #/[0-9]+ (?:hours?|minutes?|seconds?)(?:,? [0-9]+ (?:hours?|minutes?|seconds?))*/#) != nil
+        text.wholeMatch(of: lasting) != nil
     }
 
     // The address of a video without what a results page adds to it for its own bookkeeping.

@@ -37,6 +37,6 @@ description: Gmail — mailbox views, unread, search, mail from a person, labels
     {"id": "settings-inbox", "say": "Open the inbox settings", "phrases": ["[open|show|go to] inbox settings"], "steps": [{"page": "https://mail.google.com/mail/u/0/#settings/inbox"}]},
     {"id": "settings-accounts", "say": "Open the accounts and import settings", "phrases": ["[open|show|go to] (accounts and import|account settings)"], "steps": [{"page": "https://mail.google.com/mail/u/0/#settings/accounts"}]},
     {"id": "settings", "say": "Open the general settings", "phrases": ["[open|show|go to] (settings|preferences|general settings)"], "steps": [{"page": "https://mail.google.com/mail/u/0/#settings/general"}]},
-    {"id": "search", "say": "Search the mail for words", "ask": {"input": "Which words from `request` are the thing to search for, complete and with no extra words?"}, "phrases": ["(search|look) [for] {input}", "find [me] {input}", "look up {input}"], "steps": [{"page": "https://mail.google.com/mail/u/0/#search/{{input}}"}]}
+    {"id": "search", "say": "Search the mail for words", "ask": {"input": "Which words from `request` are the thing to search for, complete and with no extra words?"}, "phrases": ["search [all] (emails|email|mail|messages|inbox|mailbox) for {input}", "(search|look) [for] {input}", "find [me] {input}", "look up {input}"], "steps": [{"page": "https://mail.google.com/mail/u/0/#search/{{input}}"}]}
   ]
 }

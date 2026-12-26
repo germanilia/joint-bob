@@ -194,6 +194,15 @@ test("an email is opened, filled and followed by orders in one breath", async ()
     ["menu File → New → Mail", "subject: Lunch", "text: Hi Dana, are you free?", "hide Garden Mail", "operate com.microsoft.Outlook"]);
 });
 
+test("an address that ends a job with more to it goes to the planning model with that job", async () => {
+  const words = "Look for the invoices of May and put them into one email to robin at boats dot example", asked: string[] = [];
+  const { steps } = await ask(words, { writing: {} }, 0, async () => {
+    asked.push("plan");
+    return { steps: [{ kind: "open", target: "Notes" }, { kind: "operate", target: mail.id, goal: words }] };
+  });
+  assert.deepEqual([shown(steps), asked], [["open Notes", "operate com.test.Mail " + words], ["plan"]]);
+});
+
 test("while the person speaks on, a part counts as said once words follow it", async () => {
   const outlook = { id: "com.microsoft.Outlook", name: "Microsoft Outlook" };
   // What Bob would begin on for the words so far.

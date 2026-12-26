@@ -24,6 +24,18 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
     const response = await route.fetch({ headers: { ...route.request().headers(), "if-none-match": "" } });
     await route.fulfill({ json: { ...await response.json(), bundled: true, available: true, shortcut: { release: opened ? "2.378.30" : undefined, show: "ctrl+option+b", failed: ["ctrl+option+b"] } } });
   });
+  let learned = [
+    { place: "boats.example", name: "boats.example", notes: [{ id: "b", text: "Return does nothing in the search field: press Look." }], flows: [] },
+    { place: "com.example.paint-shed", name: "Paint Shed", notes: [{ id: "a", text: "The theme is in Settings under Look." }], flows: [{ id: "flow-1", text: "Name a page with <name>" }] },
+  ];
+  await page.route("**/api/bob-master/learned*", async route => {
+    const { searchParams } = new URL(route.request().url()), place = searchParams.get("place"), item = searchParams.get("item");
+    if (route.request().method() === "DELETE") {
+      learned = learned.map(entry => entry.place !== place ? entry : { ...entry, notes: entry.notes.filter(({ id }) => item && id !== item), flows: entry.flows.filter(({ id }) => item && id !== item) })
+        .filter(({ notes, flows }) => notes.length + flows.length);
+    }
+    await route.fulfill({ json: { places: learned } });
+  });
   await page.route("**/api/bob-master/open", async route => {
     assert.equal(route.request().method(), "POST");
     opened = true;
@@ -64,6 +76,17 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
     await panel.locator(`#master-${role}-choice`).selectOption({ label: "Qwen" });
     await panel.locator(`#master-${role}-reasoning`).selectOption("high");
   }
+  // What Bob learned is a list by app and website, where each part can be dropped.
+  const places = panel.locator("#master-learned > details");
+  assert.deepEqual(await places.locator("summary").allTextContents(), ["boats.example · 1 note", "Paint Shed · 1 job · 1 note"]);
+  await places.nth(1).locator("summary").click();
+  await places.nth(1).getByRole("button", { name: "Remove “Name a page with <name>”" }).click();
+  await places.locator("summary").getByText("Paint Shed · 1 note").waitFor();
+  assert.equal(await places.nth(1).getAttribute("open"), "", "the list stays unfolded");
+  await places.nth(1).getByRole("button", { name: "Forget all that Bob learned in Paint Shed" }).click();
+  await page.locator("#confirmDialog[open]").getByRole("button", { name: "Forget" }).click();
+  await places.nth(1).waitFor({ state: "detached" });
+  assert.deepEqual(await places.locator("summary").allTextContents(), ["boats.example · 1 note"]);
   assert.equal(await panel.locator("#master-memory-provider").inputValue(), "planner");
   assert.equal(await panel.locator('#master-memory-provider option[value="jev"]').count(), 0);
   await panel.locator("#master-memory-provider").selectOption("ollama");

@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { confirmAction } from "./shell.js";
 
 const panel = document.querySelector("#settingsPanel-bob-master");
 const field = id => panel.querySelector(`#master-${id}`);
@@ -285,6 +286,57 @@ async function showFlows() {
 }
 field("flow-query").addEventListener("input", showFlows);
 
+const amount = (count, noun) => count ? `${count} ${noun}${count === 1 ? "" : "s"}` : "";
+
+function forgetButton(label, description, forget) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "ghost compact";
+  button.textContent = label;
+  button.setAttribute("aria-label", description);
+  button.addEventListener("click", forget);
+  return button;
+}
+
+// What Bob learned in one app or on one website: the jobs it can do there again, and how the place works.
+function learnedPlace({ place, name, notes, flows }, open) {
+  const details = document.createElement("details"), summary = document.createElement("summary");
+  details.dataset.place = place;
+  details.open = open;
+  summary.textContent = [name, amount(flows.length, "job"), amount(notes.length, "note")].filter(Boolean).join(" · ");
+  details.append(summary);
+  for (const [heading, entries] of [["Jobs Bob can do again", flows], ["How it works", notes]]) {
+    if (!entries.length) continue;
+    const title = document.createElement("strong"), list = document.createElement("ul");
+    title.textContent = heading;
+    list.append(...entries.map(({ id, text }) => {
+      const item = document.createElement("li"), words = document.createElement("span");
+      words.textContent = text;
+      item.append(words, forgetButton("Remove", `Remove “${text}”`, () => forget({ place, item: id })));
+      return item;
+    }));
+    details.append(title, list);
+  }
+  details.append(forgetButton(`Forget ${name}`, `Forget all that Bob learned in ${name}`, async () => {
+    if (await confirmAction({ eyebrow: "Bob Master", title: `Forget ${name}?`, message: `Bob drops all it learned there and starts anew the next time you ask for something in ${name}.`, confirmLabel: "Forget", destructive: true })) await forget({ place });
+  }));
+  return details;
+}
+
+function showLearned({ places }) {
+  const list = field("learned");
+  const open = new Set([...list.querySelectorAll("details[open]")].map(details => details.dataset.place));
+  list.replaceChildren(...places.map(entry => learnedPlace(entry, open.has(entry.place))));
+  if (!places.length) list.textContent = "Nothing yet.";
+}
+
+async function forget(what) {
+  try {
+    showLearned(await api("/api/bob-master/learned?" + new URLSearchParams(what), { method: "DELETE" }));
+    await showFlows();
+  } catch (error) { status.textContent = error.message; }
+}
+
 export async function loadBobMasterSettings() {
   save.disabled = true;
   const [view, catalog] = await Promise.all([api("/api/bob-master/settings"), api("/api/bob-master/sources")]);
@@ -318,6 +370,7 @@ export async function loadBobMasterSettings() {
   field("sight").checked = settings.sight;
   field("learn-flows").checked = settings.learnFlows;
   void showFlows();
+  api("/api/bob-master/learned").then(showLearned, error => { field("learned").textContent = error.message; });
   for (const id of ["show", "mute", "kill"]) field(id).value = settings.shortcuts[id];
   field("all-apps").checked = settings.allowAllApps;
   showAppList();

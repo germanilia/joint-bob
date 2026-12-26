@@ -166,6 +166,65 @@ export function calendarRequest(text: string, names: string[], weekStart = 1, no
   }
 }
 
+// How an entry of a list shows its day: "2026-12-16", "16/12/2026", "16 Dec 2026", "Dec 16", "Yesterday" or "Tuesday", and a time alone for today.
+const monthWord = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+const weekday = "(sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?", clock = "\\d{1,2}[:.]\\d{2}(?:[:.]\\d{2})?(?:\\s?[ap]\\.?m\\.?)?";
+const numbers = "(\\d{1,2})([/.-])(\\d{1,2})\\2(\\d{4}|\\d{2})", inFull = "(\\d{4})-(\\d{2})-(\\d{2})";
+const dayThenMonth = "(\\d{1,2})(?:st|nd|rd|th)?\\.? " + monthWord + "\\.?(?:,? (\\d{4}))?", monthThenDay = monthWord + "\\.? (\\d{1,2})(?:st|nd|rd|th)?(?:,? (\\d{4}))?";
+// Between the marks that part the texts of an entry, with the weekday before it and the time after it, or anywhere in the text. Outlook has five spaces before the
+// time an email of today came at, so that one had no day, and an older one had the day of its subject.
+const starts = "(?:^\\s*|,\\s+| ·\\s+|\\n\\s*)", ends = "(?=$|, | · |\\n)";
+const alone = (form: string) => new RegExp(starts + "(?:" + weekday.replace("(", "(?:") + ",? )?" + form + "(?:,? (?:at )?" + clock + ")?" + ends, "i");
+const inside = (form: string) => new RegExp("(?<![\\d/.-])" + form + "(?![\\d/])", "i");
+
+// Which of the two numbers of "03/12/2026" is the day: another date of the list tells, or else how this Mac writes dates.
+export function dayComesFirst(texts: string[], onThisMac = true) {
+  const pairs = texts.flatMap(text => [...text.matchAll(new RegExp("(?<![\\d/.-])" + numbers + "(?![\\d/])", "g"))].map(([, one, , two]) => [Number(one), Number(two)] as const));
+  return pairs.some(([one, two]) => one > 12 && two < 13) || !pairs.some(([one, two]) => two > 12 && one < 13) && onThisMac;
+}
+
+// The day an entry of a list shows. A text that is nothing but a date counts before a date in the middle of a sentence, which can be part of a subject.
+export function dayIn(text: string, dayFirst = true, now = new Date()): string | undefined {
+  const day = (year: number, month: number, date: number) => { const found = at(year, month, date); return found.getMonth() === month && found.getDate() === date ? found : undefined; };
+  // Without its year it is the last one that was.
+  const past = (month: number, date: number, year?: string) => year ? day(Number(year), month, date)
+    : [0, -1].map(by => day(now.getFullYear() + by, month, date)).find(found => found && between(later(now, 0), found) <= 0);
+  const forms: [string, (found: string[]) => Date | undefined][] = [
+    [inFull, ([, year, month, date]) => day(Number(year), Number(month) - 1, Number(date))],
+    [numbers, ([, one, , two, year]) => day(Number(year!.length === 2 ? "20" + year : year), Number(dayFirst ? two : one) - 1, Number(dayFirst ? one : two))],
+    [dayThenMonth, ([, date, month, year]) => past(named(month!.toLowerCase(), months), Number(date), year)],
+    [monthThenDay, ([, month, date, year]) => past(named(month!.toLowerCase(), months), Number(date), year)],
+  ];
+  const near: [string, (found: string[]) => Date | undefined][] = [
+    ["(today|yesterday)", ([, word]) => later(now, word!.toLowerCase() === "today" ? 0 : -1)],
+    [weekday, ([, word]) => later(now, -((now.getDay() - weekdays.findIndex(name => name.startsWith(word!.toLowerCase().slice(0, 3))) + 7) % 7))],
+  ];
+  const read = (forms: [string, (found: string[]) => Date | undefined][], stands: (form: string) => RegExp) => forms
+    .flatMap(([form, tell]) => { const found = stands(form).exec(text), date = found && tell(found); return date ? [{ at: found.index, date }] : []; })
+    .sort((one, two) => one.at - two.at)[0]?.date;
+  const date = read([...forms, ...near], alone) ?? (new RegExp(starts + clock + ends, "i").test(text) ? later(now, 0) : read(forms, inside));
+  return date && iso(date);
+}
+
+// An entry of a list without the day and the time it shows.
+export function withoutDay(text: string) {
+  return [inFull, numbers, dayThenMonth, monthThenDay, "(today|yesterday)", weekday, clock].reduce((rest, form) => rest.replace(new RegExp(alone(form), "gi"), ""), text);
+}
+
+// What a request is about, without the days it gives for that: "invoices from October" and "October's invoices" are invoices. A bill for September can have come in October.
+export function withoutPeriod(what: string) {
+  const some = "(?:the|last|this|past|first|second|third|fourth|two|three|four|five|six|seven|\\d{1,2}|few|whole|start of|end of|month of)", joins = "(?:from|of|in|since|during|for|until|before|after|between|dated|sent|received)";
+  const period = "(?:" + monthWord + "|" + weekday + "|\\d{4}|\\d{1,2}(?:st|nd|rd|th)|today|yesterday|week|month|quarter|year|days|weeks|months)", more = "(?:[\\s,–-]+(?:and|to|until|till|through|or|of|the|\\d{1,2}|" + period + "))*";
+  return what.replace(new RegExp("(?:\\s+" + joins + ")+\\s+(?:" + some + "\\s+)*" + period + more + "$", "i"), "").replace(new RegExp("^(?:the )?" + monthWord + "(?:['’]s)?(?: \\d{4})? ", "i"), "");
+}
+
+// The days a request can mean, for a model that would reckon them out: it took "last month" for the one before that.
+export function daysAround(now = new Date()) {
+  const month = (by: number) => iso(at(now.getFullYear(), now.getMonth() + by, 1)) + " to " + iso(at(now.getFullYear(), now.getMonth() + by + 1, 0));
+  const back = (days: number) => { const date = later(now, -days), name = weekdays[date.getDay()]!; return name[0]!.toUpperCase() + name.slice(1) + " " + iso(date); };
+  return { today: back(0), yesterday: iso(later(now, -1)), "this month": month(0), "last month": month(-1), "last fourteen days": Array.from({ length: 14 }, (_, days) => back(days)).join(", ") };
+}
+
 // The day and the time on this Mac, written the way a date field shows them: "Sunday 2026-12-20 12:34".
 export function today(now = new Date()) {
   const two = (part: number) => String(part).padStart(2, "0");

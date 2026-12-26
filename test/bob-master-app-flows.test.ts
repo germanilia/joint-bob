@@ -127,7 +127,7 @@ test("flows of the Mac and of whichever app is in front", () => {
   const listed = { menu: ["File → Save…", "Edit → \u200eUNDO..."] };
   assert.deepEqual(find("undo that", at([other], listed)), { name: "Undo the last change", app: "Other",
     steps: [{ kind: "menu", target: other.id, control: "Edit → Undo", value: "cmd+z" }],
-    fallback: { kind: "operate", target: other.id, goal: "undo that" } });
+    fallback: { kind: "operate", target: other.id, goal: "undo that" }, anyApp: true });
   assert.equal(find("undo that", at([other])), undefined);
   assert.equal(find("undo that", at([other], { menu: ["Edit → Undo Typing"] })), undefined);
   assert.equal(find("undo that", at([], listed)), undefined);
@@ -137,6 +137,26 @@ test("flows of the Mac and of whichever app is in front", () => {
   assert.equal(find("Rename this document to Harbour plan", at([other], listed)), undefined);
   // Two topics that fit equally well leave the choice to Jev.
   assert.equal(matchFlow("next song", at([]), [mac, { ...mac, name: "mac-too" }]), undefined);
+});
+
+test("the app in front plays its own film, and the music keeps the keys of the keyboard", () => {
+  const shipped = (request: string, menu?: string[], front = other) => matchFlow(request, at([front], menu ? { menu } : {}))?.steps;
+  const film = ["File → New", "View → Play", "View → Play Full Screen"], keys = (value: string) => [{ kind: "media", target: "playback", value }];
+  assert.deepEqual(shipped("play it", film), [{ kind: "menu", target: other.id, control: "View → Play" }]);
+  assert.deepEqual(shipped("pause it", ["Controls → Play/Pause"]), [{ kind: "menu", target: other.id, control: "Controls → Play/Pause" }]);
+  // By name the music, an app without such a command, and a Mac that has not listed the menus.
+  assert.deepEqual(shipped("play music", film), keys("play"));
+  assert.deepEqual(shipped("play it", ["File → New", "View → Play Full Screen"]), keys("play"));
+  assert.deepEqual(shipped("play it"), keys("play"));
+});
+
+test("\"put this at the top\" names no half of the screen", () => {
+  const shipped = (request: string) => matchFlow(request, at([other]))?.steps, half = (value: string) => [{ kind: "window", target: "front", value }];
+  for (const words of ["put this at the top", "move it to the bottom"]) assert.equal(shipped(words), undefined, words);
+  for (const words of ["put this window at the top", "put it on the top half", "top half"]) assert.deepEqual(shipped(words), half("top"), words);
+  assert.deepEqual(shipped("move the window to the bottom"), half("bottom"));
+  // Side by side is how people place windows, so a side alone is one.
+  assert.deepEqual(shipped("put this on the left"), half("left"));
 });
 
 test("a website's flows open its pages, in the browser the request names", () => {

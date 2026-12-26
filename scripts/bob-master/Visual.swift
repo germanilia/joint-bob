@@ -211,10 +211,24 @@ extension Desktop {
         return false
     }
 
+    // The system finds no part at all in some small windows, such as the one where Outlook lists the places it can search. Whose window is in front there stands in
+    // the window server's own list. A layer over the whole screen, such as the one for notifications, lets a click through where nothing is found.
+    private func inFront(_ window: AXUIElement, at point: CGPoint, pid: pid_t) -> Bool {
+        let shown = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let screens = NSScreen.screens.map(\.frame.size)
+        for one in shown {
+            guard let bounds = one[kCGWindowBounds as String] as? NSDictionary, let place = CGRect(dictionaryRepresentation: bounds), place.contains(point),
+                  one[kCGWindowLayer as String] as? Int == 0 || !screens.contains(place.size) else { continue }
+            return one[kCGWindowOwnerPID as String] as? pid_t == pid && place == frame(window)
+        }
+        return false
+    }
+
     // A key goes to the app alone. A click goes through the screen, and only while its place belongs to this window or
     // to the element itself: a list of suggestions lies in a window of its own.
     // Stop if the window, focus or the hit-tested app has changed.
-    func sendInput(_ kind: String, window: AXUIElement, element: AXUIElement, visual: VisualLabel?) throws {
+    // With a key held, such as Command, a click means something else in each place, so it has to land in the element itself.
+    func sendInput(_ kind: String, window: AXUIElement, element: AXUIElement, visual: VisualLabel?, holding keys: CGEventFlags = []) throws {
         let pid = try processID(window)
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
             throw MasterError("Bring the target app forward before using mouse or keyboard input.")
@@ -224,10 +238,11 @@ extension Desktop {
         let down, up: CGEvent?
         if kind == "click", let visual {
             let point = CGPoint(x: visual.frame.midX, y: visual.frame.midY)
-            guard let hit = onScreen(at: point), try processID(hit) == pid,
-                  try attribute(hit, kAXWindowAttribute).map({ CFEqual($0, window) }) == true || lies(hit, in: element) else {
-                throw MasterError("That place is covered or has moved. No click was sent.")
-            }
+            let own: Bool
+            if let hit = onScreen(at: point) {
+                own = try processID(hit) == pid && (keys.isEmpty && attribute(hit, kAXWindowAttribute).map({ CFEqual($0, window) }) == true || lies(hit, in: element))
+            } else { own = keys.isEmpty && inFront(window, at: point, pid: pid) }
+            guard own else { throw MasterError("That place is covered or has moved. No click was sent.") }
             down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)
             up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
         } else {
@@ -239,8 +254,8 @@ extension Desktop {
         }
         guard let down, let up else { throw MasterError("Could not create the requested input.") }
         try Task.checkCancellation()
-        down.flags = []
-        up.flags = []
+        down.flags = keys
+        up.flags = keys
         post(down, to: pid)
         post(up, to: pid)
     }

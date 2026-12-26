@@ -20,20 +20,22 @@ type Snapshot = {
   controls: { index: number; role?: string; label: string; actions: string[]; state?: string; more?: string; named?: string[] }[];
   completed: { kind: string; label?: string; changed?: boolean; newLabel?: string; problem?: string; offered?: string[] }[];
   before?: string[];
+  menus?: string[];
 };
 
 // What the planning model is told: JSON, and for a window its controls after that, one a line.
 function told(prompt: string) {
   const lines = prompt.split("\n").slice(0, -1), start = lines.findIndex(line => line.startsWith("The controls of the window follow"));
   if (start < 0) return JSON.parse(lines.at(-1)!);
+  const menus = lines.indexOf("The commands in its menus:"), end = menus < 0 ? lines.length : menus;
   let section = "";
-  const controls = lines.slice(start + 1).map(line => {
+  const controls = lines.slice(start + 1, end).map(line => {
     const [index, role, name, does, state, more] = line.split("|"), label = name!.startsWith("→ ") ? section + " " + name : name!;
     section = label.slice(0, Math.max(0, label.lastIndexOf(" → ")));
     const named = /act\((.*)\)/.exec(does ?? "")?.[1]!.split(", ");
     return { index: Number(index), role: "AX" + role, label, actions: (does ?? "").replace(/act\(.*\)/, "act").split(" "), state: state || undefined, more, named };
   });
-  return { ...JSON.parse(lines[start - 1]!), controls };
+  return { ...JSON.parse(lines[start - 1]!), controls, menus: lines.slice(end + 1) };
 }
 
 // The moves in a window that only its picture shows, by the place of each part of it.
@@ -73,8 +75,16 @@ function moves({ goal, completed }: { goal: string; completed: { moves: string; 
 }
 
 // Only the model is scripted. It must find each target in the latest real AX snapshot.
-function choose({ goal, site, controls, completed, before }: Snapshot) {
+function choose({ goal, site, controls, completed, before, menus }: Snapshot) {
   const named = (kind: string, label: string) => ({ kind, label, index: controls.find(c => c.label === label && c.actions.includes(kind))?.index ?? -1 });
+  if (goal.includes("from the menus")) {
+    // The menus of the app, down to those inside them, without a look into any.
+    assert.match(menus!.join("\n"), /^Shapes: Square; More → Dot 1; .*; More → Star…$/m);
+    if (goal.includes("a star")) return completed.length ? { kind: "done", reply: "Verified" } : { kind: "command", value: "Shapes → More → Star…" };
+    if (!completed.length) return { kind: "command", value: "Shapes: Square" };
+    assert.match(completed[0].problem!, /greyed out/);
+    return { kind: "blocked", reply: "Nothing is selected to draw a square around." };
+  }
   if (goal.includes("to the guest list")) {
     // Everything the form needs is in one list, so it is decided at once.
     if (controls.some(c => ["Dana Levi, vegetarian", "Dana Katz, vegetarian"].includes(c.label))) return { kind: "done", reply: "Verified" };
@@ -419,13 +429,14 @@ async function checkWorkbooks(stdout: string) {
 
 // What the window test goes through, in two groups that run side by side.
 const groups = [
-  ["copies", "stream", "form", "flows", "row", "names", "list", "ways", "clock", "sliders", "week"],
+  ["copies", "stream", "form", "flows", "commands", "row", "names", "list", "several", "ways", "clock", "sliders", "week"],
   ["keys", "people", "calendar", "painted", "dictation", "editor", "press", "busy", "field", "sections", "settings", "page", "browser"],
 ];
 // How many actions were done at each question to the model. Four actions take one decision and a look at the result. A control that changed takes one more.
 const decisions: Record<string, Record<string, number[]>> = {
   row: { "the guest list as written": [0, 4], "the guest list as changed": [0, 2, 4], "the guest list as interrupted": [0, 1, 3] },
   ways: { "pick a colour": [0, 1, 2] },
+  commands: { "a star from the menus": [0, 1], "a square from the menus": [0, 1] },
   list: { "the note Harbour plans": [0, 1], "the file Crew names": [0, 1], "the file Anchor list": [0, 1], "the shopping notes": [0, 2], "the folder Sent": [0, 1], "the message from Dana": [0, 1],
     "what the list says": [0, 1, 0, 1], "sort the stones": [0, 1], "mark Stone 250": [0, 1, 2], "take care of the stones": [0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1], "Keel in the sidebar": [0, 1],
     "Oars in the sidebar": [0, 1, 2, 3] },
@@ -524,7 +535,7 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         <key>CFBundleIdentifier</key><string>org.fixture.workflow-${process.pid}</string>
         <key>CFBundlePackageType</key><string>APPL</string>
         </dict></plist>`);
-      const files = ["Desktop", "BrowserTab", "BrowserPage", "LinkWorkbook", "Bridge", "Interaction", "Visual", "Moves", "Sight", "Drawing", "Dictation", "MacActions", "MacControls", "MacSettings", "Voice"];
+      const files = ["Desktop", "BrowserTab", "BrowserPage", "LinkWorkbook", "Bridge", "Learning", "Interaction", "Visual", "Moves", "Sight", "Drawing", "Dictation", "MacActions", "MacControls", "MacSettings", "Voice"];
       await promisify(execFile)("xcrun", ["swiftc", "-swift-version", "5", "-parse-as-library", "-o", binary,
         ...files.map(f => "scripts/bob-master/" + f + ".swift"), "test/bob-master-mac.swift", ...(onScreen ? [] : ["test/bob-master-mac-in-process.swift", "-D", "IN_PROCESS"])]);
       // A group takes about eighty seconds, and longer on a Mac that is doing other work. Only one window at a time can have the keyboard.

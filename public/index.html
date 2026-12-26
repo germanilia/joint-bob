@@ -2126,9 +2126,14 @@
             <p>For a control that has no label Bob can read, such as an icon the app draws itself. Bob sends a picture of that app’s window, with everything visible in it, to TypeSafe, and Jev finds the control in the picture. Jev’s reading of pictures is not production-ready and can point at the wrong place, so Bob rings the place on the screen and asks before it presses there. Browser windows are never sent. Needs Jev chosen above for workflow matching and verification, and Screen Recording from Bob → Permissions.</p>
           </fieldset>
           <fieldset class="settings-fieldset">
+            <legend>What Bob has learned</legend>
+            <label class="master-checkbox"><input type="checkbox" id="master-learn-flows" /> Learn from the work Bob does on this Mac</label>
+            <p>Bob keeps the way through a job that worked. It also notes how an app or a website works, such as which menu holds a setting, so that the next job there takes fewer tries. Everything it learns stays encrypted on this Mac, and what you typed is left out. Turning learning off also stops its use. Bob still asks before sending, deleting, buying or replacing existing text.</p>
+            <div id="master-learned"></div>
+          </fieldset>
+          <fieldset class="settings-fieldset">
             <legend>Workflow library</legend>
-            <label class="master-checkbox"><input type="checkbox" id="master-learn-flows" /> Learn and reuse successful workflows on this Mac</label>
-            <p>Local workflows stay encrypted on this Mac. Turning learning off also stops local reuse. Shared templates and built-in flows for many apps come with Joint Bob. Bob still asks before sending, deleting, buying or replacing existing text.</p>
+            <p>Shared templates and built-in flows for many apps come with Joint Bob. The jobs Bob learned on this Mac are in here too.</p>
             <label>Search by app or tag <input type="search" id="master-flow-query" maxlength="160" /></label>
             <ul id="master-flow-results" aria-live="polite"></ul>
           </fieldset>

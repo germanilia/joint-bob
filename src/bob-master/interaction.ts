@@ -3,15 +3,20 @@ import { z } from "zod";
 import { preferenceRules, readMemories } from "./memory.js";
 import { desktopVerb as verb, desktopTaskSchema, historySchema, mostActions, onlyReads, wantsWriting, type MasterSettings } from "./core.js";
 import type { askPlanner, Check, checkCandidate } from "./providers.js";
-import type { AskJev } from "./driver.js";
+import { menuCommandFor, type AskJev } from "./driver.js";
+import type { JevQuestion } from "./driver-questions.js";
 import { answeredBy, callsOff, movesBySight, pressed, pressedNames, spent, whichAnswer } from "./sight.js";
 import { answersLast, appAsks } from "./window-commands.js";
 import { today } from "./calendar.js";
+import { commandIn, menuLines, withCommands } from "./menus.js";
+import { notesFor, withNotes } from "./places.js";
+import { alongTheWay, couldNot, forGood, marksNothing, stepOver, type Asks } from "./way.js";
+import { canBeElsewhere, otherWindow } from "./which-window.js";
 
 const label = z.string().min(1).max(320);
 // The most actions that one answer of the planning model may add to its first.
 const mostFollowing = 8;
-export const interactionSchema = desktopTaskSchema.pick({ target: true, goal: true }).extend({
+export const interactionSchema = desktopTaskSchema.pick({ target: true, goal: true, everywhere: true }).extend({
   visual: z.boolean().optional(),
   guidance: z.boolean().optional(),
   focus: z.int().nonnegative().optional(),
@@ -29,7 +34,12 @@ export const interactionSchema = desktopTaskSchema.pick({ target: true, goal: tr
     more: z.string().max(200).optional(),
     // The commands its app has for this very control, by their names, for "act".
     named: z.array(z.string().min(1).max(60)).max(12).optional(),
-  })).min(1).max(240),
+    // Which of the window's lists the row of an entry is in, or the note that not all of its entries are here.
+    list: z.int().nonnegative().optional(),
+    // The Mac app lists up to 240, and more where Bob read a list on below what is in view.
+  })).min(1).max(4_000),
+  // The commands in the menus of the app, as paths: "File → Print…".
+  commands: z.array(label).max(400).optional(),
   replayed: z.boolean().optional(),
   repeatedTest: z.boolean().optional(),
   newVisibleText: z.array(label).max(120).optional(),
@@ -63,6 +73,8 @@ export const interactionSchema = desktopTaskSchema.pick({ target: true, goal: tr
   searched: z.string().min(1).max(4000).optional(),
   // What Bob does for this request once the work in this window is done, in other places.
   after: z.array(z.string().max(600)).max(16).optional(),
+  // The day comes before the month where this Mac writes a date in figures.
+  dayFirst: z.boolean().optional(),
   // One of those later steps works in a window, so it can use a text taken from this one.
   usedLater: z.boolean().optional(),
   // The app opens table files: Bob can give it a new table as a workbook.
@@ -118,6 +130,7 @@ const choiceSchema = z.discriminatedUnion("kind", [
   // A page is loading or an app is still responding to the last action.
   z.strictObject({ kind: z.literal("wait") }),
   z.strictObject({ kind: z.literal("find"), value: words(160) }),
+  z.strictObject({ kind: z.literal("command"), value: words(320), irreversible: z.boolean().optional() }),
   z.strictObject({ kind: z.literal("done"), reply: words(2000) }),
   z.strictObject({ kind: z.literal("blocked"), reply: words(2000) }),
   ...actionSchemas,
@@ -455,9 +468,10 @@ const madeUp = (reply: string, given: string) => (reply.match(/\d+(?:[:.,]\d+)*/
 });
 
 async function readsWindow(input: Interaction, judge: Judge, ask: (prompt: string) => Promise<unknown>) {
-  const { goal, site, appName, target, history, before, after, holding, heldBefore, completed, image } = input, place = appName ?? target;
-  // An order said after a question is no question: "is this ready to print", then "restore the project".
-  if (site || completed.length || holding && !heldBefore || after?.length || !wantsTelling.test(lastWords(input))
+  const { goal, site, appName, target, history, before, after, holding, heldBefore, completed, image, commands } = input, place = appName ?? target;
+  // An order said after a question is no question: "is this ready to print", then "restore the project". A menu command, such as the
+  // word count, opens what holds the answer.
+  if (site || completed.some(({ label }) => !commands?.includes(label)) || holding && !heldBefore || after?.length || !wantsTelling.test(lastWords(input))
     || !await judge(onlyAsks, JSON.stringify({ goal, place, before }), 0.5)) return;
   const given = JSON.stringify({ goal, today: today(), history, before, shown: evidenceOf(input).shown });
   const answer = await ask("A person asked for `goal` with a window of " + place + " in front on their Mac. `before` lists what was done for it, `history` is the " +
@@ -576,6 +590,10 @@ const stillFor: Check = {
 };
 // Asked about a short text before it goes into a field: whether it names people there. Of 55 made-up fields and texts the 22 that do got 0.49
 // or more, and the others, among them what a message to somebody says, 0.18 or less.
+const whichField = (fields: Interaction["controls"]): JevQuestion => ({ type: "choice",
+  instructions: "`step` says what to enter and where. Which of the fields of the window does it mean? Where it names none, it means the one that has the keyboard.",
+  criteria: { ...Object.fromEntries(fields.map(({ label, actions }, at) => ["field " + (at + 1), "The field “" + label + "”" + (actions.includes("returnKey") ? ", which has the keyboard" : "")])), none: "None of these fields is the one `step` means." },
+});
 const takesPeople: Check = {
   instructions: "An assistant works in `app` on `goal` and is about to type `text` into the field `field`. Is `text` the name or the address of somebody, or of a group, and is `field` where " +
     "the people are entered whom something goes to or is shared with, such as the recipients of a message, the guests of an event or the members of a group?",
@@ -1055,10 +1073,19 @@ function following(actions: unknown[], first: z.infer<typeof actionSchema>, inpu
 const aLine = "\nThe controls of the window follow, one a line: index|role|label|actions|state|more. Ends of a line that are empty are left out. " +
   "A label that begins with \"→\" stands in the section of the line above it.\n";
 const scrolled = /Area|Group|List|Outline|Table|Browser|Grid|Column/;
+// Of a list that Bob read on below what is in view, no model needs more than the first entries, and of two lists that go on it hears once.
+function near(controls: Interaction["controls"]) {
+  const told: Record<string, number> = {};
+  return controls.map(({ role, label, list }) => {
+    const entry = role === "AXRow" && controls.length > 240, name = entry ? "list " + list : role === "AXStaticText" && list !== undefined ? label : "";
+    return !name || (told[name] = (told[name] ?? 0) + 1) <= (entry ? 60 : 1);
+  });
+}
 function lines(controls: Interaction["controls"], leftOut: string[] = []) {
   let above = "";
+  const listed = near(controls);
   return controls.flatMap(({ role, label, actions, state, more, named }, index) => {
-    if (role === "AXMenuItem" && leftOut.includes(label)) return [];
+    if (!listed[index] || role === "AXMenuItem" && leftOut.includes(label)) return [];
     const text = label.replace(/\s*\n\s*/g, " ").replaceAll("|", "/"), at = text.lastIndexOf(" → "), section = at < 0 ? "" : text.slice(0, at);
     const name = section && section === above ? text.slice(at + 1) : text;
     above = section;
@@ -1176,6 +1203,12 @@ function slip(answer: unknown, input: Interaction) {
       end: "Stopped before collecting the same text twice.",
     };
   }
+  if (read.data.kind === "command") {
+    const command = commandIn(read.data.value, input.commands), last = completed.at(-1);
+    if (!command) return { tell: "no command of the menus goes by “" + read.data.value.slice(0, 80) + "”. Copy the menu and the command from the lines under the controls.", end: "I found no command for that in the menus of this app." };
+    if (last && !last.changed && last.label === command) return { tell: "that command was just chosen and did not work. Choose another way.", end: last.problem ?? "“" + command + "” changed nothing I could see. What should I try instead?" };
+    return;
+  }
   if (!("index" in read.data)) return;
   const cannot = "I found no way to do that here. Tell me what to press, or do that step yourself and say “go on”.", index = aimed(read.data, controls);
   if (index === undefined && read.data.kind === completed.at(-1)?.kind && plain(read.data.label!) === plain(completed.at(-1)!.label)) {
@@ -1292,6 +1325,20 @@ function withKind(answer: unknown) {
 }
 
 export async function decideInteraction(settings: MasterSettings, input: Interaction, plan?: typeof askPlanner, signal?: AbortSignal, verify?: typeof checkCandidate, jev?: AskJev) {
+  if (settings.decision.provider !== "jev" || !canBeElsewhere(input)) return decideHere(settings, input, plan, signal, verify, jev);
+  const given = new AbortController(), stopping = AbortSignal.any([given.signal, ...(signal ? [signal] : [])]);
+  const other = (async () => otherWindow(input, jev ?? (async (state, questions) => (await import("./providers.js")).askJev(settings.decision, state, questions, AbortSignal.any([stopping, AbortSignal.timeout(2_000)])))))().catch(() => undefined);
+  const decided = decideHere(settings, input, plan, stopping, verify, jev);
+  // What the rules alone decide stands: the window in front has what the words name.
+  const ruled = await Promise.race([decided, new Promise<undefined>(done => setTimeout(done, 10))]);
+  const index = ruled ? undefined : await other;
+  if (index === undefined) return decided;
+  decided.catch(() => {});
+  given.abort();
+  return { kind: "raise" as const, index, irreversible: false };
+}
+
+async function decideHere(settings: MasterSettings, input: Interaction, plan?: typeof askPlanner, signal?: AbortSignal, verify?: typeof checkCandidate, jev?: AskJev) {
   if (!settings.allowAllApps && !settings.allowedApps.includes(input.target)) throw new Error("App access was revoked. Stopping.");
   if (settings.planner.provider === "local" || input.plannerKey !== plannerKey(settings)) {
     throw new Error("Planner unavailable or changed. Check Settings → Bob Master and ask again.");
@@ -1318,14 +1365,18 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
   };
   const ask = plan ?? (await import("./providers.js")).askPlanner, likely: Judge = (question, evidence, yes = 0.6) => judge(question, evidence, 2_000, yes);
   const preferences = readMemories(settings).filter(item => !item.key.endsWith("-app"));
-  const pick = async (state: object, answers: string[]) => {
-    if (settings.decision.provider !== "jev") return;
+  const quickly: AskJev = async (state, questions) => {
     const patience = AbortSignal.timeout(2_000), waiting = signal ? AbortSignal.any([signal, patience]) : patience;
+    return jev ? jev(state, questions) : (await import("./providers.js")).askJev(settings.decision, state, questions, waiting);
+  };
+  const choose = async (state: object, question: JevQuestion, least = 0) => {
+    if (settings.decision.provider !== "jev") return;
     try {
-      const { which } = await (jev ?? (async (state, questions) => (await import("./providers.js")).askJev(settings.decision, state, questions, waiting)))(JSON.stringify(state), { which: whichAnswer(answers) });
-      if (which && "choice" in which && which.probabilities[which.choice]! >= 0.7) return which.choice;
+      const { which } = await quickly(JSON.stringify(state), { which: question });
+      if (which && "choice" in which && which.probabilities[which.choice]! >= least) return which.choice;
     } catch { signal?.throwIfAborted(); }
   };
+  const pick = (state: object, answers: string[]) => choose(state, whichAnswer(answers), 0.7);
   const box = await answersOf(input, likely, pick);
   // A button that did nothing is not pressed once more. When its window closed, this is the box of the next one.
   const pressedLast = input.completed.at(-1), again = box?.given !== undefined && pressedLast?.label === input.controls[box.given]!.label && !pressedLast.closedWindow;
@@ -1340,18 +1391,33 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     ?? await writesTable(input, likely, prompt => ask(settings.planner, prompt, signal, true, undefined, undefined, "table"))
     ?? await asksWho(input, likely) ?? await carriesOn(input, likely, prompt => ask(settings.planner, prompt, signal, true, undefined, undefined, "email"));
   if (direct) return direct;
+  const notes = settings.learnFlows ? notesFor(input.site ?? input.target, input.goal) : [];
   // Without an answer of the second look in time the first one stands.
   const look = (prompt: string) => ask(settings.planner, prompt, AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(4_000)]), true, undefined, input.image, "readWindow").catch(() => signal?.throwIfAborted());
-  const bySight = () => movesBySight(input, today(), prompt => ask(settings.planner, prompt, signal, true, undefined, input.detail ? [input.image!, input.detail.image] : input.image, "moves"), look, likely, wantsTelling.test(lastWords(input)));
+  const bySight = () => movesBySight(input, today(), prompt => ask(settings.planner, prompt, signal, true, undefined, input.detail ? [input.image!, input.detail.image] : input.image, "moves"), look, likely, wantsTelling.test(lastWords(input)), notes);
   if (input.moves && input.image && (input.bySight || bare(input.controls))) return pressed(input, lastWords(input), begun(input)) ?? await bySight();
   const { target, goal, history, controls, completed, holding, before, after, image } = input;
+  const asks: Asks = { judge: likely, choose, plan: (prompt, form) => ask(settings.planner, prompt, signal, true, undefined, undefined, form),
+    commandFor: async step => {
+      const found = await menuCommandFor(step, input.appName ?? target, input.commands ?? [], quickly).catch(() => undefined);
+      return found?.fits ? found.command : undefined;
+    },
+    fieldFor: async (step, text) => {
+      const fields = controls.flatMap(({ role, actions }, index) => role !== "AXSearchField" && actions.includes("set") ? [index] : []).slice(0, 20);
+      const [which, ...people] = await Promise.all([choose({ step }, whichField(fields.map(index => controls[index]!)), 0.6),
+        ...fields.map(index => likely(takesPeople, JSON.stringify({ app: input.appName ?? target, goal: step, field: controls[index]!.label, text }), 0.4))]);
+      const at = which?.startsWith("field ") ? Number(which.slice(6)) - 1 : -1;
+      return fields[at] === undefined ? undefined : { index: fields[at], people: people[at] === true };
+    } };
+  const way = settings.decision.provider === "jev" ? await alongTheWay(input, notes, asks) : undefined, step = way && "step" in way ? way.step : undefined;
+  if (way && "own" in way) return way.own;
   // Who came up for a name is not for the planning model while the person has not said who it is. With their list before it a planner chose one
   // of them all the same or wanted to discard the email, in 7 of 10 answers, and without it in none of 10. With no decision model it reads
   // the answer itself.
   const open = settings.decision.provider === "local" ? undefined : openName(input);
-  const situation = { target, goal, today: today(), ...(input.site ? { site: input.site } : {}), completed };
+  const situation = { target, goal, today: today(), ...(input.site ? { site: input.site } : {}), completed }, listed = near(controls);
   const evidence = { ...situation, newVisibleText: input.newVisibleText,
-    visual: input.visual === true, controls: controls.map((c, index) => ({ index, ...c })).filter(({ role, label }) => role !== "AXMenuItem" || !open?.offered.includes(label)) };
+    visual: input.visual === true, controls: controls.map((c, index) => ({ index, ...c })).filter(({ role, label, index }) => listed[index] && (role !== "AXMenuItem" || !open?.offered.includes(label))) };
   const searched = input.searched ? ' Bob already searched for `searched` and verified the field. Read the results now. ' +
     'Do not retype the query, press Return or change another field to search again. When no result matches, return blocked asking for a different name.' : "";
   // Which editor a goal means that holds a text already is for `newText` to say: told both, a planner added to that text.
@@ -1364,7 +1430,7 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
   const nobody = last?.offered?.length === 0 && input.asked?.after !== completed.length ? " Nobody came up for “" + last.verifiedInput + "” in “" + last.label + "”, so only the person can choose who it is for. That name stays " +
     "there as it is: no key, no press and no other text for it. When nothing else of the goal is left, return done now and say in the reply that they still have to choose who it is " +
     "for. When the goal says to send it, return blocked and ask for the full name or the address." : "";
-  const rules = instructions + collecting + (canTest.test([goal, ...history.map(({ text }) => text)].join("\n")) ? testing : "") + searched + writing + (preferences.length ? preferenceRules : "") + (history.length ? conversation : "") + (input.site ? inPage : "") +
+  const rules = instructions + collecting + (canTest.test([goal, ...history.map(({ text }) => text)].join("\n")) ? testing : "") + searched + writing + (preferences.length ? preferenceRules : "") + (history.length ? conversation : "") + (input.site ? inPage : "") + (input.commands?.length ? withCommands : "") + (notes.length ? withNotes : "") +
     (last?.kind === "collect" && last.changed ? ' Bob just collected text into `holding`. Do not call collect again; finish any remaining work in this window or return done.' : "") +
     (controls.some(control => control.role === "AXDateTimeArea") ? dateFields : "") + (controls.some(slides) ? sliders : "") + (image ? withPicture : "") +
     (holdsText ? newText : "") + (goesOn(controls) ? goingOn : "") + (holding ? withHolding : "") + (input.sight ? findByDescription : "") + nobody +
@@ -1376,8 +1442,8 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     'report only what is visible with outcome "observed" and cite the table. Never claim that action succeeded.' : "";
   // The conversation comes first. Read last, a request in it that was left open got the answer in place of the goal: a
   // report on the test before it, 18 times out of 18, and never in this order (measured).
-  const shown = JSON.stringify({ history, ...situation, visual: input.visual === true, ...(preferences.length ? { preferences } : {}), searched: input.searched, ...(input.appName ? { appName: input.appName } : {}), ...(before?.length ? { before } : {}), ...(after?.length ? { after } : {}), ...(holding ? { holding } : {}),
-    ...(input.sight ? { sight: true } : {}) }) + aLine + lines(controls, open?.offered);
+  const shown = JSON.stringify({ history, ...situation, visual: input.visual === true, ...(preferences.length ? { preferences } : {}), ...(notes.length ? { notes } : {}), searched: input.searched, ...(input.appName ? { appName: input.appName } : {}), ...(before?.length ? { before } : {}), ...(after?.length ? { after } : {}), ...(holding ? { holding } : {}),
+    ...(input.sight ? { sight: true } : {}) }) + aLine + lines(controls, open?.offered) + (input.commands?.length ? "\nThe commands in its menus:\n" + menuLines(input.commands).join("\n") : "") + (step ? "\nThe step to do now, and nothing after it: " + step : "");
   // Without its last two sentences Jev took "write a message to …" for "send it" and gave a finished, unsent draft a
   // clear no (0.05 to 0.14 on four finished drafts in a web mail page). With them those got 0.23 to 0.92, and six
   // unfinished ones, among them a message the goal said to send, stayed at 0.08 or below. Without what it says about
@@ -1415,12 +1481,13 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     && last?.kind !== "inspectMenu" && settings.decision.provider !== "local";
   const verified = { kind: "done" as const, reply: "Verified the saved workflow." };
   if (ranInFull && !slip(verified, input) && await check() === true) return verified;
+  if (way && "over" in way) return open ? end(way.over) : { kind: "done" as const, reply: way.over };
   // Planners go on after the goal is reached: they press Edit on the card they were to open, or start over. The decision
   // model is asked while the planner decides, so that costs no time. All it does is have the planner look again, so a
   // likely yes will do: finished cases got 0.44 or more, and those a step short of it 0.29 or less but for one at 0.53.
   // Before Bob has done anything for what the person said last, only the open question who is meant needs it: asked for another subject, that model
   // took the one from before for it. Whether an email that opened written is finished, `readyEmail` tells by its text.
-  const reached = last?.changed && !after?.length && !verdict && (open || !input.people && input.asked?.after !== completed.length) ? judge(question, state, 2_000, 0.5) : undefined;
+  const reached = last?.changed && !step && !after?.length && !verdict && (open || !input.people && input.asked?.after !== completed.length) ? judge(question, state, 2_000, 0.5) : undefined;
   reached?.catch(() => {});
   const told = await toldWho(input, likely, prompt => ask(settings.planner, prompt, signal, true, undefined, undefined, "email"), reached);
   if (told) return told;
@@ -1448,11 +1515,17 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
         "or adding what was entered, choose the action for that.",
         end: "Could not tell whether the work is done. Check the app before trying again.", over: true };
     }
+    // Of a single step the way says when all is done.
+    if (step && kind === "done") return;
     if (wrong) return wrong;
     const choice = choiceSchema.parse(answer);
     if (kind === "done" && last && !last.changed && await check() !== true) {
       return { tell: "the last action changed nothing Bob could see, so the goal is not shown to be done. Choose another way, wait, or return blocked.",
         end: "Could not verify the last action: it changed nothing Bob could see. The planning model says “" + reply + "” Check the app before trying again." };
+    }
+    if (kind === "done" && first && last && await marksNothing(input)) {
+      return { tell: "the goal is about several entries of a list, and none of them was marked so far. Mark them and do with them what the goal says. Return done again only when they " +
+        "are all dealt with already.", end: "Could not tell whether the entries were dealt with. Check the app before trying again." };
     }
     // A planner that saw the window in a picture has judged the result itself. One window shows only its own part of
     // a request that goes on elsewhere. Where the planner called the goal done from the same evidence, only a clear
@@ -1523,7 +1596,12 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     wrong = await refusal(answer, false);
   }
   // Nothing it said can be done here. The person hears so, and their next words go on from there.
-  if (wrong) return over ? end(ended.reply) : { kind: "blocked" as const, reply: wrong.end };
+  const stuck = step && couldNot(last);
+  if (wrong) {
+    if (over) return end(ended.reply);
+    if (step && await stepOver(input, notes, asks, step, wrong.end)) return decideHere(settings, input, plan, signal, verify, jev);
+    return { kind: "blocked" as const, reply: stuck ?? wrong.end };
+  }
   const choice = choiceSchema.parse(await settled(answer));
   if (choice.kind === "report") {
     if (choice.outcome === "pass" && settings.decision.provider !== "local" && !image && !after?.length && await (reached ?? check()) === false) {
@@ -1535,22 +1613,38 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     const same = choice.outcome === "fail" && !slip(passed, input) && await judge(asExpected, JSON.stringify({ expected: choice.expected, actual: choice.actual }));
     return report(same ? passed : choice, input);
   }
+  const button = choice.kind === "command" ? commandIn(choice.value, input.commands) : choice.kind === "press" ? controls[aimed(choice, controls)!]!.label : undefined;
+  // For a step to save a draft, the planning model gave the same command again and again and never called it done.
+  const twice = button !== undefined && completed.length > 1 && completed.slice(-2).every(({ kind, label, changed }) => kind === "press" && changed && label === button);
+  // The next step, or another way from here where a step cannot be done as it stands there.
+  if (step && (twice || choice.kind === "blocked" || choice.kind === "done" && !(way && "last" in way && way.last)) && await stepOver(input, notes, asks, step, choice.kind === "blocked" ? choice.reply : undefined)) {
+    return decideHere(settings, input, plan, signal, verify, jev);
+  }
   if (choice.kind === "done") return end(choice.reply);
-  if (choice.kind === "look" || choice.kind === "wait" || choice.kind === "blocked") return choice;
+  if (choice.kind === "blocked") return { ...choice, reply: stuck ?? choice.reply };
+  if (choice.kind === "look" || choice.kind === "wait") return choice;
   // The person follows every action on the screen, so one piece of work has an end.
   if (completed.length >= mostActions) throw new Error("Stopped after forty actions. Check the " + (input.site ? "page" : "app") + " before continuing.");
   // Only a web page has links with addresses to keep. Any other window gives its text.
   if (choice.kind === "collect") return input.site ? choice : { kind: "collect" as const };
   if (choice.kind === "find") return choice;
-  const at = aimed(choice, controls)!;
-  if ((choice.kind === "set" || choice.kind === "add") && extendsText(choice.value, controls[at]!, input)) return { kind: "rewrite" as const, value: entered(choice.value, holding) };
   // Told that all looks done, a planner can still go on: asked to close a window, one closed the person's next window as
   // well. A surer yes of the decision model ends the work then: finished cases got 0.7 or more in 71 of 82 answers,
   // unfinished ones 0.49 or less in all 118. A planner that sees the window in a picture knows more than that model, so
   // there it takes an action Bob did before, or a window that closed: the picture then shows another one.
-  const repeats = completed.some(done => done.changed && done.kind === choice.kind && done.label === controls[at]!.label);
-  if (over && !["inspectMenu", "showMenu", "scrollDown", "scrollUp"].includes(choice.kind) && (!image || repeats || last!.closedWindow)
-    && !slip(ended, input) && await judge(question, state, 2_000, 0.7)) return end(ended.reply);
+  const overdone = async (kind: string, label: string) => over
+    && (!image || last!.closedWindow || completed.some(done => done.changed && done.kind === kind && done.label === label))
+    && !slip(ended, input) && await judge(question, state, 2_000, 0.7);
+  // The planning model marked "Compress" as final in two of three tries, and the app then asks the person about it. The decision model gave 23 of 32 harmless
+  // commands and buttons 0.1 or less, and none of 33 that do something for good less than 0.16. The app asks about those it knows by their words all the same.
+  if (button && choice.irreversible && await judge(forGood, JSON.stringify({ goal, app: input.site ?? input.appName ?? target, button }), 2_000, 0.5, 0.1) === false) choice.irreversible = false;
+  if (choice.kind === "command") {
+    const command = commandIn(choice.value, input.commands)!;
+    return await overdone("press", command) ? end(ended.reply) : { ...choice, value: command };
+  }
+  const at = aimed(choice, controls)!;
+  if ((choice.kind === "set" || choice.kind === "add") && extendsText(choice.value, controls[at]!, input)) return { kind: "rewrite" as const, value: entered(choice.value, holding) };
+  if (!["inspectMenu", "showMenu", "scrollDown", "scrollUp"].includes(choice.kind) && await overdone(choice.kind, controls[at]!.label)) return end(ended.reply);
   const { then, label: _, ...first } = choice;
   const next = then && !first.irreversible ? following(then, choice, input) : [];
   const row = [{ ...first, index: at, ...("value" in first && first.value !== undefined ? { value: first.kind === "act" ? commandOf(first.value, controls[at]!)! : entered(first.value, holding) } : {}) }, ...next];

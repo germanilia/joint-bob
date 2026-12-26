@@ -185,6 +185,9 @@ test("only what is right for another request is kept, and every word of it is ch
   // With no value named, the first thing Bob typed is a text of its own: only the press before it is kept.
   assert.deepEqual(await learn({ say: "Start a card" }), { learned: "Start a card" });
   assert.deepEqual(kept().map(flow => [flow.slots, flow.steps]), [[{}, [{ kind: "operate", target: app.id, goal: said, partial: true, route: [press("New Card")] }]]]);
+  // A search that a built-in flow makes look everywhere is made that way each time: there is nothing to learn, and no model is asked.
+  const everywhere = [{ ...operate("search my email for the ferry", press("Search Scope"))[0], everywhere: true }] as typeof card;
+  assert.deepEqual(await learnFlow("search my email for the ferry", everywhere, settings, async () => assert.fail("The planner was asked about a search")), {});
   // A route that begins with what cannot be repeated leaves nothing to keep, and neither does a run without a route.
   const sending = operate("send the card", press("Send", true), press("Close"));
   assert.match((await learn({ say: "Send a card" }, "send the card", sending)).notLearned!, /None of the way/);

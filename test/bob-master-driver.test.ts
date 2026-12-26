@@ -1372,6 +1372,29 @@ test("with a web page in front, Jev says whether a request is for that website",
   assert.deepEqual((await ask(cart, after, [notes, behind], { front: "Notes" }, [])).steps, [one]);
 });
 
+test("an app or a flow that only goes somewhere is followed by the rest of the request", async () => {
+  const outlook = { id: "com.microsoft.Outlook", name: "Microsoft Outlook", active: true }, usual = [{ key: "email-app", value: "Microsoft Outlook" }];
+  const mail = { kind: "menu", target: outlook.id, control: "View → Go To → Mail", value: "cmd+1" }, opens = { steps: [{ kind: "open", target: outlook.name }] };
+  // Bob learned something there before, so the planning model is asked as well where Jev places the request in the app.
+  const learned = [{ name: "Look for the mail of a day", aliases: [], steps: [{ kind: "operate" as const, target: outlook.id, goal: "look for the mail of a day" }] }];
+  // `whole` is how sure Jev is that the steps do all of it, and `family` where he places the request.
+  const ask = async (request: string, whole: number, family: string, ...plans: object[]) => {
+    const others = jev({}, { family, within: 0.9 });
+    const { steps } = await resolveMasterRequest(request, { ...settings, allowAllApps: true }, [], { rank: async () => undefined, plan: async () => plans.shift() ?? assert.fail("asked for one plan more"),
+      jev: (async (state, questions) => questions.sure === wholeQuestion ? { sure: { noul: whole } } : { ...await others(state, questions), ...("fits.learned-0" in questions ? { "fits.learned-0": { noul: 0.6 } } : {}) }) as AskJev },
+      undefined, undefined, [outlook], outlook.id, undefined, undefined, learned, undefined, undefined, { front: outlook.name, preferences: usual });
+    assert.equal(plans.length, 0, request);
+    return steps;
+  };
+  const words = "Search my email for the invoices of May and put them into one email to Robin Ashe", work = { kind: "operate", target: outlook.id, goal: words };
+  // Asked for all of it, the model named the app alone, which opens at the mail, and Bob stopped there.
+  assert.deepEqual(await ask(words, 0.05, "think", opens, { steps: [work] }), [work]);
+  assert.deepEqual(await ask(words, 0.05, "inside", opens), [mail, work]);
+  // Where that is all the person asked for, it is all Bob does.
+  const back = "I was reading my email before, so bring it back";
+  for (const family of ["think", "inside"]) assert.deepEqual(await ask(back, 0.9, family, opens), [mail], family);
+});
+
 test("words that lean on the request before them carry it on, and are no command of their own", async () => {
   const outlook = { id: "com.microsoft.Outlook", name: "Microsoft Outlook", active: true };
   const earlier = [{ role: "user" as const, text: "send an email to dana" },

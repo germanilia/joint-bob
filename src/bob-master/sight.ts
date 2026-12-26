@@ -4,6 +4,8 @@ import type { JevQuestion } from "./driver-questions.js";
 import { moveEnds, moveKinds } from "./schemas.js";
 import type { Interaction } from "./interaction.js";
 import type { Check } from "./providers.js";
+import { commandIn, menuLines } from "./menus.js";
+import { withNotes } from "./places.js";
 
 // An app that draws its window itself, such as a 3D program, a film editor or a game, lists no controls for what it shows. The planning
 // model then works from the picture alone: it says where to click and what to press, several moves at a time, and sees the window again after them.
@@ -206,6 +208,8 @@ const closes: Check = {
     false: "Nothing in it is to be closed. A bare cancel, no, stop or never mind calls off what the assistant does and closes nothing.",
   },
 };
+// A command that the menus do not hold, in words for the model. A recent document or a window is not among those the Mac lists, so this is said once.
+const unlisted = ({ do: what, value }: Move, commands: string[] = []) => what === "menu" && commands.length && !commandIn(value!, commands) ? "the menus hold no “" + value + "”. Take a command from `menus` as it stands there." : undefined;
 const closing = ({ do: what, value = "" }: Move) => what === "keys" ? /(?:^| )cmd\+(?:alt\+|option\+)?[wq](?: |$)/i.test(value) : what === "menu" && /(?:^|→ )(?:close|quit)\b/i.test(value);
 
 // Asked when the work is said to be done. Knowing the goal and what was tried, the planning model told of a finished house on an empty canvas.
@@ -366,15 +370,16 @@ export async function answeredBy(input: Interaction, asks: string, answer: strin
 // What turns a view: a drag, or one key, also several times over.
 const turning = /^(?:(?:drag|scroll)\b|keys (\S+)(?: \1)*(?: \(|$))/;
 
-// The next moves in a window that Bob only sees, or how the work ends. `tells` says that the person wants to be told something.
-export async function movesBySight(input: Interaction, today: string, ask: (prompt: string) => Promise<unknown>, look: (prompt: string) => Promise<unknown>, judge: (question: Check, evidence: string, yes: number) => Promise<boolean | undefined>, tells = false) {
+// The next moves in a window that Bob only sees, or how the work ends. `tells` says that the person wants to be told something, and `notes`
+// is what Bob found out about the app before.
+export async function movesBySight(input: Interaction, today: string, ask: (prompt: string) => Promise<unknown>, look: (prompt: string) => Promise<unknown>, judge: (question: Check, evidence: string, yes: number) => Promise<boolean | undefined>, tells = false, notes: string[] = []) {
   const { goal, history, completed, before, after, controls, asked } = input, menus = controls.filter(({ role }) => role === "AXMenuBarItem").map(({ label }) => label), { hints, recipes } = knowHow(input.target);
   const settled = answered(input), stays = settled && "The part of `goal` that sets " + settled.entered + " is over: the app asked about it, the person answered, and it is " + settled.shows + " now. That stays. " +
     "Go on with what else `goal` asks for. If that is nothing, answer \"done\" and say what it is now.";
-  const prompt = rules + (recipes.length ? byRecipe : "") + (goal.includes(then) ? grown : "") + (asked?.question ? afterAnswer : "") + JSON.stringify({
+  const prompt = rules + (recipes.length ? byRecipe : "") + (input.commands?.length ? "`menus` holds every command of the menu bar, one menu a line. Take a \"menu\" from there as it stands. The app may call what `goal` asks for by another name.\n" : "") + (notes.length ? "-" + withNotes + "\n" : "") + (goal.includes(then) ? grown : "") + (asked?.question ? afterAnswer : "") + JSON.stringify({
     app: input.appName ?? input.target, goal, ...(asked?.question ? { asked: asked.question } : {}), today, ...(history.length ? { history: history.slice(-6) } : {}), ...(before?.length ? { before } : {}), ...(after?.length ? { after } : {}),
     completed: completed.map(({ kind, label, changed, appeared, closedWindow, problem }) => ({ ...(kind === "moves" ? {} : { kind }), moves: label, changed, ...(appeared?.length ? { appeared } : {}), ...(closedWindow ? { closed: closedWindow } : {}), ...(problem ? { problem } : {}) })),
-    menus, ...(hints ? { hints } : {}), ...(recipes.length ? { recipes: recipes.map(({ id, say, values }) => ({ write: id + Object.keys(values).map(name => " " + name + "=…").join(""), say, values })) } : {}),
+    menus: input.commands?.length ? menuLines(input.commands) : menus, ...(hints ? { hints } : {}), ...(notes.length ? { notes } : {}), ...(recipes.length ? { recipes: recipes.map(({ id, say, values }) => ({ write: id + Object.keys(values).map(name => " " + name + "=…").join(""), say, values })) } : {}),
     ...(input.texts?.length ? { texts: input.texts.map(([text, x, y]) => x + "," + y + " " + text) } : {}),
   }) + (stays ? "\n" + stays : "") + (input.detail ? enlarged(input.detail.part) : "");
   // A second look takes one and a half seconds. A short row of moves goes without, so that a press of a button stays quick.
@@ -382,7 +387,7 @@ export async function movesBySight(input: Interaction, today: string, ask: (prom
   let told = "", unseen = "", sure = tells || completed.length > 0;
   for (let again = 0; again < 3; again++) {
     const answer = await ask(prompt + told), read = answerSchema.safeParse(answer), given: Move[] = joined(read.data?.moves?.slice(0, mostMoves) ?? []), moves = settled ? kept(given, settled) : given;
-    const flawed = moves.map(move => flaw(move, menus) ?? (again ? undefined : missed(move, input.texts) ?? there(move, input)) ?? vain(move, input)).find(Boolean)
+    const flawed = moves.map(move => flaw(move, menus) ?? (again ? undefined : unlisted(move, input.commands) ?? missed(move, input.texts) ?? there(move, input)) ?? vain(move, input)).find(Boolean)
       ?? (moves.some(closing) && await judge(closes, JSON.stringify({ goal }), 0.7) === false ? "`goal` asks for nothing to be closed." : undefined), made = flawed ? [] : moves.map(move => move.do === "recipe" ? cooked(move, recipes, input) : filled(move));
     const claimed = read.data?.kind === "done" && !settled && !byItsButton(input) ? read.data.seen : "";
     unseen = claimed && await judge(byItsLast(completed.length ? undone : untouched, goal), JSON.stringify({ goal, seen: claimed }), completed.length ? 0.85 : 0.8) ? claimed : "";

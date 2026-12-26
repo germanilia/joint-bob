@@ -47,7 +47,8 @@ extension Desktop {
         try Self.checkApp(bundleID, url: application.bundleURL)
         let app = AXUIElementCreateApplication(application.processIdentifier)
         AXUIElementSetMessagingTimeout(app, 0.15)
-        guard let window = try attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() else {
+        // With a menu of its toolbar open, Finder has no focused window, only a main one.
+        guard let window = try attribute(app, kAXFocusedWindowAttribute) ?? attribute(app, kAXMainWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() else {
             throw MasterError("No focused window found in \(bundleID).")
         }
         if bundleID == MacSettings.app { try checkSettings(unsafeBitCast(window, to: AXUIElement.self)) }

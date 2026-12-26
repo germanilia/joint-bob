@@ -14,6 +14,12 @@ A folder the person names is looked for in the folder Finder shows first, throug
 
 Evidence: a live run on 2026-12-23 said a folder was opened while the box still stood open, because the box knows only the folder in front. The search in the window that came next took 34 to 45 s and found nothing, and the index answered in 0.3 to 0.9 s · Added 2026-12-23
 
+## r-bmGoesOn
+
+A flow, an app or a page that only goes somewhere is the beginning of a longer request and never all of it. When a plan ends with one, Jev says whether its steps do all the person asked for (`endsEarly` in `src/bob-master/core.ts`). If they do not, the planning model is asked again, or the request goes on as work in the window after the flow.
+
+Evidence: on 2026-12-26, with the calendar in front, the planning model named only the mail app for "search my email for the invoices of a month and combine them into one email". That became the flow that goes to the mail, and Bob Master stopped there after 3 s. Of 37 plans that end with the command of a flow Jev told the complete ones from the others in 36 · Added 2026-12-26
+
 ## r-bmWay
 
 A request that names one way of a switch, such as "mute me", "hide the sidebar" or "turn off shuffle", never presses something that could turn it the other way. Bob Master then uses only a menu command titled for that way, from a step that lists a title for each way, such as "Mute Audio" and "Unmute Audio". A shortcut, a command titled for neither way, and one title that names a way, such as "Always Show Bookmarks Bar", cannot tell the ways apart: such a request is work in the app's window, where Bob Master sees how the switch stands (`wayAsked`, `titledFor` and `build` in `src/bob-master/app-flows.ts`). Only a request that names no way, such as "toggle the sidebar" or "sidebar", turns the switch over. A flow for one way only keeps the words for the other way out of its phrases.
@@ -77,3 +83,9 @@ A website that reads a whole search from one sentence in its address gets the se
 Keep the parts of the wording that say what to leave out. Without them the model wrote "from current location", and the site then ignored the whole sentence. It also counted the person who asks as one more adult.
 
 Evidence: on 2026-12-24 the user asked for a flight with dates and four travellers, and Bob Master got lost in the calendar of the page until Google's limit stopped it. A live run of the same request on 2026-12-26 gave up after 27 s. With the sentence the results stood there after about 3 s and the answer came after 12 s. Measured with the real model: 11 of the last 12 sentences were right, Easter included, after 1.5 to 2.3 s, and one got no answer because of the limit · Added 2026-12-26
+
+## r-bmEverywhere
+
+"Search my email for lamps" means all of the person's email. An app can search only the folder in front, or the events when its calendar is in front. A flow of a topic that types such a search goes to the right part of the app first and has `"everywhere": true` on its typing step. The flow stays as quick as it was, and then two questions at once say whether the request names one place and which control makes the app look everywhere (`widens` in `src/bob-master/way.ts`), with no planning model and no waiting. Nothing is learned from that second part. After a live run of a quick flow, read back where it searched, not only what it typed.
+
+Evidence: on 2026-12-26 "search my email for invoice" in Outlook looked through the drafts alone, and from the calendar it searched the events. With the rule it took 3.6 s when the search had to be widened and 1.9 s when it did not. In 20 made-up windows it was right in 17 or 18, and in the others it left the search as it was · Added 2026-12-26

@@ -355,3 +355,36 @@ test("what is in front does it after words such as from there, and once Bob has 
   assert.deepEqual(await forUsual("From there, compose a new email.", usual, "email"), outlookMail);
   assert.deepEqual(await forUsual("From there, open Notes.", usual), ["open Notes"]);
 });
+
+test("a search in my email looks through all the mail of the app the person uses for it", async () => {
+  // Jev reads the words: what is searched for is `what`, and that is all of the request.
+  const search = async (text: string, what: string, preferences = usual, own: object = {}) => {
+    const told = ownApps({ text, front: "TextEdit", have: [...system, have[0]], systemApps: system }, preferences);
+    const { steps } = await resolveMasterRequest(text, { ...settings, allowAllApps: true, ...own }, [], {
+      plan: async () => ({ steps: [{ kind: "operate", target: have[0].id, goal: text }] }), rank: async () => undefined,
+      jev: async (_, questions) => {
+        if (!("fits" in questions)) throw new Error("No other decisions");
+        return Object.fromEntries(Object.entries(questions).map(([id, question]) => {
+          if (question.type === "noul") return [id, { noul: id === "fits" ? 0.98 : 0.02 }];
+          const option = Object.entries(question.criteria).find(([, words]) => words === what || words === "“" + what + "”")?.[0] ?? Object.keys(question.criteria)[0]!;
+          return [id, { choice: option, confidence: 0.97, probabilities: { [option]: 0.97 } }];
+        }));
+      },
+    }, undefined, undefined, [], undefined, undefined, undefined, [], undefined, undefined, { ...told, browser: "com.apple.Safari", preferences });
+    return steps?.map(step => [step.kind, step.kind === "type" ? step.value : "control" in step ? step.control : step.target, ...(step.kind === "operate" && step.everywhere ? ["everywhere"] : [])].join(" "));
+  };
+  const found = (what: string) => ["menu View → Go To → Mail", "type " + what, "operate com.microsoft.Outlook everywhere"];
+  for (const [text, what] of [["Search my email for harbour lamps", "harbour lamps"], ["look for harbour lamps in my email", "harbour lamps"], ["search my inbox for Robin Ashe", "Robin Ashe"]]) {
+    assert.deepEqual(await search(text!, what!), found(what!), text);
+  }
+  // On a website the address of its page holds the words, and that looks through all of it.
+  assert.deepEqual(await search("Search my email for harbour lamps", "harbour lamps", online), ["browser https://mail.google.com/mail/u/0/#search/harbour%20lamps"]);
+  // No search of the mail: a day in it, more to do, the calendar in the same app, and a place that is none of the person's apps.
+  for (const text of ["Search my email for invoices from last month", "Search my calendar for the dentist", "Search the garage for the lamps"]) {
+    assert.ok(!(await search(text, "invoices"))?.some(step => step.startsWith("type ") || step.endsWith("everywhere")), text);
+  }
+  // Without the decision model or a planning model the search is all Bob does.
+  for (const own of [{ decision: { provider: "local" } }, { planner: { provider: "local" } }]) {
+    assert.deepEqual(await search("Search my email for harbour lamps", "harbour lamps", usual, masterSettingsSchema.parse({ ...settings, allowAllApps: true, ...own })), found("harbour lamps").slice(0, 2), JSON.stringify(own));
+  }
+});

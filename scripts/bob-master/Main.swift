@@ -577,16 +577,16 @@ struct StoppedWork {
         }.map(\.element)
     }
 
-    private func saveTurn(_ entry: MasterTurn) {
+    private func saveTurn(_ entry: MasterTurn, work: [PlaceWork] = []) {
         learning = ""
         let completed = entry.status == "completed" && !lastRun.isEmpty ? lastRun : nil
         Task {
             do {
-                let saved = try await bridge.request(.init(op: "record", steps: completed, turn: entry))
+                let saved = try await bridge.request(.init(op: "record", steps: completed, turn: entry, work: work.isEmpty ? nil : Array(work.prefix(8))))
                 historyWarning = ""
                 // What Bob learned from this request, or why it kept nothing of what it worked out.
                 let flow = saved.learned.map { "Learned a flow: " + $0 } ?? saved.notLearned.map { "No flow kept: " + $0 }
-                learning = [saved.memory, flow].compactMap { $0 }.joined(separator: " ")
+                learning = [saved.memory, flow, saved.noted].compactMap { $0 }.joined(separator: " ")
             } catch { historyWarning = "Could not save this turn in Master Bob." }
         }
     }
@@ -664,6 +664,7 @@ struct StoppedWork {
         var carriedOn: [String] = []
         // The app Bob worked inside for this request, and what it did there.
         var workedIn: String?, inside: [String] = []
+        var worked: [PlaceWork] = []
         // The request as Bob works on it: these words, together with the request they carry on.
         var asked = text
         refused = ""
@@ -682,7 +683,7 @@ struct StoppedWork {
                 inWindow = false
             }
             entry.trace = flow.end(entry.id, origin: started)
-            saveTurn(entry)
+            saveTurn(entry, work: worked)
             if !Task.isCancelled {
                 turn = nil
                 busy = false
@@ -834,8 +835,8 @@ struct StoppedWork {
             var pageBrowser: String?
             // Work inside one app, told what Bob did before it and what follows. Each decision shows in the flow view.
             var editor = response.editor
-            func workInside(_ task: Step, following previous: Step? = nil, then rest: [Step]) async throws -> (String, Step) {
-                let before = privateOutput ? [] : carriedOn + work.lines + lines
+            func workInside(_ task: Step, following previous: Step? = nil, then rest: [Step], after failure: String? = nil) async throws -> (String, Step) {
+                let before = (privateOutput ? [] : carriedOn + work.lines + lines) + (failure.map { [$0] } ?? [])
                 restarts = false
                 // Kept while the work runs, so that words which stop it can carry it on.
                 working = StoppedWork(request: asked, app: task.target, did: before, remaining: rest)
@@ -854,6 +855,7 @@ struct StoppedWork {
                                                      before: before, after: rest.map(\.outline), usedLater: rest.contains { $0.kind == "operate" },
                                                      editor: start, mail: start != nil && response.mail == true, overText: response.overText == true,
                                                      typed: previous?.kind == "type" && previous?.target == task.target ? previous?.value : nil,
+                                                     chose: previous?.kind == "menu" && previous?.target == task.target ? previous?.control : nil,
                                                      bridge: bridge, approve: approve, hold: {
                                                          self.taken = $0
                                                          self.holding = Desktop.together($0)
@@ -862,7 +864,7 @@ struct StoppedWork {
                                                      previousTest: response.request == nil ? nil : lastTest, tested: { tested = $0 },
                                                      going: going, keep: { self.openWork = $0 },
                                                      decided: { self.flow.note("route", "Decided: " + $0, detail: $1, since: $2) },
-                                                     did: { self.working?.did.append($0); inside.append($0) }) { status = $0 }
+                                                     did: { self.working?.did.append($0); inside.append($0) }, worked: { worked += $0 }) { status = $0 }
                 } catch let failed as MasterError {
                     guard let app, app.isTerminated else { throw failed }
                     return (try Self.closed(app.localizedName ?? task.target, goal: task.goal ?? asked), task)
@@ -887,9 +889,9 @@ struct StoppedWork {
             if !kinds.isEmpty, commits {
                 guard await approve(Step.allowing(kinds, request: asked)) else { throw CancellationError() }
             }
-            // The app does not offer what a built-in flow uses, and nothing was changed: Bob does the request in the
-            // app's window, as it would without the flow. The question comes before that work starts.
-            func inWindowInstead(of step: Step, _ missing: FlowUnavailable) async throws -> (String, Step) {
+            // The app does not offer what a built-in flow uses, or the command Jev found is switched off, and nothing was changed: Bob does the
+            // request in the app's window, as it would without them. The question comes before that work starts.
+            func inWindowInstead(of step: Step, _ missing: Error) async throws -> (String, Step) {
                 let turned = step.kind == "calendar" ? Step(kind: "operate", target: step.target, control: nil, value: nil, ifMissing: nil, goal: asked) : nil
                 guard let task = response.fallback ?? turned, response.config?.planner != nil else { throw missing }
                 if !kinds.isEmpty, !commits {
@@ -897,7 +899,7 @@ struct StoppedWork {
                 }
                 status = task.progress
                 inWindow = true
-                return try await workInside(task, then: [])
+                return try await workInside(task, then: [], after: missing.localizedDescription)
             }
             if let wrote = work.steps.first(where: { $0.kind == "dictate" && $0.control == "text" }), !steps.contains(where: { $0.kind == "dictate" && $0.control == "text" }) {
                 _ = try await desktop.execute(Step(kind: "dictate", target: wrote.target, control: "text", value: "", ifMissing: nil), approve: approve)
@@ -1006,8 +1008,9 @@ struct StoppedWork {
                     do {
                         lines.append(try await desktop.execute(step, after: Desktop.before(index, in: steps),
                                                                reused: { actual.browser = $0 }, approve: approve))
-                    } catch let missing as FlowUnavailable {
-                        flow.note("step", step.progress, detail: missing.why + " Bob works in the window instead.", since: began, failed: true)
+                    } catch let missing where missing is FlowUnavailable
+                        || (missing as? MasterError)?.recoverable == true && step.kind == "menu" && response.flow == nil && response.fallback != nil {
+                        flow.note("step", step.progress, detail: missing.localizedDescription + " Bob works in the window instead.", since: began, failed: true)
                         began = Date()
                         let (reply, learned) = try await inWindowInstead(of: step, missing)
                         // The work in the window covers the rest of the flow too.
@@ -2047,8 +2050,9 @@ struct StoppedWork {
             }
         }
         startDestination(plan)
-        // A menu names its commands in a few words.
-        if plan.steps?.isEmpty != false, text.split(separator: " ").count <= 8, AXIsProcessTrusted(),
+        // A command of a menu is asked for in a few words, and with "could you please" and "for me" in a few more. "Play it" may be for the app in front.
+        let plays = plan.steps?.count == 1 && plan.steps?.first?.kind == "media"
+        if plan.steps?.isEmpty != false || plays, text.split(separator: " ").count <= 14, AXIsProcessTrusted(),
            let front = NSWorkspace.shared.menuBarOwningApplication,
            apps.contains(where: { $0.active && $0.id == front.bundleIdentifier }) {
             let pid = front.processIdentifier
@@ -4155,7 +4159,11 @@ struct StoppedWork {
         // A request that asks in its own words to send, delete or buy gets one question before Bob starts on it.
         precondition(Step.asked(in: "Send an email to Dana saying hello", language: "en-US") == ["send"])
         precondition(Step.asked(in: "delete the draft, then check out and pay", language: "en-GB") == ["delete", "money"])
-        for request in ["open safari in order to read the news", "put the cheapest one in my basket", "write an email to Dana"] {
+        for request in ["Order a pizza", "Find the red lamp and order it", "Can you order two of them, please", "Fill in my address, then place the order", "I want to order the blue one"] {
+            precondition(Step.asked(in: request, language: "en") == ["money"], request + " started without the question")
+        }
+        for request in ["open safari in order to read the news", "put the cheapest one in my basket", "write an email to Dana", "Search my email for order confirmations",
+                        "Sort the files in alphabetical order", "Open my order history", "Where is my order?", "Change the order of the slides", "What is the order number of the lamp?"] {
             precondition(Step.asked(in: request, language: "en-US").isEmpty, request + " asked before it started")
         }
         precondition(Step.asked(in: "send it", language: "de-DE").isEmpty)
@@ -4169,7 +4177,9 @@ struct StoppedWork {
             let intent = Step.intent(in: text, language: "en")
             precondition(intent.ask == ["send"] && intent.deny.isEmpty, "Read as forbidden: " + text)
         }
+        precondition(Step.asked(in: "Search my email for invoices from the 16th of December and combine them to a single email and send them to robin@boats.example", language: "en") == ["send"])
         for text in ["Don't. Send it later", "No! Don't send it", "No sending", "Never, ever send it",
+                     "Put the invoices of this month into one email to robin@boats.example and leave it as a draft, don't send it",
                      "Write an email to Dana without pressing send", "Fill in the form without hitting submit, and save it"] {
             precondition(Step.intent(in: text, language: "en").deny == ["send"], "Read as allowed: " + text)
         }
@@ -4867,6 +4877,11 @@ struct StoppedWork {
             let read = window(["Next month", "Next week"].map(text), [1, 1]), gone = window([text("Next month")], [1])
             precondition(follow(1, in: read).now(in: read, after: read.elements[0])?.index == 1 && follow(1, in: read).now(in: gone, after: read.elements[0]) == nil,
                          "Clicked other text that starts with the same word")
+            // The field for the name of a new folder goes by the name it holds, and the Return that keeps it comes after the name.
+            let named = { (label: String) in AppControl(role: "AXTextField", label: label, actions: ["returnKey"], state: nil) }
+            let before = window([named("untitled folder")], [11]), after = window([named("Harbour")], [11]), other = window([named("Harbour")], [12])
+            precondition(follow(0, in: before).now(in: after, after: before.elements[0])?.index == 0, "Left the field it has just typed into")
+            precondition(follow(0, in: before).now(in: other, after: before.elements[0]) == nil, "Went on in another field")
         }
         do {
             // An action that typed a text of its own types it again. One without types the value of its task.
@@ -5000,6 +5015,11 @@ struct StoppedWork {
                      && ringed.approvalQuestion == "Press the place ringed on the screen in com.test? It should be “the pencil”.", ringed.approvalQuestion)
         testSight()
         precondition(AppControl.sensitive(["Password", "Sign in"]))
+        // The entry of a list goes by what stands before such a word, and before the part a code can stand in.
+        precondition(AppControl.open("Garden Shop, Receipt for two lamps, 12/12/2026, Folder: Inbox, Paid with credit card 4242") == "Garden Shop, Receipt for two lamps, 12/12/2026")
+        precondition(AppControl.open("Garden Club, Use 123456, your verification code") == "Garden Club")
+        precondition(AppControl.open("Your password is hunter2") == nil && AppControl.open("Garden Club, Your verification code is 123456") == nil)
+        precondition(AppControl.open("Dana, Invoice 104, 14/12/2026") == "Dana, Invoice 104, 14/12/2026")
         precondition(AppControl.sensitive(["API_KEY"]))
         precondition(!AppControl.sensitive(["Search", "Find"]))
         precondition(AppControl.commands["shell"] == nil)

@@ -1,5 +1,6 @@
 import { builtInFlows } from "../../bob-master/app-flows.js";
 import { flowCatalog } from "../../bob-master/flows.js";
+import { forgetLearned, learnedPlaces } from "../../bob-master/learned.js";
 import { deleteMasterSession, masterHistory, masterSessions } from "../../bob-master/history.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -39,6 +40,18 @@ app.get("/api/bob-master/flows", requireAdmin, (request, response) => {
   const query = z.string().max(160).safeParse(request.query.q ?? "");
   if (!query.success) { sendError(response, 400, "Invalid flow search."); return; }
   response.set("Cache-Control", "no-store").json({ flows: [...flowCatalog(masterSettings(), query.data), ...builtInFlows(query.data)] });
+});
+
+app.get("/api/bob-master/learned", requireAdmin, (_request, response) => {
+  response.set("Cache-Control", "no-store").json({ places: learnedPlaces() });
+});
+
+// Drops one note or flow with `item`, and without it all that Bob learned in that place.
+app.delete("/api/bob-master/learned", requireAdmin, (request, response) => {
+  const input = z.strictObject({ place: z.string().min(1).max(253), item: z.string().min(1).max(40).optional() }).safeParse(request.query);
+  if (!input.success) { sendError(response, 400, "Choose what Bob should forget."); return; }
+  forgetLearned(input.data.place, input.data.item);
+  response.json({ places: learnedPlaces() });
 });
 
 app.get("/api/bob-master/sources", requireAdmin, (_request, response) => {

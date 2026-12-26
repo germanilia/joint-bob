@@ -72,7 +72,8 @@ export const thresholds = {
   otherJob: 0.6,  // beside the job in the person's usual app another one is asked for: of 40 made-up requests the 20 that do gave 0.64 or more, and the others
                   // 0.06 or less, but one that needs a search of the web first gave 0.66
   whole: 0.2,     // a plan that ends with a page or an app does all the person asked for: of 30 such plans, the 14 complete ones
-                  // gave 0.34 or more, 13 of them 0.86 or more, and the 16 that stop too early 0.14 or less
+                  // gave 0.34 or more, 13 of them 0.86 or more, and the 16 that stop too early 0.14 or less. Of 37 that end with a
+                  // command of a flow, 36 fell on the right side; the other was "make a folder called Trips" with the command for a new folder
   needsPage: 0.7, // what follows a page in a plan needs that page read: of 24 made-up plans the 12 that do gave 0.71 or more, and
                   // the others 0.14 or less, but one gave 0.67
   doing: 0.6,       // the person wants something done, and the planning model only replied: of 43 made-up requests the 23 for work gave 0.81
@@ -89,6 +90,12 @@ export const thresholds = {
                   // but one 0.54, and the others 0.51 or less, but "write a reply …" 0.70
   newMail: 0.78,    // a new email that can be opened at once: of 78 made-up requests 25 of the 29 for one gave 0.86 or more and 4 0.54 or
                   // less, and the others 0.35 or less, but "write a letter …" 0.71
+  command: 0.6,   // which of an app's menu commands does the request, and
+  wholeCommand: 0.5, // that choosing it is all there is to do. Of 382 made-up requests in six apps, 159 of them without such a command, 193 got the
+                  // right one and 2 a wrong one that did something
+  opensBox: 0.9,  // a command that opens a box is chosen on its name alone: the rest of the request goes into the box
+  sameCommand: 0.75, // it is wanted again right after it was chosen: 30 of 31 made-up wishes gave 0.8 or more, and 135 remarks and wishes for something
+                  // else 0.64 or less
   maxSteps: 6,
 };
 
@@ -713,6 +720,39 @@ export function followQuestions(earlier: string, outcome: string, words: string,
   };
   return { state: { earlier, outcome, words }, questions };
 }
+
+// The one command of an app's menus that does a request, in an app nobody told Bob about. Jev reads all of them at once. It takes 255 options for a
+// question, so a longer list goes in parts, in the same call. `before` is the request just before and what Bob did for it: "and centre it", "undo that".
+export function commandQuestions(request: string, app: string, commands: string[], before?: { request: string; outcome: string }) {
+  const instructions = "A person works in `app` on a Mac and says `request` to an assistant. Which command of the app's menus does what they ask for?"
+    + (before ? " `before` is what they asked for just before and what the assistant did." : "");
+  const parts = Array.from({ length: Math.ceil(commands.length / 254) }, (_, part) => commands.slice(part * 254, (part + 1) * 254));
+  const none = "None of these commands does it: it takes other work in the window, more than one command, another app, the Mac itself, or an answer in words.";
+  const questions = Object.fromEntries(parts.map((part, index): [string, JevQuestion] => ["part" + index, { type: "choice", instructions,
+    criteria: { ...Object.fromEntries(part.map((path, at) => ["c" + at, path])), none } }]));
+  return { state: { app, request, ...(before ? { before } : {}) }, questions, parts };
+}
+
+// Asked about the command Jev picked. Picking alone, it named one for "move the second clip to the end" too.
+export const wholeCommandQuestion: JevQuestion = { type: "noul",
+  instructions: "A person works in `app` on a Mac and says `request` to an assistant. Of the app's menus, `command` fits best. Is choosing it now, once, "
+    + "all there is to do?",
+  criteria: {
+    true: "It does what they ask for to what is selected or open there now, or to everything.",
+    false: "Something else is needed too: one particular thing they name has to be found or selected first, such as the next one, the second one or a "
+      + "word, or a text, a name, a number or a date they give has to be entered, or they ask for more than `command` does. Or they want nothing done: "
+      + "they ask how, why or whether, or say what they think of it.",
+  } };
+
+// Asked in its place right after that very command. Those who say "good" to a text in bold do not want the bold gone.
+export const sameCommandQuestion: JevQuestion = { type: "noul",
+  instructions: "A person works in `app` on a Mac. They said `before.request` to an assistant, which chose `command` for it. Now they say `request`. Do they "
+    + "want `command` chosen once more?",
+  criteria: {
+    true: "They ask for more of it or for it again, say it is not enough yet, or want what it switched on switched off.",
+    false: "They agree, praise, thank, complain or wonder about what was done, or only make a sound, and ask for nothing new. Or they want it for something "
+      + "else, such as the next one or the last line, which has to be selected first.",
+  } };
 
 // Asked while a page of a website is in front: where the request is carried out. "Search for phone cases" belongs on a
 // shop's own pages and "search for the weather" does not. Jev leans toward the option that comes first, so the options

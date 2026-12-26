@@ -1,9 +1,9 @@
 import { ModelOutput } from "./output.js";
 
-export type PlannerSchema = "interact" | "guide" | "plan" | "memory" | "learn" | "selectLinks" | "readPage" | "readWindow" | "moves" | "table" | "email" | "text" | "export" | "reply" | "appStep";
+export type PlannerSchema = "interact" | "guide" | "plan" | "memory" | "learn" | "notes" | "selectLinks" | "readPage" | "readWindow" | "moves" | "table" | "email" | "text" | "export" | "reply" | "appStep" | "asked" | "entries";
 
 const interactKinds = [
-  "press", "act", "set", "add", "done", "blocked", "wait", "look", "collect", "find", "report",
+  "press", "act", "set", "add", "command", "done", "blocked", "wait", "look", "collect", "find", "report",
   "select", "confirm", "showMenu", "inspectMenu", "increment", "decrement", "scrollDown",
   "scrollUp", "click", "returnKey", "tabKey", "downKey", "upKey", "escapeKey", "raise", "continue",
 ];
@@ -86,6 +86,13 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
       additionalProperties: false,
     },
   },
+  notes: {
+    description: "Return what a run showed about how the app or the website works, and the ids of earlier notes it showed to be wrong.",
+    parameters: strictObject({
+      notes: { type: "array", items: strictObject({ text: { type: "string" }, by: { type: "array", items: { type: "integer" } } }) },
+      gone: { type: "array", items: { type: "string" } },
+    }),
+  },
   selectLinks: {
     description: "Return matching zero-based link indices.",
     parameters: strictObject({
@@ -139,6 +146,14 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
   text: {
     description: "Return a text as a whole, the way it is to stand there.",
     parameters: strictObject({ text: { type: "string" } }),
+  },
+  asked: {
+    description: "Return which entries a request is about: their kind, the first and the last day where days are given, and whether it picks them by their number or rank.",
+    parameters: strictObject({ what: { type: "string" }, from: { type: ["string", "null"] }, to: { type: ["string", "null"] }, ranked: { type: ["boolean", "null"] } }),
+  },
+  entries: {
+    description: "Return the numbers of the lines of a list that are meant.",
+    parameters: strictObject({ lines: { type: "array", items: { type: "integer" } } }),
   },
   export: {
     description: "Return the verbatim search query and optional quantity phrase, or null fields if ambiguous.",
@@ -215,6 +230,7 @@ const interactFieldsByKind: Record<string, Set<string>> = {
   collect: new Set(["kind", "links"]),
   wait: new Set(["kind"]),
   find: new Set(["kind", "value"]),
+  command: new Set(["kind", "value", "irreversible"]),
   done: new Set(["kind", "reply"]),
   blocked: new Set(["kind", "reply"]),
   act: new Set(["kind", "label", "index", "value", "irreversible", "then"]),
@@ -296,6 +312,14 @@ const geminiDeclarations = [
       skip: { type: "BOOLEAN" }, say: { type: "STRING" }, same: { type: "STRING" },
       values: { type: "ARRAY", items: { type: "OBJECT", required: ["name", "said", "ask"], properties: {
         name: { type: "STRING" }, said: { type: "STRING" }, ask: { type: "STRING" }, by: { type: "ARRAY", items: { type: "STRING" } } } } },
+    } },
+  },
+  {
+    name: "submit_notes",
+    description: "Return what a run showed about how the app or the website works, and the ids of earlier notes it showed to be wrong.",
+    parameters: { type: "OBJECT", required: ["notes"], properties: {
+      notes: { type: "ARRAY", items: { type: "OBJECT", required: ["text", "by"], properties: { text: { type: "STRING" }, by: { type: "ARRAY", items: { type: "INTEGER" } } } } },
+      gone: { type: "ARRAY", items: { type: "STRING" } },
     } },
   },
   {
@@ -402,6 +426,16 @@ const geminiDeclarations = [
     } },
   },
   {
+    name: "submit_asked",
+    description: "Return which entries a request is about: their kind, the first and the last day where days are given, and whether it picks them by their number or rank.",
+    parameters: { type: "OBJECT", required: ["what", "from", "to"], properties: { what: { type: "STRING" }, from: { type: "STRING" }, to: { type: "STRING" }, ranked: { type: "BOOLEAN" } } },
+  },
+  {
+    name: "submit_entries",
+    description: "Return the numbers of the lines of a list that are meant.",
+    parameters: { type: "OBJECT", required: ["lines"], properties: { lines: { type: "ARRAY", items: { type: "INTEGER" } } } },
+  },
+  {
     name: "submit_text",
     description: "Return a text as a whole, the way it is to stand there.",
     parameters: { type: "OBJECT", required: ["text"], properties: { text: { type: "STRING" } } },
@@ -464,6 +498,7 @@ export function geminiToolNameFor(schema?: PlannerSchema): string {
   switch (schema) {
     case "plan": return "submit_plan";
     case "learn": return "submit_flow";
+    case "notes": return "submit_notes";
     case "export": return "submit_export";
     case "interact": return "submit_interact";
     case "guide": return "submit_guide";
@@ -475,6 +510,8 @@ export function geminiToolNameFor(schema?: PlannerSchema): string {
     case "table": return "submit_table";
     case "email": return "submit_email";
     case "text": return "submit_text";
+    case "asked": return "submit_asked";
+    case "entries": return "submit_entries";
     case "appStep": return "submit_app_step";
     default: return "submit_json";
   }

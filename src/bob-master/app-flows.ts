@@ -28,9 +28,10 @@ const flowStep = z.union([
   // Text for the field that `via` puts the keyboard focus in: a search field, a quick switcher. `names` says that the
   // text names a folder, for a box that closes once the app has found it. When it stays open, Bob looks the folder up on
   // the Mac and gives the box its path. When there is none either, he goes on in the app's window. It can also name the
-  // file that gets this name: when the app asks about the name, that is answered in the window.
+  // file that gets this name: when the app asks about the name, that is answered in the window. `everywhere`: the app can
+  // search the folder in front alone, so Bob looks at the window then and makes it look everywhere the person means.
   z.strictObject({ type: template, via: z.union([chord, menuPaths]), submit: z.literal(true).optional(), names: z.enum(["folder", "file"]).optional(),
-    searchField: z.string().trim().min(1).max(160).optional() }),
+    searchField: z.string().trim().min(1).max(160).optional(), everywhere: z.literal(true).optional() }),
   z.strictObject({ link: template }),
   z.strictObject({ page: template }),
   z.strictObject({ open: z.literal(true) }),
@@ -182,6 +183,8 @@ export interface FlowContext {
   settings?: string;
   // The commands in the menus of the app in front, as paths, when the Mac has listed them.
   menu?: string[];
+  // Bob has the models to look at a window after a flow and to press what is left there.
+  looks?: boolean;
   // For a request about a calendar: the first day of the week, 1 for Sunday, the calendar the person uses, by name, and the apps
   // that are open, by identifier.
   calendar?: { weekStart: number; own?: string; open: string[] };
@@ -196,6 +199,8 @@ export interface FlowMatch {
   fallback?: Extract<Step, { kind: "operate" }>;
   // The app the steps end in, by name.
   app: string;
+  // It does the same in whichever app is in front, such as Cut or Undo.
+  anyApp?: true;
   // The words the steps took from the request, by its wording alone. A model that reads the request gets what the
   // flow does in `action` and the question for each value in `asks`, and `with` gives the flow with the words it read.
   // `front` says that nothing but the app in front places the request there.
@@ -356,6 +361,16 @@ const apart = (flow: Flow, paths: string[]) => (["on", "off"] as const).every(wa
 const fill = (text: string, values: Record<string, string>, encode: (value: string) => string = value => value) =>
   text.replace(/\{\{([a-z]+)\}\}/g, (_, name: string) => encode(values[name] ?? ""));
 
+// "Play it" over a film that is being cut is for that film, and the key on the keyboard would start the music. So the app in front plays with a command
+// of its own where its menus have one, unless the words name the music.
+const players: Record<string, RegExp> = { play: /^(?:play|play ?(?:\/|or) ?pause|start playback)$/i, pause: /^(?:pause|play ?(?:\/|or) ?pause|stop playback)$/i };
+function ownPlayer(wanted: string, request: string, context: FlowContext): Step | undefined {
+  const front = context.apps.find(app => app.active), name = players[wanted];
+  if (!name || !front || !context.permits(front.id) || /\b(?:music|songs?|tracks?|albums?|podcasts?|radio)\b/i.test(request)) return undefined;
+  const control = context.menu?.find(path => name.test(path.split(" → ").at(-1)!));
+  return control ? { kind: "menu", target: front.id, control } : undefined;
+}
+
 // The flow's steps for this Mac, with the values put in. Nothing when the Mac lacks the app a step needs.
 function build(topic: FlowTopic, flow: Flow, values: Record<string, string>, place: Place, context: FlowContext, request: string,
   way?: Way | "unclear"): FlowMatch | undefined {
@@ -380,7 +395,7 @@ function build(topic: FlowTopic, flow: Flow, values: Record<string, string>, pla
       steps.push(context.browser ? { kind: "browser", target: address, browser: context.browser } : { kind: "browser", target: address });
     } else if ("bob" in step) steps.push({ kind: "bob", target: "navigate", value: fill(step.bob, values) });
     else if ("view" in step) steps.push({ kind: "bob", target: step.view });
-    else if ("media" in step) steps.push({ kind: "media", target: "playback", value: step.media });
+    else if ("media" in step) steps.push(ownPlayer(step.media, request, context) ?? { kind: "media", target: "playback", value: step.media });
     else if ("window" in step) steps.push({ kind: "window", target: "front", value: step.window });
     else if ("folder" in step) steps.push({ kind: "folder", target: step.folder });
     else if ("settings" in step) steps.push({ kind: "settings", target: panes[step.settings], value: step.settings });
@@ -407,6 +422,7 @@ function build(topic: FlowTopic, flow: Flow, values: Record<string, string>, pla
         steps.push({ kind: "type", target, value: fill(step.type, values), control: first, ...(others.length ? { options: others } : {}),
           ...(step.searchField ? { searchField: step.searchField } : {}), ...(step.submit ? { submit: true } : {}),
           ...(step.names ? { names: step.names } : {}) });
+        if (step.everywhere && context.looks) steps.push({ kind: "operate", target, goal: request, everywhere: true });
       } else if ("menu" in step) {
         // A switch asked one way: only the commands titled for it, and neither the shortcut nor the words for a
         // command that is missing, which may be missing because the switch is that way already.
@@ -418,7 +434,7 @@ function build(topic: FlowTopic, flow: Flow, values: Record<string, string>, pla
     if (blind) break;
   }
   const app = place.name ?? topic.app;
-  return { name: (topic.scope === "app" ? topic.app + " · " : "") + flow.say, steps, app,
+  return { name: (topic.scope === "app" ? topic.app + " · " : "") + flow.say, steps, app, ...(topic.scope === "front" ? { anyApp: true } : {}),
     ...(inApp && target ? { fallback: { kind: "operate" as const, target, goal: request } } : {}) };
 }
 

@@ -1,7 +1,7 @@
 // Jev drives the standard Mac actions: it decides one step at a time, and Bob carries a step out only when Jev is sure.
 // Anything else goes to the language model, together with what has been done so far.
 import type { Step } from "./core.js";
-import { actions, followQuestions, longestRun, lookUpQuestion, numbersIn, panes, partQuestions, placeQuestions, refusals, sightQuestions, sites, stepQuestions, thresholds, valueQuestions } from "./driver-questions.js";
+import { actions, commandQuestions, followQuestions, longestRun, lookUpQuestion, numbersIn, panes, partQuestions, placeQuestions, refusals, sightQuestions, sameCommandQuestion, sites, stepQuestions, thresholds, valueQuestions, wholeCommandQuestion } from "./driver-questions.js";
 import type { Action, App, Box, Family, JevAnswer, JevQuestion, Options, Routine, RoutineSlot, SightQuestion, SlotValue } from "./driver-questions.js";
 import { titled } from "./window-commands.js";
 
@@ -338,6 +338,24 @@ export async function goneOn(said: string, next: string, ask: AskJev): Promise<b
 export async function looksUp(request: string, app: string, ask: AskJev): Promise<boolean> {
   const { lookUp } = await ask({ request, done: [], app }, { lookUp: lookUpQuestion });
   return (lookUp as { noul: number }).noul >= thresholds.lookUp;
+}
+
+// The command in the menus of the app in front that the request is about, whether it opens a box, and whether choosing it is all there is to do or, with a
+// box, the right beginning. Undefined when Jev is not sure of the command.
+export async function menuCommandFor(request: string, app: string, commands: string[], ask: AskJev, before?: { request: string; outcome: string }) {
+  const { state, questions, parts } = commandQuestions(request, app, commands, before);
+  const answers = await ask(state, questions) as Record<string, { choice: string; probabilities: Record<string, number> }>;
+  const [found, other] = parts.flatMap((part, index) => {
+    const { choice, probabilities } = answers["part" + index];
+    return choice !== "none" && probabilities[choice] >= thresholds.command ? [{ command: part[Number(choice.slice(1))], sure: probabilities[choice] }] : [];
+  });
+  if (!found || other) return undefined;
+  const { command, sure } = found, opensBox = /(?:…|\.\.\.)$/.test(command);
+  const same = before?.outcome.startsWith("Chose " + command.split(" → ").at(-1) + " in ") === true;
+  // What is left to do goes into the box, and one that is of no use is left with Cancel.
+  if (opensBox && !same && sure >= thresholds.opensBox) return { command, opensBox, fits: true };
+  const { fits } = await ask({ ...state, command }, { fits: same ? sameCommandQuestion : wholeCommandQuestion });
+  return { command, opensBox, fits: (fits as { noul: number }).noul >= (same ? thresholds.sameCommand : thresholds.wholeCommand) };
 }
 
 // Whether what the person says now leans on the request before it in the same conversation, whether it can be carried out on

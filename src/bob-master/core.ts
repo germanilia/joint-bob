@@ -4,7 +4,7 @@ import { z } from "zod";
 import { cleanTopic, rankTopics } from "../control-center/memory-store.js";
 import { save, settingsDatabase, value } from "../settings-store.js";
 import { appAliases, appRoutines, calendarCommands, calendarOf, chord, linkSchemes, matchFlow, namedApps, namedWebsites, otherSite, pageInFront, placedFlow, searchSite, siteHome, siteSearch, type FlowContext, type FlowMatch } from "./app-flows.js";
-import { browsers, drive, leansOn, looksUp, mediaPrefix, saidValues, searchedSite, searchPage, standardRoutines, type AskJev, type Drive } from "./driver.js";
+import { browsers, drive, leansOn, looksUp, mediaPrefix, menuCommandFor, saidValues, searchedSite, searchPage, standardRoutines, type AskJev, type Drive } from "./driver.js";
 import { doingQuestion, folders, goesOnQuestion, heldQuestion, hereQuestion, linksQuestion, needsPageQuestion, nextWordsQuestion, panes, settingsPageQuestion, settingsWorkQuestion, theirPanes, unfinishedQuestions, thresholds, wholeQuestion, windowValues, type App, type JevQuestion, type Routine } from "./driver-questions.js";
 import { GOOGLE_REALTIME_MODELS } from "./google-realtime.js";
 import { calendarRequest, periodIn, periodOf, today, type Period } from "./calendar.js";
@@ -62,6 +62,8 @@ export const desktopTaskSchema = z.strictObject({
   people: z.array(z.string().trim().min(1).max(160)).min(1).max(10).optional(),
   // The person's words are their answer to what the app asks, so "delete it" is no deletion to ask them about once more.
   answered: z.boolean().optional(),
+  // All they want is a search, and a flow typed it. What is left is to make the app look everywhere they mean.
+  everywhere: z.literal(true).optional(),
 });
 const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("open"), target: appName }),
@@ -804,6 +806,15 @@ function plainWords({ key }: Preference) {
   return kind === "email" ? ["mail", "email", "emails"] : [kind, kind + "s"].filter(name => key.endsWith("-app") && plainNames.includes(name));
 }
 
+// "Search my email for hotel", "look for hotel in my inbox": where to look, and what for. An email holds no "last week" to look for, so a search with a day in it is
+// work in the window.
+function lookedFor(text: string) {
+  const { where, what } = /^(?:search|check|look|go)(?: in| through)? (?:all )?(?:of )?(?:my |the )?(?<where>\p{L}+)(?: app)? for (?<what>.+)$/iu.exec(text)?.groups
+    ?? /^(?:search|look|find)(?: for)? (?<what>.+?) in (?:my |the )?(?<where>\p{L}+)(?: app)?$/iu.exec(text)?.groups ?? {};
+  const dated = /\b(?:today|yesterday|tonight|this|last|past|since|between|before|after|recent|new|newest|latest|(?:jan|febr)uary|march|april|may|june|july|august|(?:sept|nov|dec)ember|october|\d{4}|\d+(?:st|nd|rd|th))\b/i;
+  return where && what && !dated.test(what) ? { where: normalize(where).replace(/^(?:inbox|mailbox)$/, "email"), what } : undefined;
+}
+
 // Someone who told Bob which calendar, mail or notes app they use means that one by "the calendar", not the app of macOS that
 // is called so. The one of macOS counts when it is in front, or when the words say whose it is.
 export function ownApps<Told extends { text: string; apps?: DesktopApps } & Pick<MacState, "front" | "open" | "have" | "systemApps" | "named">>(told: Told, preferences: Preference[] = []): Told {
@@ -1206,9 +1217,11 @@ function menuCommand(text: string, menu: string[], app: string): string | undefi
     const fewest = Math.min(...holding.map(command => command.words.length));
     const closest = holding.filter(command => command.words.length === fewest);
     if (closest.length !== 1) continue;
-    // One word names a command when it starts the name ("reload" for Reload Page) or the rest only says to show it.
+    // One word names a command when it starts the name ("reload" for Reload Page) or the rest only says to show it. "Hide" starts Hide Others and other
+    // commands too, and names none of them.
     const rest = closest[0].words.filter(word => word !== said[0]);
-    if (said.length > 1 || closest[0].words[0] === said[0] || rest.every(word => showing.includes(word))) return closest[0].path;
+    const starts = closest[0].words[0] === said[0] && commands.every(({ words }) => words[0] !== said[0] || rest.every(word => words.includes(word)));
+    if (said.length > 1 || starts || rest.every(word => showing.includes(word))) return closest[0].path;
   }
 }
 
@@ -1820,7 +1833,7 @@ export async function resolveMasterRequest(
     settings: mac?.systemApps?.find(app => app.name === "System Settings" && app.id !== undefined && (config.allowAllApps || config.allowedApps.includes(app.id)))?.id,
     calendar: mac?.weekStart === undefined ? undefined : { weekStart: mac.weekStart, open: (mac.open ?? []).map(app => app.id),
       own: mac.preferences?.find(item => item.key === "calendar-app")?.value },
-    permits: id => config.allowAllApps || config.allowedApps.includes(id) };
+    looks: config.decision.provider === "jev" && config.planner.provider !== "local", permits: id => config.allowAllApps || config.allowedApps.includes(id) };
   const quickly: AskJev = services?.jev ?? (async (state, questions) => (await import("./providers.js")).askJev(config.decision, state, questions,
     signal ? AbortSignal.any([signal, AbortSignal.timeout(1_500)]) : AbortSignal.timeout(1_500)));
   const asker = services?.jev ?? resolveMasterRequest, answers = jevSaid.get(asker) ?? new Map<string, unknown>();
@@ -2167,6 +2180,15 @@ export async function resolveMasterRequest(
   if (usual) {
     const flow = placedFlow("open my " + wish, usual.app.id, places);
     return flow ? builtFlow(flow) : via("The app the person uses for it", { steps: [{ kind: "open" as const, target: usual.app.name }] });
+  }
+  // Taken as they stand, the words to search for were "my email for hotel", and the decision model refused them.
+  const lookup = lookedFor(text), holds = <Choice extends { item: Preference }>(choices: Choice[]) => lookup && choices.find(({ item }) => plainWords(item).includes(lookup.where));
+  const holder = holds(defaults), hostedBy = holds(online);
+  // An app for the mail and the calendar has one search field, and it looks in what is in front.
+  const shared = holder && holder.item.key !== "email-app" && defaults.some(({ item, app }) => item !== holder.item && app.id === holder.app.id);
+  if (lookup && (holder && !shared || hostedBy)) {
+    const search = "search " + (lookup.where.includes("mail") ? "email " : "") + "for " + lookup.what, flow = await reading(holder ? placedFlow(search, holder.app.id, places) : matchFlow("in " + hostedBy!.item.value + ", " + search, places));
+    if (flow) return builtFlow(flow);
   }
   const mailApp = defaults.find(({ item }) => item.key === "email-app")?.app.id;
   const previous = /^open it again$/i.test(text) ? [...history].reverse().find(message => message.role === "user") : undefined;
@@ -2529,6 +2551,8 @@ export async function resolveMasterRequest(
   // Of the flows Jev was asked about, the ones that may do the request. A flow learned in an app must not cost every
   // other request there the seconds the planning model takes to say no.
   let mayDo: string[] | undefined;
+  const learnedThere = (id: string) => flows().some(routine => routine.id.startsWith("learned-") && mayDo?.includes(routine.id) !== false
+    && memory[Number(routine.id.slice(8))].steps.some(step => step.kind === "operate" && step.target === id));
   async function insideApp(id: string, name?: string): Promise<Plan | undefined> {
     if (id === places.settings) {
       const made = await withSettings([{ kind: "operate", target: id, goal: text }]);
@@ -2540,9 +2564,7 @@ export async function resolveMasterRequest(
     const learned = savedRoute(text, id, config.workflows) ?? savedRoute(text, id, memory, name);
     if (learned) return via("A route learned earlier", { steps: [learned] });
     const work = { kind: "operate" as const, target: id, goal: text };
-    const there = flows().some(routine => routine.id.startsWith("learned-") && mayDo?.includes(routine.id) !== false
-      && memory[Number(routine.id.slice(8))].steps.some(step => step.kind === "operate" && step.target === id));
-    if (!there) return appWork([work], text, places, writes);
+    if (!learnedThere(id)) return appWork([work], text, places, writes);
     window = work;
   }
   const fact = await answered;
@@ -2558,16 +2580,37 @@ export async function resolveMasterRequest(
     // a recipient and is no search. Jev says so while it reads the words alone, and the steps of that reading wait
     // for its answer. When Jev gives none, the words are read alone. So are words too long to go with that request.
     const outcome = history.at(-1), earlier = [...history].reverse().find(message => message.role === "user");
+    // They also wait until Jev has looked at the menus of the app in front: a command there that does all of the request goes before the standard actions.
+    // "Her eyes are red" over a photo was a search of the web, and "silence this clip" muted the Mac.
     const held: Step[] = [];
     let open = earlier !== undefined && outcome?.role === "assistant" && earlier.text.length + text.length < 5_900;
     // Whether Jev says the words can be carried out on the page the earlier request opened, and whether they ask for nothing.
     let shown = false, over = false, remark = false, late = false;
+    // Words after such a command go on from it: "and centre it", "undo that".
+    const chose = open && lastApp === front?.id && /^Chose .+ in .+\.$/.test(outcome!.text) ? { request: earlier!.text.slice(0, 600), outcome: outcome!.text } : undefined;
+    const inMenus = menu && front && !front.browser && front.id !== places.settings && place?.id === front.id && !namesAnotherApp(front.id)
+      && !/\b(?:the|this|my) (?:mac|computer)\b/i.test(text)
+      ? menuCommandFor(inPlace, front.name, menu, ask, chose).catch(() => undefined) : undefined;
+    // The flow every app has for that command acts on what is selected, and the person named something else: "make the word harbour bold".
+    const commandName = (path: string) => path.split(" → ").at(-1)!.toLowerCase();
+    const same = (step: Step, command: string) => step.kind === "menu" && [step.control, ...(step.options ?? [])].some(path => commandName(path) === commandName(command));
+    let looking = inMenus !== undefined, needsMore: string | undefined;
+    const release = () => {
+      if (open || looking || leans || remark || late || held.some(step => needsMore && same(step, needsMore))) return;
+      for (const step of held.splice(0)) onStep?.(step);
+    };
+    void inMenus?.then(found => {
+      if (found?.fits) return;
+      looking = false;
+      needsMore = found?.command;
+      release();
+    });
     const leaning = !open ? Promise.resolve(false)
       : (ontoDrawing ? ontoIt(ask) : leansOn(earlier!.text.slice(0, 600), outcome!.text, text, ask, undefined, closed !== undefined))
         .catch(() => ({ leans: false, shown: false, over: false, remark: false, late: false })).then(answer => {
         ({ leans, shown, over, remark, late } = answer);
         open = false;
-        if (!leans && !remark && !late) for (const step of held.splice(0)) onStep?.(step);
+        release();
       });
     // Words that begin on a website Bob knows wait for the whole answer: "in Gmail, reply to the email" opened Mail first.
     const begun = steps ? undefined : beginsOnSite(text);
@@ -2576,7 +2619,8 @@ export async function resolveMasterRequest(
     const emit = onStep && !begun ? (step: Step) => {
       if (onSettings) return;
       onSettings = settingsPage(step);
-      if (open) held.push(step); else if (!leans && !remark && !late) onStep(step);
+      held.push(step);
+      release();
     } : undefined;
     // Jev also says whether the whole request stays inside one app: the one the rules read it as, or the one in front.
     const [drove] = await Promise.all([
@@ -2588,6 +2632,18 @@ export async function resolveMasterRequest(
     writes = drove.writes;
     mayDo = drove.known;
     away = drove.away === true && !leans;
+    // A flow of that very app, and one Bob learned there, know more than the name of a command.
+    const ownFlow = drove.finished && (relearned !== undefined || picked !== undefined && !(picked as FlowMatch).anyApp);
+    const inMenu = ownFlow || leans && !chose || learnedThere(front?.id ?? "") ? undefined : await inMenus;
+    const work = { kind: "operate" as const, target: front?.id ?? "", goal: leans ? askedBefore(history) + "\nThe person then said: " + text : text };
+    if (inMenu && !inMenu.fits && config.planner.provider !== "local" && drove.steps.some(step => same(step, inMenu.command))) {
+      return via("Work inside " + front!.name + ": “" + inMenu.command.split(" → ").at(-1) + "” is not all of it", appWork([work], text, places, writes));
+    }
+    if (inMenu?.fits) {
+      const plans = config.planner.provider !== "local", command = { kind: "menu" as const, target: front!.id, control: inMenu.command };
+      return via("A command in the menus of " + front!.name + ", chosen by Jev",
+        { steps: inMenu.opensBox && plans ? appWork([command, work], text, places, writes).steps : [command], ...(plans ? { fallback: work } : {}) });
+    }
     if (leans) {
       route?.("These words carry on the request before them");
       // Bob works on the two as one request: what was asked, then what was said after. Read alone, a correction such
@@ -2725,6 +2781,9 @@ export async function resolveMasterRequest(
     const saved = await findWorkflow(text, config.workflows, config.decision, services?.rank, signal);
     if (saved) return via("A saved workflow, matched by meaning", saved);
   }
+  // Words before dictated ones open the message those go into. Where that takes the planning model, it gets the request as a whole: of "put the invoices of
+  // May into one email to robin@boats.example" it made a step that goes to the mail, and the address was to be entered there, with no message open.
+  if (mac?.ahead && config.planner.provider !== "local") return {};
   route?.("The planning model" + (config.planner.model ? ", " + config.planner.model : ""));
   if (config.planner.provider === "local") {
     if (taken) return { steps: taken.steps, reply: "Choose a planning model in Settings → Bob Master for the rest of this request." };
@@ -2944,10 +3003,10 @@ export async function resolveMasterRequest(
     : mac?.site && shownPage && openPage !== mac.site
     ? `\nThe person is looking at a page of ${mac.site} now, and the page Bob opened last is on ${openPage}. When the links they mean are those of the page they are looking at, such as "the links on this page", add "from":"front" to a collect that has no site and no query: Bob then takes them from the page in front. When they mean what Bob opened or found before, add nothing.`
     : "";
-  // Whether a plan that ends with a page or an app leaves out some of the request. When Jev does not say so, it stands.
+  // Whether a plan that ends with a page, an app or a command of a flow leaves out some of the request. When Jev does not say so, it stands.
   async function endsEarly(steps: Step[]) {
     const last = steps.at(-1);
-    return (last?.kind === "open" || last?.kind === "browser" && !last.goal) && (await likely(wholeQuestion, { steps }) ?? 1) < thresholds.whole;
+    return (last?.kind === "open" || last?.kind === "menu" || last?.kind === "browser" && !last.goal) && (await likely(wholeQuestion, { steps }) ?? 1) < thresholds.whole;
   }
   // The model can go from a page to the next one, or to the work in an app, and plan no reading in between: measured with
   // gemini-4-live on 2 of 54 made-up requests, "What's the phone number of the Lindner hotel, put it into a new contact" one of them.
@@ -2981,7 +3040,8 @@ export async function resolveMasterRequest(
         doubted = made;
         throw new Refused("it is only a reply, and the person wants something done. Return the steps that do it, or the reply again when you have to ask the person something first.");
       }
-      if (!issued.size && await endsEarly(made.steps)) {
+      // What a command leaves out of work in one app comes after it there.
+      if (!issued.size && !(window && made.steps.at(-1)?.kind === "menu") && await endsEarly(made.steps)) {
         doubted = made;
         throw new Refused("it ends with a page or an app and leaves out the rest of the request. Add the steps for the rest, such as an operate step for the page or the app it happens in.");
       }
@@ -3093,7 +3153,9 @@ export async function resolveMasterRequest(
   // The model may open the app before the flow: measured, gpt-realtime-2.1 did for an app that was not in front.
   const inside = window.target;
   const flowSteps = answer?.steps?.filter(step => !opens(step, inside)) ?? [];
-  return flowSteps.length && flowSteps.every(step => fromFlows.has(stepKey(step))) ? answer! : appWork([window], text, places, writes);
+  if (!flowSteps.length || !flowSteps.every(step => fromFlows.has(stepKey(step)))) return appWork([window], text, places, writes);
+  // Asked to put the invoices of a month into one email, with the calendar in front, the model named the flow that goes to the mail, and Bob stopped there.
+  return flowSteps.at(-1)!.kind === "menu" && await endsEarly(flowSteps) ? appWork([...flowSteps, window], text, places, writes) : answer!;
 }
 
 export async function verifyMasterModels(config: MasterSettings, kind: "planner" | "decision" | "memory"): Promise<string> {
