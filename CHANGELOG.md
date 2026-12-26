@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.419.4 — 2026-12-26
+
+- **AWS costs**: when the machine that reads a project's costs is restarting or away and a proxy or the relay in front of it answers instead, the page now says that machine did not answer and shows what it said last. It used to show “refused the request” as an error and send an error report.
+
 ## 2.419.3 — 2026-12-26
 
 - **Closing with unsaved work.** When an app asks something before a window closes or before it quits, Bob Master passes the question on with the answers the app offers. Answer in your own words: **Don’t save it**, **Delete it**, **No** or **Cancel**. You can say it at once as well: **Close this window without saving**. Bob Master asks no second question, and **Cancel** leaves everything as it was.
