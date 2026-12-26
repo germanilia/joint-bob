@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.420.1 — 2026-12-26
+
+- **2.420.0 could not be installed**, because GitHub could not build the Mac app of that version. This version has everything 2.420.0 lists below, with the build repaired.
+
 ## 2.420.0 — 2026-12-26
 
 - **Bob Master learns how apps and websites work.** After a job that took some looking around, it notes what it found out there: which menu holds a setting, what has to be pressed first, what did nothing. The next job in that app or on that website takes fewer tries. It works in apps Bob Master has never seen, and nobody has to describe them to it.
