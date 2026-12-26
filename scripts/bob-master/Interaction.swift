@@ -2935,10 +2935,10 @@ extension Desktop {
                 let response = try await bridge.request(.init(op: "interact", interaction: interaction), onProgress: progress)
                 if let choice = response.decision {
                     let named = choice.index.flatMap { snapshot.controls.indices.contains($0) ? snapshot.controls[$0].label : nil }
-                    let what = [choice.kind, named.map { $0 + (choice.also.map { " and \($0.count) more" } ?? "") },
-                                choice.value.map { "“" + $0.prefix(80) + "”" }, choice.then.map { "then \($0.count) more" }, choice.moves?.map(\.told).joined(separator: "; ")]
-                        .compactMap { $0 }.joined(separator: " · ")
-                    decided(what, "\(planner) · \(snapshot.controls.count) controls · \(shot == nil ? unseen : "with a picture")", began)
+                    let others = choice.also.map { " and \($0.count) more" } ?? ""
+                    let what: [String?] = [choice.kind, named.map { $0 + others }, choice.value.map { "“" + $0.prefix(80) + "”" },
+                                           choice.then.map { "then \($0.count) more" }, choice.moves?.map(\.told).joined(separator: "; ")]
+                    decided(what.compactMap { $0 }.joined(separator: " · "), "\(planner) · \(snapshot.controls.count) controls · \(shot == nil ? unseen : "with a picture")", began)
                 }
                 try await checkpoint()
                 if takeovers() != takenOver { continue }

@@ -17,4 +17,4 @@
 - [bob-master-drawing](bob-master-drawing.md) — Drawings over the screen: read by rule, drawn part by part by the first of two quick text models to begin, beside other work, and "add a sun" goes by what the drawing shows (2 rules)
 - [bob-master-memory](bob-master-memory.md) — What the person says to remember is kept whole and answered from memory, and "my calendar" is the app they use (2 rules)
 - [bob-master-learning](bob-master-learning.md) — Nobody writes a topic for one more app or website: Bob Master notes by itself how a place works, keeps nothing of the person in its notes, and sees every command of an app's menus at once (3 rules)
-- [bob-master-engineering](bob-master-engineering.md) — Fixes go into the layer every app shares, a release is run in the real apps first, and the server opens Bob Master again after an update (4 rules)
+- [bob-master-engineering](bob-master-engineering.md) — Fixes go into the layer every app shares, a release is run in the real apps first, the server opens Bob Master again after an update, and Swift files are checked with the older compiler GitHub builds with (5 rules)

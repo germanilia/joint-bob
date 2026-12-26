@@ -25,3 +25,9 @@ Evidence: the user saw slow manual flight and AliExpress searches and asked for 
 An update replaces the release under a running Bob Master, which goes on with the old one until it is opened again and fails with every request once the files of that release are gone. The server opens it again from the new release by itself (`reopenOutdatedMaster` in `scripts/bob-master/launch.mjs`), only once it is out of use: the companion keeps its helper through a call, a request, a question and words not sent yet (`inUse` in `scripts/bob-master/Main.swift`), so a companion without a helper has nothing to do. Its window shows only if it was open. After a release, check that `bob-master-shortcuts.json` in the node data directory names the new release.
 
 Evidence: on 2026-12-23 the user's Bob Master still ran from 2.393.0 while the node was on 2.393.4, so fixes the user had asked for were released and not in use · Added 2026-12-23
+
+## r-bmOldSwift
+
+GitHub builds the Mac app with an older Swift compiler than the Xcode on this Mac. Before a push that changes a Swift file, type-check all of them with the compiler of the Command Line Tools as well, which fails where GitHub's does: in `scripts/bob-master`, `DEVELOPER_DIR=/Library/Developer/CommandLineTools xcrun swiftc -swift-version 5 -target arm64-apple-macos13.0 -parse-as-library -typecheck` with the files of `swift` in `launch.mjs`. It takes ten seconds. A list of several optional parts with closures inside is what it gives up on: name the type of the list (`let what: [String?] = …`) and take the longest part out into a line of its own.
+
+Evidence: on 2026-12-26 the build of 2.420.0 failed on GitHub with "the compiler is unable to type-check this expression in reasonable time", for a list this Mac's Xcode took, so the version was on main and never came out. Swift 6.3.3 of the Command Line Tools gave the same error in 26 seconds · Added 2026-12-26
