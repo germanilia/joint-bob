@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.419.3 — 2026-12-26
+
+- **Closing with unsaved work.** When an app asks something before a window closes or before it quits, Bob Master passes the question on with the answers the app offers. Answer in your own words: **Don’t save it**, **Delete it**, **No** or **Cancel**. You can say it at once as well: **Close this window without saving**. Bob Master asks no second question, and **Cancel** leaves everything as it was.
+- Your answer counts for the document the app asked about. When the app goes on to the next one, Bob Master asks you again, unless you said **none of them**.
+- **A text that Bob Master wrote is no longer lost.** A new document that was closed right afterwards went away without a question, because the app had not noticed the text. Now the app asks whether to keep it.
+- Short answers go to the app’s question and no longer to its menus. **No** could choose **Revert To → No Document**.
+- **And this one too** after closing a window closes exactly one more. **Don’t save it** leaves the next window alone when the first one is gone already.
+- **Cancel** or **Stop** while nothing is running touches no window. It could close the one in front.
+- A request for a new text opens one document. It could open two and write into both.
+
 ## 2.419.2 — 2026-12-25
 
 - **Shorter waits for the model.** Google’s live model at times says its answer aloud instead of giving it, and Bob Master listened for up to 27 seconds. Now it asks the next model on your key as well and takes the answer that comes first. In apps that draw their own window it does so after two and a half seconds in any case.
