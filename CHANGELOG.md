@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.420.0 — 2026-12-26
+
+- **Bob Master learns how apps and websites work.** After a job that took some looking around, it notes what it found out there: which menu holds a setting, what has to be pressed first, what did nothing. The next job in that app or on that website takes fewer tries. It works in apps Bob Master has never seen, and nobody has to describe them to it.
+- **See and remove what it learned.** **Settings → Bob Master → What Bob has learned** lists each app and website with the jobs Bob Master can do there again and its notes. **Remove** drops one of them, and **Forget** drops all of a place. Everything stays encrypted on your Mac, and what you typed is left out.
+- **Any menu command, in your own words.** Bob Master reads all menus of the app in front with its first look and picks the command you mean, in any app: "I'd like a new game" in Chess, "make this bold" in a text. This takes about half a second. It used to open one menu after the other, and in an app it did not know it could give up on the way.
+- **Jobs with many entries of a list.** "Search my email for the invoices from September and put them into one email to …" now works from start to finish, and so does "put the invoices from October into a new folder" in Finder. Bob Master goes through the whole list, also through what is out of view or loads later, marks every entry that fits, checks the marks, and then does the rest with all of them at once. It works out the way by itself, so other lists and other jobs go the same way. Say it in one sentence or bit by bit. Say "now compress that folder" or "the same for September" afterwards, and it does only that and nothing twice. It marks nothing before two separate readings of your dates agree, and an email it puts together stays unsent unless your own words ask for sending it.
+- **A search of your email looks in all of it.** Outlook searches only the folder in front, so a search found nothing with **Drafts** open. Bob Master now has it search all mailboxes, and goes to the mail first when the calendar is open.
+- **The right window.** When an app has several windows, Bob Master works in the one your request is about, and no longer in a small reminder that lies in front.
+- **Fixes.** Each look at a window takes about a fifth less time. Emails that mention a credit card were left out of lists without a word: they are listed by sender, subject and date now, and Bob Master still does not read the rest. "Find my order" is no longer taken for buying something, and a harmless command such as "Compress" no longer waits for your yes. Bob Master no longer stops after the first step of a longer request, such as going to your mail.
+
 ## 2.419.8 — 2026-12-26
 
 - **Conversations owned by another machine**: moving or copying such a conversation to another project, and deleting one of its messages, works again. The owning machine refused the request with “Unsupported signed runtime route”.
