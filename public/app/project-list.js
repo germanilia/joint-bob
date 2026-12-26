@@ -134,7 +134,7 @@ function groupLabel(workspace, typeId) {
 }
 
 /** Groups follow the order types are configured in Settings; anything unknown sorts last. */
-function groupedProjects(projects, query) {
+export function groupedProjects(projects, query) {
   const byType = new Map();
   for (const project of projects) {
     const typeId = project.type || "personal";
@@ -153,7 +153,7 @@ function groupedProjects(projects, query) {
 }
 
 /** Each workspace has an accent colour of its own, among the project colours: its place in the list (Settings order), so neighbours differ. */
-const WORKSPACE_HUES = ["blue", "violet", "teal", "amber", "magenta", "green", "orange", "indigo", "cyan", "pink"];
+export const WORKSPACE_HUES = ["blue", "violet", "teal", "amber", "magenta", "green", "orange", "indigo", "cyan", "pink"];
 
 /** Dashboard mode for a workspace; it runs in one of the workspace's projects, chosen on creation. */
 function workspaceDashboardButton(group) {
@@ -440,6 +440,16 @@ function projectMenuItems(project) {
 /** The project's menu, for a place that is not the project list (the Inbox grouped by project); `before` are entries of that place. */
 export function openProjectMenu(anchor, project, before = []) {
   openRowMenu(anchor, [...before, ...projectMenuItems(project)]);
+}
+
+/** The menu of a workspace, for a place that is not the project list. */
+export function openWorkspaceMenu(anchor, group) {
+  const projectId = group.projects[0].id, tell = (error) => toast.error(error.message);
+  openRowMenu(anchor, [
+    { label: "Add project", icon: "folder", testid: "bar-workspace-add-project", onSelect: () => document.querySelector("#newProjectButton").click() },
+    { label: "Dashboard", icon: "dashboard", testid: "bar-workspace-dashboard", onSelect: () => openDashboardMode({ kind: "workspace", id: group.id, projectId }).catch(tell) },
+    { label: "AI-DLC", icon: "sliders", testid: "bar-workspace-aidlc", onSelect: () => openWorkspaceAidlc(group).catch(tell) },
+  ]);
 }
 
 async function toggleOtherNodes(project) {

@@ -54,6 +54,8 @@ const rowMenuIconPaths = {
     "M9.5 9.5h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z",
     "M5.5 14.5h-1a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v1",
   ],
+  /** Keeps the place of a check mark that is not there. */
+  none: [],
   check: ["M4.5 12.5l5 5 10-10"],
   plus: ["M12 5v14M5 12h14"],
   user: ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M4.5 20a7.5 7.5 0 0 1 15 0"],

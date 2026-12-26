@@ -260,3 +260,64 @@ test("the left bar's Recents opens any project's conversation in one click and s
   await page.getByTestId("sidebar-recents-all").click();
   await page.getByTestId("recent-sessions-dialog").waitFor();
 });
+
+test("the left bar groups projects by workspace, finds, shows more in place, and keeps Recents above an open project", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await page.goto(node.url, { waitUntil: "domcontentloaded" });
+  await page.getByTestId("login-username-input").fill(environment.username);
+  await page.getByTestId("login-password-input").fill(environment.password);
+  await page.getByTestId("login-submit-button").click();
+  const at = (id: string) => page.getByTestId(id), projects = at("workspace-recent-project"), rows = at("bar-project-conversation");
+  await at("workspace-projects-button").click();
+  await rows.first().waitFor();
+
+  // The workspace is a heading over its projects; it folds, and stays so.
+  const workspace = at("bar-workspace").filter({ hasText: "Personal" });
+  const before = await projects.count();
+  await workspace.click();
+  assert.equal(await projects.count(), 0);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await workspace.waitFor();
+  assert.equal(await workspace.getAttribute("aria-expanded"), "false");
+  await workspace.click();
+  assert.equal(await projects.count(), before);
+
+  // More of a project's conversations, where they are.
+  const internal = page.locator(".bar-project", { has: projects.filter({ hasText: "Internal Assistant" }) });
+  if (await projects.filter({ hasText: "Internal Assistant" }).getAttribute("aria-expanded") === "false") await projects.filter({ hasText: "Internal Assistant" }).click();
+  assert.equal(await internal.getByTestId("bar-project-conversation").count(), 5);
+  await internal.getByTestId("bar-show-more").click();
+  assert.ok(await internal.getByTestId("bar-project-conversation").count() > 5);
+
+  // Finding looks in the names of the projects and the titles of their conversations, folded or not.
+  await at("bar-find").fill("canvas picker");
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="bar-project-conversation"]').length === 1);
+  assert.equal(await projects.innerText(), "Joint Bob");
+  await at("bar-find").press("Escape");
+  await page.waitForFunction((count) => document.querySelectorAll('[data-testid="workspace-recent-project"]').length === count, before);
+
+  // The view menu: without workspaces, and it is remembered.
+  await at("bar-view").click();
+  await at("bar-view-workspaces").click();
+  assert.equal(await at("bar-workspace").count(), 0);
+  assert.equal(await projects.count(), before);
+
+  // Each line has its own menu, by its button and by the right button.
+  await internal.locator(".bar-project-head").getByTestId("bar-row-menu").click();
+  await at("project-menu-pin").waitFor();
+  await page.keyboard.press("Escape");
+  await rows.first().click({ button: "right" });
+  await at("inbox-row-folder").waitFor();
+  await page.keyboard.press("Escape");
+
+  // Inside a project the recent conversations stay above its list, and lead back out of it.
+  await rows.first().click();
+  await at("sidebar-recent").first().waitFor();
+  await internal.getByTestId("bar-project-all").click();
+  await page.getByTestId("conversation-list-search-input").waitFor();
+  assert.equal(await at("sidebar-recent").first().isVisible(), true);
+  await at("sidebar-recent").first().click();
+  await at("workspace-recent").waitFor();
+  assert.equal(await at("sidebar-recent").first().isVisible(), true);
+  assert.equal(await at("sidebar-recents").evaluate((node) => node.previousElementSibling?.id), "barFind", "back in its place");
+});

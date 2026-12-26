@@ -1631,9 +1631,11 @@ function openFromBar(card) {
   openConversation(card, { overBoard: false }).catch((error) => toast.error(error.message));
   markReadOnOpen(card);
 }
-initRecents({ open: openFromBar, leavePage });
+initRecents({ open: openFromBar, leavePage, menu: openCardMenu });
 initRecentProjects({
   open: openFromBar,
+  menu: openCardMenu,
+  projectMenu: (project, anchor) => openProjectMenu(anchor, project),
   start: (project) => {
     leavePage();
     startConversationInProject(project.id).catch((error) => toast.error(error.message));

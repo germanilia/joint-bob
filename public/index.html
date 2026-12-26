@@ -219,12 +219,14 @@
         </header>
       </section>
       <div class="ws-recent" id="workspaceRecent">
+        <input class="bar-find" id="barFind" type="search" autocomplete="off" placeholder="Find a project or conversation" aria-label="Find a project or conversation" data-testid="bar-find" />
         <div class="sidebar-recents" id="sidebarRecents" data-testid="sidebar-recents" hidden>
           <div class="sidebar-recents-head">
             <button class="ghost" id="sidebarRecentsToggle" type="button" aria-expanded="true" aria-controls="sidebarRecentsList" title="Conversations you opened last, in every project" data-testid="sidebar-recents-toggle">Recents<span class="cp-chevron" aria-hidden="true"></span></button>
             <button class="ghost" id="sidebarRecentsAll" type="button" aria-label="All recent conversations" title="All recent conversations, with search" data-testid="sidebar-recents-all">All</button>
           </div>
           <div class="cp-projects" id="sidebarRecentsList" role="group" aria-label="Recent conversations"></div>
+          <button class="ghost bar-show-more" id="sidebarRecentsMore" type="button" data-testid="sidebar-recents-more" hidden>Show more</button>
         </div>
         <nav id="workspaceRecentProjects" aria-label="Projects and their conversations" data-testid="workspace-recent"></nav></div>
       <section class="ws-groups" id="workspaceGroups" aria-label="Needs you, running and to review, in every project" data-testid="workspace-groups"></section>
