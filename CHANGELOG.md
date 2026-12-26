@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.421.0 — 2026-12-27
+
+- **Workspaces are in the left bar.** Each is a heading with its own colour over its projects, and folds. The one you worked in last comes first. **Show more** adds its other projects where they are.
+- **Recents** shows eight conversations, and up to twenty with **Show more**. Inside a project the last five stay above the project's own list.
+- **Find a project or conversation** in the left bar looks in the names of your projects and the titles of their conversations as you type.
+- The button beside **Projects** chooses what the list shows: by workspace or not, newest first or by name, or only what waits or runs.
+- Every conversation, project and workspace in the left bar has a **⋮** menu, which the right button opens too. **Show more** under a project adds ten of its conversations, and **Open project** opens its whole list.
+
 ## 2.420.1 — 2026-12-26
 
 - **2.420.0 could not be installed**, because GitHub could not build the Mac app of that version. This version has everything 2.420.0 lists below, with the build repaired.
