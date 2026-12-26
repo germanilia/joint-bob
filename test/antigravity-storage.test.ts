@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import fsPromises, { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -83,6 +84,49 @@ test("listing an unchanged Antigravity transcript does not read it again, and a 
     forgetListingFacts([file]);
     assert.deepEqual(await titles(), ["Renamed"]);
   } finally {
+    updateSettings({ runtimes: previous.runtimes });
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("listings that start together read each Antigravity transcript once, and a failed read is tried again", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "antigravity-listing-shared-")), previous = getSettings();
+  const originalReadFile = fsPromises.readFile, reads = new Map<string, number>();
+  let failNext: string | undefined;
+  try {
+    updateSettings({ runtimes: { ...previous.runtimes, antigravity: { ...previous.runtimes.antigravity, sessionPath: path.join(root, "sessions") } } });
+    const project = await addProject("Antigravity shared listing fixture", root, { writeInstructions: false });
+    const files = [];
+    for (let index = 0; index < 5; index++) {
+      const file = await initializeAntigravitySession({ projectId: project.id, cwd: root, sessionId: `antigravity-shared-${index}` }, { provider: "antigravity", modelId: "default", reasoning: "medium" });
+      await appendAntigravityRecord(file, { type: "message", role: "user", text: `Title ${index}`, timestamp });
+      files.push(file);
+    }
+    fsPromises.readFile = (async (file: Parameters<typeof originalReadFile>[0], options?: Parameters<typeof originalReadFile>[1]) => {
+      const name = String(file);
+      if (files.includes(name)) {
+        reads.set(name, (reads.get(name) ?? 0) + 1);
+        if (failNext === name) { failNext = undefined; throw new Error("simulated read failure"); }
+      }
+      return originalReadFile(file, options);
+    }) as typeof originalReadFile;
+    syncBuiltinESMExports();
+
+    const listings = await Promise.all(Array.from({ length: 20 }, () => listAntigravitySessions(project)));
+    for (const listing of listings) assert.equal(listing.length, 5);
+    assert.deepEqual(files.map((file) => reads.get(file)), [1, 1, 1, 1, 1]);
+
+    // A read that failed is not kept: the next listing reads the unchanged file again.
+    await appendAntigravityRecord(files[0], { type: "title", title: "Renamed", timestamp });
+    forgetListingFacts([files[0]]);
+    failNext = files[0];
+    await assert.rejects(listAntigravitySessions(project), /simulated read failure/);
+    const titles = (await listAntigravitySessions(project)).map((session) => session.title).sort();
+    assert.deepEqual(titles, ["Renamed", "Title 1", "Title 2", "Title 3", "Title 4"]);
+    assert.equal(reads.get(files[0]), 3);
+  } finally {
+    fsPromises.readFile = originalReadFile;
+    syncBuiltinESMExports();
     updateSettings({ runtimes: previous.runtimes });
     await rm(root, { recursive: true, force: true });
   }

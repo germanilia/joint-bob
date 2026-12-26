@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.419.7 — 2026-12-26
+
+- **Speed:** listings that start at the same time, such as every project's conversation list after a restart, now share one read of each Google Antigravity transcript. Before, each listing read and parsed every transcript that had not been read yet. On the homeserver that was 2,605 transcripts (960 MB) read once for every listing, which kept the app busy after a restart and froze it for 5.3 seconds. A transcript that changed is still read again at once, and a read that failed is tried again on the next listing.
+
 ## 2.419.6 — 2026-12-26
 
 - **Relay**: a request with a malformed address, such as `//a:b`, no longer stops a machine that serves as a relay. It used to throw “Invalid URL” and the node exited.
