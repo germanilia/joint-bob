@@ -69,3 +69,11 @@ Evidence: on 2026-12-24 made-up requests such as "say hi to the team" and "it's 
 A flow learned in an app must not slow the other requests in that app. Jev says in its first answer which learned flows may be what is asked for (`known` in `src/bob-master/driver.ts`), and only when there is one the planning model is asked to choose.
 
 Evidence: on 2026-12-24 one flow learned in Outlook sent "Put the YouTube links in the body" to the planning model for a plan, which took 6.9 s and named no flow. Measured that day with the real Jev: 16 of 17 requests a learned flow fits gave 0.54 or more, and 40 others 0.33 or less · Added 2026-12-24
+
+## r-bmSentence
+
+A website that reads a whole search from one sentence in its address gets the search that way and not through its form. The topic names the page and a sentence with every part the site knows (`search.sentence` in `scripts/bob-master/flows/apps/google-flights.md`). Once Jev has said that the request is such a search, the planning model writes the sentence from the request and today's date (`inOneSentence` in `src/bob-master/core.ts`): "mid-May for two weeks" becomes two dates. Without an answer within 5 s the form opens with the place Jev read. The page then opens as "Opened www.google.com for “…”", so that the person sees how the dates were read and the planning model knows what is filled in. What the sentence has no part for, such as a time of day, stays work in the page.
+
+Keep the parts of the wording that say what to leave out. Without them the model wrote "from current location", and the site then ignored the whole sentence. It also counted the person who asks as one more adult.
+
+Evidence: on 2026-12-24 the user asked for a flight with dates and four travellers, and Bob Master got lost in the calendar of the page until Google's limit stopped it. A live run of the same request on 2026-12-26 gave up after 27 s. With the sentence the results stood there after about 3 s and the answer came after 12 s. Measured with the real model: 11 of the last 12 sentences were right, Easter included, after 1.5 to 2.3 s, and one got no answer because of the limit · Added 2026-12-26

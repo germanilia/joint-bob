@@ -16,9 +16,9 @@ Evidence: on 2026-12-24, in dry and live runs with recorded speech, "open nerves
 
 ## r-bmCarry
 
-What the person says while Bob Master works inside an app must not drop that work. The words stop the action at once and are then added to the request: Bob Master goes back to the same app with the earlier request and the new words together, told what it already did there (`StoppedWork` in `scripts/bob-master/Main.swift`). Only "stop", a "no" or "wait" ends the work, and a sound that asks for nothing lets it go on as it was. What becomes of a command of its own stands in r-bmBeside.
+What the person says while Bob Master works inside an app must not drop that work. The words stop the action at once and are then added to the request: Bob Master goes back to the same app with the earlier request and the new words together, told what it already did there (`StoppedWork` in `scripts/bob-master/Main.swift`). Only "stop", a "no" or "wait" ends the work, and a sound that asks for nothing lets it go on as it was. Words that are typed meanwhile count like spoken ones, also outside a conversation (`typedMeanwhile`). What becomes of a command of its own stands in r-bmBeside.
 
-Evidence: on 2026-12-19 the user asked for an email in Outlook and added an instruction while Bob Master was working. The new words cancelled the task and its context was lost, which they reported as "the writing email not working". They want a conversation to "act like a phone line it should always listen and let me intruupt the acotins" · Added 2026-12-19 · Changed 2026-12-25
+Evidence: on 2026-12-19 the user asked for an email in Outlook and added an instruction while Bob Master was working. The new words cancelled the task and its context was lost, which they reported as "the writing email not working". They want a conversation to "act like a phone line it should always listen and let me intruupt the acotins". On 2026-12-26 a typed "never mind" was dropped while Bob Master pressed the same button forty times · Added 2026-12-19 · Changed 2026-12-26
 
 ## r-bmContext
 

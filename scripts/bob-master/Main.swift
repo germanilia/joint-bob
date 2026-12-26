@@ -152,7 +152,7 @@ struct StoppedWork {
     private var history: [MasterRequest.Message] = []
     private var lastTest: Interaction.TestRun?
     private var lastApp: String?
-    // The page Bob opened last, and the one that came up after that from his work in another app.
+    // The page Bob opened last, and the one his work after that ended on: a link pressed in another app, or in the results of a search.
     private var lastBrowser: Step? {
         didSet { linked = nil }
     }
@@ -377,6 +377,7 @@ struct StoppedWork {
 
     func send(planned: Planned? = nil) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if turn != nil, typing, !text.isEmpty { typedMeanwhile(text); return }
         guard !text.isEmpty, turn == nil else { return }
         guide.hide()
         guard text.count <= 4_000 else { status = "Use 4,000 characters or fewer."; return }
@@ -845,7 +846,7 @@ struct StoppedWork {
                     if !Task.isCancelled {
                         if config?.jev == true { working?.begun = false } else { working = nil }
                     }
-                    if !Step.Browser.supports(task.target), let page = pageInFront() { linked = page }
+                    if let page = pageInFront() { linked = page }
                 }
                 let app = Desktop.running(task.target)
                 do {
@@ -1632,7 +1633,7 @@ struct StoppedWork {
         let overBob = !spokenReply.isEmpty && start < replyEnds
         let phrase = wordless ? "" : overBob ? VoiceCommand.withoutEcho(phrase, reply: spokenReply) : phrase
         if final, !wordless, phrase.count < said.count { flow.note("heard", "Left out Bob's own voice", detail: said) }
-        if conversation || pauseReason != nil || pending != nil {
+        if conversation || pauseReason != nil || pending != nil || typing && turn != nil {
             switch VoiceCommand(phrase) {
             case .end:
                 flow.note("heard", "You ended the call", detail: phrase)
@@ -2312,6 +2313,19 @@ struct StoppedWork {
         if !heard.text.isEmpty { draft = heard.text }
     }
 
+    // Words typed while Bob works count as said then: "stop" ends the work, a yes or a no answers its question, and anything else goes to the work.
+    private func typedMeanwhile(_ words: String) {
+        if pending != nil || pauseReason != nil, let goOn = VoiceCommand.answer(words) {
+            draft = ""
+            answer(goOn, words)
+            return
+        }
+        heard = TurnText()
+        hear(words, final: true)
+        if !heard.text.isEmpty { submitTurn() }
+        if turn != nil { draft = "" }
+    }
+
     private func submitTurn() {
         finishing?.cancel()
         finishing = nil
@@ -2713,6 +2727,24 @@ struct StoppedWork {
         work(later: "put them into Excel")
         say("no")
         precondition(model.turn == nil && !model.onHold && model.later.isEmpty && model.draft.isEmpty, "Saying no did not stop the work")
+        // Typed words count as said, also outside a conversation.
+        model.typing = true
+        work(later: "put them into Excel")
+        model.turn?.cancel()
+        model.turn = Task { went = (try? await model.checkpoint(false)) != nil }
+        model.draft = "with all the links"
+        model.send()
+        await settle { !model.onHold }
+        precondition(!went && model.sentText == "put them into Excel with all the links" && model.draft.isEmpty && model.later.isEmpty, "Typed words were not added to the work: \(model.sentText) | \(went)")
+        model.kill()
+        for _ in 0..<2 {
+            work()
+            model.conversation.toggle()
+            model.draft = "never mind"
+            model.send()
+            precondition(model.turn == nil && model.draft.isEmpty, "“Never mind” did not stop the work: \(model.status)")
+        }
+        model.typing = false
         // A command that has nothing to do with it is done beside it, a remark asks for nothing, and the work goes on. Words that go
         // on with "and" hold nothing up.
         for (words, line) in [("besides", "Hiding com.test.Absent…"), ("and besides", "Hiding com.test.Absent…"), ("lovely", nil), ("um", nil)] as [(String, String?)] {
@@ -3107,7 +3139,7 @@ struct StoppedWork {
                     } label: {
                         Image(systemName: "doc.on.clipboard")
                     }.help("Paste").accessibilityLabel("Paste")
-                    Button("Send") { model.send() }.disabled(model.busy || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Send") { model.send() }.disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 if !model.lastRun.isEmpty {
                     HStack {
@@ -4154,7 +4186,7 @@ struct StoppedWork {
             precondition(filter.asksFirst && filter.approvalFamily == "money")
         }
         for label in ["AXCheckBox · Stops → Nonstop", "AXButton · Select currency", "AXLink · Result item 0",
-                      "AXButton · Flight → Search", "AXButton · Filters → Clear all", "AXButton · Filter flights",
+                      "AXButton · Flight → Search", "AXButton · Filters → Clear all", "AXButton · Results → Clear all filters", "AXButton · Filter flights",
                       "AXButton · All Clear", "AXButton · Clear"] {
             precondition(!inWindow("press", label).asksFirst, label)
         }
@@ -4625,6 +4657,7 @@ struct StoppedWork {
         precondition(Desktop.searchQuery(URL(string: "https://www.youtube.com/results?search_query=wild+birds")!) == "wild birds")
         precondition(Desktop.searchQuery(URL(string: "https://www.google.com/search?q=C%2B%2B")!) == "C++")
         precondition(Desktop.searchQuery(URL(string: "https://other.example/path?q=private")!) == nil)
+        precondition(Desktop.words(of: URL(string: "https://other.example/trips?q=ferries+to%20the%20island&day=2")!, under: "q") == "ferries to the island")
         var results = PageExcerpt()
         results.links = [watched, PageExcerpt.Link(title: "Lock keeper", url: URL(string: "https://www.youtube.com/watch?v=def")!)]
         precondition(try! results.selected([1], limit: 1).first?.title == "Lock keeper")
@@ -4978,16 +5011,14 @@ struct StoppedWork {
 
     // What Bob makes of a picture of a window before Jev sees it, on pictures drawn here.
     private static func testSight() {
-        func picture(_ width: Int, _ height: Int, red: CGRect? = nil) -> CGImage {
+        func picture(_ width: Int, _ height: Int, red: CGRect...) -> CGImage {
             let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                     space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             context.setFillColor(gray: 1, alpha: 1)
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            if let red {
-                context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
-                // Core Graphics draws from the bottom left. A place in a picture is measured from the top left.
-                context.fill(CGRect(x: red.minX, y: CGFloat(height) - red.maxY, width: red.width, height: red.height))
-            }
+            context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+            // Core Graphics draws from the bottom left. A place in a picture is measured from the top left.
+            for red in red { context.fill(CGRect(x: red.minX, y: CGFloat(height) - red.maxY, width: red.width, height: red.height)) }
             return context.makeImage()!
         }
         // A window of 1500 by 800 points at two pixels a point. A control of 20 points near its top right corner lights up.
@@ -5008,6 +5039,10 @@ struct StoppedWork {
         precondition(Sight.changed(plain, lit, near: cut) && !Sight.changed(plain, plain, near: cut))
         let cursor = picture(3000, 1600, red: CGRect(x: 100, y: 1400, width: 4, height: 40))
         precondition(!Sight.changed(plain, cursor, near: far) && !Sight.changed(plain, cursor, near: cut), "A text cursor counted as a change")
+        // A page that loads shows a bar across its top while the text cursor blinks further down. A digit there is something else.
+        let bar = CGRect(x: 0, y: 200, width: 900, height: 5)
+        precondition(!Sight.altered(plain, picture(3000, 1600, red: bar, CGRect(x: 700, y: 400, width: 4, height: 40))), "Two lines counted as something else")
+        precondition(Sight.altered(plain, picture(3000, 1600, red: bar, CGRect(x: 700, y: 400, width: 9, height: 14))), "A digit did not count")
         // Something large appearing far from the place is a change too.
         precondition(Sight.changed(plain, picture(3000, 1600, red: CGRect(x: 0, y: 0, width: 400, height: 300)), near: cut))
         precondition(Sight.changed(plain, picture(2000, 1600), near: cut), "A window that changed its size did not count as changed")

@@ -1423,10 +1423,12 @@ test("words that lean on the request before them carry it on, and are no command
   const results = { kind: "browser", target: "https://www.google.com/travel/flights?q=Flights%20to%20rome" } as const;
   const cheapest = "which one is the cheapest", both = "find flights to rome\nThe person then said: " + cheapest;
   let plans = 0;
-  const onPage = (shown: number, site: string, workedIn?: string) => resolveMasterRequest(cheapest, settings, flights, { rank: async () => undefined,
+  const onPage = (shown: number, site: string, workedIn?: string, linked?: string) => resolveMasterRequest(cheapest, settings, flights, { rank: async () => undefined,
     jev: jev({ follows: 0.9, shown }, { family: "think" }), plan: async () => { plans++; return { steps: [{ kind: "operate", target: safari.id, goal: "x" }] }; } },
-    undefined, results, [safari], workedIn, undefined, undefined, [], undefined, undefined, { front: "Safari", browser: safari.id, site });
+    undefined, results, [safari], workedIn, undefined, undefined, [], undefined, undefined, { front: "Safari", browser: safari.id, site, linked });
   assert.deepEqual(await onPage(0.9, "www.google.com"), { request: both, steps: [{ kind: "operate", target: safari.id, goal: both }] });
+  // That page can be one behind the page Bob opened, such as a result of the search.
+  assert.deepEqual(await onPage(0.9, "shop.example", safari.id, "https://shop.example/flights"), { request: both, steps: [{ kind: "operate", target: safari.id, goal: both }] });
   assert.equal(plans, 0);
   await onPage(0.1, "www.google.com");
   await onPage(0.9, "shop.example");
@@ -2122,12 +2124,18 @@ test("a search with a dedicated site starts with its empty page, then keeps the 
   }
   const request = "search for direct flights to Dublin from Lisbon in October, three adults and one child for two weeks";
   assert.equal((await ask(request, false, noModel, true)).steps, undefined);
-  const result = await ask(request, false, { ...noModel, jev: jev({ fits: 0.92, "value.from": "Lisbon", "value.to": "Dublin" }) });
-  assert.deepEqual(result.steps, [
-    { kind: "browser", target: page + "?q=Flights%20from%20Lisbon%20to%20Dublin" },
-    { kind: "operate", target: browser, goal: request },
-  ]);
-  const unsure = await ask("find a flight to Dublin", false, { ...noModel, jev: jev({ fits: 0.92 }) });
+  // The site reads all of it from one sentence, which the planning model writes. Without one its page opens with the places Jev read.
+  const words = { fits: 0.92, "value.from": "Lisbon", "value.to": "Dublin" };
+  const sentence = "nonstop flights from Lisbon to Dublin on October 15 2027 returning October 29 2027 for 3 adults and 1 child";
+  for (const [answer, address] of [[{ reply: sentence }, page + "?q=" + encodeURIComponent(sentence)], [{ reply: "" }, page + "?q=Flights%20from%20Lisbon%20to%20Dublin"],
+    [{ steps: [] }, page + "?q=Flights%20from%20Lisbon%20to%20Dublin"]] as const) {
+    const prompts: string[] = [];
+    const result = await ask(request, false, { ...noModel, jev: jev(words), plan: async (_: unknown, prompt: string) => { prompts.push(prompt); return answer; } });
+    assert.deepEqual(result.steps, [{ kind: "browser", target: address }, { kind: "operate", target: browser, goal: request }]);
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0], /"request":"search for direct flights to Dublin.*"today":"[A-Z][a-z]+day \d{4}-\d\d-\d\d \d\d:\d\d"/);
+  }
+  const unsure = await ask("find a flight to Dublin", false, { ...noModel, jev: jev({ fits: 0.92 }), plan: async () => ({ reply: "" }) });
   assert.equal(unsure.steps?.[0].target, page);
   assert.equal(unsure.steps?.at(-1)?.goal, "find a flight to Dublin");
 });

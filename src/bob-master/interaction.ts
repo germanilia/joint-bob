@@ -6,6 +6,7 @@ import type { askPlanner, Check, checkCandidate } from "./providers.js";
 import type { AskJev } from "./driver.js";
 import { answeredBy, callsOff, movesBySight, pressed, pressedNames, spent, whichAnswer } from "./sight.js";
 import { answersLast, appAsks } from "./window-commands.js";
+import { today } from "./calendar.js";
 
 const label = z.string().min(1).max(320);
 // The most actions that one answer of the planning model may add to its first.
@@ -935,13 +936,6 @@ function extendsText(value: string, { more }: Interaction["controls"][number], {
   if (text === undefined || more !== heldText) return false;
   const all = entered(value, holding), next = plain(all), now = plain(text);
   return next !== now && next.includes(now) && linksOf(text).every(link => linksOf(all).includes(link));
-}
-
-// The day and the time on this Mac, written the way a date field shows them: "Sunday 2026-12-20 12:34".
-export function today(now = new Date()) {
-  const two = (part: number) => String(part).padStart(2, "0");
-  return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][now.getDay()] + " " +
-    now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate()) + " " + two(now.getHours()) + ":" + two(now.getMinutes());
 }
 
 // What Bob can write into a date or time field: a date, a time, or both, with or without the weekday the field shows.

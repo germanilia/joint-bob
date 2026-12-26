@@ -7,7 +7,7 @@ import { appAliases, appRoutines, calendarCommands, calendarOf, chord, linkSchem
 import { browsers, drive, leansOn, looksUp, mediaPrefix, saidValues, searchedSite, searchPage, standardRoutines, type AskJev, type Drive } from "./driver.js";
 import { doingQuestion, folders, goesOnQuestion, heldQuestion, hereQuestion, linksQuestion, needsPageQuestion, nextWordsQuestion, panes, settingsPageQuestion, settingsWorkQuestion, theirPanes, unfinishedQuestions, thresholds, wholeQuestion, windowValues, type App, type JevQuestion, type Routine } from "./driver-questions.js";
 import { GOOGLE_REALTIME_MODELS } from "./google-realtime.js";
-import { calendarRequest, periodIn, periodOf, type Period } from "./calendar.js";
+import { calendarRequest, periodIn, periodOf, today, type Period } from "./calendar.js";
 import { dictatedFields, dictation, sendsNow, withEnd } from "./dictation.js";
 import { drawingCommand, shows, type Drawn } from "./drawing-commands.js";
 import { answersLast, closedLast, closes, dropsNothing, titled, windowCommands } from "./window-commands.js";
@@ -279,6 +279,18 @@ export function rememberMasterWorkflow(settings: MasterSettings, name: string, s
 
 // Where a kept flow takes words of the request: `{{name}}`, or `{{^name}}` for the same words with a capital first.
 export const slotMark = /\{\{(\^?)([a-z]+)\}\}/g;
+
+// A search with all its parts as one sentence, for a site that reads such a sentence from its address and shows the results at once. In the form of that
+// page a model takes half a minute for two dates and four travellers. Without an answer the form opens with what Jev read.
+async function inOneSentence(request: string, example: string, planner: ProviderConfig, plan: typeof askPlanner, signal?: AbortSignal) {
+  const prompt = "A website reads what to look for from one English sentence. Write that sentence for `request` into \"reply\", built like `example` and in its order. Say each part only "
+    + "when the request gives it: without a place to start from there is no \"from\". Leave out what the example has no part for, such as a time of day or a price. A date is written in full, as the example has it: work it out from "
+    + "`today`, the day and the time now, always as a day to come. The middle of a month is its 15th, and a stay of two weeks from the 15th ends on the 29th. Adults and children are "
+    + "counted apart: the numbers of the request stand as they are, and where it gives none, as in “me and my wife”, you count them, here 2 adults. Only a flight the request wants direct is a nonstop one. Without a place to go to, reply with an empty text.\n" + JSON.stringify({ request, example, today: today() });
+  const patience = AbortSignal.timeout(5_000);
+  try { return z.object({ reply: z.string().trim().max(300) }).parse(await plan(planner, prompt, signal ? AbortSignal.any([signal, patience]) : patience, false, undefined, undefined, "reply")).reply; }
+  catch { signal?.throwIfAborted(); return ""; }
+}
 
 // A step with each of its texts that may hold words of a request changed by `change`: what a page is searched for,
 // the goal of a task, what is typed, and the name of a control that is named after such words.
@@ -1333,7 +1345,7 @@ export interface MacState {
   site?: string;
   // The page in front in that browser is Joint Bob's own.
   bobPage?: boolean;
-  // The page that came up last from work in another app, such as a link in a message. No model gets its address.
+  // The page that Bob's work ended on last, such as a link in a message or a result of a search. No model gets its address.
   linked?: string;
   // Asked while the person may still be speaking: only a whole plan counts, and nothing starts early.
   ahead?: boolean;
@@ -2237,7 +2249,9 @@ export async function resolveMasterRequest(
           return opened ? {} : { destination: browserStep(form.home, places.browser) };
         }
         if (config.planner.provider !== "local") {
-          const page = form.page(words);
+          const { sentence } = form, plan = services?.plan ?? (await import("./providers.js")).askPlanner;
+          const written = sentence && await inOneSentence(text, sentence.example, config.planner, plan, signal);
+          const page = written ? sentence!.page(written) : form.page(words);
           const usePage = form.current && lastBrowser?.target === page;
           const steps: Step[] = usePage ? [] : [browserStep(page, places.browser)];
           steps.push({ kind: "operate", target: mac.browser, goal: text });
@@ -2305,7 +2319,9 @@ export async function resolveMasterRequest(
   // The user can name a website's home even while the browser is on a different page of that site.
   const home = /\b(?:open|go (?:back )?to|navigate to|visit) (?:the )?(?:(?:home(?: ?page)?|website) (?:of|for) (?:the )?)?([^,;.!?]+?)(?:'s)?(?: home(?: ?page)?)?(?:[, ]+(?:and|then) (.+))?$/i.exec(text);
   // The rules may read the whole request as one search page: "go to YouTube and search for dogs".
-  const searched = steps?.length === 1 && steps[0].kind === "browser" ? URL.parse(steps[0].target)?.searchParams : undefined;
+  const pageAsked = steps?.length === 1 && steps[0].kind === "browser" ? steps[0].target : undefined;
+  // An address in the request itself is a page to open, whatever words follow its "?".
+  const searched = pageAsked && !requestedWebsites(text).some(step => step.target === pageAsked) ? URL.parse(pageAsked)?.searchParams : undefined;
   const term = searched?.get("q") ?? searched?.get("search_query") ?? "";
   const command = normalize(text);
   // "Mail it to Dana" names no app, though one is called Mail. A mail app that is open takes the email then.
@@ -2592,7 +2608,7 @@ export async function resolveMasterRequest(
       // request must go through navigation even when the browser already owns the current window.
       const navigate = /\b(?:go (?:back )?to|navigate to|visit|open (?:the )?(?:home ?page|website))\b/i.test(text);
       const samePage = shown && !outcome!.text.startsWith("Stopped:") && !navigate && (!lastApp || lastApp === mac.browser) && front?.id === mac.browser
-        && opened !== undefined && opened.target !== "default" && new URL(opened.target).hostname === mac.site;
+        && opened !== undefined && opened.target !== "default" && new URL(mac.linked ?? opened.target).hostname === mac.site;
       if (front && ((!front.browser && front.id === lastApp) || samePage) && !namesAnotherApp(front.id) && config.planner.provider !== "local") {
         return { ...(whole ? { request: whole } : {}), steps: [{ kind: "operate", target: front.id, goal: whole ?? text }] };
       }

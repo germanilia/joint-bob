@@ -7,7 +7,8 @@ import { resolveDataDirectory } from "../src/data-directory.js";
 import { test } from "node:test";
 import { masterSettings, saveMasterSettings, masterSettingsSchema, rememberMasterWorkflow, resolveMasterRequest } from "../src/bob-master/core.js";
 import type { AskJev } from "../src/bob-master/driver.js";
-import { decideInteraction, interactionSchema, plannerKey, today } from "../src/bob-master/interaction.js";
+import { today } from "../src/bob-master/calendar.js";
+import { decideInteraction, interactionSchema, plannerKey } from "../src/bob-master/interaction.js";
 import { normalizeStructuredArgs } from "../src/bob-master/schemas.js";
 
 const target = "com.example.sketchbook";

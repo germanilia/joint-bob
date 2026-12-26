@@ -165,3 +165,10 @@ export function calendarRequest(text: string, names: string[], weekStart = 1, no
     if (period) return { period, about: ofCalendar.test(whole), bare: numberAlone.test(said), asks: asking.test(whole) };
   }
 }
+
+// The day and the time on this Mac, written the way a date field shows them: "Sunday 2026-12-20 12:34".
+export function today(now = new Date()) {
+  const two = (part: number) => String(part).padStart(2, "0");
+  return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][now.getDay()] + " " +
+    now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate()) + " " + two(now.getHours()) + ":" + two(now.getMinutes());
+}

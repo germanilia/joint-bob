@@ -68,6 +68,12 @@ test("ordinary app requests and web searches keep their named destination", asyn
   assert.equal((await plan("Search for team sports on YouTube")).steps?.[0].kind, "browser");
 });
 
+test("an address in full opens as it stands, whatever words follow its question mark", async () => {
+  for (const address of ["https://boats.example/search?q=a%20ferry%20from%20the%20north%20harbour%20to%20the%20island", "https://boats.example/harbour?q=12345678901234567890"]) {
+    assert.deepEqual((await plan("Open " + address)).steps, [{ kind: "browser", target: address }]);
+  }
+});
+
 test("a sentence that ends with a project or a team is no order to open one", async () => {
   const left = { plan: async () => ({ reply: "Left to the planning model." }), rank: async () => assert.fail("unexpected ranking") };
   for (const text of ["And tell him it's for the school project.", "Email the report to the team", "Say hi to the team", "Please send it to the marketing team", "Write a note about the project", "Summarize this conversation",

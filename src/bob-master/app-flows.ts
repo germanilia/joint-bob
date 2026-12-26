@@ -88,6 +88,8 @@ export const flowTopicSchema = z.strictObject({
   // A specialist search and other topics offering it. The words nominate a candidate, Jev checks the intent.
   search: z.strictObject({
     terms: z.array(spoken).min(1), action: z.string().trim().min(1).max(200), alternatives: z.array(slug),
+    // The page that reads a whole search from one sentence, and such a sentence with every part the site knows.
+    sentence: z.strictObject({ page: template, example: z.string().trim().min(1).max(200) }).optional(),
   }).optional(),
   // A calendar: its commands, or the address of its page for a {{view}} and a date.
   calendar: z.union([calendarCommands, z.strictObject({ page: template })]).optional(),
@@ -251,7 +253,7 @@ function namedIn(text: string, all: FlowTopic[]): Set<FlowTopic> {
 
 // "… in Chrome" says where a page opens. It is no part of what is asked of the website.
 const browsers = "(?:(?:my|the) )?(?:google chrome|chrome|safari|firefox|edge|brave|(?:default |web )?browser)";
-const inBrowser = new RegExp("^(?:in|on|using) " + browsers + ",? |,? (?:in|on|using|with) " + browsers + "$", "i");
+const inBrowser = new RegExp("^(?:in|on|using) " + browsers + ",? |,? (?:in|on|using|with) " + browsers + "$", "i"), browserName = new RegExp("^" + browsers + "$", "i");
 
 // A menu path as the Mac compares it: no invisible marks, no ellipsis, plain apostrophes, any case.
 const titled = (path: string) => path.split(" → ").map(part => part.replace(/\p{Cf}/gu, "").trim().replace(/\s*(?:…|\.\.\.)$/, "")
@@ -466,8 +468,10 @@ export function matchFlow(request: string, context: FlowContext, topics?: FlowTo
   if (!quick(text)) return;
   const all = library(topics), spoken = heardIn(text);
   const rests = new Map([...namedIn(text, all)].map(topic => [topic, withoutApp(asked(topic, text), topic)]));
-  // A request that says which app it is for is for no other: "play it on YouTube" with Spotify in front.
-  const placed = [...rests.values()].some(rest => rest.where.length > 0);
+  // A request that says which app it is for is for no other: "play it on YouTube" with Spotify in front. "The Wikipedia page about ferries in Chrome"
+  // is for the website all the same.
+  const opensIn = inBrowser.test(text) && [...rests.keys()].some(topic => topic.sites.length > 0);
+  const placed = [...rests].some(([topic, rest]) => rest.where.length > 0 && !(opensIn && browserName.test(topic.app)));
   let best: { rank: number; match: FlowMatch; topic: FlowTopic } | undefined, tied = false;
   for (const topic of all) {
     const said = asked(topic, text);
@@ -623,8 +627,10 @@ export function searchSite(request: string, context: FlowContext) {
   if (!home) return;
   const flow = selected.flows.find(item => item.ask && item.steps.some(step => "work" in step)
     && phrasesOf(item).some(phrase => phrase.needs.every(group => group.some(word => words.has(word)))));
+  const sentence = selected.search?.sentence;
   return {
     home, current: selected === current, action: "On " + selected.app + ", " + search.action, asks: flow?.ask ?? {},
+    ...(sentence ? { sentence: { example: sentence.example, page: (words: string) => sentence.page.replace("{{input}}", encodeURIComponent(words)) } } : {}),
     page(values: Record<string, string>) {
       if (!flow || !Object.keys(flow.ask!).every(name => values[name])) return home;
       const step = build(selected, flow, values, placeOf(selected, context), context, request)?.steps[0];

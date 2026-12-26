@@ -9,7 +9,11 @@ description: Google Flights — look up flights to a place or between two places
   "search": {
     "terms": ["flight", "flights", "airfare", "airfares"],
     "action": "Find available passenger flights for a trip on a flight search site, applying the requested route, dates, travelers and preferences.",
-    "alternatives": ["skyscanner", "kayak", "expedia"]
+    "alternatives": ["skyscanner", "kayak", "expedia"],
+    "sentence": {
+      "page": "https://www.google.com/travel/flights?q={{input}}",
+      "example": "nonstop business class flights from Oslo to Rome on March 15 2027 returning March 29 2027 for 2 adults and 1 child"
+    }
   },
   "flows": [
     {"id": "home", "say": "Open the flight search page", "phrases": ["[show|open|go to] (home|home page|start page)"], "steps": [{"page": "https://www.google.com/travel/flights"}], "front": false},

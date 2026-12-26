@@ -148,6 +148,11 @@ test("a website's flows open its pages, in the browser the request names", () =>
     { kind: "operate", target: "com.google.Chrome", goal: "search Films for old westerns & more in Chrome" }]);
   // Work in the page needs a browser Bob can work in.
   assert.equal(find("search Films for old westerns", at([])), undefined);
+  // The browser's own topic takes no request for a website, whatever stands before its name.
+  const article = { kind: "browser", target: "https://en.wikipedia.org/w/index.php?search=ferries", browser: "chrome" }, chrome = { id: "com.google.Chrome", name: "Google Chrome", active: false };
+  for (const words of ["Open the Wikipedia page about ferries in Chrome", "Show me the Wikipedia article on ferries in Google Chrome", "In Chrome, open the Wikipedia entry for ferries"]) {
+    assert.deepEqual(matchFlow(words, at([chrome], { browser: "chrome", works: chrome.id }))?.steps, [article], words);
+  }
   // A web app with an address of its own on every Mac is in front when the Mac says its page is.
   assert.equal(find("show members", at([], { front: "Safari", page: "Films Club" }))?.name, "Films Club · Show the members");
   assert.equal(find("show members", at([], { front: "Safari" })), undefined);

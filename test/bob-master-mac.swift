@@ -506,6 +506,8 @@ final class Meeting: NSView {
     let status = NSTextField(labelWithString: "Ready")
     let toggle = NSButton(checkboxWithTitle: "Compact layout", target: nil, action: nil)
     let submit = NSButton(title: "Save draft", target: nil, action: nil)
+    let news = NSTextField(labelWithString: "No news")
+    var looks = 0
     let bridge = MasterBridge(node: CommandLine.arguments[1], script: CommandLine.arguments[2],
                               dataDirectory: CommandLine.arguments[3])
     var desktop = Desktop(bobURL: URL(string: "http://localhost")!, allowedApps: [], allowAllApps: true)
@@ -1032,6 +1034,29 @@ final class Meeting: NSView {
         precondition(place() == first, "The unnamed list did not go back up: \(first), now \(place())")
         list.removeFromSuperview()
         try await verifyScroll()
+        try await verifyCircle()
+    }
+
+    // A press that always leads back to the same view is made once. The model hears so when it chooses the press again, and at the third time the person does.
+    @objc func lookForNews() {
+        looks += 1
+        news.stringValue = "Looking…"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.news.stringValue = "No news" }
+    }
+    func verifyCircle() async throws {
+        let button = NSButton(title: "Look again", target: self, action: #selector(lookForNews))
+        button.frame = NSRect(x: 330, y: 60, width: 150, height: 28)
+        news.frame = NSRect(x: 330, y: 100, width: 150, height: 28)
+        for view in [button, news] as [NSView] { window.contentView!.addSubview(view) }
+        do {
+            _ = try await run("In \(appName), find out what is new")
+            throw MasterError("Bob did not notice that it went in a circle")
+        } catch let error as MasterError {
+            precondition(error.message.hasPrefix("I keep coming back to the same place after “Look again”"), error.message)
+        }
+        precondition(looks == 1, "Bob pressed “Look again” \(looks) times")
+        button.removeFromSuperview()
+        news.removeFromSuperview()
     }
 
     // The spoken command goes one page, also in a pane whose first part is a single line, and knows where it ends.

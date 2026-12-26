@@ -227,6 +227,11 @@ function choose({ goal, site, controls, completed, before }: Snapshot) {
     assert.deepEqual(completed.map(({ label }) => label), ["Subject", "Unlabeled text area", "Unlabeled text area", "Subject"]);
     return { kind: "done", reply: "Verified" };
   }
+  if (goal.includes("find out what is new")) {
+    if (controls.some(c => c.label === "Looking…")) return { kind: "wait" };
+    // This model takes no notice of what it is told.
+    return { kind: "press", index: controls.find(c => c.label === "Look again")!.index };
+  }
   if (goal.includes("pick a colour")) {
     if (!completed.length) return { ...named("set", "Colour"), value: "Teal" };
     if (completed.length > 1) return { kind: "done", reply: "Verified" };
@@ -532,6 +537,10 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         for (const [words, done] of Object.entries(decisions[scenario] ?? {})) assert.deepEqual(calls.filter(c => c.goal.includes(words)).map(c => c.completed.length), done, scenario + ": " + words);
       }
       if ((chosen ?? all).includes("form")) assert.deepEqual(calls.filter(c => c.goal.endsWith("Green")).map(c => c.completed.length), [2]);
+      if ((chosen ?? all).includes("ways")) {
+        const circle = calls.filter(c => c.goal.includes("find out what is new") && c.completed.length && !c.controls.some(control => control.label === "Looking…"));
+        assert.deepEqual(circle.map(c => c.before?.filter(line => line.startsWith("“Look again” was used in this very window before")).length ?? 0), [0, 1, 2]);
+      }
       if ((chosen ?? all).includes("browser")) await checkWorkbooks(stdout);
     } finally {
       saveMasterSettings(original);

@@ -135,7 +135,7 @@ struct Step: Codable, Equatable {
         guard ["press", "click", "confirm"].contains(kind), !Self.tabRoles.contains(role) else { return nil }
         // Clearing a search filter only changes the view, and a key that is called just "Clear" or "All Clear", as on a
         // calculator, empties what was typed. Clearing data still requires permission.
-        if name.lowercased().contains(#/^(?:all )?clear$|(?:^| → )filters? → clear (?:all|filters?)$/#) { return nil }
+        if name.lowercased().contains(#/^(?:all )?clear$|(?:^| → )(?:filters? → clear (?:all|filters?)|clear (?:all )?(?:your )?filters?)$/#) { return nil }
         return Self.commitFamily(name)
     }
 
@@ -796,9 +796,12 @@ struct Part {
     }
 
     static func searchQuery(_ url: URL) -> String? {
-        guard let site = searchSite(url) else { return nil }
-        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQueryItems?
-            .first { $0.name == (site == "YouTube" ? "search_query" : "q") }?.value?
+        searchSite(url).flatMap { words(of: url, under: $0 == "YouTube" ? "search_query" : "q") }
+    }
+
+    // The words an address hands its page under a name.
+    static func words(of url: URL, under name: String) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQueryItems?.first { $0.name == name }?.value?
             .replacingOccurrences(of: "+", with: " ").removingPercentEncoding
     }
 
@@ -889,6 +892,8 @@ struct Part {
         let query = Self.searchQuery(url)
         let action: String
         if let site, let query { action = "Opened a search on \(site) for “\(query)”" }
+        // The planning model hears this, and so knows what stands in the page's form already.
+        else if let asked = Self.words(of: url, under: "q"), !asked.isEmpty { action = "Opened \(host) for “\(asked)”" }
         else { action = "Opened \(host)" }
         if let (used, went) = try await useFrontTab(url, step: step, after: previous) {
             reused(used)

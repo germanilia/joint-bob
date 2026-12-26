@@ -109,7 +109,8 @@ struct Sight {
     // Whether two pictures of a window show something else.
     static func differs(_ one: CGImage, _ other: CGImage) -> Bool { difference(whole(one), whole(other)) > noise }
 
-    // Whether a person would find anything else in the second picture, down to one digit. A text cursor that blinks is a mere line and does not count.
+    // Whether a person would find anything else in the second picture, down to one digit. A mere line does not count, such as a text cursor that
+    // blinks or a bar that shows how far a page has loaded, and neither do several of them one below the other.
     static func altered(_ one: CGImage, _ other: CGImage) -> Bool {
         guard one.width == other.width, one.height == other.height, let first = canvas(one, width: one.width, height: one.height),
               let second = canvas(other, width: one.width, height: one.height), let a = first.data, let b = second.data else { return true }
@@ -119,12 +120,13 @@ struct Sight {
             let at = pixel * 4
             if abs(Int(one[at]) - Int(two[at])) > 24 || abs(Int(one[at + 1]) - Int(two[at + 1])) > 24 || abs(Int(one[at + 2]) - Int(two[at + 2])) > 24 {
                 let (column, row) = (pixel % width, pixel / width)
+                if top < 0 || row > bottom + 5 { (left, right, top) = (column, column, row) }
                 (left, right, bottom) = (min(left, column), max(right, column), row)
-                if top < 0 { top = row }
+                if right - left > 5 && bottom - top > 5 { return true }
             }
             pixel += 1
         }
-        return right - left > 5 && bottom - top > 5
+        return false
     }
 
     // The columns of a picture of one line that hold no ink, as runs from left to right.

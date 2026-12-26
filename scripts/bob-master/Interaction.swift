@@ -2476,6 +2476,14 @@ extension Desktop {
         // What the planning model saw last, for an app that lists nothing of what it shows.
         // `decidedOn` is the look at the window that the last moves were decided on.
         var seen: Seen?, decidedOn: Seen?, bySight = false, detail: Interaction.Detail?, rounds: [(moves: [Move], shot: CGImage)] = [], circles = 0
+        // What the planning model chose and Bob did, with the window as it was then.
+        var trodden: [(kind: String, index: Int, value: String?, controls: [AppControl], shot: CGImage?)] = []
+        // The same action from the same window leads to the same end. The model hears that twice, and then the person does.
+        func wentAround(after what: String, _ told: String) throws {
+            circles += 1
+            guard circles < 3 else { throw MasterError("I keep coming back to the same place after “\(what)”. Look at the app and tell me how to go on.") }
+            before.append(told + " What came up after that says why. Take another way, or tell the person what is in the way.")
+        }
         // The person's answer counts only while Bob may still work in the app with the same models.
         func confirm(_ action: Step) async throws -> Bool {
             guard await approve(action) else { return false }
@@ -2517,8 +2525,8 @@ extension Desktop {
                 before.append("The person took over in this window for a while. What they entered or did there stands: go on from the window as it is now.")
             }
             let decision: AppDecision
-            // The action of the kept route that this decision repeats.
-            var kept: RouteAction? = nil
+            // The action of the kept route that this decision repeats, and whether the planning model chose it on this very look.
+            var kept: RouteAction? = nil, chosen = false
             if let action = next(of: &follow, in: snapshot, after: acted, target: target, goal: goal) {
                 decision = action
             } else if let action = replay.first?.resolve(snapshot.controls, value: task.value) {
@@ -2609,7 +2617,7 @@ extension Desktop {
                 guard var choice = response.decision else { throw MasterError("No action returned.") }
                 // Every action the planner chose carries its mark, so the route Bob keeps says where to ask again.
                 choice.irreversible = choice.irreversible ?? false
-                decision = choice
+                (decision, chosen) = (choice, true)
                 follow = (choice.then ?? []).compactMap { then in
                     guard let index = then.index, snapshot.controls.indices.contains(index) else { return nil }
                     return FollowUp(decision: then, control: snapshot.controls[index], element: snapshot.elements[index], listed: snapshot.controls)
@@ -2767,11 +2775,8 @@ extension Desktop {
             if decision.kind == "moves" {
                 guard let moves = decision.moves, let seen, let first = moves.first else { throw invalid }
                 (bySight, acted) = (true, nil)
-                // The same moves from the same window lead to the same end. The model hears that once.
                 if rounds.contains(where: { round in round.moves.count == moves.count && zip(round.moves, moves).allSatisfy { $0.repeats($1) } && !Sight.altered(round.shot, seen.shot) }) {
-                    circles += 1
-                    guard circles < 3 else { throw MasterError("I keep coming back to the same place after “\(first.what)”. Look at the app and tell me how to go on.") }
-                    before.append("These moves were made in this very window before and led back to it: \(moves.map(\.told).joined(separator: "; ")). What came up after them says why. Take another way, or tell the person what is in the way.")
+                    try wentAround(after: first.what, "These moves were made in this very window before and led back to it: \(moves.map(\.told).joined(separator: "; ")).")
                     continue
                 }
                 rounds.append((moves, seen.shot))
@@ -2789,6 +2794,15 @@ extension Desktop {
             }
             guard let index = decision.kind == "find" ? -1 : decision.index, index < 0 || snapshot.controls.indices.contains(index) else { throw invalid }
             let control = index < 0 ? .init(role: "Sight", label: decision.value ?? "", actions: [], state: nil) : snapshot.controls[index]
+            if chosen, index >= 0 {
+                let same = trodden.filter { $0.kind == decision.kind && $0.index == index && $0.value == decision.value && $0.controls == snapshot.controls }
+                // A picture can change where the list does not, as with the next photo of an album. A page with moving pictures always does.
+                if same.count > 7 || same.contains(where: { before in before.shot.flatMap { old in (seen?.shot).map { !Sight.altered(old, $0) } } ?? true }) {
+                    try wentAround(after: control.label, "“\(control.label)” was used in this very window before and led back to it.")
+                    follow.removeAll()
+                    continue
+                }
+            }
             var next: AppWindow
             var attempt: Interaction.Attempt
             do {
@@ -2865,6 +2879,11 @@ extension Desktop {
                         next = try await observe(target, visual: visual)
                     }
                 }
+            }
+            if chosen, index >= 0, attempt.changed {
+                trodden.append((decision.kind, index, decision.value, snapshot.controls, seen?.shot))
+                // A picture of a large window takes 20 MB.
+                if trodden.count > 8 { trodden[trodden.count - 9].shot = nil }
             }
             if attempt.changed { attempt.recordChanges(from: snapshot.controls, to: next.controls) }
             completed.append(attempt)
