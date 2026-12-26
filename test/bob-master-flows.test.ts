@@ -109,6 +109,10 @@ test("a flow Bob learned runs for a new request, with the words Jev or the plann
     { finished: 0.95 });
   assert.deepEqual((await ask(withJev, { ...local, jev: picked }, undefined, notes)).steps, filled);
   assert.equal(notes.at(-1), "A flow Bob learned, chosen by Jev: " + described.say);
+  // Such a flow goes on with the whole request in its window. The planning model may add that work once more, and it is done once.
+  const again = jev({ routine: "In Canvas: " + described.say, ["fits." + id]: 0.9, ["flow." + id + ".recipient"]: "Tom Baker", ["flow." + id + ".subject"]: "the summer picnic" }, { family: "think" });
+  const twice = async () => ({ steps: [{ kind: "operate", target: app.id, goal: "Send the card" }] });
+  assert.deepEqual((await ask(withJev, { ...local, jev: again, plan: twice as typeof local.plan })).steps, filled);
   // Without Jev the planning model names the flow and copies the values from the request.
   const named = { steps: [{ kind: "flow", id, values: { recipient: "Tom Baker", subject: "the summer picnic" } }] };
   let prompt = "";
@@ -138,6 +142,25 @@ test("a flow Bob learned runs for a new request, with the words Jev or the plann
     assert.match(prompt, /"request":"in canvas, send a card/);
     assert.doesNotMatch(prompt, /"id":"learned-/);
   }
+});
+
+test("a command on the way Bob learned is no step of its own beside it", async () => {
+  const editor = { id: "com.apple.TextEdit", name: "TextEdit", active: false }, request = "write two lines about the tide in a new TextEdit document";
+  const route = [{ kind: "inspectMenu", role: "AXMenuBarItem", label: "File" }, { ...press("File → New"), role: "AXMenuItem" }];
+  const learned = { name: "Write a text in a new document", slots: {}, steps: masterStepsSchema.parse([{ kind: "operate", target: editor.id, goal: request, partial: true, route }]) };
+  const planned = async (...order: string[]) => {
+    const plan = (async (_config, prompt) => {
+      const built = /"id":"([^"]+)","does":"[^"]*Create a new document"/.exec(prompt)![1];
+      const steps = { way: { kind: "flow", id: "learned-0", values: {} }, new: { kind: "flow", id: built, values: {} }, work: { kind: "operate", target: editor.id, goal: request }, open: { kind: "open", target: "TextEdit" } };
+      return { steps: order.map(name => steps[name as keyof typeof steps]) };
+    }) as typeof local.plan;
+    return (await resolveMasterRequest(request, settings, [], { ...local, plan }, undefined, undefined, [editor, other], undefined, undefined, undefined, [learned], undefined, undefined, { front: "Finder" })).steps;
+  };
+  // The model gives the parts of that way again, measured with gemini-4-live: the text stood in two documents, or an empty one was left over.
+  for (const order of [["way", "new", "work"], ["way", "open", "work"], ["way", "open", "new", "open", "work"], ["way", "new"], ["new", "way"], ["way", "work"], ["way", "open", "way"]]) {
+    assert.deepEqual(await planned(...order), learned.steps, order.join(", "));
+  }
+  assert.deepEqual((await planned("open", "way", "open", "work"))!.map(step => step.kind), ["open", "operate"]);
 });
 
 test("only what is right for another request is kept, and every word of it is checked", async () => {

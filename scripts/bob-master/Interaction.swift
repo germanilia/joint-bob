@@ -334,6 +334,13 @@ struct Interaction: Encodable {
         }
     }
     var texts: [Reading]? = nil
+    // What a box over the window asks the person and the buttons that answer it, by their places in the list. `fills` takes what is in its fields.
+    struct Box: Encodable {
+        let question: Int
+        let answers: [Int]
+        let fills: Int?
+    }
+    var box: Box? = nil
     let appName: String?
     struct Attempt: Encodable {
         let kind, label: String
@@ -453,6 +460,8 @@ struct AppDecision: Decodable {
     let value, reply: String?
     // The planner says the action sends, deletes, pays or submits for good.
     var irreversible: Bool? = nil
+    // The app asked something, and the person's own words are this answer.
+    var answered: Bool? = nil
     // With "collect" on a web page: Bob keeps this many of the page's links, or with 0 every one the goal is about.
     var links: Int? = nil
     // The actions that follow from the same list, in order.
@@ -1169,6 +1178,24 @@ extension Desktop {
         }
     }
 
+    // The question of a box that is open, such as whether to save. A text of two words, such as “Need help?”, asks the person nothing.
+    func question(in snapshot: AppWindow) throws -> Interaction.Box? {
+        guard snapshot.menu == nil, snapshot.page == nil,
+              let box = try [snapshot.window, snapshot.dialog].compactMap({ $0 }).first(where: asksForAnswer) else { return nil }
+        let inside = snapshot.controls.indices.filter { index in
+            ["AXStaticText", "AXButton", "AXTextField"].contains(snapshot.controls[index].role)
+                && (CFEqual(box, snapshot.window) || leads(snapshot.elements[index], to: box, within: 12))
+        }
+        let asked = inside.first { index in
+            let text = snapshot.controls[index].label.trimmingCharacters(in: .whitespaces)
+            return snapshot.controls[index].role == "AXStaticText" && text.last.map({ "?？؟".contains($0) }) == true && text.split(separator: " ").count > 2
+        }
+        let answers = inside.filter { snapshot.controls[$0].role == "AXButton" && snapshot.controls[$0].actions.contains("press") }
+        guard let asked, (2...8).contains(answers.count) else { return nil }
+        let taker = inside.contains { snapshot.controls[$0].actions.contains("set") } ? try attribute(box, kAXDefaultButtonAttribute) : nil
+        return .init(question: asked, answers: answers, fills: taker.flatMap { button in answers.first { CFEqual(snapshot.elements[$0], button) } })
+    }
+
     // Where work in an app begins. A window that came up by itself, such as a list of reminders, can hold the keyboard
     // while the person's work is in the app's main window. Bob begins in the main window, unless the window with the
     // keyboard asks for an answer, as a dialog does, or the person is typing in it.
@@ -1556,6 +1583,16 @@ extension Desktop {
                "AXTextOperationReplacementString": text, "AXTextOperationSmartReplace": false,
            ] as CFDictionary, &answer) == .success { return }
         _ = AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString)
+        noticed(field)
+    }
+
+    // An app learns that a document changed when it handles an event, and text put in through Accessibility is none. TextEdit
+    // closed a new document without asking, and its text was gone. This event says that no key such as Shift is held.
+    private func noticed(_ field: AXUIElement) {
+        guard let pid = try? processID(field), let event = CGEvent(keyboardEventSource: nil, virtualKey: 56, keyDown: false) else { return }
+        event.type = .flagsChanged
+        event.flags = []
+        post(event, to: pid)
     }
 
     // The editor that holds what Bob wrote in this window, and that part of its text.
@@ -1782,6 +1819,7 @@ extension Desktop {
             }
             // A field that refuses the change, or says yes and shows none, gets the text typed as keys.
             if !shows, AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString) == .success {
+                noticed(element)
                 shows = try await settles(page: page, { try Self.holds(attribute(element, kAXValueAttribute) as? String, value) })
             }
             if !shows { try await typeOver(element, with: value, page: page) }
@@ -1877,6 +1915,7 @@ extension Desktop {
         var action = Step(kind: decision.kind, target: target, control: "\(control.role) · \(control.label)",
                           value: decision.value, ifMissing: nil, goal: goal)
         action.irreversible = decision.irreversible
+        action.answered = decision.answered
         if Step.pays(on: snapshot.page) { action.paying = true }
         if decision.kind == "set", try holdsText(element) { action.replaces = true }
         return action
@@ -2416,6 +2455,8 @@ extension Desktop {
         }
         let initialLabels = Set(snapshot.controls.map(\.label))
         var inputs = Set<String>(), replay = guiding || mail ? [] : task.route ?? []
+        // A way Bob learned can begin with the command for a new document, and the plan names it too.
+        if let command = editor?.control, replay.count > 1, replay[1].label == command { replay.removeFirst(2) }
         // What is left of the actions the planner decided on together, and the control the last action was on.
         var follow: [FollowUp] = [], acted: AXUIElement?
         // The way through a web page belongs to its website: on a page of another site the work is decided anew.
@@ -2528,6 +2569,7 @@ extension Desktop {
                     }
                 }
                 interaction.site = snapshot.page?.host
+                interaction.box = try question(in: snapshot)
                 if let previousTest, !completed.isEmpty {
                     interaction.repeatedTest = previousTest == Interaction.TestRun(target: target, site: interaction.site, completed: completed)
                 }
@@ -2790,30 +2832,39 @@ extension Desktop {
             }
             // The helper counts in UTF-16 units, and a text it typed can be longer than a kept action may hold.
             let typed = (RouteAction.typing + RouteAction.sliding + ["act"]).contains(decision.kind) ? decision.value.map { String(decoding: $0.utf16.prefix(4000), as: UTF16.self) } : nil
-            // A control that sends, deletes or pays by its own name is marked as one, whatever the planner said of it:
-            // a kept route ends before such an action.
+            // A control that sends, deletes or pays by its own name is marked as one, whatever the planner said of it, and so is the
+            // answer to a question of the app: a kept route ends before such an action.
             var pressed = Step(kind: decision.kind, target: target, control: "\(control.role) · \(control.label)",
                                value: decision.kind == "act" ? decision.value : nil, ifMissing: nil)
             if Step.pays(on: snapshot.page) { pressed.paying = true }
             if attempt.problem == nil {
                 route.append(kept ?? .init(kind: index < 0 ? "click" : decision.kind, role: control.role, label: control.label, state: control.condition,
-                                           irreversible: pressed.approvalFamily == nil ? decision.irreversible : true, value: typed, people: decision.people))
+                                           irreversible: pressed.approvalFamily == nil && decision.answered != true ? decision.irreversible : true, value: typed, people: decision.people))
                 if let value = decision.value { inputs.insert(value) }
             }
             // Closing an editor can give the keyboard to a different background window. Verify the change
             // in the window that opened the editor. Never raise it over a new dialog or an explicit switch.
             if browser == nil, !CFEqual(snapshot.window, next.window) {
-                // The one in front now can be a box that hangs in another window, and no window of its own.
-                let closed = snapshot.windows.contains { CFEqual($0, snapshot.window) } && !next.windows.contains { CFEqual($0, snapshot.window) }
-                if closed, let index = snapshot.elements.firstIndex(where: { CFEqual($0, snapshot.window) }) {
-                    attempt.closedWindow = snapshot.controls[index].label
+                // The one in front can be a box that hangs in another window, and no window of its own. "Delete" in it closes that window.
+                let hangs = !snapshot.windows.contains { CFEqual($0, snapshot.window) }
+                let closed = snapshot.windows.first { window in (hangs || CFEqual(window, snapshot.window)) && !next.windows.contains { CFEqual($0, window) } }
+                if let closed, let index = snapshot.elements.firstIndex(where: { CFEqual($0, closed) }) {
+                    attempt.closedWindow = snapshot.controls[index].label.replacingOccurrences(of: AppControl.otherWindow, with: "")
                 }
-                if closed, let sourceWindow, decision.kind != "raise", snapshot.canRaise(next.window),
+                if closed != nil, let sourceWindow, decision.kind != "raise", snapshot.canRaise(next.window),
                    next.canRaise(sourceWindow), try await !checkpoint() {
                     try await focusWorkWindow(target, returningTo: sourceWindow)
                     next = try await observe(target, visual: visual)
                 }
                 sourceWindow = next.canRaise(snapshot.window) && !snapshot.canRaise(next.window) ? snapshot.window : nil
+                // An app that quits asks about one document after the other, and the next question takes a moment to come up. Once the app is gone, no look at it succeeds.
+                if closed != nil, goal.contains(#/(?i)\b(?:quit|exit)\b/#), try question(in: snapshot) != nil {
+                    for _ in 0..<10 {
+                        if try question(in: next) != nil { break }
+                        try await Task.sleep(for: .milliseconds(150))
+                        next = try await observe(target, visual: visual)
+                    }
+                }
             }
             if attempt.changed { attempt.recordChanges(from: snapshot.controls, to: next.controls) }
             completed.append(attempt)

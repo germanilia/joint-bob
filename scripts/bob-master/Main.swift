@@ -561,6 +561,12 @@ struct StoppedWork {
         }
     }
 
+    // What to say once an app is gone that Bob worked in, as after "Quit it" and "Don't save".
+    static func closed(_ name: String, goal: String) throws -> String {
+        guard goal.range(of: #"\b(?:quit|close|exit|shut)\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { throw MasterError("\(name) closed before this was done.") }
+        return "\(name) is closed."
+    }
+
     // A run the way a saved workflow keeps it. The work in the app that takes the links comes with taking them each time,
     // see above. In a spreadsheet, which takes them as a file, such work is a step of its own.
     static func forWorkflow(_ steps: [Step], opensTables: @MainActor (String) -> Bool = Desktop.opensTables) -> [Step] {
@@ -695,6 +701,8 @@ struct StoppedWork {
             var issued: [Step] = []
             // What went wrong with quick steps that the others can do without.
             var failures: [String] = []
+            // What an app asked before its window closed or it quit.
+            var asking: AppAsks?
             let response: MasterResponse
             // A probe hears the words alone. A correction needs the interrupted task as well,
             // even when the probe already knows how to launch the named app. Words read during that task came with it.
@@ -742,6 +750,13 @@ struct StoppedWork {
                     var actual = step
                     let line: String
                     do { line = try await self.desktop(config, for: work).execute(step, after: issued.last, reused: { actual.browser = $0 }, approve: approve) }
+                    catch let asks as AppAsks {
+                        flow.note("step", step.progress, detail: asks.question, since: began)
+                        doing = ("route", "Reading the request", started)
+                        issued.append(step)
+                        asking = asks
+                        return
+                    }
                     catch let failure where step.standsAlone && !(failure is CancellationError) {
                         flow.note("step", step.progress, detail: failure.localizedDescription, since: began, failed: true)
                         doing = ("route", "Reading the request", started)
@@ -832,19 +847,25 @@ struct StoppedWork {
                     }
                     if !Step.Browser.supports(task.target), let page = pageInFront() { linked = page }
                 }
-                return try await desktop.operate(task, config: response.config, history: history, holding: setAside && taken.isEmpty ? "" : holding, taken: taken,
-                                                 before: before, after: rest.map(\.outline), usedLater: rest.contains { $0.kind == "operate" },
-                                                 editor: start, mail: start != nil && response.mail == true, overText: response.overText == true,
-                                                 typed: previous?.kind == "type" && previous?.target == task.target ? previous?.value : nil,
-                                                 bridge: bridge, approve: approve, hold: {
-                                                     self.taken = $0
-                                                     self.holding = Desktop.together($0)
-                                                     self.pageLinksAt = Step.Browser.supports(task.target) ? self.pageInFront(task.target) : nil
-                                                 },
-                                                 previousTest: response.request == nil ? nil : lastTest, tested: { tested = $0 },
-                                                 going: going, keep: { self.openWork = $0 },
-                                                 decided: { self.flow.note("route", "Decided: " + $0, detail: $1, since: $2) },
-                                                 did: { self.working?.did.append($0); inside.append($0) }) { status = $0 }
+                let app = Desktop.running(task.target)
+                do {
+                    return try await desktop.operate(task, config: response.config, history: history, holding: setAside && taken.isEmpty ? "" : holding, taken: taken,
+                                                     before: before, after: rest.map(\.outline), usedLater: rest.contains { $0.kind == "operate" },
+                                                     editor: start, mail: start != nil && response.mail == true, overText: response.overText == true,
+                                                     typed: previous?.kind == "type" && previous?.target == task.target ? previous?.value : nil,
+                                                     bridge: bridge, approve: approve, hold: {
+                                                         self.taken = $0
+                                                         self.holding = Desktop.together($0)
+                                                         self.pageLinksAt = Step.Browser.supports(task.target) ? self.pageInFront(task.target) : nil
+                                                     },
+                                                     previousTest: response.request == nil ? nil : lastTest, tested: { tested = $0 },
+                                                     going: going, keep: { self.openWork = $0 },
+                                                     decided: { self.flow.note("route", "Decided: " + $0, detail: $1, since: $2) },
+                                                     did: { self.working?.did.append($0); inside.append($0) }) { status = $0 }
+                } catch let failed as MasterError {
+                    guard let app, app.isTerminated else { throw failed }
+                    return (try Self.closed(app.localizedName ?? task.target, goal: task.goal ?? asked), task)
+                }
             }
             let read = (response.route ?? []) + steps.map { "Step: " + $0.summary } + (response.reply.map { ["Answer: " + $0] } ?? [])
             flow.note("route", response.route?.last ?? plannerLabel, detail: read.joined(separator: "\n"),
@@ -858,7 +879,7 @@ struct StoppedWork {
             // A text the person dictates can speak of all three.
             let intent = Step.intent(in: steps.contains { $0.kind == "dictate" } ? steps.compactMap(\.goal).joined(separator: ". ") : asked)
             deniedNow.formUnion(intent.deny)
-            let kinds = intent.ask.filter { !deniedNow.contains($0) }
+            let kinds = Step.upFront(intent.ask.filter { !deniedNow.contains($0) }, for: steps)
             // A built-in flow sends, deletes and buys nothing, so it starts without the question. Work in a window and
             // a command the person named can do any of the three.
             let commits = steps.contains { ["operate", "exportLinks"].contains($0.kind) || ($0.kind == "menu" && response.flow == nil) }
@@ -885,6 +906,27 @@ struct StoppedWork {
             if !steps.contains(where: \.draws) {
                 takeBack(work)
                 for drew in work.steps where drew.kind == "draw" { work.takeBack(drew) }
+            }
+            // The request can hold the answer to what an app asks, as in "quit it without saving". Otherwise the person hears the question.
+            func answer(_ asks: AppAsks, then rest: [Step]) async throws -> String {
+                guard AppAsks.answered(in: asked), response.config?.planner != nil else {
+                    // Its box stays open and comes to the front, so the next words can be the answer to it.
+                    workedIn = asks.app
+                    if let app = NSRunningApplication.runningApplications(withBundleIdentifier: asks.app).first { try? await Desktop.activate(app) }
+                    return asks.question
+                }
+                let task = Step(kind: "operate", target: asks.app, control: nil, value: nil, ifMissing: nil, goal: asked)
+                status = task.progress
+                inWindow = true
+                return try await workInside(task, then: rest).0
+            }
+            if let asking {
+                let began = Date()
+                doing = ("step", "What the app asks", began)
+                lines.append(try await answer(asking, then: Array(steps.dropFirst(issued.count))))
+                flow.note("step", "What the app asks", detail: lines.last, since: began)
+                doing = nil
+                inWindow = false
             }
             var next = 0
             for (index, step) in steps.enumerated().dropFirst(issued.count) where index >= next {
@@ -971,6 +1013,8 @@ struct StoppedWork {
                         steps = Array(steps[..<index]) + [learned]
                         lines.append(reply)
                         doneInstead = true
+                    } catch let asks as AppAsks {
+                        lines.append(try await answer(asks, then: Array(steps[(index + 1)...])))
                     } catch let failure where !(failure is CancellationError) {
                         guard let following = Step.next(after: index, in: steps) else { throw failure }
                         flow.note("step", step.progress, detail: failure.localizedDescription, since: began, failed: true)
@@ -1594,7 +1638,7 @@ struct StoppedWork {
                 flow.note("heard", "You ended the call", detail: phrase)
                 kill()
                 return
-            case .interrupt:
+            case .interrupt where !answersApp(phrase):
                 flow.note("heard", "You said stop", detail: phrase)
                 heard = TurnText()
                 draft = ""
@@ -2125,6 +2169,12 @@ struct StoppedWork {
                 }
             }
         }
+    }
+
+    // "Cancel" while nothing runs can be the answer to what an app just asked.
+    private func answersApp(_ phrase: String) -> Bool {
+        guard turn == nil, pending == nil, let last = history.last, last.role == "assistant" else { return false }
+        return VoiceCommand.offered(phrase, in: last.text)
     }
 
     // Bob's last reply was a question, so a bare yes or no answers it.
@@ -2783,7 +2833,7 @@ struct StoppedWork {
         if conversation {
             switch VoiceCommand(phrase) {
             case .end: kill(); return
-            case .interrupt:
+            case .interrupt where !answersApp(phrase):
                 recallStopped("the person said to stop.")
                 interrupt()
                 stopDrawing()
@@ -3840,6 +3890,9 @@ struct StoppedWork {
         precondition(labels.contains { $0.text.localizedCaseInsensitiveContains("Search") && $0.frame.midY < 120 },
                      "Did not locate the search label in the synthetic image")
         precondition(!labels.contains { $0.text.localizedCaseInsensitiveContains("Password") })
+        precondition(try! MasterModel.closed("Paint Shed", goal: "Quit Paint Shed\nThe person then said: Don't save it") == "Paint Shed is closed.")
+        do { _ = try MasterModel.closed("Paint Shed", goal: "Slice the plate"); preconditionFailure("An app that broke down counts as done") }
+        catch { precondition(error.localizedDescription == "Paint Shed closed before this was done.") }
         await MasterModel.verifyDrawing()
         await MasterModel.verifyDictation()
         await MasterModel.verifyWordsDuringWork(script: script.path)
@@ -4109,6 +4162,17 @@ struct StoppedWork {
         var clearing = inWindow("press", "AXButton · Clear")
         clearing.irreversible = true
         precondition(clearing.asksFirst, "A key the planner marked as final did not ask")
+        precondition(AppAsks.answered(in: "Quit Paint Shed without saving") && AppAsks.answered(in: "Close it, don't keep it") && !AppAsks.answered(in: "Quit Paint Shed"))
+        // The app's own question that the person has answered is not put to them twice. Sending and buying ask all the same.
+        var saidSo = Step(kind: "operate", target: "org.test.Paint", control: nil, value: nil, ifMissing: nil, goal: "Close this window\nThe person then said: Delete it")
+        precondition(Step.upFront(["delete", "send"], for: [saidSo]) == ["delete", "send"])
+        saidSo.answered = true
+        precondition(Step.upFront(["delete", "send"], for: [saidSo]) == ["send"])
+        for (label, asks) in [("AXButton · save → Delete", false), ("AXButton · alert → Don’t Save", false), ("AXButton · alert → Send", true), ("AXButton · alert → Buy now", true)] {
+            var chosen = inWindow("press", label)
+            chosen.answered = true
+            precondition(chosen.asksFirst == asks, label)
+        }
         for label in ["AXButton · Reserve this room", "AXButton · Fare details → Book now", "AXButton · Results → Confirm reservation",
                       "AXButton · Book now", "AXButton · Confirm reservation", "AXButton · Pay now", "AXButton · Place order"] {
             precondition(inWindow("press", label).approvalFamily == "money", label)
@@ -4522,6 +4586,9 @@ struct StoppedWork {
         precondition(MasterModel.nameToRemember("Remember that as Study time.") == "Study time")
         precondition(MasterModel.nameToRemember("Open Notes") == nil)
         precondition(VoiceCommand("Stop!") == .interrupt)
+        let asks = "TextEdit asks: Do you want to keep this document? Delete, Cancel, Save"
+        precondition(VoiceCommand.offered("Cancel", in: "Paint Shed asks: Would you like to save first?") && !VoiceCommand.offered("Cancel", in: "Would you like to save first?"))
+        precondition(VoiceCommand.offered("Cancel.", in: asks) && !VoiceCommand.offered("Stop", in: asks) && !VoiceCommand.offered("Cancel", in: "Which one should I cancel?"))
         // Words said while Bob works inside an app: "no" leaves the work stopped, a sound that asks for nothing lets
         // it go on, and anything else is added to it.
         precondition(StoppedWork.spoken("no wait") == .stops && StoppedWork.spoken("Don't") == .stops)

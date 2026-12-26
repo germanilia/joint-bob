@@ -114,10 +114,10 @@ test("after a click that changed nothing the model sees its place enlarged", asy
 });
 
 // One round of work by sight: the moves or the end, and what the model was told when an answer was refused. `shows` is what a second look sees.
-async function round({ shows, ...input }: { goal?: string; shows?: string }, judge: (question: { instructions: string }, evidence: string) => boolean | undefined, ...answers: object[]) {
+async function round({ shows, ...input }: { goal?: string; shows?: string }, judge: (question: { instructions: string }, evidence: string, yes: number) => boolean | undefined, ...answers: object[]) {
   const { asked, plan } = planner(...answers), judged: string[] = [], looked: string[] = [];
   const answer = await movesBySight(shed(input), "Friday, 25 December 2026", prompt => plan(undefined, prompt), async prompt => { looked.push(prompt); return shows && { seen: shows, answered: true, reply: "No" }; },
-    async (question, evidence) => { judged.push(evidence); return judge(question, evidence); }, input.goal?.endsWith("?"));
+    async (question, evidence, yes) => { judged.push(evidence); return judge(question, evidence, yes); }, input.goal?.endsWith("?"));
   return { answer: answer as { kind: string; reply?: string; moves?: { do: string; what: string; value?: string; keys?: string[]; x?: number; y?: number; says?: string }[] },
     refused: asked.slice(1).map(({ prompt }) => prompt.split("was refused: ").at(-1)!.replace(" Answer again.", "")), judged, looked, prompts: asked.map(({ prompt }) => prompt) };
 }
@@ -214,10 +214,39 @@ test("a question of the app's own goes to the person, unless their words answer 
   const passed = await round({ goal: "Set the layer height to 0.2", texts }, () => false, act);
   assert.deepEqual([passed.answer, JSON.parse(passed.judged[0]!)], [{ kind: "blocked", reply: act.asks }, { request: "Set the layer height to 0.2", asks: act.asks, answer: "Adjust" }]);
   assert.equal((await round({ goal: "Set the layer height and adjust it to the range", texts }, () => true, act)).answer.kind, "moves");
+  // Their words are the answer, so Bob does not ask whether to press the button that the model marks as final. Nor does it get to answer for them.
+  const close = { kind: "act", asks: "The drawing has unsaved changes. Save it first? Yes, No", moves: [{ do: "click", what: "No", x: 700, y: 640, value: "", irreversible: true }] };
+  const goal = "Close the drawing\nThe person then said: No", told = "It may be asking whether to save. What should I answer?";
+  const said = await round({ goal, history: [{ role: "user", text: "Close the drawing" }, { role: "assistant", text: told }] }, () => true, close);
+  assert.deepEqual([said.answer, said.judged.map(state => JSON.parse(state))], [{ kind: "moves", moves: [{ ...close.moves[0], irreversible: false, answered: true }] }, [{ told, words: "No", asks: close.asks, answer: "No" }]]);
+  // Asked to close it without saving, the model still wanted to know. It is told that the words say so.
+  const without = await round({ goal: "Close the drawing without saving" }, () => true, { ...close, kind: "blocked", reply: "Save it first?" }, close);
+  assert.deepEqual([without.answer.kind, without.refused], ["moves", ["`goal` itself says how to answer what the app asks. Give it that answer."]]);
+  // Bob asked nothing before these words. They are no answer by themselves, and where they only make it likely the mark stays.
+  const spoken = await round({ goal, asked: { question: "", after: 0 } }, (_question, _evidence, yes) => yes < 0.6, close);
+  assert.deepEqual([spoken.answer, spoken.judged.map(state => JSON.parse(state).told)], [{ kind: "moves", moves: close.moves }, [undefined, undefined]]);
+  assert.deepEqual((await round({ goal: "Close the drawing" }, () => false, { ...close, kind: "blocked", reply: "Do not save it, as the goal is to close." })).answer, { kind: "blocked", reply: close.asks });
+  // That answer was pressed. What the app asks about the next drawing is for them once more, unless they spoke of all of them.
+  const second = { ...close, asks: "The second drawing has unsaved changes. Save it first? Yes, No" }, asksNext = { goal, history: [{ role: "user", text: "Close the drawing" }, { role: "assistant", text: close.asks }],
+    completed: [{ kind: "moves", label: "click No button at 700, 640", changed: true }] };
+  const saidOf = (all: boolean) => (question: { instructions: string }, evidence: string) => question.instructions.includes("settles the same question for others") ? all : "words" in JSON.parse(evidence);
+  assert.deepEqual((await round(asksNext, saidOf(false), second)).answer, { kind: "blocked", reply: second.asks });
+  // The same where the buttons had not been read out.
+  assert.deepEqual((await round({ ...asksNext, history: [{ role: "assistant", text: "Paint Shed asks: Save the drawing first?" }] }, saidOf(false), second)).answer, { kind: "blocked", reply: second.asks });
+  assert.deepEqual((await round(asksNext, saidOf(true), second)).answer, { kind: "moves", moves: [{ ...close.moves[0], irreversible: false, answered: true }] });
   // From the conversation the model knew of a box that had closed meanwhile.
   const gone = await round({ goal: "Is it ready to print?", texts: [["Prepare", 74, 37], ["Slice plate", 884, 36]] }, () => false,
     { kind: "blocked", asks: "Restore the unsaved project? Restore, Cancel", reply: "Shall I restore the project?" }, { kind: "done", reply: "It has not been sliced yet." });
   assert.deepEqual([gone.answer, gone.refused], [{ kind: "done", reply: "It has not been sliced yet." }, ["no text in the picture asks “Restore the unsaved project? Restore, Cancel”. `asks` is \"\" while the app asks nothing."]]);
+});
+
+test("the model closes nothing that the person did not ask to have closed", async () => {
+  const shuts = (value: string, what = "keys") => ({ kind: "act", moves: [{ do: what, what: "Close window", value }] }), done = { kind: "done", reply: "Nothing to do." }, asked = { goal: "Cancel", completed: [{ kind: "moves", label: "click Boats at 1, 2", changed: true }] };
+  const judge = (says: boolean | undefined) => (question: { instructions: string }) => question.instructions.includes("anything to be closed") ? says : undefined;
+  for (const move of [shuts("cmd+w"), shuts("cmd+q"), shuts("File → Close", "menu")]) assert.deepEqual((await round(asked, judge(false), move, done)).refused, ["`goal` asks for nothing to be closed."], JSON.stringify(move));
+  // Asked for, or with no clear answer of Jev, it does. Other keys and commands are never asked about.
+  for (const says of [true, undefined]) assert.equal((await round(asked, judge(says), shuts("cmd+w"), done)).answer.kind, "moves");
+  for (const move of [shuts("cmd+shift+n"), shuts("File → New", "menu")]) assert.equal((await round(asked, judge(false), move, done)).answer.kind, "moves", JSON.stringify(move));
 });
 
 test("a press the person names is made at that text with no answer of the model, and ends the work once the window changed", async () => {

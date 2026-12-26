@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { knowHow, type Recipe } from "./app-flows.js";
+import type { JevQuestion } from "./driver-questions.js";
 import { moveEnds, moveKinds } from "./schemas.js";
 import type { Interaction } from "./interaction.js";
 import type { Check } from "./providers.js";
@@ -15,7 +16,7 @@ const moveSchema = z.object({
 });
 const answerSchema = z.object({ seen: words(600).optional(), asks: words(600).optional(), kind: z.enum(moveEnds), moves: z.array(moveSchema).optional(), reply: words(2_000).optional() });
 // `says`: how the move stands in the list of what was done, where the Mac app shall not put it into words itself. "" keeps it off that list.
-type Move = z.infer<typeof moveSchema> & { keys?: string[]; says?: string };
+type Move = z.infer<typeof moveSchema> & { keys?: string[]; says?: string; answered?: boolean };
 
 // What a model may call a key, and the name Bob has for it.
 const called: Record<string, string> = {
@@ -148,6 +149,64 @@ const settles: Check = {
     false: "The app brings up something they said nothing about: whether to save first, to replace a file, to change or convert a value, to give up something, to go on in spite of a warning.",
   },
 };
+
+// Asked where the model hands the app's question on to the person. Told to quit without saving, it asked them whether to save. Of 56 made-up requests the
+// ones that leave the answer open got 0.86 at most, and 22 of the 31 that hold it 0.9 or more.
+const decided: Check = {
+  instructions: "An assistant works in an app for a person, who asked for `request`. Now the app itself asks something: `asks`, with the answers it offers. Do the person's own words already say which answer to give?",
+  criteria: {
+    true: "They name that answer, as in “press Replace”, “ignore it” or “yes, convert them”. Or they asked for exactly what one of the answers does, such as closing without saving, saving and closing, replacing the old file or deleting that thing, or the app only wants the very thing they asked for confirmed.",
+    false: "The app brings up something they said nothing about: whether to save first, to replace a file, to change or convert a value, to give up something, to go on in spite of a warning.",
+  },
+};
+
+// Asked where Bob had a question and the person has said something since. Of 51 made-up answers the 27 that choose this one got 0.87 or more, the others
+// 0.59 at most. The question above gave a mere "no" to "Save it first?" 0.28, and Bob asked it again.
+const chosen: Check = {
+  instructions: "A person works with an assistant in an app. They were told `told` and said `words`. The app's window asks them `asks`. Do `words` choose `answer` for that question of the app?",
+  criteria: {
+    true: "`words` name `answer` or say what it does. Or they are a mere yes, no, go on or cancel, `told` is about that same question, and `answer` is what this means for it.",
+    false: "`words` choose another answer. Or they say something else: more work to do, a question, or the answer to another question that stood in `told`.",
+  },
+};
+
+// Asked where the buttons of the box are known and its question was read out to the person. All of them stand in one question: taken one by one, a mere "no"
+// to whether to keep a document chose Delete and Cancel. Of 62 made-up answers 60 were right with 0.7 or more, and none was wrong with that much.
+export const whichAnswer = (answers: string[]): JevQuestion => ({ type: "choice",
+  instructions: "A person works with an assistant in an app. They were told `told` and said `words`. The app's window asks them `asks`. Which of its answers do `words` choose?",
+  criteria: { ...Object.fromEntries(answers.map(answer => [answer, "`words` name “" + answer + "” or say what it does. Or they are a mere yes, no, go on or cancel, and “" + answer
+    + "” is what this means for `asks`."])), none: "`words` say something else: another order, a question, or nothing that settles `asks`." },
+});
+
+// Asked where an app asks something more after the person's answer was pressed. Of 48 made-up answers the 17 for all of them got 0.54 or more, the others 0.16 at most.
+const forAll: Check = {
+  instructions: "An app asked a person `told` and they answered `words`. Is that said of more than the one thing the app asked about, so that it settles the same question for others as well?",
+  criteria: {
+    true: "`words` name all, any, every, none, everything, the rest or the others.",
+    false: "`words` say nothing about others: a yes, a no, or what to do with “it” or with the changes.",
+  },
+};
+
+// Asked once the person's answer was pressed and the app asks nothing else. After "close this window" and "cancel" the planning model took the closing for
+// still to be done, and said that it was stuck. Of 45 made-up answers the 24 that let the request go on got 0.61 at most, and 20 of the 21 others 0.77 or more.
+export const callsOff: Check = {
+  instructions: "An assistant works in an app for a person, who asked for `request`. The app then asked `asks`, and the person's answer to that was `answer`. Does `answer` take the request back, so that nothing is left to do for it?",
+  criteria: {
+    true: "It calls off what the app was about to do and leaves everything as it was, such as Cancel, Keep Open, Go Back or Don't Quit.",
+    false: "The request goes on with it, such as with Save, Delete, Replace, Continue, OK or Review Changes, also where the app then needs something more from them.",
+  },
+};
+
+// Asked before the model closes a window or quits the app. With nothing else to go by, it did so for a bare "cancel". Of 60 made-up goals the 25 that ask for it got 0.91
+// or more, and 32 of the 35 others 0.15 or less.
+const closes: Check = {
+  instructions: "`goal` is what a person said to an assistant that works in an app for them. Does it ask for anything to be closed, quit, left or put away?",
+  criteria: {
+    true: "A window, a tab, a document, a box, a page, a view or an app is to go, or they are done with it.",
+    false: "Nothing in it is to be closed. A bare cancel, no, stop or never mind calls off what the assistant does and closes nothing.",
+  },
+};
+const closing = ({ do: what, value = "" }: Move) => what === "keys" ? /(?:^| )cmd\+(?:alt\+|option\+)?[wq](?: |$)/i.test(value) : what === "menu" && /(?:^|→ )(?:close|quit)\b/i.test(value);
 
 // Asked when the work is said to be done. Knowing the goal and what was tried, the planning model told of a finished house on an empty canvas.
 const undone: Exclude<Check, string> = {
@@ -284,6 +343,26 @@ async function secondLook(wish: string, { appName, target, texts = [] }: Interac
   return z.object({ seen: z.string() }).safeParse(await look(prompt)).data?.seen;
 }
 
+const questionMark = /[?？؟]/;
+
+// What was pressed, by its name: "save → Delete", or by sight "click No button at 772, 859".
+export const pressedNames = (label: string) => [...[...label.matchAll(/(?:^|; )click (.+?)(?: (?:button|link|tab))? at \d+, \d+/gi)].map(([, name]) => name!), label.split(" → ").at(-1)!];
+
+// Whether the app got the person's answer already, so that what it asks now is something else. An app that quits asks about one document after the other: taken for the
+// next one as well, "don't save it" threw that away without a word to them.
+export async function spent({ goal, asked, completed, history }: Interaction, judge: (question: Check, evidence: string, yes: number) => Promise<boolean | undefined>) {
+  const told = asked ? asked.question : history.at(-1)?.text ?? "", offered = told.split(questionMark).at(-1)!.trim();
+  if (!goal.includes(then) || !questionMark.test(told) || !completed.slice(asked?.after ?? 0).some(({ changed, label }) => changed && (!offered || pressedNames(label).some(name => offered.includes(name))))) return false;
+  return !await judge(forAll, JSON.stringify({ told, words: goal.split(then).at(-1) }), 0.5);
+}
+
+// How surely the person's own words give this answer to what the app asks: "sure" is as good as a yes to Bob, "" leaves the answer to them.
+export async function answeredBy(input: Interaction, asks: string, answer: string, judge: (question: Check, evidence: string, yes: number) => Promise<boolean | undefined>) {
+  const { goal, asked, history } = input, told = asked ? asked.question : history.at(-1)?.text ?? "", over = await spent(input, judge), wish = JSON.stringify({ request: over ? goal.split(then)[0] : goal, asks, answer });
+  if (!over && goal.includes(then) && questionMark.test(told) && await judge(chosen, JSON.stringify({ told, words: goal.split(then).at(-1), asks, answer }), 0.75)) return "sure";
+  return await judge(settles, wish, 0.9) ? "sure" : await judge(settles, wish, 0.5) ? "likely" : "";
+}
+
 // What turns a view: a drag, or one key, also several times over.
 const turning = /^(?:(?:drag|scroll)\b|keys (\S+)(?: \1)*(?: \(|$))/;
 
@@ -294,7 +373,7 @@ export async function movesBySight(input: Interaction, today: string, ask: (prom
     "Go on with what else `goal` asks for. If that is nothing, answer \"done\" and say what it is now.";
   const prompt = rules + (recipes.length ? byRecipe : "") + (goal.includes(then) ? grown : "") + (asked?.question ? afterAnswer : "") + JSON.stringify({
     app: input.appName ?? input.target, goal, ...(asked?.question ? { asked: asked.question } : {}), today, ...(history.length ? { history: history.slice(-6) } : {}), ...(before?.length ? { before } : {}), ...(after?.length ? { after } : {}),
-    completed: completed.map(({ kind, label, changed, appeared, problem }) => ({ ...(kind === "moves" ? {} : { kind }), moves: label, changed, ...(appeared?.length ? { appeared } : {}), ...(problem ? { problem } : {}) })),
+    completed: completed.map(({ kind, label, changed, appeared, closedWindow, problem }) => ({ ...(kind === "moves" ? {} : { kind }), moves: label, changed, ...(appeared?.length ? { appeared } : {}), ...(closedWindow ? { closed: closedWindow } : {}), ...(problem ? { problem } : {}) })),
     menus, ...(hints ? { hints } : {}), ...(recipes.length ? { recipes: recipes.map(({ id, say, values }) => ({ write: id + Object.keys(values).map(name => " " + name + "=…").join(""), say, values })) } : {}),
     ...(input.texts?.length ? { texts: input.texts.map(([text, x, y]) => x + "," + y + " " + text) } : {}),
   }) + (stays ? "\n" + stays : "") + (input.detail ? enlarged(input.detail.part) : "");
@@ -303,18 +382,25 @@ export async function movesBySight(input: Interaction, today: string, ask: (prom
   let told = "", unseen = "", sure = tells || completed.length > 0;
   for (let again = 0; again < 3; again++) {
     const answer = await ask(prompt + told), read = answerSchema.safeParse(answer), given: Move[] = joined(read.data?.moves?.slice(0, mostMoves) ?? []), moves = settled ? kept(given, settled) : given;
-    const flawed = moves.map(move => flaw(move, menus) ?? (again ? undefined : missed(move, input.texts) ?? there(move, input)) ?? vain(move, input)).find(Boolean), made = flawed ? [] : moves.map(move => move.do === "recipe" ? cooked(move, recipes, input) : filled(move));
+    const flawed = moves.map(move => flaw(move, menus) ?? (again ? undefined : missed(move, input.texts) ?? there(move, input)) ?? vain(move, input)).find(Boolean)
+      ?? (moves.some(closing) && await judge(closes, JSON.stringify({ goal }), 0.7) === false ? "`goal` asks for nothing to be closed." : undefined), made = flawed ? [] : moves.map(move => move.do === "recipe" ? cooked(move, recipes, input) : filled(move));
     const claimed = read.data?.kind === "done" && !settled && !byItsButton(input) ? read.data.seen : "";
     unseen = claimed && await judge(byItsLast(completed.length ? undone : untouched, goal), JSON.stringify({ goal, seen: claimed }), completed.length ? 0.85 : 0.8) ? claimed : "";
     const seen = claimed && !unseen && long ? await secondLook(wish, input, look) : undefined;
     if (seen && await judge(unmade, JSON.stringify({ goal: wish, seen }), 0.93)) unseen = seen;
+    const holds = read.data?.kind === "blocked" && !again && questionMark.test(read.data.asks ?? "") && await judge(decided, JSON.stringify({ request: await spent(input, judge) ? goal.split(then)[0] : goal, asks: read.data.asks }), 0.9);
     const wrong = !read.success ? "it does not fit the form." : given.length && !moves.length ? stays! : !again && unasked(read.data.asks ?? "", input.texts) || (read.data.kind === "act" ? !moves.length ? "it has no moves." : flawed ?? made.find(one => typeof one === "string") ?? (made.flat().length ? undefined : "that was done already, as `completed` says.")
-      : read.data.kind !== "wait" && !read.data.reply ? "it has no reply." : unseen ? (completed.length ? "" : "nothing was done yet, and ") + "the picture does not show that it is done: " + unseen : undefined);
+      : holds ? "`goal` itself says how to answer what the app asks. Give it that answer." : read.data.kind !== "wait" && !read.data.reply ? "it has no reply." : unseen ? (completed.length ? "" : "nothing was done yet, and ") + "the picture does not show that it is done: " + unseen : undefined);
     if (!wrong && read.data) {
       const { kind, reply, asks = "" } = read.data;
       // That a tab is open already was wrong once in nine first looks. The model has to say so twice.
       if (kind === "done" && !sure && again < 2) { [sure, told] = [true, ""]; continue; }
-      if (kind === "act" && /[?？؟]/.test(asks) && !await judge(settles, JSON.stringify({ request: goal, asks, answer: moves[0]!.what }), 0.5)) return { kind: "blocked" as const, reply: asks };
+      if (kind === "act" && questionMark.test(asks)) {
+        const theirs = await answeredBy(input, asks, moves[0]!.what, judge);
+        if (!theirs) return { kind: "blocked" as const, reply: asks };
+        // Somebody who said "don't save it" is not asked again whether to press "No".
+        if (theirs === "sure") made[0] = (made[0] as Move[]).map(move => ({ ...move, irreversible: false, answered: true }));
+      }
       // A view that was to be turned a bit can be turned for ever, and the model did so 25 times over. From the third such move on a second look has to find that something is missing.
       if (kind === "act" && completed.length > 1 && [...completed.slice(-2).map(({ changed, label }) => changed ? label : ""), ...moves.map(({ do: what, value }) => what + " " + value)].every(label => label.split("; ").every(one => turning.test(one)))) {
         const shows = await secondLook(wish, input, look);
@@ -325,7 +411,8 @@ export async function movesBySight(input: Interaction, today: string, ask: (prom
       if (kind === "act") return { kind: "moves" as const, moves: confirmed((made as Move[][]).slice(0, final < 0 ? undefined : final || 1).flat()) };
       // What its own moves did, the model calls "already sliced".
       const said = kind === "done" && completed.some(({ changed }) => changed) ? reply!.replace(/\balready /gi, "") : reply!;
-      return kind === "wait" ? { kind } : { kind, reply: settled ? said.replace(settled.entered, settled.shows) : said };
+      // Asked whether to save, it answered in the person's place: "Do not save and quit." They get the question itself.
+      return kind === "wait" ? { kind } : { kind, reply: kind === "blocked" && questionMark.test(asks) && !questionMark.test(said) ? asks : settled ? said.replace(settled.entered, settled.shows) : said };
     }
     told = "\nYour last answer " + JSON.stringify(answer).slice(0, 600) + " was refused: " + wrong + " Answer again.";
   }

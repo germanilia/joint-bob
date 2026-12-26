@@ -343,6 +343,14 @@ enum VoiceCommand {
 
     private static let fillers = ["um", "uh", "hmm", "mm", "oh", "ah", "well", "so", "bob", "hey", "hi"]
 
+    // One of the answers that stand after a question: "… whether to keep it? Delete, Cancel, Save". The buttons of a window that is only a picture
+    // are not read out with the question of its app.
+    static func offered(_ text: String, in told: String) -> Bool {
+        let parts = told.lowercased().components(separatedBy: "?"), said = text.lowercased().split { !$0.isLetter }
+        if parts.count > 1, parts.last!.allSatisfy(\.isWhitespace), told.contains(" asks: ") { return said == ["cancel"] }
+        return parts.count > 1 && !said.isEmpty && said.allSatisfy(Set(parts.last!.split { !$0.isLetter }).contains)
+    }
+
     // Only sounds a person makes before speaking, a stray noise heard as one, or a yes, no or thanks when Bob asked nothing.
     static func asksNothing(_ text: String, asked: Bool = false, retry: Bool = false) -> Bool {
         let words = text.lowercased().split { !$0.isLetter }.map(String.init).filter { !fillers.contains($0) }

@@ -4,6 +4,8 @@ import ApplicationServices
 // The window a scenario works in, and the one in it that has the keyboard: a dialog, or the window itself.
 @MainActor var fixtureWindow: NSWindow?
 @MainActor var shownWindow: NSWindow? { fixtureWindow?.attachedSheet ?? fixtureWindow }
+// The events that say no key such as Shift is held.
+@MainActor var unheld = 0
 
 // A part of an app whose handler fails. Who asked it gets an error.
 func refuse(_ reason: String) {
@@ -64,6 +66,7 @@ extension Desktop {
     // queue of events, as they would arrive.
     func post(_ event: CGEvent, to pid: pid_t) {
         precondition(pid == getpid())
+        if event.type == .flagsChanged && event.flags.isEmpty { unheld += 1 }
         guard let window = shownWindow, var made = NSEvent(cgEvent: event) else { return }
         if [.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged].contains(made.type) {
             let clicks = made.type == .mouseMoved ? 0 : made.clickCount, place = window.convertPoint(fromScreen: NSPoint(x: event.location.x, y: NSScreen.screens[0].frame.height - event.location.y))
@@ -509,6 +512,8 @@ final class Meeting: NSView {
     var writes = 0
     // The page a browser would show, once the fixture has one.
     var page: NSView?
+    // What the app asks about after the plan in front.
+    var nextPlan: String?
     var draft: URL { URL(fileURLWithPath: bridge.dataDirectory).appendingPathComponent("draft.txt") }
 
     @objc func apply() {
@@ -538,14 +543,14 @@ final class Meeting: NSView {
         try await Task.sleep(for: .milliseconds(300))
     }
 
-    func run(_ text: String, known: Step? = nil, editor: Step? = nil,
+    func run(_ text: String, known: Step? = nil, editor: Step? = nil, told: String = "Verified",
              approve: @MainActor (Step) async -> Bool = { _ in true }, hold: @MainActor ([Desktop.Taken]) -> Void = { _ in }) async throws -> Step {
         let apps = [DesktopApp(id: Self.target, name: appName, active: true)]
         let plan = try await bridge.request(.init(op: "plan", text: text, apps: apps))
         guard let step = plan.steps?.first, step.kind == "operate" else { throw MasterError(plan.reply ?? "Missing plan") }
         let (reply, learned) = try await desktop.operate(known ?? step, config: plan.config, history: [], editor: editor, overText: editor != nil, bridge: bridge,
                                                          approve: approve, hold: hold, progress: { print($0) })
-        guard reply == "Verified" else { throw MasterError(reply) }
+        guard reply == told else { throw MasterError(reply) }
         return learned
     }
 
@@ -1120,8 +1125,22 @@ final class Meeting: NSView {
             throw MasterError("Pressed without a yes")
         } catch is CancellationError {}
         precondition(asked.last == "Place · Delete" && board.pressed == pressed, "Asked \(asked), then \(board.pressed - pressed) clicks")
+        // A box can name its text and a tick, and not one of its buttons. It is read from the picture too.
+        let question = NSTextField(wrappingLabelWithString: "Would you like to keep the board before you go on?"), tick = NSButton(checkboxWithTitle: "Remember my choice.", target: nil, action: nil)
+        question.frame = NSRect(x: 270, y: 44, width: 220, height: 104)
+        tick.frame = NSRect(x: 270, y: 20, width: 200, height: 22)
+        for view in [question, tick] as [NSView] { window.contentView!.addSubview(view) }
+        asked = []
+        do {
+            _ = try await run("In \(appName), tidy the board", approve: { step in
+                asked.append(step.control ?? "")
+                return step.approvalFamily == nil
+            })
+            throw MasterError("Pressed without a yes")
+        } catch is CancellationError {}
+        precondition(asked.last == "Place · Delete", "In a box with one tick: \(asked)")
         desktop.pictures = false
-        board.removeFromSuperview()
+        for view in [question, tick, board] as [NSView] { view.removeFromSuperview() }
         for view in others { view.isHidden = false }
     }
 
@@ -1340,6 +1359,60 @@ final class Meeting: NSView {
         _ = try await run("In \(appName), start a draft")
         precondition(late.opened)
         late.removeFromSuperview()
+    }
+
+    @objc func dropPlan(_ button: NSButton) {
+        guard let box = button.window, let plan = box.sheetParent else { return }
+        plan.endSheet(box)
+        plan.close()
+        bring(window)
+        // An app that quits goes on to the next one.
+        guard let next = nextPlan else { return }
+        nextPlan = nil
+        Task { @MainActor in
+            try await Task.sleep(for: .milliseconds(400))
+            self.ask(about: next)
+        }
+    }
+
+    // A window with a box that asks whether to keep it.
+    @discardableResult func ask(about title: String) -> NSWindow {
+        let plan = NSWindow(contentRect: window.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        let box = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 330, height: 120), styleMask: .titled, backing: .buffered, defer: false)
+        let hint = NSTextField(labelWithString: "Need help?"), asks = NSTextField(labelWithString: "Do you want to keep “\(title)”?"), name = NSTextField(string: "Untitled")
+        let answers = ["Delete", "Cancel", "Save"].map { NSButton(title: $0, target: self, action: #selector(dropPlan)) }
+        plan.isReleasedWhenClosed = false
+        plan.title = title
+        name.placeholderString = "Name"
+        answers[2].keyEquivalent = "\r"
+        for (n, view) in ([hint, asks, name] as [NSView]).enumerated() { view.frame = NSRect(x: 10, y: 90 - n * 25, width: 260, height: 22) }
+        for (n, view) in answers.enumerated() { view.frame = NSRect(x: 10 + n * 100, y: 5, width: 90, height: 30) }
+        for view in [hint, asks, name] + answers as [NSView] { box.contentView!.addSubview(view) }
+        bring(plan)
+        plan.beginSheet(box, completionHandler: { _ in box.orderOut(nil) })
+        return plan
+    }
+
+    // "Delete" in the box of a second window closes that window too. The next look has to say so: a model that did not hear it closed the window behind.
+    func verifyAnswer() async throws {
+        let plan = ask(about: "Plan of the week")
+        try await Task.sleep(for: .milliseconds(300))
+        // "Save" takes the name in the field. The other answers can be given as they are.
+        let seen = try await desktop.observe(Self.target), asked = try desktop.question(in: seen)
+        let read = asked.map { asked in ([asked.question] + asked.answers + [asked.fills].compactMap { $0 }).map { seen.controls[$0].label.components(separatedBy: " → ").last! } }
+        precondition(read == ["Do you want to keep “Plan of the week”?", "Delete", "Cancel", "Save", "Save"], "The box reads \(read ?? [])")
+        // What the answer closed is what the person hears, and not what the planner called done.
+        _ = try await run("In \(appName), drop the plan", told: "Closed “Plan of the week”.")
+        precondition(fixtureWindow === window && !plan.isVisible, "The plan is still open")
+        // The planner gets the question about the next one, which comes up a moment later.
+        ask(about: "Plan of the week")
+        nextPlan = "Plan of the month"
+        try await Task.sleep(for: .milliseconds(300))
+        _ = try await run("In \(appName), quit and drop the plans", told: "Closed “Plan of the week”.")
+        guard let box = shownWindow, let month = box.sheetParent else { throw MasterError("The next plan is not open") }
+        month.endSheet(box)
+        month.close()
+        bring(window)
     }
 
     func verifyBusyApp() async throws {
@@ -1801,6 +1874,9 @@ final class Meeting: NSView {
         precondition(pages.count == 1 && leaf.string == "The tide", "An empty page was turned: \(pages), “\(leaf.string)”")
         _ = try await run(poem, known: way)
         precondition(pages == ["Ropes and anchors", "The tide"] && leaf.string == "The tide", "The way Bob learned: \(pages), “\(leaf.string)”, \(String(describing: way.route))")
+        // That way begins with the command the plan names too, and one new page is enough.
+        _ = try await run(poem, known: way, editor: new)
+        precondition(pages == ["Ropes and anchors", "The tide", "The tide"] && leaf.string == "The tide", "The way Bob learned, on a new page: \(pages), “\(leaf.string)”")
         leaf.removeFromSuperview()
         // A shortcut of its own, as a flow step.
         _ = try await desktop.execute(Step(kind: "keys", target: Self.target, control: nil, value: "cmd+shift+9", ifMissing: nil)) { _ in true }
@@ -2282,12 +2358,17 @@ final class Meeting: NSView {
         precondition(approvals == 2 && toggle.state == .on && writes == 2)
         let composer = NSTextView(frame: NSRect(x: 0, y: 0, width: 180, height: 20))
         window.contentView!.addSubview(composer)
+        let quiet = unheld
         let draft = try await run("In \(appName), type a message Hello")
+        // TextEdit takes a new document for unchanged until it handles an event, and closes it without asking.
+        precondition(unheld > quiet, "The app handled no event after its text changed")
         // The way comes back whole. The helper keeps nothing that goes through a field without a name.
         precondition(composer.string == "Hello" && draft.route?.map(\.label) == [AppControl.unlabeledArea], "The way to the message: \(String(describing: draft.route))")
         // Text Bob adds never takes the place of what the person has selected.
         composer.selectAll(nil)
+        let still = unheld
         _ = try await run("In \(appName), extend the message with World")
+        precondition(unheld > still, "The app handled no event after text was added")
         precondition(composer.string == "Hello World", "Added text replaced the selection: \(composer.string)")
         composer.removeFromSuperview()
     }
@@ -2311,7 +2392,9 @@ final class Meeting: NSView {
         case "painted": try await verifyPainted()
         case "dictation": try await verifyDictation()
         case "editor": try await verifySlowEditor()
-        case "press": try await verifyLatePress()
+        case "press":
+            try await verifyLatePress()
+            try await verifyAnswer()
         case "busy": try await verifyBusyApp()
         case "week": try await verifyWeek()
         case "field": try await verifyLateField()

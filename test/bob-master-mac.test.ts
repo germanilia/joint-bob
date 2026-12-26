@@ -90,6 +90,16 @@ function choose({ goal, site, controls, completed, before }: Snapshot) {
     assert.deepEqual(completed.map(c => c.kind), ["set", "set"]);
     return { ...named("press", "Eats no meat"), then: [named("press", "Add guest")] };
   }
+  if (goal.includes("quit and drop the plans")) {
+    if (!completed.length) return named("press", controls.find(c => /(?:^|→ )Delete$/.test(c.label))!.label);
+    assert(controls.some(c => c.label.endsWith("Do you want to keep “Plan of the month”?")), "The question about the next plan had not come up");
+    return { kind: "done", reply: "Verified" };
+  }
+  if (goal.includes("drop the plan")) {
+    if (!completed.length) return named("press", controls.find(c => /(?:^|→ )Delete$/.test(c.label))!.label);
+    assert.equal(completed[0].closedWindow, "Plan of the week");
+    return { kind: "done", reply: "Verified" };
+  }
   if (goal.includes("the parcel form")) {
     if (completed.length) return { kind: "done", reply: "Verified" };
     // Each part goes by the text beside or above it, and the button by its tooltip. The one that asks for a password stays out.

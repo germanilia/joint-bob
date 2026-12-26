@@ -46,8 +46,8 @@ const pronoun = "(?:the|this|that|my) (?:(?:current|front|active|whole) )?window
 
 type Parsed = { steps: Step[]; app?: string };
 // What is on the screen: the app in front, the apps that are open, and the website a browser shows there, by the names people use for
-// it, with the steps that close its tab.
-export interface Screen { front?: string; open?: string[]; page?: { names: string[]; close: Step[] } }
+// it, with the steps that close its tab. `closed` is what the request before took off the screen.
+export interface Screen { front?: string; open?: string[]; page?: { names: string[]; close: Step[] }; closed?: "window" | "app" }
 // The apps by every name people use for them, and the words a recognizer wrote in place of such a name.
 interface Names extends Screen { known: Map<string, string>; heard: Map<string, string> }
 
@@ -90,10 +90,44 @@ function misheard(request: string, known: Map<string, string>, open: string[]) {
   return heard;
 }
 
+const bare = (said: string) => said.toLowerCase().replace(/[‘’]/g, "'").replace(/[\s.,!?;:]+$/, "").trim().replace(opener, "").replace(closer, "");
+
+// Whether words only answer the question that ended the answer before: a yes or a no, or one of the answers that were offered after it. "TextEdit asks: Do you
+// want to keep this new document? Delete, Cancel, Save". The menus of the app hold such words too: "no" chose "Revert To → No Document", and "delete it" Edit → Delete.
+const spoken = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const yesOrNo = new Set(spoken("yes yeah yep yup sure ok okay no nope nah not don never keep save saving discard drop throw leave cancel"));
+const besideThem = new Set(spoken("t s it that this them the one do please thanks thank you just then so well as is mind all away open without changes document file bob"));
+// The answers offered after the question that ended `told`: "" where it named none, and undefined where nothing was asked.
+const offeredIn = (told: string) => /\?\s*([^?\n“”"]{0,80})$/.exec(told.trim())?.[1];
+// "TextEdit asks: …" is what the person hears where a window that Bob closes, or an app that quits, asks something first.
+export const appAsks = (told: string) => /(?:^|\n)[^\n]+ asks: [^\n]*$/.test(told);
+export function answersLast(words: string, told: string) {
+  const offered = offeredIn(told), said = spoken(words);
+  if (offered === undefined || said.length > 8) return false;
+  const answers = new Set([...yesOrNo, ...spoken(offered)]);
+  return said.some(word => answers.has(word)) && said.every(word => answers.has(word) || besideThem.has(word));
+}
+
+// Whether words only call off what is not there to be called off: nothing runs, and the person was asked nothing, or by Bob who they mean. Passed on to the window in
+// front, "cancel" closed it. "Cancel that" can also mean to undo what was done.
+export function dropsNothing(words: string, told: string) {
+  const offered = offeredIn(told), said = bare(words);
+  return !appAsks(told) && !offered && /^(?:cancel|stop|abort)$/.test(said) || !appAsks(told) && offered === "" && /^(?:cancel|stop|leave) (?:it|that)$/.test(said);
+}
+
+// What the request before closed, by the last line of its answer: "Closed the Notes window.", "Quit Chess.", "Chess is closed."
+export function closedLast(earlier: string, outcome: string): Screen["closed"] {
+  const last = outcome.trim().split("\n").at(-1)!;
+  if (/^Closed (?:“|(?:the|one|your|this|all|both) )/.test(last)) return "window";
+  return /^Quit /.test(last) || / is closed\.$/.test(last) && /(?:^|\b(?:and|then|now|please) )(?:close|shut|quit|exit)\b/i.test(earlier) ? "app" : undefined;
+}
+// "And this one too" after that takes one more off the screen. The planning model closed two, or quit the whole app.
+const onceMore = /^(?:(?:this|that|the (?:next|other|second))(?: (?:one|window|app))?|(?:the )?(?:one|window) (?:behind|under|underneath|below|after)(?: (?:it|that|this))?|(?:once|one) more(?: time)?|again)$/;
+
 // One command: "bring Numbers to the right half". `before` is the command before it, whose app "it" then means.
 function command(said: string, screen: Names, before?: Parsed): Parsed | undefined {
   const { known: apps, heard, front } = screen;
-  const clause = said.toLowerCase().replace(/[‘’]/g, "'").replace(/[\s.,!?;:]+$/, "").trim().replace(opener, "").replace(closer, "");
+  const clause = bare(said);
   if (!clause) return before ?? { steps: [] };
   const names = [...apps.keys(), ...heard.keys()].sort((a, b) => b.length - a.length).map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   // "The numbers" are those in a table, and "the Numbers window" is one of the app. "The calculator" is always the app.
@@ -176,9 +210,19 @@ function sentenceCommands(sentence: string, screen: Names): Step[] | undefined {
   return steps.some(step => step.kind !== "open") ? steps : undefined;
 }
 
+export const closes = (step: Step) => step.kind === "quit" || step.kind === "window" && step.value === "close";
+// Whether to save, said with the closing: "and don't save it". What the app asks before it closes is answered from the whole request.
+const orSaves = new RegExp("[,.;]?\\s+(?:(?:and|but|just|please|then) )*(?:without (?:saving|keeping)|(?:don['’]?t|do not) (?:save|keep)|discard|save)"
+  + "(?: (?:it|this|that|them|anything|(?:(?:any|all) of )?(?:(?:the|my|its|any|all) )*(?:changes|documents?|files?|work|edits)))?(?:,? please)?[.!]*$", "i");
+
 // The steps for what `request` says about windows, and the sentences that ask for something else. A sentence that says "it"
 // belongs to the one before. `known` are the apps by every name people use for them.
 export function windowCommands(request: string, known: Map<string, string>, screen: Screen = {}): { steps: Step[]; rest?: string } | undefined {
+  if (screen.closed && !/[?？؟]/.test(request) && onceMore.test(bare(request))) {
+    return { steps: [screen.closed === "app" && screen.front ? { kind: "quit", target: screen.front } : windowStep("close")] };
+  }
+  const saves = orSaves.exec(request), shuts = saves && windowCommands(request.slice(0, saves.index), known, screen);
+  if (shuts && shuts.rest === undefined && shuts.steps.some(closes)) return shuts;
   const names = { ...screen, known, heard: misheard(request, known, screen.open ?? []) };
   const whole = sentenceCommands(request.replace(/(?<=[.!?])\s+/g, " and "), names);
   if (whole) return { steps: whole };

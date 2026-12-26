@@ -48,6 +48,8 @@ export const thresholds = {
                   // text or the Mac 0.48 or less
   writesSoFar: 0.7, // the same while the person may still go on. Of the first three words of 34 wishes one gave more, of the first five of 18 none
   over: 0.6,      // the request before was a question that has its answer, and the words are an order
+  late: 0.65,     // what the request before was about is closed, and the words only say whether to save it. Of 57 such pairs 56 gave 0.67 or
+                  // more. Of 83 others none gave more than 0.62: "and this one, don't save it"
   shown: 0.5,     // words that lean on a request can be carried out on the page that request opened. Measured on 18
                   // follow-ups: the 9 for the page ("which one is the cheapest") gave 0.83 or more, the 9 that take
                   // something elsewhere or name another place ("put those links into a mail") 0.07 or less
@@ -663,7 +665,7 @@ export function unfinishedQuestions(task: string, words: string, apps: string[])
 // Asked when the person speaks again after an earlier request of the same conversation. Read alone, "try searching just
 // for Dana" is a search. After "send an email to Danna" it corrects the recipient. `outcome` is what Bob did about the
 // earlier request and how that ended.
-export function followQuestions(earlier: string, outcome: string, words: string) {
+export function followQuestions(earlier: string, outcome: string, words: string, closed = false) {
   const scene = "A person talks to an assistant that operates their Mac. `earlier` is what the person asked a moment ago and "
     + "`outcome` is what the assistant did about it. `words` is what the person says now.";
   const questions: Record<string, JevQuestion> = {
@@ -699,6 +701,15 @@ export function followQuestions(earlier: string, outcome: string, words: string)
           + "another thing, day or place, or narrow it down.",
       } },
     remark: remark(scene),
+    // "Don't save it", once the window is gone. Taken as a part of "close this window", it closed the next one without saving.
+    ...(closed ? { late: { type: "noul", instructions: scene + " What the person asked to close is closed, as `outcome` says. Do `words` only say whether to "
+      + "save or keep what was in it?",
+      criteria: {
+        true: "`words` are what a person answers when an app asks before it closes: not to save, to save first, to keep the changes, to throw them "
+          + "away. They ask for nothing else.",
+        false: "`words` ask for something that is still to be done: to close, open, bring back, save, move or write something else, such as the "
+          + "next window or the document in front now, or they ask what happened.",
+      } } } : {}),
   };
   return { state: { earlier, outcome, words }, questions };
 }

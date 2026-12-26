@@ -6,6 +6,7 @@ import { text } from "node:stream/consumers";
 import { resolveDataDirectory } from "../src/data-directory.js";
 import { test } from "node:test";
 import { masterSettings, saveMasterSettings, masterSettingsSchema, rememberMasterWorkflow, resolveMasterRequest } from "../src/bob-master/core.js";
+import type { AskJev } from "../src/bob-master/driver.js";
 import { decideInteraction, interactionSchema, plannerKey, today } from "../src/bob-master/interaction.js";
 import { normalizeStructuredArgs } from "../src/bob-master/schemas.js";
 
@@ -1075,10 +1076,78 @@ test("a matching search result alone is not the current recipient", async () => 
   assert.equal(answer.kind, "press");
 });
 
+test("the work is over once the person has called it off, and goes on after any other answer", async () => {
+  const jevs = masterSettingsSchema.parse({ ...settings, decision: { provider: "jev" } }), asks = "Paper Planner asks: Do you want to keep this new plan? Delete, Cancel, Save";
+  const run = async (words: string, last: object, more: object = {}, off = true) => {
+    const judged: any[] = [];
+    const answer = await decideInteraction(jevs, interactionSchema.parse({ ...state, plannerKey: plannerKey(jevs), goal: "Close this window\nThe person then said: " + words, history: [{ role: "user", text: "Close this window" }, { role: "assistant", text: asks }],
+      completed: [{ kind: "press", label: "save → Cancel", changed: true, ...last }], ...more }), async () => ({ kind: "blocked", reply: "the planning model" }), undefined,
+      async (_config, _question, evidence) => { const state = JSON.parse(evidence); if (!("request" in state && "answer" in state)) return undefined; judged.push(state); return off; });
+    return [answer.kind === "blocked" ? "goes on" : answer, judged];
+  };
+  const question = [{ request: "Close this window", asks, answer: "Cancel" }];
+  assert.deepEqual(await run("Cancel", {}), [{ kind: "done", reply: "Pressed “Cancel”." }, question]);
+  assert.deepEqual(await run("Cancel", { kind: "moves", label: "click Cancel button at 512, 400" }), [{ kind: "done", reply: "Pressed “Cancel”." }, question]);
+  assert.deepEqual(await run("Cancel", {}, {}, false), ["goes on", question]);
+  // The buttons of a window that is only a picture were not read out with its question.
+  const drawn = "Paper Planner asks: There are unsaved changes. Save them first?";
+  assert.deepEqual(await run("Cancel", {}, { history: [{ role: "assistant", text: drawn }] }), [{ kind: "done", reply: "Pressed “Cancel”." }, [{ ...question[0], asks: drawn }]]);
+  // The window that was to be closed is gone, and nobody is asked whether that was all. An app that quits can have more to ask, and so can other work.
+  const gone = { label: "save → Delete", closedWindow: "Boats" };
+  assert.deepEqual(await run("Delete it", gone), [{ kind: "done", reply: "Closed “Boats”." }, []]);
+  assert.deepEqual(await run("Delete it", gone, { goal: "Quit Paper Planner\nThe person then said: Delete it" }), ["goes on", []]);
+  assert.deepEqual(await run("Delete it", gone, { history: [{ role: "assistant", text: "Do you want to keep this new plan? Delete, Cancel, Save" }] }), ["goes on", []]);
+  // More than the answer was said, another button was pressed, the press did nothing, or nothing had been asked.
+  for (const [words, last, more] of [["Cancel, and make a new one", {}], ["Cancel", { label: "Toolbar → New" }], ["Cancel", { changed: false }], ["Cancel", {}, { history: [{ role: "assistant", text: "Done." }] }]] as [string, object, object?][])
+    assert.deepEqual(await run(words, last, more), ["goes on", []], words + JSON.stringify(last));
+});
+
 // A new message as a mail app shows it. Jev is asked about the field a short text goes into, and about the people who came up.
 const letter = (more: object = {}) => interactionSchema.parse({ ...state, appName: "Letters", goal: "Email the crew list to Robin", completed: [{ kind: "press", label: "New Letter", changed: true }],
   controls: [{ role: "AXButton", label: "Send", actions: ["press"] }, { role: "AXTextField", label: "To", actions: ["set", "add"] }, { role: "AXTextField", label: "Subject", actions: ["set"] },
     { role: "AXTextArea", label: "Letter text", actions: ["set", "add"] }, { role: "AXRow", label: "Robin Ashe", actions: ["press"] }, { role: "AXRow", label: "Robin Bell", actions: ["press"] }], ...more });
+test("somebody whose words answer the app's own question is not asked once more about that button", async () => {
+  const jevs = masterSettingsSchema.parse({ ...settings, decision: { provider: "jev" } });
+  const told = "Paper Planner asks: Do you want to keep this new plan? Delete, Save", asks = "Do you want to keep this new plan?", offers = asks + " Delete, Save", said = "Close this window\nThe person then said: Don't save it";
+  const press = { kind: "press", index: 2, irreversible: true }, button = (label: string) => ({ role: "AXButton", label, actions: ["press"] }), text = (label: string) => ({ role: "AXStaticText", label, actions: [] });
+  const run = async (more: object, sure: boolean, pick: AskJev = async () => { throw new Error("no answer in time"); }, all = false) => {
+    const judged: any[] = [];
+    const answer = await decideInteraction(jevs, interactionSchema.parse({ ...state, plannerKey: plannerKey(jevs), goal: said, history: [{ role: "user", text: "Close this window" }, { role: "assistant", text: told }],
+      controls: [text("Shall we meet on Monday?"), text("save → " + asks), button("save → Delete"), button("save → Save")], box: { question: 1, answers: [2, 3], fills: 3 }, ...more }), async () => press, undefined,
+      async (_config, question, evidence) => { if (question.instructions.includes("settles the same question for others")) return all; if (!evidence.includes('"asks"')) return undefined; judged.push(JSON.parse(evidence)); return sure && evidence.includes('"answer":"Delete"'); }, pick);
+    return { answer, judged: judged.filter(({ answer }) => answer === "Delete") };
+  };
+  assert.deepEqual(await run({}, true), { answer: { kind: "press", index: 2, irreversible: false, answered: true }, judged: [{ told, words: "Don't save it", asks: offers, answer: "Delete" }] });
+  // Jev chooses among all the buttons of the box at once when its question was read out, and nothing else is asked.
+  const asked: any[] = [], picks = (choice: string, sure = 0.8): AskJev => async (evidence, questions) => {
+    asked.push([JSON.parse(evidence as string), Object.keys((questions.which as { criteria: object }).criteria)]);
+    return { which: { choice, confidence: sure, probabilities: { [choice]: sure } } };
+  };
+  const no = "Close this window\nThe person then said: No";
+  assert.deepEqual(await run({ goal: no }, false, picks("Delete")), { answer: { kind: "press", index: 2, irreversible: false, answered: true }, judged: [] });
+  assert.deepEqual(asked, [[{ told, words: "No", asks }, ["Delete", "Save", "none"]]]);
+  // The button that takes what stands in the fields waits for them, and is the person's own choice too.
+  assert.deepEqual((await run({ goal: "Close this window\nThe person then said: Save it", box: { question: 1, answers: [2, 3], fills: 2 } }, false, picks("Delete"))).answer, { ...press, irreversible: false, answered: true });
+  for (const unsure of [picks("Delete", 0.6), picks("none")]) assert.deepEqual((await run({ goal: no }, false, unsure)).answer, { kind: "blocked", reply: offers });
+  // The answer to another question is none to the box that came up since.
+  asked.length = 0;
+  await run({ goal: no, history: [{ role: "user", text: "Close this window" }, { role: "assistant", text: "Which of the two windows?" }] }, false, picks("Delete"));
+  assert.deepEqual(asked, []);
+  // What the app asks about the next plan is for them as well, with no model in between, unless they spoke of all of them.
+  const boats = told.replace("this new plan", "“Boats”"), next = { goal: "Quit Paper Planner\nThe person then said: Delete it", history: [{ role: "user", text: "Quit Paper Planner" }, { role: "assistant", text: boats }],
+    completed: [{ kind: "press", label: "save → Delete", changed: true, closedWindow: "Boats" }] };
+  assert.deepEqual(await run(next, false, picks("Delete")), { answer: { kind: "blocked", reply: offers }, judged: [{ request: "Quit Paper Planner", asks: offers, answer: "Delete" }, { request: "Quit Paper Planner", asks: offers, answer: "Delete" }] });
+  assert.deepEqual((await run({ ...next, goal: "Quit Paper Planner\nThe person then said: delete them all" }, true, picks("Delete"), true)).answer, { kind: "press", index: 2, irreversible: false, answered: true });
+  // Without a question of Bob's before it, the whole request has to say so.
+  assert.deepEqual((await run({ goal: "Close this window without saving", history: [] }, true)).judged, [{ request: "Close this window without saving", asks: offers, answer: "Delete" }]);
+  // Where the words leave it open, the person gets the question, whatever the planning model wants to press.
+  assert.deepEqual((await run({ goal: "Close this window", history: [] }, false)).answer, { kind: "blocked", reply: offers });
+  // The button that takes what stands in the fields of the box is the planning model's to press, after the fields.
+  assert.deepEqual((await run({ box: { question: 1, answers: [2, 3], fills: 2 } }, true)).answer, press);
+  // Without a box nothing is asked about it.
+  assert.deepEqual(await run({ box: undefined }, true), { answer: press, judged: [] });
+});
+
 const jev = (several: boolean, asked: any[] = []): any => async (_: unknown, question: { instructions: string }, evidence: string) => {
   const seen = JSON.parse(evidence);
   asked.push(seen);
@@ -1895,7 +1964,7 @@ test("a planner that goes on after the goal is reached looks once more", async (
   const tick = { kind: "press", index: 2 }, image = "picture", closed = [{ kind: "press", label: "Close", changed: true, closedWindow: "Trip notes" }];
   assert.deepEqual(await run([again, tick], true, { image }), { result: tick, planned: 2, asked: once });
   assert.deepEqual(await run([again, again], true, { image }), { result: over, planned: 2, asked: twice });
-  assert.deepEqual(await run([tick, tick], true, { image, completed: closed }), { result: over, planned: 2, asked: twice });
+  assert.deepEqual(await run([tick, tick], true, { image, completed: closed }), { result: { kind: "done", reply: "Closed “Trip notes”." }, planned: 2, asked: twice });
   for (const verdict of [false, undefined]) assert.deepEqual(await run([again], verdict), { result: again, planned: 1, asked: once });
   // There is nothing to ask before the first action, after one that changed nothing or in one part of a longer request.
   for (const change of [{ completed: [] }, { completed: [{ kind: "press", label: "Vegetarian", changed: false }] }, { after: ["Work in Notes"] }]) {

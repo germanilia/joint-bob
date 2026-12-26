@@ -126,6 +126,55 @@ extension Desktop {
         return AXUIElementPerformAction(unsafeBitCast(item, to: AXUIElement.self), kAXPressAction as CFString) == .success
     }
 
+    // An app's windows with the sheets that hang on them, where it can ask the person something.
+    private static func boxes(of root: AXUIElement) -> [AXUIElement] {
+        let windows = value(root, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        return windows + windows.flatMap { value($0, kAXChildrenAttribute) as? [AXUIElement] ?? [] }.filter { value($0, kAXRoleAttribute) as? String == kAXSheetRole }
+    }
+
+    // What a box asks, in its own words, with the answers it offers: “Do you want to save the changes? Save, Don't Save, Cancel”.
+    private static func question(in box: AXUIElement) -> String? {
+        var asked: String?, answers: [String] = [], left = 80
+        func read(_ item: AXUIElement, depth: Int) {
+            left -= 1
+            let role = value(item, kAXRoleAttribute) as? String
+            if role == kAXStaticTextRole, asked == nil, let text = value(item, kAXValueAttribute) as? String, text.contains(where: { "?？؟".contains($0) }) { asked = text }
+            if role == kAXButtonRole, let title = value(item, kAXTitleAttribute) as? String, !title.isEmpty { answers.append(title) }
+            guard depth < 4 else { return }
+            for part in value(item, kAXChildrenAttribute) as? [AXUIElement] ?? [] where left > 0 { read(part, depth: depth + 1) }
+        }
+        read(box, depth: 0)
+        return asked.map { ([String($0.prefix(300))] + [answers.prefix(6).joined(separator: ", ")]).filter { !$0.isEmpty }.joined(separator: " ") }
+    }
+
+    // What an app asks in one of these boxes, as the person hears it.
+    private static func asks(_ app: NSRunningApplication, in boxes: [AXUIElement]) -> AppAsks? {
+        let name = app.localizedName ?? "The app"
+        return boxes.lazy.compactMap(question).first.map { AppAsks(app: app.bundleIdentifier ?? name, question: "\(name) asks: \($0)") }
+    }
+
+    // Waits until what was closed is gone. An app with unsaved work asks the person first. They hear its question, and their next words can be the answer.
+    // `over`: where it can be asking already, from an earlier try.
+    private static func leaves(_ app: NSRunningApplication, _ root: AXUIElement, over: [AXUIElement], doing: String, by close: () throws -> Void, gone: () -> Bool) async throws {
+        if let open = asks(app, in: over.filter { value($0, kAXRoleAttribute) as? String == kAXSheetRole }) { throw open }
+        let had = boxes(of: root), name = app.localizedName ?? "The app"
+        try close()
+        for _ in 0..<15 {
+            if gone() { return }
+            if let came = asks(app, in: boxes(of: root).filter { box in !had.contains { CFEqual($0, box) } }) { throw came }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard gone() else {
+            throw AppAsks(app: app.bundleIdentifier ?? name, question: "\(name) has not \(doing) yet. It may be asking whether to save. What should I answer?")
+        }
+    }
+
+    private static func shut(_ window: AXUIElement, of app: NSRunningApplication, _ root: AXUIElement) async throws {
+        try await leaves(app, root, over: [window] + (value(window, kAXChildrenAttribute) as? [AXUIElement] ?? []), doing: "closed the window", by: {
+            guard press(kAXCloseButtonAttribute, of: window) else { throw MasterError("Could not close the \(app.localizedName ?? "app") window.") }
+        }, gone: { !boxes(of: root).contains { CFEqual($0, window) } })
+    }
+
     func moveWindow(_ step: Step, after previous: Step?, approve: @MainActor (Step) async -> Bool) async throws -> String {
         let place = step.value ?? ""
         guard AXIsProcessTrusted() else {
@@ -180,7 +229,7 @@ extension Desktop {
             if let said = step.title, let id = app.bundleIdentifier, Step.Browser.supports(id), !Self.goes(by: said, [name]) {
                 return try await chooseMenu(Step(kind: "menu", target: id, control: "File → Close Tab", value: "cmd+w", ifMissing: nil), approve: approve)
             }
-            guard Self.press(kAXCloseButtonAttribute, of: window) else { throw MasterError("Could not close the \(name) window.") }
+            try await Self.shut(window, of: app, root)
             return "Closed the \(name) window."
         default:
             return try arrange(window, place, name: name)
@@ -325,26 +374,28 @@ extension Desktop {
         guard let app = running else { return "\(name) is not open." }
         guard app.processIdentifier != getpid() else { throw MasterError("Bob does not \(step.kind) \(name).") }
         let finder = app.bundleIdentifier == "com.apple.finder"
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.5)
         // "Close Safari" is about the window in front when there are more. With its last one the app goes.
         if step.value == "window" {
             guard AXIsProcessTrusted() else {
                 throw MasterError("Enable Bob Master in System Settings → Privacy & Security → Accessibility to close windows.")
             }
-            let root = AXUIElementCreateApplication(app.processIdentifier)
-            AXUIElementSetMessagingTimeout(root, 0.5)
             let windows = (Self.value(root, kAXWindowsAttribute) as? [AXUIElement] ?? []).filter { Self.value($0, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole }
             if windows.count > 1 || finder {
-                guard let window = Self.window(of: root, minimized: false), Self.press(kAXCloseButtonAttribute, of: window) else {
-                    throw MasterError("\(name) has no window to close.")
-                }
+                guard let window = Self.window(of: root, minimized: false) else { throw MasterError("\(name) has no window to close.") }
+                try await Self.shut(window, of: app, root)
                 return windows.count > 1 ? "Closed one \(name) window. \(windows.count - 1) more \(windows.count == 2 ? "is" : "are") open." : "Closed the \(name) window."
             }
         }
         guard !finder else { throw MasterError("Bob does not \(step.kind) \(name).") }
         // macOS can report a refusal for a request the app carries out, so Bob looks at the app itself.
-        _ = quit ? app.terminate() : app.hide()
-        for _ in 0..<15 where !(quit ? app.isTerminated : app.isHidden) { try await Task.sleep(for: .milliseconds(100)) }
-        if quit { return app.isTerminated ? "Quit \(name)." : "Asked \(name) to quit. It may be asking about unsaved work." }
+        if quit {
+            try await Self.leaves(app, root, over: Self.boxes(of: root), doing: "quit", by: { app.terminate() }, gone: { app.isTerminated })
+            return "Quit \(name)."
+        }
+        app.hide()
+        for _ in 0..<15 where !app.isHidden { try await Task.sleep(for: .milliseconds(100)) }
         guard app.isHidden else { throw MasterError("\(name) did not hide.") }
         return "Hid \(name)."
     }

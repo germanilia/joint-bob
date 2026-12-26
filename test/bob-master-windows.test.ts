@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { besideWork, masterSettingsSchema, resolveMasterRequest, type MacState, type Step } from "../src/bob-master/core.js";
 import type { AskJev } from "../src/bob-master/driver.js";
-import { windowCommands, type Screen } from "../src/bob-master/window-commands.js";
+import { answersLast, closedLast, windowCommands, type Screen } from "../src/bob-master/window-commands.js";
 
 const known = new Map([["safari", "Safari"], ["notes", "Notes"], ["numbers", "Numbers"], ["microsoft excel", "Microsoft Excel"], ["excel", "Microsoft Excel"], ["paint shed", "Paint Shed"]]);
 const told = (steps: Step[]) => steps.map(step => step.kind === "window" ? step.value + (step.title ? " “" + step.title + "”" : "")
@@ -133,6 +133,96 @@ test("an app made for another one does not go by the other's name", async () => 
 test("a remark after finished work starts nothing", async () => {
   const history = [{ role: "user" as const, text: "Write a poem about boats" }, { role: "assistant" as const, text: "The poem is written." }];
   assert.deepEqual(await ask("look at that, so quick", {}, { remark: 0.9 }, undefined, history), { aside: true, early: [] });
+});
+
+test("what a request before closed is known by its answer, and one more goes with a few words", () => {
+  for (const [earlier, outcome, closed] of [
+    ["Close this window", "Closed the Notes window.", "window"],
+    ["close Notes", "Closed one Notes window. 2 more are open.", "window"],
+    ["Close this document without saving", "Worked in com.apple.Notes.\nDone in this app: press · Delete\nClosed the document without saving.", "window"],
+    ["Don't save it", "Closed “Untitled 2”.", "window"],
+    ["Quit Chess", "Quit Chess.", "app"],
+    ["Quit Paint Shed", "Paint Shed is closed.", "app"],
+    ["When does the shop close?", "The shop is closed.", undefined],
+    ["Close this window", "Notes asks: Do you want to keep this new note? Delete, Cancel, Save", undefined],
+    ["Close this window", "Notes has not closed the window yet. It may be asking whether to save. What should I answer?", undefined],
+  ] as const) assert.equal(closedLast(earlier, outcome), closed, outcome);
+  for (const words of ["And this one too", "and the next one", "the one behind it as well, please", "again", "Okay, now this window"]) {
+    assert.equal(read(words, "Notes", { closed: "window" }), "close", words);
+    assert.equal(read(words, "Notes", { closed: "app" }), "quit Notes", words);
+    assert.equal(read(words, "Notes"), undefined, words);
+  }
+  for (const words of ["and this one?", "the other two as well", "bring it back", "this one is better", "another one"]) assert.equal(read(words, "Notes", { closed: "window" }), undefined, words);
+});
+
+test("a few words after a question answer it, and the menus of the app do not get them", async () => {
+  const box = "Paint Shed asks: Do you want to keep this new drawing “Boats”? Delete, Cancel, Save";
+  for (const words of ["No", "no, thanks", "Don't save it", "Save it.", "delete it", "Cancel", "yes please", "okay", "Keep the changes", "without saving", "leave it as it is"]) {
+    assert.equal(answersLast(words, box), true, words);
+  }
+  for (const words of ["save it as boats", "no, open Notes instead", "thanks", "this one too", "delete the second line", "what is in it?"]) assert.equal(answersLast(words, box), false, words);
+  // What was offered counts after its own question alone. A question that Bob only quotes is none.
+  assert.equal(answersLast("keep both", "Finder asks: Do you want to replace it? Keep Both, Stop, Replace"), true);
+  assert.equal(answersLast("replace it", box), false);
+  assert.equal(answersLast("Cancel", "Paint Shed asks: There are unsaved changes. Save them first?"), true);
+  for (const told of ["Closed the Notes window.", "Dana wrote: “Shall we meet on Monday?”"]) assert.equal(answersLast("yes", told), false, told);
+  const history = [{ role: "user" as const, text: "Close this window" }, { role: "assistant" as const, text: "TextEdit asks: Do you want to keep this new document? Delete, Cancel, Save" }];
+  const menu = ["File → Revert To → No Document", "File → Save", "Edit → Delete"];
+  const plan = (words: string, last: string | undefined, mac: object = {}, told = history) => resolveMasterRequest(words, settings, told, { plan: async () => ({ reply: "asked the model" }), rank: async () => undefined }, undefined, undefined,
+    [editor], last, undefined, undefined, [], undefined, menu, { front: "TextEdit", ...mac });
+  for (const words of ["No", "Save", "Delete it"]) {
+    const goal = "Close this window\nThe person then said: " + words;
+    assert.deepEqual(await plan(words, editor.id), { request: goal, steps: [{ kind: "operate", target: editor.id, goal, answered: true }] }, words);
+    // While they are still being said, more can follow.
+    assert.deepEqual(await plan(words, editor.id, { rules: true }), {}, words);
+  }
+  // An app that quits asks about one document after the other. What was said to the one before belongs to the request as well.
+  const more = [{ role: "user" as const, text: "Quit TextEdit" }, { ...history[1]! }, { role: "user" as const, text: "Don't save it" }, { ...history[1]! }], all = "Quit TextEdit\nThe person then said: Don't save it\nThe person then said: No";
+  assert.equal((await plan("No", editor.id, {}, more)).request, all);
+  assert.equal((await plan("No", editor.id, {}, [{ role: "user", text: "Quit TextEdit" }, { role: "assistant", text: "Done." }, ...more.slice(2)])).request, "Don't save it\nThe person then said: No");
+  // With no question open, or in another app, they are the commands they name.
+  assert.deepEqual((await plan("Delete it", editor.id, {}, [])).steps, [{ kind: "menu", target: editor.id, control: "Edit → Delete" }]);
+  assert.deepEqual((await plan("Delete it", "org.test.Other")).steps, [{ kind: "menu", target: editor.id, control: "Edit → Delete" }]);
+});
+
+test("whether to save, said with the closing, is no command of its own", () => {
+  const open = ["Safari", "Notes", "Paint Shed"];
+  for (const [words, steps] of [
+    ["Close this window without saving", "close"],
+    ["close this window and don't save it", "close"],
+    ["Close this window. Don't save it, please.", "close"],
+    ["Quit Paint Shed without saving the changes", "quit Paint Shed"],
+    ["Quit Paint Shed and save it", "quit Paint Shed"],
+    ["please quit Notes and discard all of the changes", "quit Notes"],
+    ["Close Notes, but don't keep any of my changes", "quit Notes, its window"],
+    ["open Notes and quit it without saving", "open Notes, quit Notes"],
+  ] as const) assert.equal(read(words, "Paint Shed", { open }), steps, words);
+  // Without anything to close, saving is work in the window.
+  for (const words of ["maximize this window and save it", "save it", "save this and close it as boats", "write a note without saving"]) assert.notEqual(read(words, "Paint Shed", { open })?.includes("close"), true, words);
+});
+
+test("a bare cancel with nothing to call off touches no window", async () => {
+  const said = async (words: string, told: string, mac: object = {}) => (await resolveMasterRequest(words, settings, [{ role: "user", text: "Quit Chess" }, { role: "assistant", text: told }],
+    { plan: async () => ({ reply: "asked the model" }), rank: async () => undefined, jev: async () => { throw new Error("asked Jev"); } }, undefined, undefined, [editor], editor.id, undefined, undefined, [], undefined, undefined, { front: "TextEdit", ...mac })).reply;
+  const left = "Okay.", who = "Two people are called Dana: Dana Levi and Dana Shore. Who is it for?";
+  for (const [words, told] of [["Cancel", "Chess is not open."], ["okay, stop.", "Done."], ["never mind", who], ["cancel that", who]] as const) assert.equal(await said(words, told), left, words);
+  // Work that runs, a button the app offered, and what may be a wish to undo something are not for this rule.
+  await assert.rejects(said("Cancel", "Done.", { unfinished: { request: "Write a note", app: editor.id } }), /asked Jev/);
+  for (const [words, told] of [["Cancel", "TextEdit asks: Do you want to keep this new document? Delete, Cancel, Save"], ["Cancel", "TextEdit asks: Save it first?"], ["cancel that", "Done."], ["stop the music", "Done."]] as const) assert.notEqual(await said(words, told), left, words);
+});
+
+test("whether to save is no order once the window is gone, and an answer while the app still asks", async () => {
+  const after = (words: string, outcome: string, late: number) => ask(words, {}, { late, follows: 0.9 }, undefined, [{ role: "user", text: "Close this window" }, { role: "assistant", text: outcome }]);
+  assert.deepEqual(await after("Don't save it", "Closed the TextEdit window.", 0.9), { reply: "It is closed already.", early: [] });
+  const goes = async (words: string, outcome: string, late: number) => (await after(words, outcome, late)).steps;
+  assert.deepEqual(await goes("Don't save it", "TextEdit asks: Do you want to keep this new document? Delete, Cancel, Save", 0.9),
+    [{ kind: "operate", target: editor.id, goal: "Close this window\nThe person then said: Don't save it", answered: true }]);
+  assert.equal((await goes("save the next one as boats", "Closed the TextEdit window.", 0.4))?.[0]?.kind, "operate");
+  // Said once more, it still has what was closed before it.
+  const told = [{ role: "user" as const, text: "Close this window" }, { role: "assistant" as const, text: "Closed the TextEdit window." },
+    ...["No", "Don't save it"].flatMap(text => [{ role: "user" as const, text }, { role: "assistant" as const, text: "It is closed already." }])];
+  assert.deepEqual(await ask("without saving", {}, { late: 0.9, follows: 0.9 }, undefined, told), { reply: "It is closed already.", early: [] });
+  assert.deepEqual((await ask("and this one too", {}, {}, undefined, told)).steps, [{ kind: "window", target: "front", value: "close" }]);
 });
 
 test("the window command in a longer request starts at once and the rest is planned", async () => {

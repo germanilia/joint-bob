@@ -342,11 +342,13 @@ export async function looksUp(request: string, app: string, ask: AskJev): Promis
 
 // Whether what the person says now leans on the request before it in the same conversation, whether it can be carried out on
 // the page that request opened, whether that request was a question that has its answer, and whether the words ask for nothing at all.
-export async function leansOn(earlier: string, outcome: string, words: string, ask: AskJev, least = thresholds.follows): Promise<{ leans: boolean; shown: boolean; over: boolean; remark: boolean }> {
+// Once that request closed something, `late` says that the words only answer whether to save it.
+export async function leansOn(earlier: string, outcome: string, words: string, ask: AskJev, least = thresholds.follows, closed = false): Promise<{ leans: boolean; shown: boolean; over: boolean; remark: boolean; late: boolean }> {
   // What Bob did can be long, and what it asked at the end is what the words answer.
-  const { state, questions } = followQuestions(earlier, outcome.length > 600 ? outcome.slice(0, 200) + "…" + outcome.slice(-500) : outcome, words);
-  const answers = await ask(state, questions) as Record<"follows" | "shown" | "over" | "remark", { noul: number }>;
-  return { leans: answers.follows.noul >= least, shown: answers.shown.noul >= thresholds.shown, over: answers.over.noul >= thresholds.over, remark: answers.remark.noul >= thresholds.remark };
+  const { state, questions } = followQuestions(earlier, outcome.length > 600 ? outcome.slice(0, 200) + "…" + outcome.slice(-500) : outcome, words, closed);
+  const answers = await ask(state, questions) as Record<"follows" | "shown" | "over" | "remark" | "late", { noul: number }>;
+  return { leans: answers.follows.noul >= least, shown: answers.shown.noul >= thresholds.shown, over: answers.over.noul >= thresholds.over, remark: answers.remark.noul >= thresholds.remark,
+    late: closed && answers.late.noul >= thresholds.late };
 }
 
 // Jev's answers about a picture. `ask` gets the questions and the name the picture goes by in them.

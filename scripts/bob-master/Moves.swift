@@ -11,11 +11,11 @@ struct Move: Decodable {
     // The text to type, the direction to scroll in or the path of a menu command.
     var value: String? = nil
     var keys: [String]? = nil
-    var irreversible: Bool? = nil
+    var irreversible: Bool? = nil, answered: Bool? = nil
     // How it stands in the list of what was done, where it is a part of something larger: the last part names all of it, and the others are "".
     var says: String? = nil
 
-    enum CodingKeys: String, CodingKey { case kind = "do", what, x, y, toX, toY, value, keys, irreversible, says }
+    enum CodingKeys: String, CodingKey { case kind = "do", what, x, y, toX, toY, value, keys, irreversible, answered, says }
 
     // How it stands in the list of what was done. The model sees by the place whether it aimed right.
     var told: String {
@@ -73,12 +73,12 @@ struct Seen {
 }
 
 extension Desktop {
-    // Whether the app draws most of its window itself: it lists nothing to press or fill there, as in a dialog that names only its text, or what it
-    // lists covers less than a tenth of it. Measured: nothing in an editor that draws its own text and 4 % in a slicer for 3D printing, against 27 %
+    // Whether the app draws most of its window itself: it lists nothing to press or fill there, as in a dialog that names only its text and a tick
+    // for “Remember my choice”, or what it lists covers less than a tenth of it. Measured: nothing in an editor that draws its own text and 4 % in a slicer for 3D printing, against 27 %
     // in Finder and more than half in other apps.
     func drawn(_ window: AppWindow) -> Bool {
         let parts = zip(window.controls, window.elements).filter { !$0.0.role.hasPrefix("AXMenu") && $0.0.role != "AXWindow" }
-        guard parts.contains(where: { !$0.0.actions.isEmpty }) else { return true }
+        guard parts.contains(where: { part, _ in part.role != kAXCheckBoxRole && part.actions.contains { $0 != "showMenu" } }) else { return true }
         guard parts.count < 60, let whole = try? bounds(window.window) else { return false }
         var listed = 0.0
         for case let part? in parts.map({ (try? self.part($0.1, Part.place)).flatMap { $0 }.flatMap(frame) }) {
@@ -108,9 +108,11 @@ extension Desktop {
             }
             var action = Step(kind: "click", target: target, control: "Place · \(move.what)", value: nil, ifMissing: nil, goal: goal)
             action.irreversible = move.irreversible
+            action.answered = move.answered
             // What the button itself says counts, whatever the model calls it.
             if ["click", "doubleClick"].contains(move.kind), let place, let says = seen.text(at: place) {
-                let pressed = Step(kind: "click", target: target, control: "Place · \(says)", value: nil, ifMissing: nil, goal: goal)
+                var pressed = Step(kind: "click", target: target, control: "Place · \(says)", value: nil, ifMissing: nil, goal: goal)
+                pressed.answered = move.answered
                 if pressed.approvalFamily != nil { action = pressed }
             }
             if move.kind != "menu", action.asksFirst {

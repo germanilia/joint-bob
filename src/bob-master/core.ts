@@ -10,7 +10,7 @@ import { GOOGLE_REALTIME_MODELS } from "./google-realtime.js";
 import { calendarRequest, periodIn, periodOf, type Period } from "./calendar.js";
 import { dictatedFields, dictation, sendsNow, withEnd } from "./dictation.js";
 import { drawingCommand, shows, type Drawn } from "./drawing-commands.js";
-import { titled, windowCommands } from "./window-commands.js";
+import { answersLast, closedLast, closes, dropsNothing, titled, windowCommands } from "./window-commands.js";
 import type { askPlanner, rankCandidates, ProviderConfig } from "./providers.js";
 
 const appName = z.string().trim().min(1).max(120).regex(/^[\p{L}\p{N}][\p{L}\p{N} .&+'’_()-]*$/u);
@@ -60,6 +60,8 @@ export const desktopTaskSchema = z.strictObject({
   site: z.string().regex(/^[A-Za-z0-9.-]{1,253}$/).optional(),
   // Who the email in front goes to, by their names. Once they are entered, the work in it is done.
   people: z.array(z.string().trim().min(1).max(160)).min(1).max(10).optional(),
+  // The person's words are their answer to what the app asks, so "delete it" is no deletion to ask them about once more.
+  answered: z.boolean().optional(),
 });
 const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("open"), target: appName }),
@@ -1677,7 +1679,6 @@ export function besideWork(plan: Plan, work: MacState["unfinished"], apps: Deskt
 }
 
 // After such a step an app or its window is gone.
-const closes = (step: Step) => step.kind === "quit" || step.kind === "window" && step.value === "close";
 
 // Preserve the source when a request has two destinations: the page the results come from
 // and the app that receives them. A default only fills the second one.
@@ -1725,6 +1726,15 @@ function transferLinks(text: string, mac: MacState, places: FlowContext, page: B
   return { ...plan, ...withEditor(editor, places) };
 }
 
+const closedAlready = "It is closed already.";
+// What the person asked for before, with what they answered to questions about it since. An app that quits asks about one document after the other, and "no" alone says
+// nothing of quitting.
+function askedBefore(history: z.infer<typeof historySchema>) {
+  let at = Math.max(history.length - 2, 0);
+  while (at > 1 && answersLast(history[at]!.text, history[at - 1]!.text)) at -= 2;
+  return history.slice(at).filter(({ role }) => role === "user").map(({ text }) => text).join("\nThe person then said: ");
+}
+
 // `request` in the answer is the whole request, when the words carry on the one before them.
 export async function resolveMasterRequest(
   request: string, config: MasterSettings, history: z.infer<typeof historySchema> = [],
@@ -1734,14 +1744,16 @@ export async function resolveMasterRequest(
 ): Promise<Plan> {
   // The Mac's own recognizer writes a comma out at times: "minimize Chess comma, and …".
   request = request.replace(/ comma(?=[,.;!?]|$)/gi, "");
+  // What was closed stands in the answer before this one.
+  while (history.at(-1)?.text === closedAlready) history = history.slice(0, -2);
   const withValue = /^(.+?) with (.+)$/is.exec(request.trim());
   const text = withValue && /^(?:run|start) /i.test(spokenCommand(withValue[1]))
     ? spokenCommand(withValue[1]) + " with " + withValue[2] : spokenCommand(request.replace(/^(?:you know what[?,.! ]+)?(?:never mind|forget (?:it|that))(?:[.,! ]+|$)/i, ""));
   // Names the rule that answers, for the flow view of a request.
   const via = <Result>(name: string, result: Result) => { route?.(name); return result; };
   if (text !== request.trim()) route?.('Read as "' + text + '"');
-  // "Never mind." asks for nothing.
-  if (!text) return { reply: "Okay." };
+  // "Never mind." asks for nothing, and "cancel" neither while nothing runs and no app asks something.
+  if (!text || !mac?.unfinished && dropsNothing(request, history.at(-1)?.role === "assistant" ? history.at(-1)!.text : "")) return { reply: "Okay." };
   // Keep a literal on-screen note intact, even when its sentences sound like commands.
   const note = /^(?:show|display|write) on (?:the )?screen(?:\s*:\s*|\s+)([\s\S]+)$/i.exec(instruction(request));
   if (note) return via("On-screen message", note[1].length <= 240
@@ -1810,7 +1822,8 @@ export async function resolveMasterRequest(
   }
   // Drawings, where windows go, and what else needs no model and no window are read by rule: work in progress goes on beside it.
   const appNamed = mac ? windowApps(apps, mac) : new Map<string, string>();
-  const windowsIn = (words: string) => mac && windowCommands(words, appNamed, { front: mac.front, page: pageInFront(places),
+  const closed = history.at(-1)?.role === "assistant" ? closedLast([...history].reverse().find(message => message.role === "user")?.text ?? "", history.at(-1)!.text) : undefined;
+  const windowsIn = (words: string) => mac && windowCommands(words, appNamed, { front: mac.front, page: pageInFront(places), closed,
     open: [...(mac.open ?? []), ...given].map(app => app.name) });
   const drawing = mac?.drawn && drawingCommand(text, mac.drawn, [...appNamed.keys()], clause => windowsIn(clause) !== undefined);
   if (drawing) {
@@ -1841,6 +1854,14 @@ export async function resolveMasterRequest(
       const work = { kind: "operate" as const, target: opens.target, goal: text };
       return via("An email to somebody by name", { steps: [opens, { ...work, people: email.people }], fallback: work });
     }
+  }
+  // What Bob or the app in front just asked is still open in that window.
+  const priorRequest = [...history].reverse().find(message => message.role === "user")?.text, asking = given.find(app => app.active && !app.browser);
+  if (asking && asking.id === lastApp && !mac?.unfinished && history.at(-1)?.role === "assistant" && answersLast(request, history.at(-1)!.text) && places.permits(asking.id)
+      && config.planner.provider !== "local" && priorRequest!.length + request.length < 5_900) {
+    if (mac?.rules || mac?.ahead) return {};
+    const goal = askedBefore(history) + "\nThe person then said: " + request.trim();
+    return via("An answer to the question before", { request: goal, steps: [{ kind: "operate", target: asking.id, goal, answered: true }] });
   }
   const calendar = calendarPlan(text, places);
   if (calendar) return via("A part of the calendar, by the wording", calendar);
@@ -2050,7 +2071,6 @@ export async function resolveMasterRequest(
   }
   // A reference to work in the current editor takes precedence over a standalone "new item" shortcut.
   // A different recipient, an explicit new item or a change of application must still get its own plan.
-  const priorRequest = [...history].reverse().find(message => message.role === "user")?.text;
   const editor = apps.find(candidate => candidate.id === lastApp && candidate.active && !candidate.browser);
   if (editor && places.permits(editor.id) && priorRequest && wantsWriting(priorRequest) &&
       /^((?:don['’]?t|do not|never) send[^,]*,? )?(?:just |now )?(?:write|draft|compose|finish|continue|fill in|complete) (?:the|this|that|it|my)\b/i.test(text)
@@ -2525,12 +2545,13 @@ export async function resolveMasterRequest(
     const held: Step[] = [];
     let open = earlier !== undefined && outcome?.role === "assistant" && earlier.text.length + text.length < 5_900;
     // Whether Jev says the words can be carried out on the page the earlier request opened, and whether they ask for nothing.
-    let shown = false, over = false, remark = false;
+    let shown = false, over = false, remark = false, late = false;
     const leaning = !open ? Promise.resolve(false)
-      : (ontoDrawing ? ontoIt(ask) : leansOn(earlier!.text.slice(0, 600), outcome!.text, text, ask)).catch(() => ({ leans: false, shown: false, over: false, remark: false })).then(answer => {
-        ({ leans, shown, over, remark } = answer);
+      : (ontoDrawing ? ontoIt(ask) : leansOn(earlier!.text.slice(0, 600), outcome!.text, text, ask, undefined, closed !== undefined))
+        .catch(() => ({ leans: false, shown: false, over: false, remark: false, late: false })).then(answer => {
+        ({ leans, shown, over, remark, late } = answer);
         open = false;
-        if (!leans && !remark) for (const step of held.splice(0)) onStep?.(step);
+        if (!leans && !remark && !late) for (const step of held.splice(0)) onStep?.(step);
       });
     // Words that begin on a website Bob knows wait for the whole answer: "in Gmail, reply to the email" opened Mail first.
     const begun = steps ? undefined : beginsOnSite(text);
@@ -2539,12 +2560,13 @@ export async function resolveMasterRequest(
     const emit = onStep && !begun ? (step: Step) => {
       if (onSettings) return;
       onSettings = settingsPage(step);
-      if (open) held.push(step); else if (!leans && !remark) onStep(step);
+      if (open) held.push(step); else if (!leans && !remark && !late) onStep(step);
     } : undefined;
     // Jev also says whether the whole request stays inside one app: the one the rules read it as, or the one in front.
     const [drove] = await Promise.all([
       jevDrive(text, mac, apps, routines, ask, emit, inApp ? desktopApps.find(app => app.id === target)?.name : front?.name), leaning]);
     signal?.throwIfAborted();
+    if (late) return via("These words answer whether to save what is closed by now", { reply: closedAlready });
     if (remark) return via("These words ask for nothing", { aside: true });
     if (leans && ontoDrawing) return via("More about the drawing on the screen", ontoDrawing);
     writes = drove.writes;
@@ -2555,7 +2577,7 @@ export async function resolveMasterRequest(
       // Bob works on the two as one request: what was asked, then what was said after. Read alone, a correction such
       // as "try searching just for Dana" went into the app's own search, measured with gpt-realtime-2.1. An order after a
       // question that has its answer stands alone, with the conversation beside it.
-      if (!over) whole = earlier!.text + "\nThe person then said: " + text;
+      if (!over) whole = askedBefore(history) + "\nThe person then said: " + text;
       if (mac.browser && (lastApp === mac.browser || !lastApp && lastBrowser) && config.planner.provider !== "local") {
         const change = switchPage(earlier!.text, text, places);
         if (change) return via("Carry the task to another website", change);
@@ -2739,6 +2761,7 @@ export async function resolveMasterRequest(
     // Its value says all of it, and the model gives it a goal as well at times.
     if (raw.kind === "draw") delete raw.goal;
     delete raw.people;
+    delete raw.answered;
     const inPage = raw.kind === "browser" || raw.kind === "site";
     if (raw.kind === "open" ? works.length : inPage && works.some(step => step.target === mac?.browser)) delete raw.goal;
     // An app opens by its name. The model may give its bundle ID, or leave it to the work after it to say which app.
@@ -2929,6 +2952,7 @@ export async function resolveMasterRequest(
     const reply = made.reply ?? full.reply;
     return { ...made, steps: full.steps, ...(reply ? { reply } : {}) };
   }
+  const opens = (step: Step, id: string) => step.kind === "open" && [...desktopApps, ...openApps].some(app => app.id === id && called(app).includes(normalize(step.target)));
   async function fromModel() {
     const ask = (note = "") => plan(config.planner, `${format}\n${plannerRules}${mac?.drawn ? drawingRule : ""}${preferences.length ? preferenceRules : ""}${pages}${note}\n${context}`, signal, true, streaming ? send : undefined, undefined, streaming ? undefined : "plan");
     // `doubted` is an answer Bob can carry out and Jev has his doubts about. It stands when no better one comes.
@@ -2991,15 +3015,24 @@ export async function resolveMasterRequest(
     // shows nothing the person asked for and is left out.
     const sameWindow = (step: Step, other?: Step) => step.kind === "operate" && other?.kind === "operate" && other.target === step.target;
     const knowsWay = (step?: Step) => step?.kind === "operate" && step.route !== undefined;
+    // Work in one window is one step: the model can give it twice, as the work a flow ends with and again by itself, or after a flow Jev picked.
+    // The step that knows its way through the window stays, else the last.
+    const onlyOnce = (step: Step, index: number, steps: Step[]) => knowsWay(step) || !(sameWindow(step, steps[index + 1]) || (sameWindow(step, steps[index - 1]) && knowsWay(steps[index - 1])));
+    // A command that begins that way is no step beside it, and an app Bob just worked in is not opened again. With one of the
+    // two between, the text stood in two documents. The plan may also start with the app Jev just opened, or with the work his
+    // flow ends with. A return to it after other work stays.
+    const onTheWay = (step: Step, work?: Step) => step.kind === "menu" && work?.kind === "operate" && work.target === step.target
+      && work.route?.some(({ label }) => [step.control, ...(step.options ?? [])].includes(label)) === true;
+    const inFront = (step: Step, before?: Step) => step.kind === "open" && before !== undefined && opens(step, before.target);
+    const once = (steps: Step[]) => steps.filter((step, index) => !inFront(step, steps[index - 1]))
+      .filter((step, index, left) => !["open", "operate", "settings"].includes(step.kind) || index === 0 || stepKey(step) !== stepKey(left[index - 1]))
+      .filter((step, index, left) => !onTheWay(step, left[index - 1]) && !onTheWay(step, left[index + 1])).filter(onlyOnce);
     const frontPageOf = (step: Step, next?: Step) => step.kind === "browser" && !step.goal && step.target !== "default" &&
       next?.kind === "browser" && next.target !== "default" && next.browser === step.browser &&
       new URL(step.target).hostname === new URL(next.target).hostname && new URL(step.target).pathname === "/" && !new URL(step.target).search;
-    const rest = (parsed.data.steps ?? []).filter((step, index, steps) =>
+    const rest = once((parsed.data.steps ?? []).filter((step, index, steps) =>
       step.kind !== "browser" || !steps.slice(0, index).some(earlier => stepKey(earlier) === stepKey(step)))
-      .filter((step, index, steps) => !frontPageOf(step, steps[index + 1]))
-      // Work in one window is one step: the model can give it twice, as the work a flow ends with and again by itself.
-      // The step that knows its way through the window stays, else the last.
-      .filter((step, index, steps) => knowsWay(step) || !(sameWindow(step, steps[index + 1]) || (sameWindow(step, steps[index - 1]) && knowsWay(steps[index - 1]))));
+      .filter((step, index, steps) => !frontPageOf(step, steps[index + 1])));
     for (const step of rest) validate(step);
     // Jev says that the page in front is of no use for this, so the work in the browser needs its own page first.
     const first = rest.find(step => step.kind === "browser" || step.kind === "operate" && step.target === mac?.browser);
@@ -3023,11 +3056,9 @@ export async function resolveMasterRequest(
     }
     // What Bob finds in a window cannot be planned ahead, so work inside an app gets the whole request. It is told
     // what came before and what follows, and does the part that belongs in its app. Keep a flow's route and site.
-    const all = [...(taken?.steps ?? []), ...rest.map(step => step.kind !== "operate" ? step
+    const all = once([...(taken?.steps ?? []), ...rest.map(step => step.kind !== "operate" ? step
       : !fromFlows.has(stepKey(step)) ? { kind: "operate" as const, target: step.target, goal: whole ?? text }
-      : whole ? { ...step, goal: whole } : step)]
-      // The plan may start with the app Jev just opened, or with the work his flow ends with. Keep a return to it after other work.
-      .filter((step, i, steps) => !["open", "operate", "settings"].includes(step.kind) || i === 0 || stepKey(step) !== stepKey(steps[i - 1]));
+      : whole ? { ...step, goal: whole } : step)]);
     const flow = picked as FlowMatch | undefined, learned = relearned as string | undefined;
     if (fromFlows.size) route?.("With a flow Bob knows: " + (flow?.name ?? learned));
     // A built-in flow that is the whole plan keeps its name and the work in the window that stands in for it.
@@ -3045,8 +3076,7 @@ export async function resolveMasterRequest(
   }
   // The model may open the app before the flow: measured, gpt-realtime-2.1 did for an app that was not in front.
   const inside = window.target;
-  const opens = (step: Step) => step.kind === "open" && [...desktopApps, ...openApps].some(app => app.id === inside && called(app).includes(normalize(step.target)));
-  const flowSteps = answer?.steps?.filter(step => !opens(step)) ?? [];
+  const flowSteps = answer?.steps?.filter(step => !opens(step, inside)) ?? [];
   return flowSteps.length && flowSteps.every(step => fromFlows.has(stepKey(step))) ? answer! : appWork([window], text, places, writes);
 }
 

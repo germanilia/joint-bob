@@ -43,6 +43,8 @@ struct Step: Codable, Equatable {
     var browser: Browser? = nil
     // The field already holds a text of its own, and typing into it replaces that text.
     var replaces: Bool? = nil
+    // The app asked something, and the person's own words are this answer.
+    var answered: Bool? = nil
     // The planner marked the action as one that cannot be taken back.
     var irreversible: Bool? = nil
     // The control is on a web page where an order is placed or paid for.
@@ -84,6 +86,8 @@ struct Step: Codable, Equatable {
         // The planner's mark counts for everything Bob does to a control, also for text it adds.
         if irreversible == true { return true }
         guard Self.windowActions.contains(kind) else { return false }
+        // Who says "don't save it" has answered already. What leaves this Mac or costs something asks all the same.
+        if answered == true, [nil, "delete", "replace"].contains(approvalFamily) { return false }
         let (role, name) = controlParts
         // A place found in a picture has no name to read.
         if role == "Sight" || approvalFamily != nil { return true }
@@ -133,6 +137,12 @@ struct Step: Codable, Equatable {
         // calculator, empties what was typed. Clearing data still requires permission.
         if name.lowercased().contains(#/^(?:all )?clear$|(?:^| → )filters? → clear (?:all|filters?)$/#) { return nil }
         return Self.commitFamily(name)
+    }
+
+    // The kinds that question is about. “Delete it”, said to what an app asks before its window closes, is the answer to that.
+    static func upFront(_ kinds: [String], for steps: [Step]) -> [String] {
+        let answers = steps.contains { $0.answered == true }
+        return kinds.filter { !(answers && $0 == "delete") }
     }
 
     // The kinds a request asks for in its own words, for the one question before Bob starts on it.
@@ -486,6 +496,15 @@ struct AppUnreadable: LocalizedError {
 struct FlowUnavailable: LocalizedError {
     let why: String
     var errorDescription: String? { why }
+}
+
+// Before its window closes or it quits, the app asks the person something, such as whether to save.
+struct AppAsks: LocalizedError {
+    let app, question: String
+    var errorDescription: String? { question }
+
+    // Whether the request may hold the answer already: "quit it without saving".
+    static func answered(in request: String) -> Bool { request.contains(#/(?i)\b(?:sav(?:e|ing)|keep(?:ing)?|discard\w*|throw)\b/#) }
 }
 
 struct PasswordRequired: Error {
