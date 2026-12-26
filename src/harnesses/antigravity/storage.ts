@@ -158,19 +158,24 @@ export async function initializeAntigravitySession(options: HarnessOpenOptions, 
 }
 
 // Every listing of every project used to read and parse every Antigravity transcript on the machine
-// (95 files, 31 MB on the homeserver, about 17 times a minute) just to learn each one's folder. Keep
-// what a listing needs until the file changes.
-type ListedFacts = { mtimeMs: number; size: number; id: string; cwd: string; summary: SessionSummary | null };
-const listedFactsCache = new Map<string, ListedFacts>();
+// (95 files, 300 MB on the homeserver, about 17 times a minute) just to learn each one's folder. Keep
+// what a listing needs until the file changes. The read itself is kept while it runs, so listings that
+// start together (every project after a restart) parse each file once instead of once per listing.
+type ListedFacts = { id: string; cwd: string; summary: SessionSummary | null };
+const listedFactsCache = new Map<string, { mtimeMs: number; size: number; facts: Promise<ListedFacts> }>();
 
-async function listedFacts(file: string): Promise<ListedFacts> {
-  const fileStat = await listingStat(file);
-  const cached = listedFactsCache.get(file);
-  if (cached && cached.mtimeMs === fileStat.mtimeMs && cached.size === fileStat.size) return cached;
-  const session = await readAntigravitySession(file);
-  const facts = { mtimeMs: fileStat.mtimeMs, size: fileStat.size, id: session.id, cwd: session.cwd, summary: summary(file, session) };
-  listedFactsCache.set(file, facts);
-  return facts;
+async function listedFacts(file: string): Promise<ListedFacts & { mtimeMs: number }> {
+  const { mtimeMs, size } = await listingStat(file);
+  let cached = listedFactsCache.get(file);
+  if (!cached || cached.mtimeMs !== mtimeMs || cached.size !== size) {
+    const facts = readAntigravitySession(file).then((session) => ({ id: session.id, cwd: session.cwd, summary: summary(file, session) }));
+    const entry = { mtimeMs, size, facts };
+    listedFactsCache.set(file, entry);
+    // A failed read is not kept: the next listing reads the file again.
+    facts.catch(() => { if (listedFactsCache.get(file) === entry) listedFactsCache.delete(file); });
+    cached = entry;
+  }
+  return { ...await cached.facts, mtimeMs };
 }
 
 async function sessionFiles(project: HarnessProject): Promise<string[]> {
