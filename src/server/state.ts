@@ -77,6 +77,8 @@ export const machineRoutes = new Set([
   "POST /cluster/git/github",
   "DELETE /cluster/sessions/delete",
   "POST /cluster/sessions/fork",
+  "POST /cluster/sessions/transfer",
+  "POST /cluster/sessions/delete-message",
   "POST /cluster/sessions/by-the-way",
   "POST /cluster/sessions/by-the-way/close",
   "POST /cluster/sessions/take-ownership",

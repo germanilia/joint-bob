@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.419.8 — 2026-12-26
+
+- **Conversations owned by another machine**: moving or copying such a conversation to another project, and deleting one of its messages, works again. The owning machine refused the request with “Unsupported signed runtime route”.
+
 ## 2.419.7 — 2026-12-26
 
 - **Speed:** listings that start at the same time, such as every project's conversation list after a restart, now share one read of each Google Antigravity transcript. Before, each listing read and parsed every transcript that had not been read yet. On the homeserver that was 2,605 transcripts (960 MB) read once for every listing, which kept the app busy after a restart and froze it for 5.3 seconds. A transcript that changed is still read again at once, and a read that failed is tried again on the next listing.
