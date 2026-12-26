@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.419.5 — 2026-12-26
+
+- **Flights with dates and travellers open with everything filled in.** **Find a nonstop flight to Rome in mid-May for two weeks, two adults and two children** opens the results on Google Flights at once, and Bob Master tells you how it read the dates. Before, it could get lost in the calendar of the page.
+- **Bob Master no longer presses the same button again and again.** When a press leads back to the same view, it looks for another way, and at the third time it stops and tells you. On a page that showed an error it had pressed **Reload** forty times.
+- Words you type while Bob Master works count like spoken ones: **Never mind** stops the work, an answer goes to its question, and anything else is added to the request. They were ignored before.
+- **Open it here** opens the page you were looking at, and no longer the search that led to it.
+- A website you name together with a browser opens at once. **Open the Wikipedia page about ferries in Chrome** took 7 seconds and now takes under 2.
+- A web address you type opens as it is, however long it is. A long one with search words in it could end up as work in the page in front.
+- Clearing the filters of a search is no deletion, so Bob Master no longer asks before it presses **Clear all filters**.
+
 ## 2.419.4 — 2026-12-26
 
 - **AWS costs**: when the machine that reads a project's costs is restarting or away and a proxy or the relay in front of it answers instead, the page now says that machine did not answer and shows what it said last. It used to show “refused the request” as an error and send an error report.
