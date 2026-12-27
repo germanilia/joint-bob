@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.426.1 — 2026-12-27
+
+- Skip the worktree baseline when uploading files to AgentCore.
+
 ## 2.426.0 — 2026-12-27
 
 - **Bob Master learns an app when you ask for it.** Say **Learn this app** or **Learn Keynote**, or choose the app in **Settings → Bob Master → What Bob has learned** and press **Learn**. Bob goes through the app's panels, tabs, menus and settings, remembers what each of them holds, and closes them again. This takes up to two minutes and works in apps Bob Master has never seen.
