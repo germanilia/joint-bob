@@ -152,9 +152,26 @@ function ruleEditor(ctx, rule) {
 const CHANNELS_AT_FIRST = { inApp: true, push: true, ntfy: null, telegram: null };
 const newRule = (name, condition) => ({ id: crypto.randomUUID(), name, enabled: true, accounts: [], condition, channels: CHANNELS_AT_FIRST, repeatHours: null });
 
+/** How many of the raised alerts show at a time. */
+const RAISED_SHOWN = 10;
+
 export function createAlerts(ctx) {
   const services = el("datalist", { id: "awsCostServices" }), raised = el("ul", { className: "aws-events", testid: "aws-alerts" }), none = nothing("No alert was raised yet.");
-  const pager = createPager(10, "aws-alerts-pager", (items) => refill(raised, items.map((alert) => alertItem(ctx, alert, alert.deliveries.length ? [el("small", {}, deliveryWords(alert.deliveries))] : []))));
+  /** The alert the left bar led to, marked for as long as the page shows it. */
+  let pointed = null;
+  const raisedItem = (alert) => {
+    const item = alertItem(ctx, alert, alert.deliveries.length ? [el("small", {}, deliveryWords(alert.deliveries))] : []);
+    item.classList.toggle("pointed", alert.id === pointed);
+    return item;
+  };
+  const pager = createPager(RAISED_SHOWN, "aws-alerts-pager", (items) => refill(raised, items.map(raisedItem)));
+  function showRaised(id) {
+    const index = ctx.costs().alerts.findIndex((alert) => alert.id === id);
+    if (index < 0) return;
+    pointed = id;
+    pager.to(index);
+    raised.children[index % RAISED_SHOWN].scrollIntoView({ block: "center" });
+  }
   const needsBudget = ({ condition }) => condition.kind === "forecast" && condition.usd === null && ctx.costs().settings.monthlyBudgetUsd === null;
   const rules = createEditList({
     testid: "aws-rules", empty: "No alert is set up.",
@@ -165,8 +182,11 @@ export function createAlerts(ctx) {
   return {
     element: el("div", { className: "aws-view aws-columns" }, services, askablePanel(ctx, "Your alerts", { title: "the alerts that are set up", about: () => rulesFacts(ctx.costs()) }, rules.element), askablePanel(ctx, "Raised", { title: "the alerts that were raised", about: () => alertsFacts(ctx.costs()) }, raised, none, pager.element)),
     tools: [],
-    /** `place` is what another view or Bob points at: an alert by its id as `rule`, or the `kind` of a new one; what the person looks at (`issue`), and what they want in their `words`. */
-    show(place) { if (place) requestAnimationFrame(() => rules.edit(place.rule ?? newRule("", { kind: place.kind, ...START[place.kind] }), place)); },
+    /** `place` is what another view or Bob points at: an alert by its id as `rule`, or the `kind` of a new one; what the person looks at (`issue`), and what they want in their `words`. The left bar points at one that was `raised`. */
+    show(place) {
+      if (place?.raised) { requestAnimationFrame(() => showRaised(place.raised)); return; }
+      if (place) requestAnimationFrame(() => rules.edit(place.rule ?? newRule("", { kind: place.kind, ...START[place.kind] }), place));
+    },
     update() {
       const { settings, services: { rows }, alerts } = ctx.costs();
       services.replaceChildren(...rows.map((row) => new Option(row.name)));

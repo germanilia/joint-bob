@@ -99,7 +99,7 @@ export interface Board extends Owner { projectId: string; settings: AwsCostSetti
 /** What is kept about one account. `watch` is one entry with what is usual there (watch.ts). */
 export type AccountEntryKind = "change" | "event" | "anomaly" | "suspicion" | "watch";
 /** What is kept about the board. `analysis` holds the answers to questions too. A report's list entry and its content are kept apart, since lists are read often. */
-export type BoardEntryKind = "alert" | "analysis" | "report" | "report-data";
+export type BoardEntryKind = "alert" | "analysis" | "report" | "report-data" | "dismissed";
 export type EntryKind = AccountEntryKind | BoardEntryKind;
 export interface Sample { at: number; hourly: number; services: Record<string, number> }
 
@@ -326,7 +326,7 @@ export function firstBilledDays(db: DatabaseSync, id: string, dimension: string)
 // ---- what is told about it ----
 
 /** Where the entries of a kind are, and whose they are: an account's by its id, a board's by its project. */
-const placeOf = (kind: EntryKind): { table: string; owners: string } => /^(alert|analysis|report)/.test(kind) ? { table: "aws_cost_board_entries", owners: "aws_cost_boards WHERE project_id" } : { table: "aws_cost_account_entries", owners: "aws_cost_accounts WHERE id" };
+const placeOf = (kind: EntryKind): { table: string; owners: string } => /^(alert|analysis|report|dismissed)/.test(kind) ? { table: "aws_cost_board_entries", owners: "aws_cost_boards WHERE project_id" } : { table: "aws_cost_account_entries", owners: "aws_cost_accounts WHERE id" };
 
 /** Keeps an entry. An analysis or a report that is finished after the costs were removed is not kept. */
 export function putEntry(db: DatabaseSync, owner: string, kind: EntryKind, id: string, at: number, data: object): void {
@@ -376,7 +376,7 @@ export function savePrice(db: DatabaseSync, key: string, usd: number | null, now
   db.prepare("INSERT OR REPLACE INTO aws_prices (price_key, usd, read_at) VALUES (?, ?, ?)").run(key, usd, now);
 }
 
-const KEEP_DAYS: Record<EntryKind, number> = { change: 120, event: 120, anomaly: 400, suspicion: 400, watch: 120, alert: 400, analysis: 120, report: 400, "report-data": 400 };
+const KEEP_DAYS: Record<EntryKind, number> = { change: 120, event: 120, anomaly: 400, suspicion: 400, watch: 120, alert: 400, analysis: 120, report: 400, "report-data": 400, dismissed: 400 };
 
 /** Thins readings older than two days to one an hour, and drops what is past keeping. */
 export function tidyHistory(db: DatabaseSync, { id, projectId }: Pick<Monitor, "id" | "projectId">, now: number): void {

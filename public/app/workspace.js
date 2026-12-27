@@ -14,6 +14,7 @@
 import { api } from "./api.js";
 import "./control-panel.js";
 import { initRecents } from "./recents-bar.js";
+import "./alerts-bar.js";
 import { addMasterInbox } from "./inbox-master.js";
 import { AUTOMATION_GROUPS } from "./automation-groups.js";
 import { openAppearance, themeLabel } from "./appearance.js";

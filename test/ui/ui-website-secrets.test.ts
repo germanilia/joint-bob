@@ -73,6 +73,7 @@ test("website usernames stay readable, other credentials stay masked, and accoun
     assert.equal(createdBody.account.websiteOrigin, "https://mobile.example");
     assert.equal(createdBody.account.variables.every((variable) => !("value" in variable)), true, "create response never exposes values");
     const accountId = createdBody.account.id;
+    await page.getByTestId("secret-attach-cancel-button").click();
     await page.getByText("https://mobile.example", { exact: true }).waitFor();
 
     const session = await signIn(environment, node);

@@ -7,7 +7,7 @@ import { createChunkedList } from "./long-scroll.js";
 import { createSearchableSelect } from "./searchable-select.js";
 import { parseMobaSshSession } from "./ssh-session-import.js";
 import { confirmAction, toast } from "./shell.js";
-import { state } from "./state.js";
+import { shared, state } from "./state.js";
 
 // Render account metadata only; secret values never leave the form.
 export const secretAccounts = [];
@@ -284,6 +284,13 @@ function renderSecretAccounts() {
   secretPager.update();
 }
 
+// Keys Joint Bob itself uses, chosen under Settings → Bob Master: they work without being attached.
+const appProviders = new Set(["openai-realtime", "google-ai"]);
+
+function needsAttaching(account) {
+  return account.attached === false && !appProviders.has(account.provider);
+}
+
 /** One row of fixed height: the provider, name and what it exports, where it is shared, and its actions. */
 function secretAccountRow(account) {
   const row = document.createElement("div"); row.className = "secret-account-row long-list-row"; row.dataset.provider = account.provider; row.dataset.accountId = account.id;
@@ -298,26 +305,88 @@ function secretAccountRow(account) {
   } else variables.textContent = exported;
   variables.title = variables.textContent;
   meta.append(name, variables);
-  const status = document.createElement("span"); status.className = "long-row-tag";
+  const unattached = needsAttaching(account);
+  const status = document.createElement(unattached ? "button" : "span"); status.className = "long-row-tag";
   if (account.shared) {
     status.textContent = account.ownerTwin ? `From ${account.ownerNodeName || "your other machine"} · edit it there` : account.readOnly ? "Shared with me · read-only" : account.sharedWith.length ? `Shared with ${account.sharedWith.join(", ")}` : "Shared with other nodes";
     status.title = status.textContent;
     status.dataset.testid = "secret-account-share-status";
   }
+  if (unattached) {
+    status.type = "button"; status.classList.add("on");
+    status.textContent = "Not attached · Attach…";
+    status.title = "No agent can use this account yet. Attach it to a workspace or a project.";
+    status.addEventListener("click", () => openSecretAttachments(account));
+    status.dataset.testid = "secret-account-unattached";
+  }
   const badge = providerBadge(account.provider, "secret-account-provider-badge"); badge.classList.add("long-row-lead");
   row.append(badge, meta, status);
-  if (!account.readOnly) {
+  const attach = document.createElement("button"); attach.type = "button"; attach.className = "ghost compact"; attach.textContent = "Attach"; attach.dataset.testid = "secret-account-attach-button";
+  attach.addEventListener("click", () => openSecretAttachments(account));
+  if (account.readOnly) row.append(rowActions([attach], `Actions for ${account.label}`).controls);
+  else {
     const share = document.createElement("button"); share.type = "button"; share.className = "ghost compact"; share.textContent = "Share"; share.dataset.testid = "secret-account-share-button";
     share.addEventListener("click", () => void openSecretSharing(account).catch((error) => toast.error(error.message)));
     const edit = document.createElement("button"); edit.type = "button"; edit.className = "ghost compact"; edit.textContent = "Edit"; edit.dataset.testid = "secret-account-edit-button";
     edit.addEventListener("click", () => openSecretAccount(account));
     const remove = document.createElement("button"); remove.type = "button"; remove.className = "ghost compact danger"; remove.textContent = "Delete"; remove.dataset.testid = "secret-account-delete-button";
     remove.addEventListener("click", () => void deleteSecretAccount(account).catch((error) => toast.error(error.message)));
-    const { controls, more } = rowActions([share, remove], `Actions for ${account.label}`, edit);
+    const { controls, more } = rowActions([attach, share, remove], `Actions for ${account.label}`, edit);
     more.dataset.testid = "secret-account-more";
     row.append(controls);
   }
   return row;
+}
+
+/** Chooses the workspaces and projects whose agents receive this account, starting from the account itself. */
+function openSecretAttachments(account) {
+  const dialog = document.createElement("dialog"); dialog.dataset.testid = "secret-attach-dialog";
+  const form = document.createElement("form"); form.method = "dialog"; form.className = "dialog-card secret-sharing-card";
+  const title = document.createElement("h2"); title.textContent = `Where can agents use ${account.label}?`;
+  const hint = document.createElement("p"); hint.textContent = "The account is saved. Agents receive it once you choose at least one place. A workspace covers all its projects. Conversations already open receive it with their next message.";
+  form.append(title, hint);
+  const attached = new Set((account.scopes ?? []).map((scope) => `${scope.scopeType}:${scope.scopeId}`));
+  const group = (name, scopeType, items) => {
+    if (!items.length) return;
+    const fieldset = document.createElement("fieldset"), legend = document.createElement("legend"); legend.textContent = name; fieldset.append(legend);
+    for (const item of items) {
+      const label = document.createElement("label"); label.className = "checkbox-row";
+      const input = document.createElement("input"); input.type = "checkbox"; input.dataset.testid = "secret-attach-checkbox";
+      input.dataset.scopeType = scopeType; input.dataset.scopeId = item.id;
+      input.checked = attached.has(`${scopeType}:${item.id}`);
+      label.append(input, item.name); fieldset.append(label);
+    }
+    form.append(fieldset);
+  };
+  if (!account.projectId) group("Workspaces", "workspace", shared.workspaces.map(({ id, label }) => ({ id, name: label })));
+  group("Projects", "project", state.projects.filter((project) => !account.projectId || project.id === account.projectId).sort((a, b) => a.name.localeCompare(b.name)));
+  const problem = document.createElement("div"); problem.className = "queued-error"; problem.setAttribute("role", "alert"); problem.hidden = true;
+  const actions = document.createElement("div"); actions.className = "dialog-actions";
+  const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "ghost"; cancel.textContent = "Not now"; cancel.dataset.testid = "secret-attach-cancel-button"; cancel.addEventListener("click", () => dialog.close());
+  const save = document.createElement("button"); save.type = "submit"; save.className = "primary"; save.textContent = "Save"; save.dataset.testid = "secret-attach-save-button";
+  actions.append(cancel, save); form.append(problem, actions); dialog.append(form); document.body.append(dialog);
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  form.addEventListener("submit", (event) => { event.preventDefault(); void (async () => {
+    save.disabled = true; problem.hidden = true;
+    try {
+      for (const input of form.querySelectorAll("input")) {
+        const { scopeType, scopeId } = input.dataset;
+        if (input.checked !== attached.has(`${scopeType}:${scopeId}`)) await setSecretAttached(account.id, scopeType, scopeId, input.checked);
+      }
+      await loadSecretAccounts();
+      dialog.close();
+      toast(form.querySelector("input:checked") ? `Agents can use ${account.label} in the places you chose` : `${account.label} is not attached to a workspace or project`);
+    } catch (error) { problem.textContent = error.message; problem.hidden = false; }
+    finally { save.disabled = false; }
+  })(); });
+  dialog.showModal();
+}
+
+/** The scope is read again first, so accounts attached elsewhere meanwhile stay. */
+async function setSecretAttached(accountId, scopeType, scopeId, attach) {
+  const url = `/api/secrets/scopes/${scopeType}/${encodeURIComponent(scopeId)}`;
+  const others = (await api(url)).accountIds.filter((id) => id !== accountId);
+  await api(url, { method: "PUT", body: JSON.stringify({ accountIds: attach ? [...others, accountId] : others }) });
 }
 
 async function openSecretSharing(account) {
@@ -710,7 +779,7 @@ async function saveSecretAccount() {
   const saved = await api(editingSecretAccountId ? `/api/secrets/accounts/${encodeURIComponent(editingSecretAccountId)}` : "/api/secrets/accounts", { method: editingSecretAccountId ? "PUT" : "POST", body: JSON.stringify(payload), quietStatuses: [400] });
   // Created from a picker: it stays open underneath, keeps the user's ticks, and shows
   // the new account already ticked.
-  const notify = onAccountSaved;
+  const notify = onAccountSaved, created = !editingSecretAccountId;
   // The saved account's page shows, wherever the list was.
   revealAccountId = saved.account?.id ?? editingSecretAccountId;
   elements.secretAccountDialog.close(); await loadSecretAccounts();
@@ -720,7 +789,10 @@ async function saveSecretAccount() {
     toast.error(`Secret saved, but not attached: ${error.message}. Use Save accounts to retry.`);
     return;
   }
-  toast("Secret account saved. Your twins receive it automatically");
+  const listed = secretAccounts.find((account) => account.id === saved.account.id);
+  // Saving alone gives it to no agent, so a new account asks at once where it belongs.
+  if (created && !notify && needsAttaching(listed)) openSecretAttachments(listed);
+  else toast(notify || !needsAttaching(listed) ? "Secret account saved. Your twins receive it automatically" : "Secret account saved, but agents can't use it until you attach it");
 }
 
 // Shown beside the Save button rather than as a toast, so it stays until the next attempt.

@@ -48,6 +48,7 @@ test("GitLab is selectable with its Tanuki logo and saves its URL and token", { 
     assert.equal(body.account.provider, "gitlab");
     assert.deepEqual(body.account.variables, names.map((name) => ({ name, kind: "value", configured: true })));
     await page.getByTestId("secret-account-dialog").waitFor({ state: "hidden" });
+    await page.getByTestId("secret-attach-cancel-button").click();
     const row = page.getByTestId("secret-account-list").locator('[data-provider="gitlab"]');
     await row.getByText("Test GitLab · GitLab").waitFor();
     assert.equal(await row.getByTestId("secret-account-provider-badge").locator("svg path").getAttribute("d"), logo);

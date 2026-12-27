@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { ACCESS_POLICY, testAccess, type AccessResult } from "../aws-costs/access.js";
 import { alertSchema } from "../aws-costs/analysis.js";
+import { dismiss, dismissedItemSchema, putBack } from "../aws-costs/dismissed.js";
 import { INSTANT_POLICY } from "../aws-costs/instant.js";
 import { awsCostSettingsSchema, channelsSchema, defaultAccount, defaultSettings, PERIODS, reportContentSchema, type AwsCostSettings, type Channels } from "../aws-costs/config.js";
 import { baseOf, credentialSourceSchema, machineProfiles, type CredentialSource } from "../aws-costs/credentials.js";
@@ -18,7 +19,7 @@ import { accountOfSomeoneElse } from "../ownership.js";
 import { attachedSecretAccounts, awsAccountCredentials, isSecretAccountAllowedForProject, isSecretAccountMeantForProject, listSecretAccounts } from "../secrets.js";
 import { getProject } from "../store.js";
 import { analyseCosts, answerCostQuestion, answeringQuestion, draftFromWords } from "./aws-cost-ai.js";
-import { awsCostDatabase } from "./aws-cost-database.js";
+import { awsCostDatabase, awsCostsChanged } from "./aws-cost-database.js";
 import { deliverCostMessage } from "./aws-cost-delivery.js";
 import { AwsCostError } from "./aws-cost-link.js";
 import { deleteReport, makeAskedReport, readReport, reportInWork } from "./aws-cost-reports.js";
@@ -51,6 +52,8 @@ export const costCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("ask"), projectId, accounts, question: words }).strict(),
   z.object({ action: z.literal("create-report"), projectId, content: reportContentSchema }).strict(),
   z.object({ action: z.literal("delete-report"), projectId, id }).strict(),
+  /** Puts something on the page away, or back. */
+  z.object({ action: z.literal("dismiss"), projectId, item: dismissedItemSchema, dismissed: z.boolean() }).strict(),
 ]);
 export type CostCommand = z.infer<typeof costCommandSchema>;
 
@@ -165,6 +168,11 @@ async function onBoard(command: CostCommand, db: DatabaseSync, board: Board, pro
       void makeAskedReport(db, board, project.name, command.content);
       break;
     case "delete-report": await deleteReport(db, project.id, command.id); break;
+    case "dismiss":
+      if (command.dismissed) dismiss(db, project.id, command.item, Date.now());
+      else putBack(db, project.id, command.item);
+      await awsCostsChanged(project.id);
+      break;
   }
   return { ok: true };
 }

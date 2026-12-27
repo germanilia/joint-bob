@@ -228,7 +228,10 @@
           <div class="cp-projects" id="sidebarRecentsList" role="group" aria-label="Recent conversations"></div>
           <button class="ghost bar-show-more" id="sidebarRecentsMore" type="button" data-testid="sidebar-recents-more" hidden>Show more</button>
         </div>
-        <nav id="workspaceRecentProjects" aria-label="Projects and their conversations" data-testid="workspace-recent"></nav></div>
+        <nav id="workspaceRecentProjects" aria-label="Projects and their conversations" data-testid="workspace-recent"></nav>
+        <button class="ghost bar-alerts-head" id="barAlertsHead" type="button" title="Show the alerts" data-testid="bar-alerts" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"></path></svg><span>Alerts</span><b id="barAlertsCount" data-testid="bar-alerts-count"></b></button>
+        <div class="bar-alerts" id="barAlertsList" role="group" aria-label="Alerts" data-testid="bar-alerts-list" hidden></div>
+        <button class="ghost bar-show-more bar-alerts-more" id="barAlertsMore" type="button" data-testid="bar-alerts-more" hidden>Show more</button></div>
       <section class="ws-groups" id="workspaceGroups" aria-label="Needs you, running and to review, in every project" data-testid="workspace-groups"></section>
       <section class="panel view-panel" id="projectsPanel" aria-label="Projects">
         <header class="panel-bar">
@@ -343,6 +346,8 @@
       </section>
 
       <footer class="ws-foot" id="workspaceFoot" data-testid="workspace-foot">
+        <button class="ghost bar-alerts-head" id="footAlertsHead" type="button" title="Show the alerts" popovertarget="footAlertsList" data-testid="foot-alerts" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"></path></svg><span>Alerts</span><b></b></button>
+        <div class="bar-alerts-popover" id="footAlertsList" popover="auto" role="group" aria-label="Alerts" data-testid="foot-alerts-list"></div>
         <button class="ws-me" id="workspacePersonButton" type="button" aria-haspopup="dialog" title="Theme and text size" data-testid="workspace-person-button">
           <span class="ws-avatar" id="workspaceAvatar" aria-hidden="true"></span>
           <span class="ws-me-copy"><b id="workspacePersonName" data-testid="workspace-person-name">You</b><small id="workspacePersonDetail" data-testid="workspace-person-detail">This machine</small></span>

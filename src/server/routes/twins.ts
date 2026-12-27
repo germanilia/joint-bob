@@ -24,8 +24,8 @@ import { acceptOwnerTranscript, forkConflictedTranscript, privateAttachmentName,
 import { receiveFileEnrollment } from "../sharing-files.js";
 import { receiveTwinRelayEvents, receiveTwinRelays } from "../twin-relay.js";
 import { isTrustedTwin } from "../../cluster-sharing-policy.js";
-import { receiveSecretCredentialEvents, type SecretCredentialEvent } from "../../secret-replication.js";
-import { secretCredentialBatchSchema } from "../schemas.js";
+import { applyTwinAttachment, receiveSecretCredentialEvents, removeDeletedTwinSecrets, type SecretCredentialEvent } from "../../secret-replication.js";
+import { secretAttachmentChangeSchema, secretCredentialBatchSchema } from "../schemas.js";
 import { acceptTwinRequest, declineTwinRequest, listTwinRequests, receiveTwinRequest, receiveTwinRequestDecline, requestTwin } from "../twin-requests.js";
 import { adoptionInventory, adoptionInventorySchema, adoptTwinProjects, completeTwinSharing, localRepairTwinSync, localTwinSharingStatus, repairTwinSync, scheduleTwinSharing, sharingTwin, twinSharingStatus } from "../twin-sharing.js";
 
@@ -89,7 +89,16 @@ app.post("/api/cluster/v2/twins/credentials",handler(async(request,response)=>{
   if(!isTrustedTwin(db,local.id,sender)) throw new ClusterV2HttpError(403,"Forbidden");
   const payload=secretCredentialBatchSchema.parse(request.body);
   if(payload.events.some(event=>event.originNodeId!==sender)) throw new ClusterV2HttpError(403,"Credential origin does not match authenticated peer");
-  response.json({received:await receiveSecretCredentialEvents(payload.events as SecretCredentialEvent[])});
+  const received=await receiveSecretCredentialEvents(payload.events as SecretCredentialEvent[]);
+  if(payload.accountIds) await removeDeletedTwinSecrets(sender,payload.accountIds);
+  response.json({received});
+}));
+
+app.post("/api/cluster/v2/twins/credentials/attachment",handler(async(request,response)=>{
+  const sender=machineOnly(response),local=await getClusterNode(),db=await clusterV2Database();
+  if(!isTrustedTwin(db,local.id,sender)) throw new ClusterV2HttpError(403,"Forbidden");
+  await applyTwinAttachment(secretAttachmentChangeSchema.parse(request.body));
+  response.json({ok:true});
 }));
 
 app.post("/api/cluster/v2/twins/relayed-projects",handler(async(request,response)=>{

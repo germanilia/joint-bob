@@ -54,6 +54,7 @@ test("searchable secret-type picker filters accounts and starts new accounts on 
     assert.equal(body.account.provider, "stripe");
     assert.deepEqual(body.account.variables, [{ name: "STRIPE_API_KEY", kind: "value", configured: true }]);
     await page.getByTestId("secret-account-dialog").waitFor({ state: "hidden" });
+    await page.getByTestId("secret-attach-cancel-button").click();
     const row = page.getByTestId("secret-account-list").locator('.secret-account-row[data-provider="stripe"]');
     await row.getByText("Stripe test · Stripe").waitFor();
     assert.ok((await row.getByTestId("secret-account-provider-badge").locator("svg path").getAttribute("d"))?.startsWith("M19.9 4.4"));
@@ -94,6 +95,7 @@ test("searchable secret-type picker filters accounts and starts new accounts on 
     assert.equal(cloudflareBody.account.provider, "cloudflare");
     assert.deepEqual(cloudflareBody.account.variables, [{ name: "CLOUDFLARE_STREAM_API_TOKEN", kind: "value", configured: true }]);
     await page.getByTestId("secret-account-dialog").waitFor({ state: "hidden" });
+    await page.getByTestId("secret-attach-cancel-button").click();
     const cloudflareRow = page.getByTestId("secret-account-list").locator('.secret-account-row[data-provider="cloudflare"]');
     await cloudflareRow.getByText("Cloudflare test · Cloudflare").waitFor();
     assert.ok((await cloudflareRow.getByTestId("secret-account-provider-badge").locator("svg path").getAttribute("d"))?.startsWith("M20.2 13.2"));
@@ -126,6 +128,7 @@ test("searchable secret-type picker filters accounts and starts new accounts on 
     await page.getByTestId("secret-account-save-button").click();
     assert.equal((await mongoCreated).status(), 201);
     await page.getByTestId("secret-account-dialog").waitFor({ state: "hidden" });
+    await page.getByTestId("secret-attach-cancel-button").click();
     await picker.click(); await search.fill("mongo"); await options.first().click();
     await page.getByTestId("secret-account-list").getByText("Test MongoDB · MongoDB").waitFor();
     await picker.click(); await search.fill("jira");
@@ -147,6 +150,7 @@ test("searchable secret-type picker filters accounts and starts new accounts on 
     assert.equal(jiraBody.account.provider, "jira");
     assert.deepEqual(jiraBody.account.variables, jiraNames.map((name) => ({ name, kind: "value", configured: true })));
     await page.getByTestId("secret-account-dialog").waitFor({ state: "hidden" });
+    await page.getByTestId("secret-attach-cancel-button").click();
     const jiraRow = page.getByTestId("secret-account-list").locator('.secret-account-row[data-provider="jira"]');
     await jiraRow.getByText("Test Jira · Jira").waitFor();
     await jiraRow.getByTestId("secret-account-edit-button").click();

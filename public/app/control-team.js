@@ -337,6 +337,7 @@ function renderSidebarAlerts() {
   const all = [...hubTeams.values()].flatMap(item =>
     (item.status?.alerts ?? []).map(alert => ({ teamId: item.id, teamName: item.name || item.clusterName, ...alert }))
   ).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  window.dispatchEvent(new CustomEvent('bar-alerts', { detail: { source: 'teams', alerts: all.map(alert => ({ key: `${alert.teamId}:${alert.id}`, title: alert.title, from: alert.teamName, at: Date.parse(alert.createdAt), going: true, open: () => selectTeamById(alert.teamId, 'live') })) } }));
   alertsCount.textContent = all.length > 99 ? '99+' : String(all.length);
   alertsCount.hidden = all.length === 0;
   sidebarAlerts.classList.toggle('has-alerts', all.length > 0);

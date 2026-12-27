@@ -5,6 +5,7 @@ import { api } from "./api.js";
 import { dollars } from "./aws-cost-charts.js";
 import { roughly } from "./aws-costs-format.js";
 import { openProjectCosts } from "./aws-costs-open.js";
+import { onPageWake } from "./paced.js";
 import { toast } from "./shell.js";
 import { state } from "./state.js";
 
@@ -62,7 +63,16 @@ window.addEventListener("app-signed-in", () => {
   announce();
   loadControlPanel();
 });
-window.addEventListener("aws-costs-changed", ({ detail }) => { if (!followed.some(({ projectId, checkedAt }) => projectId === detail && checkedAt !== null)) loadControlPanel(); });
+/** Every check of AWS says that something changed. The alerts beside the projects need no more than one reading a minute for it. */
+const CHANGES_MS = 60_000;
+let changes = 0;
+window.addEventListener("aws-costs-changed", ({ detail }) => {
+  if (!followed.some(({ projectId, checkedAt }) => projectId === detail && checkedAt !== null)) { loadControlPanel(); return; }
+  changes ||= setTimeout(() => { changes = 0; loadControlPanel(); }, CHANGES_MS);
+});
+/** An alert was raised, on this machine or another one, or some may have been while the app was in the background. */
+window.addEventListener("aws-cost-alert", loadControlPanel);
+onPageWake(() => { if (state.authenticated && followed.length) loadControlPanel(); });
 /** The page opened on a project, or closed (`null`). */
 window.addEventListener("aws-costs-page", ({ detail }) => {
   if (detail === null) loadControlPanel();

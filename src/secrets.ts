@@ -34,7 +34,9 @@ export interface SecretVariable { name: string; kind: SecretKind; configured: tr
     in that project. Twins preserve this restriction; cluster export requires an explicit grant. */
 export interface SecretAccount { id: string; label: string; provider: SecretProvider; replicate: boolean; variables: SecretVariable[]; github?: GithubAccountSummary; websiteOrigin?: string; projectId?: string; shared?: boolean; readOnly?: boolean; ownerNodeId?: string;
   /** Read-only because it came from one of this node's twins: the same person's, edited on that machine. */
-  ownerTwin?: boolean; ownerNodeName?: string; sharedWith?: string[] }
+  ownerTwin?: boolean; ownerNodeName?: string; sharedWith?: string[];
+  /** Whether any workspace, project or conversation uses it; without one, no agent receives it. */
+  attached?: boolean; scopes?: Array<{ scopeType: "workspace" | "project"; scopeId: string }> }
 export interface SecretAccountInput { id?: string; label: string; provider: SecretProvider; replicate?: boolean; variables: Array<{ name: string; kind: SecretKind; value?: string }>; websiteOrigin?: string | null; projectId?: string }
 export interface WebsiteCredentialAccount { id: string; origin: string; variables: Array<{ name: string; kind: SecretKind; value: string }> }
 type StoredVariable = { name: string; kind: SecretKind; value: string };
@@ -559,7 +561,30 @@ export function isSecretAccountMeantForProject(accountId: string, project: strin
 }
 
 export async function listSecretAccounts(): Promise<SecretAccount[]> {
-  return (db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts ORDER BY label, id").all() as unknown as AccountRow[]).filter((row) => secretVisible(row)).map(publicAccount);
+  return (db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts ORDER BY label, id").all() as unknown as AccountRow[]).filter((row) => secretVisible(row)).map((row) => ({ ...publicAccount(row), ...accountAttachments(row.id) }));
+}
+
+function accountAttachments(accountId: string): Pick<SecretAccount, "attached" | "scopes"> {
+  const rows = db().prepare("SELECT scope_type AS scopeType, scope_id AS scopeId FROM secret_assignments WHERE account_id = ? ORDER BY scope_type, scope_id").all(accountId) as unknown as Array<{ scopeType: SecretScopeType; scopeId: string }>;
+  return {
+    attached: rows.length > 0,
+    scopes: rows.flatMap(({ scopeType, scopeId }) => scopeType !== "conversation" && scopeVisible(scopeType, scopeId) ? [{ scopeType, scopeId }] : []),
+  };
+}
+
+/** The twin that owns this account, when the acting person administers both machines. */
+export function twinOwnerOfSecret(accountId: string): string | undefined {
+  const actor = actingAccount();
+  if (actor && (actor.isRemoteLogin || actor.role !== "admin") || !hasTable("cluster_node") || !hasTable("sharing_twins")) return undefined;
+  const origin = accountRow(accountId).origin_node_id;
+  const local = db().prepare("SELECT id FROM cluster_node LIMIT 1").get() as { id: string } | undefined;
+  return local && UUID_PATTERN.test(origin) && isTrustedTwin(db(), local.id, origin) ? origin : undefined;
+}
+
+/** The owner keeps this attachment now and sends it to every twin, so it is no longer only this machine's. */
+export function forgetLocalAttachment(scopeType: SecretScopeType, scopeId: string, accountId: string): void {
+  if (!hasTable("cluster_v2_local_secret_assignments")) return;
+  db().prepare("DELETE FROM cluster_v2_local_secret_assignments WHERE scope_type = ? AND scope_id = ? AND account_id = ?").run(scopeType, canonicalScopeId(scopeType, scopeId), accountId);
 }
 
 export async function saveSecretAccount(input: SecretAccountInput): Promise<SecretAccount> {

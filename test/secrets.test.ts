@@ -42,7 +42,7 @@ test("secret accounts redact saved values, retain omitted edits, and expose only
       { name: "AWS_ACCESS_KEY_ID", kind: "value", value: " access-key " },
       { name: "AWS_SECRET_ACCESS_KEY", kind: "value", value: "secret-key" },
     ] });
-    assert.deepEqual(await secrets.listSecretAccounts(), [{ ...account }]);
+    assert.deepEqual(await secrets.listSecretAccounts(), [{ ...account, attached: false, scopes: [] }]);
     // Replication is opt-in, so a new account stays on this node.
     assert.equal(account.replicate, false);
 
@@ -496,7 +496,7 @@ test("two GitHub token accounts each answer git for the owners they serve", asyn
 test("Stripe API keys are redacted and exported only for attached projects", async () => {
   await withSecrets("stripe", async (secrets) => {
     const account = await secrets.saveSecretAccount({ label: "Stripe test", provider: "stripe", variables: [{ name: "STRIPE_API_KEY", kind: "value", value: "sk_test_synthetic" }] });
-    assert.deepEqual((await secrets.listSecretAccounts()).find((item) => item.id === account.id), account);
+    assert.deepEqual((await secrets.listSecretAccounts()).find((item) => item.id === account.id), { ...account, attached: false, scopes: [] });
     assert.equal(secrets.genericSecretEnvironment("project-a").STRIPE_API_KEY, undefined);
     await secrets.setScopeSecretAccounts("project", "project-a", [account.id]);
     assert.equal(secrets.genericSecretEnvironment("project-a").STRIPE_API_KEY, "sk_test_synthetic");
@@ -511,7 +511,7 @@ test("Stripe API keys are redacted and exported only for attached projects", asy
 test("Cloudflare API keys are redacted and exported only for attached projects", async () => {
   await withSecrets("cloudflare", async (secrets) => {
     const account = await secrets.saveSecretAccount({ label: "Cloudflare test", provider: "cloudflare", variables: [{ name: "CLOUDFLARE_API_KEY", kind: "value", value: "synthetic-cf-key" }] });
-    assert.deepEqual((await secrets.listSecretAccounts()).find((item) => item.id === account.id), account);
+    assert.deepEqual((await secrets.listSecretAccounts()).find((item) => item.id === account.id), { ...account, attached: false, scopes: [] });
     assert.equal(secrets.genericSecretEnvironment("project-a").CLOUDFLARE_API_KEY, undefined);
     await secrets.setScopeSecretAccounts("project", "project-a", [account.id]);
     assert.equal(secrets.genericSecretEnvironment("project-a").CLOUDFLARE_API_KEY, "synthetic-cf-key");

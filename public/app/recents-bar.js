@@ -58,16 +58,16 @@ export function conversationRow(card, { note = "", testid, onOpen, onMenu }) {
   title.textContent = card.title;
   row.title = [card.title, note, meaning].filter(Boolean).join(" · ");
   row.append(title);
+  if (note) {
+    const words = document.createElement("small");
+    words.textContent = note;
+    row.append(words);
+  }
   if (dot) {
     const mark = document.createElement("i");
     mark.className = `ws-dot ${dot}`;
     mark.setAttribute("aria-label", meaning);
     row.append(mark);
-  }
-  if (note) {
-    const words = document.createElement("small");
-    words.textContent = note;
-    row.append(words);
   }
   row.addEventListener("click", onOpen);
   line.className = "bar-line";

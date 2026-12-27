@@ -2,14 +2,14 @@
 // Words with "please fail" in them make it fail, the way a model that is not available does; "take your time" makes it slow.
 const usd = (value) => `$${value.toFixed(2)}`;
 
-function analysis({ month, anomalies, suspicions, now_usd_per_hour: live }, instructions) {
+function analysis({ month, anomalies, suspicions, now_usd_per_hour: live, dismissedFindings: dismissed }, instructions) {
   const { idle = [], services = [], total = 0 } = live ?? {}, spare = idle.reduce((sum, item) => sum + (item.monthly ?? 0), 0);
   const questions = JSON.parse(/Questions: (\[.*\])$/m.exec(instructions)?.[1] ?? "[]");
   return {
     headline: `The month is heading for ${usd(month.total)}. The GPU machine started today is the largest change.`,
-    summary: `The account costs ${usd(total)} an hour now, ${services[0] ? `most of it for ${services[0].service}` : "with nothing running"}. A Glue job ran away for one day last week and was back to normal the day after. The sandbox account has been using a region that nobody used before.`,
+    summary: `The account costs ${usd(total)} an hour now, ${services[0] ? `most of it for ${services[0].service}` : "with nothing running"}. A Glue job ran away for one day last week and was back to normal the day after. The sandbox account has been using a region that nobody used before.${dismissed.map(({ title }) => ` Not again: ${title}.`).join("")}`,
     findings: [
-      ...(suspicions.length ? [{ title: "Somebody seems to use Noam's session", detail: "From an unknown address they read five secrets, made a user and opened SSH to the internet.", severity: "critical", action: "End Noam's sessions and change the five secrets." }] : []),
+      ...(suspicions.length ? [{ title: "Somebody seems to use Noam's session", detail: "From an unknown address they read five secrets, made a user and opened SSH to the internet.", severity: "critical", at: "2026-01-02", action: "End Noam's sessions and change the five secrets." }] : []),
       { title: "training-gpu runs since this morning", detail: "A g5.2xlarge in eu-central-1, started by engineer / dana. It is not on the bill yet; at its public price it costs $1.52 an hour.", severity: "serious", service: services[0]?.service ?? null, monthlyUsd: 1106.68, action: "Ask Dana whether the training is finished, and stop the machine when it is." },
       { title: `${idle.length} things look unused`, detail: idle.slice(0, 3).map((item) => `${item.name}: ${item.idle}`).join(". "), severity: "warning", monthlyUsd: spare, action: "Take a snapshot of migration-2025 and delete the volume." },
       { title: "Bedrock grows about 9% a month", detail: "It follows the weekdays, so it is use by people and not a job that runs away.", severity: "info", monthlyUsd: null, action: null },

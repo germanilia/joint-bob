@@ -4,6 +4,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Anomaly } from "./anomalies.js";
 import type { FactsInput } from "./analysis.js";
+import { dismissedFindings } from "./dismissed.js";
 import type { BilledRow } from "./billing.js";
 import { periodDays } from "./config.js";
 import { breakdown, costDays, monthForecast, unbilledRows, type Breakdown, type CostDay, type MonthForecast } from "./costs.js";
@@ -95,10 +96,11 @@ export const recentSuspicions = (db: DatabaseSync, id: string, now: number, days
 export const ofAll = <T extends object>(monitors: Array<Pick<Monitor, "id">>, read: (id: string) => T[]): Array<Of<T>> => monitors.flatMap(({ id }) => of(id, read(id)));
 
 /** Everything the AI is told. */
-export function factsFor(db: DatabaseSync, { settings }: Board, monitors: Monitor[], project: string, now: number): FactsInput {
+export function factsFor(db: DatabaseSync, { projectId, settings }: Board, monitors: Monitor[], project: string, now: number): FactsInput {
   const known = snapshot(db, monitors, settings.monthlyBudgetUsd, now), today = dayOf(now), from = addDays(today, -7), to = addDays(today, -1), since = now - 7 * DAY_MS;
   return { now, project, settings, monitors, days: known.days, live: known.live, forecast: known.forecast,
     usageBreakdown: breakdownOf(db, known, "usage", from, to), regionBreakdown: breakdownOf(db, known, "region", from, to),
     accountBreakdown: monitors.length > 1 || severalAccounts(monitors[0].state) ? breakdownOf(db, known, "account", from, to) : null, anomalies: ofAll(monitors, (id) => currentAnomalies(db, id, now)),
-    suspicions: ofAll(monitors, (id) => recentSuspicions(db, id, now, 14)).sort((left, right) => right.last - left.last), changes: ofAll(monitors, (id) => readEntries<ResourceChange>(db, id, "change", { since })), events: ofAll(monitors, (id) => readEntries<TrailEvent>(db, id, "event", { since })).sort((left, right) => right.at - left.at) };
+    suspicions: ofAll(monitors, (id) => recentSuspicions(db, id, now, 14)).sort((left, right) => right.last - left.last), changes: ofAll(monitors, (id) => readEntries<ResourceChange>(db, id, "change", { since })), events: ofAll(monitors, (id) => readEntries<TrailEvent>(db, id, "event", { since })).sort((left, right) => right.at - left.at),
+    dismissed: dismissedFindings(db, projectId, now) };
 }

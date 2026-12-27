@@ -4,6 +4,7 @@
 import { askBobAbout } from "./bob-subject.js";
 import { anomalyWords, channelWords, conditionWords, drawn, el } from "./aws-costs-format.js";
 import { openProjectCosts } from "./aws-costs-open.js";
+import { toast } from "./shell.js";
 
 // ---- what tells about something, and can be changed ----
 
@@ -31,14 +32,14 @@ const NAME_LENGTH = 160;
 export const named = (what, name) => `the ${what} “${name.length > NAME_LENGTH ? `${name.slice(0, NAME_LENGTH)}…` : name}”`;
 
 export const anomalySubject = (costs, anomaly) => ({
-  title: named("anomaly", anomalyWords(anomaly)), accounts: [anomaly.account], about: () => anomaly,
+  title: named("anomaly", anomalyWords(anomaly)), dismiss: { what: "anomaly", account: anomaly.account, id: anomaly.id, title: anomalyWords(anomaly) }, accounts: [anomaly.account], about: () => anomaly,
   tune: alertBehind(costs, "anomaly", anomaly.account, ({ minUsd }) => anomaly.impact >= minUsd, issueOf(anomalyWords(anomaly), anomaly.region && `In ${anomaly.region}`, ...anomaly.causes, anomaly.explanation)),
 });
 
 export const suspicionSubject = (costs, suspicion) => {
   const { account, kind, severity, title, text, actor, from, region, service } = suspicion;
   return {
-    title: named("suspicion", title), accounts: [account], about: () => suspicion,
+    title: named("suspicion", title), dismiss: { what: "suspicion", account, id: suspicion.id, title }, accounts: [account], about: () => suspicion,
     tune: alertBehind(costs, "suspicion", account, ({ severity: least, kinds }) => SEVERITIES.indexOf(severity) >= SEVERITIES.indexOf(least) && (!kinds.length || kinds.includes(kind)), issueOf(title, text, actor && `By ${actor}`, from && `From ${from}`, region && `In ${region}`, service)),
   };
 };
@@ -49,7 +50,7 @@ const definition = ({ name, enabled, condition, channels, repeatHours }) => ({ n
 export const alertSubject = ({ settings: { rules }, anomalies, suspicions, changes }, alert) => {
   const rule = rules.find(({ id }) => id === alert.ruleId);
   return {
-    title: named("alert", alert.title), accounts: alert.account ? [alert.account] : [], tune: rule && alertNamed(rule, issueOf(alert.title, alert.text)),
+    title: named("alert", alert.title), dismiss: { what: "alert", account: alert.account ?? null, id: alert.id, title: alert.title }, accounts: alert.account ? [alert.account] : [], tune: rule && alertNamed(rule, issueOf(alert.title, alert.text)),
     // What it is about can be on the page too, with more about it.
     about: () => ({ ...alert, ...(rule ? {} : { alert_behind_it: "deleted" }), what_it_is_about: [...anomalies, ...suspicions, ...changes].find(({ id, account }) => alert.subject.startsWith(`${account}/${id}`)) }),
   };
@@ -133,8 +134,18 @@ const hat = () => el("img", { src: "/icon-mark.svg", alt: "" });
 const iconButton = (testid, label, icon, onclick) => el("button", { type: "button", className: "aws-icon-button", title: label, testid, onclick, attrs: { "aria-label": label } }, icon);
 const tuneButton = (ctx, { tune, pencil = true }) => tune && pencil && ctx.canChange() && iconButton("aws-tune", tune.hint, drawn('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"></path></svg>'), () => ctx.open(tune.tab, tune.place));
 
+const DISMISSED_MS = 8000;
+/** Puts an item away, on every device. The row leaves at once; the page is read again after the answer, also after a refusal. */
+async function dismiss(ctx, item, button) {
+  button.closest("li, .aws-notice").hidden = true;
+  if (!await ctx.ask("dismiss", { item, dismissed: true })) return;
+  toast(`Dismissed “${item.title}”`, DISMISSED_MS, "info", { key: `aws-dismissed-${item.what}-${item.id}`, label: "Undo", run: () => void ctx.ask("dismiss", { item, dismissed: false }) });
+}
+/** `dismiss` is what the server knows the item by: `what` it is, the `account` it is in or null, its `id` and its `title`. */
+const dismissButton = (ctx, item) => item && ctx.canChange() && iconButton("aws-dismiss", `Dismiss “${item.title}”`, drawn('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>'), ({ currentTarget }) => void dismiss(ctx, item, currentTarget));
+
 /** Beside an item. */
-export const itemTools = (ctx, item) => el("div", { className: "aws-item-tools" }, tuneButton(ctx, item), iconButton("aws-ask-bob", `Ask Bob about ${item.title}`, hat(), ({ currentTarget }) => askBob(ctx, item, currentTarget)));
+export const itemTools = (ctx, item) => el("div", { className: "aws-item-tools" }, tuneButton(ctx, item), iconButton("aws-ask-bob", `Ask Bob about ${item.title}`, hat(), ({ currentTarget }) => askBob(ctx, item, currentTarget)), dismissButton(ctx, item.dismiss));
 
 /** In the heading of a panel or over a view, where there is room for words. */
 export const headTools = (ctx, item) => [tuneButton(ctx, item), el("button", { type: "button", className: "ghost compact aws-ask-bob", testid: "aws-ask-bob-panel", onclick: ({ currentTarget }) => askBob(ctx, item, currentTarget), attrs: { "aria-label": `Ask Bob about ${item.title}` } }, hat(), el("span", {}, "Ask Bob"))];

@@ -8,7 +8,7 @@ import { createAnomalies } from "./aws-costs-anomalies.js";
 import { itemTools } from "./aws-costs-bob.js";
 import { createBreakdown } from "./aws-costs-breakdown.js";
 import { localTimezone } from "./aws-costs-fields.js";
-import { count, counting, countOn, drawn, el, nameAccounts, nothing, PERIODS, refill, roughly, SOURCE_NAMES, whyNot } from "./aws-costs-format.js";
+import { count, counting, countOn, drawn, el, moment, nameAccounts, nothing, PERIODS, refill, roughly, SOURCE_NAMES, whyNot } from "./aws-costs-format.js";
 import { openProjectCosts } from "./aws-costs-open.js";
 import { createOverview } from "./aws-costs-overview.js";
 import { stateIcon } from "./aws-costs-panels.js";
@@ -211,9 +211,13 @@ const notice = (state, words, tools) => el("div", { className: "aws-notice", att
 
 /** What is wrong with the reading of one account. `whose` begins the sentence when there are several. */
 function accountNotice(ctx, account, whose) {
-  const { id, name, check: last, sources, enabled } = account, failed = Object.entries(sources).filter(([, source]) => source.error), tools = (title) => itemTools(ctx, { title, accounts: [id], about: () => account });
-  if (last?.error) return [notice("critical", [`${whose}AWS could not be read: ${last.error} `, ctx.canChange() && makeButton("Change the access", "aws-fix-access", () => void show("settings", id), "aws-link")], tools(`why the AWS account “${name}” could not be read`))];
-  if (failed.length) return [notice("warning", el("details", {}, el("summary", { testid: "aws-not-read" }, `${whose}${count(failed.length, "part")} could not be read; everything else is here`), el("ul", {}, failed.map(([source, { error }]) => el("li", {}, el("b", {}, SOURCE_NAMES[source]), `: ${error}`)))), tools(`what could not be read of the AWS account “${name}”`))];
+  const { id, name, check: last, sources, enabled } = account, failed = Object.entries(sources).filter(([, source]) => source.error), read = last && ` · ${moment(last.at)}`;
+  // Put away by what it says: something else that cannot be read is told again.
+  const said = last?.error?.slice(0, 500) ?? failed.map(([source]) => source).join(" "), title = last?.error ? "AWS could not be read" : `${count(failed.length, "part")} could not be read`;
+  if (ctx.costs().dismissedNotices?.some((item) => item.account === id && item.id === said)) return [];
+  const tools = (about) => itemTools(ctx, { title: about, accounts: [id], about: () => account, dismiss: { what: "notice", account: id, id: said, title: `${whose}${title}` } });
+  if (last?.error) return [notice("critical", [`${whose}AWS could not be read: ${last.error}${read} `, ctx.canChange() && makeButton("Change the access", "aws-fix-access", () => void show("settings", id), "aws-link")], tools(`why the AWS account “${name}” could not be read`))];
+  if (failed.length) return [notice("warning", el("details", {}, el("summary", { testid: "aws-not-read" }, `${whose}${count(failed.length, "part")} could not be read; everything else is here${read}`), el("ul", {}, failed.map(([source, { error }]) => el("li", {}, el("b", {}, SOURCE_NAMES[source]), `: ${error}`)))), tools(`what could not be read of the AWS account “${name}”`))];
   return last || !enabled ? [] : [notice("info", `${whose}The first reading looks everywhere, so it takes up to a minute.`)];
 }
 
@@ -409,9 +413,9 @@ dialog.addEventListener("close", () => { document.body.classList.remove("aws-cos
 new ResizeObserver(measure).observe(side);
 // Another place takes the middle, whether it was chosen in the column, in the search or by Bob.
 const makeRoom = () => { if (document.body.classList.contains("aws-costs-page")) dialog.close(); };
-// What opens this page is drawn anew by it, in Safari before its click gets here: the path still knows what was clicked.
-const opensCosts = (event) => event.composedPath().some((node) => node instanceof Element && node.matches("#controlPanel, .bar-project-costs"));
-for (const column of document.querySelectorAll(".shell > :is(.ws-side, .ws-recent, .ws-foot)")) column.addEventListener("click", (event) => { if (event.target.closest("button") && !opensCosts(event)) makeRoom(); });
+// What opens this page, and what only moves or shortens the list of alerts, leaves it open. A button can be drawn anew by its own click, in Safari before its click gets here: the path still knows what was clicked.
+const staysOpen = (event) => event.composedPath().some((node) => node instanceof Element && node.matches("#controlPanel, .bar-project-costs, .bar-alert-open.costs, .bar-alert-close, .bar-alerts-head, .bar-alerts-more"));
+for (const column of document.querySelectorAll(".shell > :is(.ws-side, .ws-recent, .ws-foot)")) column.addEventListener("click", (event) => { if (event.target.closest("button") && !staysOpen(event)) makeRoom(); });
 window.addEventListener("app-view-changed", makeRoom);
 window.addEventListener("workspace-places-changed", () => { if (usage.open) makeRoom(); });
 document.addEventListener("keydown", (event) => {

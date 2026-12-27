@@ -113,6 +113,7 @@ test("settings search finds a setting by its name, opens its section, and flashe
   await page.getByTestId("secret-account-save-button").click();
   assert.equal((await created).status(), 201);
   await page.getByTestId("secret-account-dialog").waitFor({ state: "hidden" });
+  await page.getByTestId("secret-attach-cancel-button").click();
   await page.getByTestId("secret-type-select").click();
   await page.getByTestId("secret-type-select-search").fill("stripe");
   await page.getByTestId("secret-type-select-option").getByText("Stripe").click();

@@ -188,5 +188,5 @@ export function createPager(size, testid, draw) {
     place.textContent = `${page * size + 1}–${Math.min(items.length, (page + 1) * size)} of ${items.length}`;
     draw(items.slice(page * size, (page + 1) * size));
   }
-  return { element, update(list) { items = list; show(); }, first() { page = 0; } };
+  return { element, update(list) { items = list; show(); }, first() { page = 0; }, to(index) { page = Math.floor(index / size); show(); } };
 }

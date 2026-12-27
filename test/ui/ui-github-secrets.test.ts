@@ -60,6 +60,7 @@ test("a GitHub account holds an API token and a generated SSH key with its routi
     const { account } = await response.json() as { account: { id: string; github: GithubSummary } };
     assert.deepEqual({ ...account.github, fingerprint: undefined }, { sshHost: "work", owners: ["acme", "widgets"], protocol: "ssh", hasToken: true, hasApp: false, hasSshKey: true, publicKey, fingerprint: undefined });
     await page.getByTestId("secret-account-dialog").waitFor({ state: "hidden" });
+    await page.getByTestId("secret-attach-cancel-button").click();
     const row = page.getByTestId("secret-account-list").locator('.secret-account-row[data-provider="github"]');
     await row.getByText(/API token · SSH key SHA256:\S+ · host work · owners acme, widgets · git over SSH/).waitFor();
 
@@ -93,6 +94,7 @@ test("a GitHub account holds an API token and a generated SSH key with its routi
     await page.getByTestId("secret-account-save-button").click();
     const { account: app } = await (await createdApp).json() as { account: { id: string; github: GithubSummary } };
     assert.deepEqual(app.github, { sshHost: "github.com", owners: [], protocol: "https", hasToken: false, hasApp: true, appId: "123", installationId: "456", hasSshKey: false });
+    await page.getByTestId("secret-attach-cancel-button").click();
     const appRow = page.getByTestId("secret-account-list").locator('.secret-account-row[data-provider="github"]', { hasText: "Automation App" });
     await appRow.getByText(/GitHub App 123 \/ installation 456/).waitFor();
     await appRow.getByTestId("secret-account-edit-button").click();

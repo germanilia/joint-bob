@@ -321,3 +321,32 @@ test("the left bar groups projects by workspace, finds, shows more in place, and
   assert.equal(await at("sidebar-recent").first().isVisible(), true);
   assert.equal(await at("sidebar-recents").evaluate((node) => node.previousElementSibling?.id), "barFind", "back in its place");
 });
+
+test("project names, status dots and row menus of the bar keep one column each", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await page.goto(node.url, { waitUntil: "domcontentloaded" });
+  await page.getByTestId("login-username-input").fill(environment.username);
+  await page.getByTestId("login-password-input").fill(environment.password);
+  await page.getByTestId("login-submit-button").click();
+  await page.getByTestId("workspace-nav-home-button").click();
+  await page.getByTestId("workspace-recent-project").first().waitFor();
+  const edges = await page.evaluate(`(async () => {
+    const { conversationRow } = await import("/app/recents-bar.js");
+    const card = (title, column) => ({ title, column, projectId: "p", conversationId: title });
+    const menu = () => undefined;
+    document.querySelector("#sidebarRecents").hidden = false;
+    const list = document.querySelector("#sidebarRecentsList");
+    list.replaceChildren(
+      conversationRow(card("Running", "running"), { note: "MOL", testid: "column-row", onOpen: menu, onMenu: menu }),
+      conversationRow(card("Waiting", "needs-you"), { note: "Joint Bob", testid: "column-row", onOpen: menu, onMenu: menu }),
+      conversationRow(card("No status"), { note: "Contigos", testid: "column-row", onOpen: menu, onMenu: menu }),
+      conversationRow(card("No status or menu"), { note: "adlc poc", testid: "column-row", onOpen: menu }),
+    );
+    const right = (selector) => [...list.querySelectorAll(selector)].map((element) => Math.round(element.getBoundingClientRect().right));
+    return { notes: right("small"), dots: right(".ws-dot"), menus: right(".bar-more") };
+  })()`) as { notes: number[]; dots: number[]; menus: number[] };
+  if (process.env.JOINT_BOB_TEST_SHOT) await page.screenshot({ path: process.env.JOINT_BOB_TEST_SHOT, clip: { x: 0, y: 0, width: 420, height: 620 } });
+  assert.equal(edges.notes.length, 4);
+  for (const [name, column] of Object.entries(edges)) assert.equal(new Set(column).size, 1, `${name} end at one edge: ${column.join(", ")}`);
+  assert.ok(edges.notes[0] < edges.dots[0] && edges.dots[0] < edges.menus[0]);
+});

@@ -90,6 +90,7 @@ test("secret account save errors show on the dialog on top and leave a trace in 
     await page.getByTestId("secret-account-save-button").click();
     assert.equal((await created).status(), 201);
     await dialog.waitFor({ state: "hidden" });
+    await page.getByTestId("secret-attach-cancel-button").click();
     await page.getByTestId("secret-account-add-button").click();
     assert.equal(await error.isVisible(), false, "a reopened form starts without the old error");
     assert.deepEqual(errors, []);

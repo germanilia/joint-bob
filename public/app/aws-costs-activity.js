@@ -1,12 +1,11 @@
 // Everything that happened in a project's AWS account: what started, stopped and changed size, and the changes CloudTrail
 // recorded, the newest first.
 import { headTools, itemTools, named } from "./aws-costs-bob.js";
-import { accountName, el, nothing, refill } from "./aws-costs-format.js";
+import { accountName, el, moment, nothing, refill } from "./aws-costs-format.js";
 import { changeItem, eventItem } from "./aws-costs-panels.js";
 import { segmented } from "./automation-trigger.js";
 import { makeButton } from "./relay-ui.js";
 
-const clock = (at) => new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 const dayOf = (at) => new Date(at).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
 
 /** Items that follow each other on one day, under that day. */
@@ -22,7 +21,7 @@ function byDay(items) {
 
 function recorded(ctx, event) {
   const { account, name, source, region, actor, from, resources, at } = event, title = `${actor}: ${name}`;
-  return eventItem("info", title, [clock(at), source, region, from && `from ${from}`, accountName(account)], resources.join(", "), itemTools(ctx, { title: named("event", title), accounts: [account], about: () => event }));
+  return eventItem("info", title, [moment(at), source, region, from && `from ${from}`, accountName(account)], resources.join(", "), itemTools(ctx, { title: named("event", title), accounts: [account], about: () => event }));
 }
 
 export function createActivity(ctx) {
@@ -39,7 +38,7 @@ export function createActivity(ctx) {
 
   function draw({ items, more }) {
     shown = items;
-    refill(list, byDay(items).flatMap(({ day, items: happened }) => [el("h3", { className: "aws-day" }, day), el("ul", { className: "aws-events" }, happened.map((item) => item.type === "change" ? changeItem(ctx, item.change, clock) : recorded(ctx, item.event)))]));
+    refill(list, byDay(items).flatMap(({ day, items: happened }) => [el("h3", { className: "aws-day" }, day), el("ul", { className: "aws-events" }, happened.map((item) => item.type === "change" ? changeItem(ctx, item.change, false) : recorded(ctx, item.event)))]));
     none.hidden = items.length > 0;
     back.disabled = page === 0;
     next.disabled = !more;

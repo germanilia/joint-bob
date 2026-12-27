@@ -11,7 +11,7 @@ import { costCommandSchema, runCostCommand, type Caller, type CostCommand } from
 import { asPerson, awsCostDatabase } from "./aws-cost-database.js";
 import { takeAlert, takenAlertSchema } from "./aws-cost-delivery.js";
 import { askMachine, AwsCostError, COMMANDS, PROJECTS } from "./aws-cost-link.js";
-import { costStatus, type CostStatus } from "./aws-cost-view.js";
+import { costStatus, waitingAlerts, type CostStatus, type WaitingAlert } from "./aws-cost-view.js";
 import { peerMayRunHere } from "./cluster-helpers.js";
 import { peerSnapshot, storedPeerSnapshot } from "./peer-snapshots.js";
 import { listRuntimePeers } from "./runtime-peers.js";
@@ -92,14 +92,15 @@ export async function costMachines(id: string, caller: Caller): Promise<CostMach
   return [{ id: local.id, name: local.name, local: true, costs: await runCostCommand(command, caller) as CostStatus | null, error: null }, ...await Promise.all(others)];
 }
 
-export interface FollowedProject extends CostStatus { projectId: string; name: string }
+/** A machine with an earlier version sends no `alerts`. */
+export interface FollowedProject extends CostStatus { projectId: string; name: string; alerts?: WaitingAlert[] }
 
 /** The projects whose costs this machine follows. */
 export async function followedProjects(): Promise<FollowedProject[]> {
   const db = await awsCostDatabase();
   const projects = await Promise.all(listBoards(db).map(async (board) => {
     const project = await getProject(board.projectId);
-    return project && { projectId: project.id, name: project.name, ...costStatus(db, board) };
+    return project && { projectId: project.id, name: project.name, ...costStatus(db, board), alerts: waitingAlerts(db, board.projectId) };
   }));
   return projects.filter((project) => project !== undefined);
 }

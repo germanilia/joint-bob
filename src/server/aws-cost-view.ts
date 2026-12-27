@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { COLOURED } from "../../public/app/aws-cost-charts.js";
 import type { Analysis, Answer } from "../aws-costs/analysis.js";
 import { COST_EXPLORER_REQUEST_USD } from "../aws-costs/billing.js";
+import { dismissedNotices, shownOf, stillShown } from "../aws-costs/dismissed.js";
 import { periodDays, type AwsCostSettings, type Period } from "../aws-costs/config.js";
 import { DAY_MS, dayOf, HOUR_MS } from "../aws-costs/days.js";
 import type { ResourceChange } from "../aws-costs/live.js";
@@ -28,6 +29,18 @@ export function costStatus(db: DatabaseSync, board: Board, now = Date.now()): Co
   const checks = followed.flatMap(({ settings: { name }, state: { check } }) => check ? [{ ...check, name }] : []), failed = checks.find((check) => check.error);
   return { enabled: settings.enabled, account: all.length === 1 ? all[0].state.account?.id ?? null : null, accounts: all.length, checkedAt: checks.length ? Math.max(...checks.map((check) => check.at)) : null,
     error: failed ? `${all.length > 1 ? `${failed.name}: ` : ""}${failed.error}` : null, spent: forecast.spent, forecast: forecast.total, budget: forecast.budget };
+}
+
+/** An alert as the left bar lists it. `going` is false for something that happened, which has no end to wait for. */
+export interface WaitingAlert { id: string; title: string; at: number; going: boolean }
+/** How long something that happened stays in the left bar, and the most alerts a project has there. */
+const HAPPENED_MS = 7 * DAY_MS, OPEN_MS = 60 * DAY_MS, WAITING_SHOWN = 20;
+
+/** The alerts of a project that still go on, and what happened within the last week. */
+export function waitingAlerts(db: DatabaseSync, projectId: string, now = Date.now()): WaitingAlert[] {
+  const isShown = stillShown(db, projectId);
+  return readEntries<Alert>(db, projectId, "alert", { since: now - OPEN_MS }).filter((alert) => isShown("alert", alert, alert.sentAt)).filter(({ at, sentAt, resolvedAt }) => resolvedAt === null || resolvedAt === at && sentAt > now - HAPPENED_MS)
+    .slice(0, WAITING_SHOWN).map(({ id, title, sentAt, resolvedAt }) => ({ id, title, at: sentAt, going: resolvedAt === null }));
 }
 
 /** Accounts can have thousands of resources; the page lists those that cost most. */
@@ -75,7 +88,7 @@ export function costBoard(db: DatabaseSync, board: Board, { accounts, period }: 
   // What the accounts may cost together says nothing about some of them.
   const budget = monitors.every((monitor) => !monitor.settings.enabled || picked.includes(monitor)) ? settings.monthlyBudgetUsd : null, of = (some: Monitor[]) => joined(some.map((monitor) => each.get(monitor)!), budget, now), known = of(shown);
   const { from, to } = periodDays(period, dayOf(now)), by = (dimension: string) => breakdownOf(db, known, dimension, from, to, false), views = monitors.map((monitor) => accountView(monitor, each.get(monitor)!, canChange, now));
-  const inPicked = ({ account }: { account?: string }): boolean => !account || picked.some(({ id }) => id === account);
+  const isShown = stillShown(db, projectId), inPicked = ({ account }: { account?: string }): boolean => !account || picked.some(({ id }) => id === account);
   return {
     settings: canChange ? settings : forViewer(settings), /** Named by whoever saves others in their place. */ savedAt: board.updatedAt, accounts: views, picked: picked.map(({ id }) => id),
     runs, next: { analysis: nextAnalysis(board, runs.analysis?.at ?? now), reports: Object.fromEntries(settings.reports.map((plan) => [plan.id, nextReport(board, plan)])) },
@@ -83,9 +96,9 @@ export function costBoard(db: DatabaseSync, board: Board, { accounts, period }: 
     paid: { costExplorer: sum(views.map(({ paid }) => paid.costExplorer)), metrics: sum(views.map(({ paid }) => paid.metrics)), usd: sum(views.map(({ paid }) => paid.usd)) },
     period, services: by("usage"), regions: by("region"), byAccount: by("account"), ranked: coloured(rankedNames(db, of(knownAccounts(monitors)), "usage"), rankedNames(db, known, "usage")),
     forecast: known.forecast, live: known.live && liveView(known.live), samples: points(sumSamples(shown.map(({ id }) => readSamples(db, id, now - 7 * DAY_MS)))),
-    anomalies: ofAll(picked, (id) => currentAnomalies(db, id, now)), suspicions: ofAll(picked, (id) => recentSuspicions(db, id, now, SUSPICION_DAYS)).map((item) => ({ ...item, count: item.events.length, events: item.events.slice(-EVENTS_SHOWN) })),
-    changes: ofAll(picked, (id) => readEntries<ResourceChange>(db, id, "change", { since: now - 7 * DAY_MS, limit: 20 })).sort((left, right) => right.at - left.at).slice(0, 20),
-    alerts: readEntries<Alert>(db, projectId, "alert", { limit: 200 }).filter(inPicked).map((alert) => canChange ? alert : { ...alert, deliveries: [] }), analyses: readEntries<Analysis | Answer>(db, projectId, "analysis", { limit: 30 }), reports: readEntries<ReportInfo>(db, projectId, "report"),
+    anomalies: ofAll(picked, (id) => currentAnomalies(db, id, now)).filter((item) => isShown("anomaly", item)), suspicions: ofAll(picked, (id) => recentSuspicions(db, id, now, SUSPICION_DAYS)).filter((item) => isShown("suspicion", item, item.last)).map((item) => ({ ...item, count: item.events.length, events: item.events.slice(-EVENTS_SHOWN) })),
+    changes: ofAll(picked, (id) => readEntries<ResourceChange>(db, id, "change", { since: now - 7 * DAY_MS, limit: 200 })).filter((item) => isShown("change", item)).sort((left, right) => right.at - left.at).slice(0, 20),
+    alerts: readEntries<Alert>(db, projectId, "alert", { limit: 200 }).filter(inPicked).filter((alert) => isShown("alert", alert, alert.sentAt)).map((alert) => canChange ? alert : { ...alert, deliveries: [] }), analyses: readEntries<Analysis | Answer>(db, projectId, "analysis", { limit: 30 }).flatMap((item) => shownOf(item, isShown) ?? []), dismissedNotices: dismissedNotices(db, projectId), reports: readEntries<ReportInfo>(db, projectId, "report"),
   };
 }
 

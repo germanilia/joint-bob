@@ -953,7 +953,7 @@ const INVALIDATION_HANDLERS = {
   },
   controlCenterChanged: () => window.dispatchEvent(new CustomEvent("control-center-changed")),
   awsCostsChanged: (payload) => window.dispatchEvent(new CustomEvent("aws-costs-changed", { detail: payload.projectId })),
-  awsCostAlert: (payload) => { if (!state.isRemoteLogin) showCostAlert(payload); },
+  awsCostAlert: (payload) => { if (state.isRemoteLogin) return; showCostAlert(payload); window.dispatchEvent(new CustomEvent("aws-cost-alert")); },
   recentsChanged: () => {
     if (pageActive()) loadRecentSessions().catch((error) => console.warn(error));
     else deferredOnInactive.recents = true;

@@ -5,7 +5,7 @@ import { getClusterNode } from "../cluster.js";
 import { ensurePeerEndpointSchema, type PeerEndpoint } from "../cluster-peer-endpoints.js";
 import { signClusterRequest } from "../cluster-protocol.js";
 import { ensureResourceSharingSchema } from "../cluster-sharing.js";
-import { enqueueSecretCredentialSync, secretCredentialEventsForPeer, recordSecretCredentialReceipt, recordSecretCredentialFailure } from "../secret-replication.js";
+import { enqueueSecretCredentialSync, originSecretAccountIds, secretCredentialEventsForPeer, recordSecretCredentialReceipt, recordSecretCredentialFailure } from "../secret-replication.js";
 import { conversationEventPrivacy, privateConversationMayTravel } from "../conversation-privacy.js";
 import { asOneLookup, isTrustedTwin, mayReceiveResource, untilWriteOrLeaseEnd } from "../cluster-sharing-policy.js";
 import { ClusterV2HttpError } from '../cluster-v2-errors.js';
@@ -333,7 +333,7 @@ export async function flushTwinCredentials(): Promise<void> {
   for (const peer of peers) {
     const events = (await secretCredentialEventsForPeer(peer.nodeId)).filter(event => event.originNodeId === local.id);
     try {
-      const reply = await signedPeerPost(peer, "/api/cluster/v2/twins/credentials", { events }) as { received: string[] };
+      const reply = await signedPeerPost(peer, "/api/cluster/v2/twins/credentials", { events, accountIds: await originSecretAccountIds() }) as { received: string[] };
       if (!Array.isArray(reply.received) || reply.received.some(id => !events.some(event => event.id === id))) throw new Error("Invalid credential receipt");
       await recordSecretCredentialReceipt(peer.nodeId, reply.received);
       settled(`twin-credentials:${peer.nodeId}`);

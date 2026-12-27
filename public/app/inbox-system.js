@@ -48,9 +48,15 @@ function drawPanels() {
   }));
 }
 
+function openSystemMessages() {
+  drawPanels();
+  dialog.showModal();
+}
+
 function drawStrip() {
   const messages = systemList();
   systemStrip.hidden = !messages.length;
+  window.dispatchEvent(new CustomEvent("bar-alerts", { detail: { source: "system", alerts: messages.map(({ id, title }) => ({ key: `system:${id}`, title, going: true, from: "Joint Bob", open: openSystemMessages })) } }));
   if (!messages.length) { systemStrip.replaceChildren(); dialog.close(); return; }
   const worst = messages.find((message) => message.severity === "error") ?? messages[0];
   const line = element("button", `inbox-system-line ${worst.severity}`);
@@ -59,10 +65,7 @@ function drawStrip() {
   const words = messages.length === 1 ? worst.title : `${messages.length} things to fix`;
   line.title = messages.map((message) => message.title).join("\n");
   line.append(element("span", "control-sys-icon", "!"), element("b", "", words), element("span", "inbox-system-fix", worst.severity === "error" ? "Fix" : "Check"));
-  line.addEventListener("click", () => {
-    drawPanels();
-    dialog.showModal();
-  });
+  line.addEventListener("click", openSystemMessages);
   systemStrip.replaceChildren(line);
   if (dialog.open) drawPanels();
 }

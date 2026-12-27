@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ensureManagedHome } from "../../managed-home.js";
 import { actingAccount } from "../../account-context.js";
 import { accountInCluster } from "../../cluster-accounts.js";
-import { assertSecretVisible, deleteSecretAccount, getScopeSecretAccounts, listSecretAccounts, saveSecretAccount, setScopeSecretAccounts } from "../../secrets.js";
+import { assertSecretVisible, deleteSecretAccount, forgetLocalAttachment, getScopeSecretAccounts, listSecretAccounts, saveSecretAccount, setScopeSecretAccounts, twinOwnerOfSecret, type SecretScopeType } from "../../secrets.js";
 import { getSettings } from "../../settings.js";
 import { deleteWorkspace, listWorkspaces, saveWorkspace } from "../../store.js";
 import { workspaceSchema } from "../projects.js";
@@ -16,6 +16,8 @@ import { ensureSecretSharingSchema, secretGrants, setSecretGrants } from "../sco
 import { ClusterV2HttpError } from "../../cluster-v2-errors.js";
 import { mayShareProject } from "../sharing-files.js";
 import { listTwinRelationships } from "../../cluster-twins.js";
+import { peerAway } from "../../peer-presence.js";
+import { replicationPeers, signedPeerPost } from "../replication-v2.js";
 import { enqueueSecretCredentialSync } from "../../secret-replication.js";
 import { generateSshKeyPair } from "../../github-credentials.js";
 import { Feature, requireFeature } from "../http-auth.js";
@@ -38,6 +40,27 @@ async function syncToTwins(): Promise<void> {
 }
 
 /**
+ * Saves a scope's accounts. One that a twin owns is attached on that machine too, which sends it to every twin;
+ * while the owner cannot be reached or refuses, the attachment stays on this machine, as it always did.
+ */
+async function saveScope(scopeType: SecretScopeType, scopeId: string, accountIds: string[]): Promise<void> {
+  const previous = (await getScopeSecretAccounts(scopeType, scopeId)).accountIds;
+  await setScopeSecretAccounts(scopeType, scopeId, accountIds);
+  await syncToTwins();
+  const changed = [...new Set([...previous, ...accountIds])].filter((id) => previous.includes(id) !== accountIds.includes(id));
+  const db = await clusterV2Database(), local = (await getClusterNode()).id;
+  await Promise.all(changed.map(async (accountId) => {
+    const owner = twinOwnerOfSecret(accountId);
+    const peer = owner && !peerAway(owner) ? replicationPeers(db, local).find((item) => item.nodeId === owner) : undefined;
+    if (!peer) return;
+    try {
+      await signedPeerPost(peer, "/api/cluster/v2/twins/credentials/attachment", { accountId, scopeType, scopeId, attached: accountIds.includes(accountId) });
+      forgetLocalAttachment(scopeType, scopeId, accountId);
+    } catch (error) { console.warn(`Secret attachment stays on this machine: ${error instanceof Error ? error.message : "owner did not answer"}`); }
+  }));
+}
+
+/**
  * Attaches one secret account to a conversation as the person, beside those it has, as the conversation's Secrets panel does,
  * and sends the change to their twins. For Bob, which runs outside the routes and their feature check.
  */
@@ -46,8 +69,7 @@ export async function attachConversationSecretAsActor(engine: string, sessionId:
   const scopeId = `${engine}:${sessionId}`;
   const { accountIds } = await getScopeSecretAccounts("conversation", scopeId);
   if (accountIds.includes(accountId)) return;
-  await setScopeSecretAccounts("conversation", scopeId, [...accountIds, accountId]);
-  await syncToTwins();
+  await saveScope("conversation", scopeId, [...accountIds, accountId]);
 }
 
 app.get("/api/secrets/destinations", async (_request, response, next) => {
@@ -142,8 +164,7 @@ app.put("/api/secrets/scopes/:scopeType/:scopeId", async (request, response, nex
   try {
     const scope = secretScopeParamsSchema.parse(request.params);
     const payload = secretScopeSchema.parse(request.body);
-    await setScopeSecretAccounts(scope.scopeType, scope.scopeId, payload.accountIds);
-    await syncToTwins();
+    await saveScope(scope.scopeType, scope.scopeId, payload.accountIds);
     response.json(await getScopeSecretAccounts(scope.scopeType, scope.scopeId));
   } catch (error) {
     if (error instanceof Error && /Selected .* accounts have duplicate /.test(error.message)) { response.status(409).json({ error: error.message }); return; }

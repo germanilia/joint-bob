@@ -94,8 +94,9 @@ dialog::backdrop { background: rgb(0 0 0 / 32%); backdrop-filter: none; }
   body:not(.focus-ui) .ws-recent-row[data-testid="workspace-recent-all"] .ws-place-label { color: var(--muted); }
   /* Teams and alerts follow the projects; an empty one is not drawn. */
   body.bob-desk .ws-recent > .team-sidebar-section { gap: 1px; margin: 10px 0 6px; padding: 0; border: 0; }
-  .ws-recent .team-sidebar-alerts { order: 2; margin: 10px 0 0; padding: 0; border: 0; }
-  .ws-recent .team-sidebar-alerts:not(.has-alerts), .ws-recent .team-sidebar-section:has(.no-teams) > :is(.team-sidebar-header, .team-sidebar-search, .team-sidebar-list) { display: none; }
+  /* The bar has one list of alerts, of the teams and of everything else (alerts-bar.js). */
+  .ws-recent .team-sidebar-alerts { display: none; }
+  .ws-recent .team-sidebar-section:has(.no-teams) > :is(.team-sidebar-header, .team-sidebar-search, .team-sidebar-list) { display: none; }
   .ws-recent :is(.team-sidebar-head.ws-section-toggle, .team-sidebar-alerts-head) { padding: 0 9px; color: var(--muted); font: 600 11.5px/1.3 var(--sans); letter-spacing: 0; text-transform: none; }
   .ws-recent .team-sidebar-head.ws-section-toggle { justify-content: flex-start; }
   .ws-recent .team-sidebar-head::before { display: none; }
@@ -1083,7 +1084,7 @@ body.focus-ui #aidlcWorkspaceDialog .ghost { background: var(--field); }
 .worktree-subsection-title > .other-worktrees[open] { flex: 1 1 100%; order: 9; }
 
 /* ---------- the left bar's own list: the recent conversations, then the projects with theirs ---------- */
-.sidebar-recents, .bar-find { display: none; }
+.sidebar-recents, .bar-find, .bar-alerts-head, .bar-alerts, .bar-alerts-more { display: none; }
 @media (min-width: 701px) {
   body:not(.focus-ui) .ws-recent { padding-top: 4px; scrollbar-width: thin; }
   .sidebar-recents:not([hidden]) { display: grid; flex: none; margin-bottom: 6px; }
@@ -1116,16 +1117,42 @@ body.focus-ui #aidlcWorkspaceDialog .ghost { background: var(--field); }
   .bar-line:hover { background: var(--field); }
   .bar-line:has(> .cp-project.on) { background: color-mix(in srgb, var(--ink) 10%, transparent); }
   body:not(.focus-ui) .bar-line > .cp-project { flex: 1; width: auto; background: none; }
+  /* Notes, status dots and ⋮ each keep their own column: a line without a dot or a menu leaves its place empty. */
+  body:not(.focus-ui) .bar-line > .cp-project:not(:has(> .ws-dot)) { padding-right: 23px; }
+  body:not(.focus-ui) .bar-line > .cp-project:last-child { margin-right: 22px; }
+  .bar-line > .cp-project > .ws-dot { margin: 0; }
   body:not(.focus-ui) .bar-more { flex: none; width: 22px; min-width: 22px; height: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; box-shadow: none; color: color-mix(in srgb, var(--muted) 70%, transparent); font: 600 14px/1 var(--sans); }
   body:not(.focus-ui) .bar-more:hover { background: var(--field); color: var(--text); }
   /* The workspaces: a quiet heading with the workspace's own colour. */
   .bar-workspace + .bar-workspace { margin-top: 8px; }
+  /* Alerts come last. Their heading stays at the lower edge of the bar until the list itself is in view. */
+  body:not(.focus-ui) .bar-alerts-head:not([hidden]) { position: sticky; bottom: 0; z-index: 2; order: 8; display: flex; flex: none; align-items: center; gap: 8px; width: 100%; height: 34px; min-height: 34px; margin: 8px 0 4px; padding: 0 8px; border: 0; border-radius: 8px; background: color-mix(in srgb, var(--amber) 16%, var(--sidebar)); box-shadow: 0 0 0 4px var(--sidebar); color: var(--text); font: 600 13px/1.3 var(--sans); }
+  body:not(.focus-ui) .bar-alerts-head:hover { background: color-mix(in srgb, var(--amber) 24%, var(--sidebar)); }
+  .bar-alerts-head > svg { flex: none; width: 15px; height: 15px; fill: none; stroke: var(--amber); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .bar-alerts-head > span { flex: 1; text-align: start; }
+  .bar-alerts-head > b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .bar-alerts:not([hidden]) { order: 9; display: grid; flex: none; gap: 1px; padding-bottom: 4px; scroll-margin-bottom: 4px; }
+  body:not(.focus-ui) .bar-alerts-more { order: 10; flex: none; }
+  body:not(.focus-ui) .ws-foot:has(> .bar-alerts-head:not([hidden])) { flex-wrap: wrap; }
+  body:not(.focus-ui) .ws-foot > .bar-alerts-head:not([hidden]) { position: static; order: -1; flex: 0 0 100%; margin: 0 0 6px; box-shadow: none; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-foot { flex-wrap: nowrap; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-foot > .bar-alerts-head { flex: none; gap: 4px; justify-content: center; width: 44px; padding: 0; }
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-foot > .bar-alerts-head > span { display: none; }
+  .bar-alerts-popover { position: fixed; inset: auto; width: 320px; max-height: 60vh; margin: 0; padding: 6px; overflow: hidden auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); color: var(--text); }
+  .bar-alert { display: flex; align-items: center; min-width: 0; border-radius: 8px; }
+  .bar-alert:hover { background: var(--field); }
+  body:not(.focus-ui) .bar-alert-open { display: grid; flex: 1; justify-items: start; gap: 1px; min-width: 0; height: auto; min-height: 40px; padding: 5px 8px; border: 0; background: none; box-shadow: none; color: var(--text); text-align: start; }
+  .bar-alert-open > :is(strong, small) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar-alert-open > strong { font: 450 13.5px/1.35 var(--sans); }
+  .bar-alert-open > small { color: var(--muted); font: 450 12px/1.35 var(--sans); }
+  body:not(.focus-ui) .bar-alert-close { flex: none; width: 22px; min-width: 22px; height: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; box-shadow: none; color: var(--muted); font: 450 16px/1 var(--sans); }
+  body:not(.focus-ui) .bar-alert-close:hover { background: var(--field); color: var(--text); }
   .bar-workspace-head { display: flex; align-items: center; border-top: 1px solid var(--line); }
   body:not(.focus-ui) .bar-workspace-head > .ws-recent-row { display: flex; flex: 1; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; height: 32px; min-height: 32px; padding: 0 8px; border: 0; background: none; box-shadow: none; color: var(--muted); font: 600 12px/1.3 var(--sans); }
   body:not(.focus-ui) .bar-workspace-head > .ws-recent-row:hover { color: var(--text); }
   .bar-workspace-head .ws-place-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bar-workspace-mark { flex: none; width: 8px; height: 8px; border-radius: 3px; background: var(--project-hue, var(--muted)); }
-  .bar-workspace-head > .ws-place-note { flex: none; padding-right: 6px; }
+  .bar-workspace-head > .ws-place-note { flex: none; padding-right: 8px; }
   .sidebar-recents-head > h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   body:not(.focus-ui) .sidebar-recents-head > .bar-view { width: 28px; min-width: 28px; justify-content: center; padding: 0; }
   .bar-view > svg { width: 15px; height: 15px; }

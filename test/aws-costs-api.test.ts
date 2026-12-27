@@ -197,6 +197,8 @@ test("something new that runs reaches the ntfy topic, the open page and the list
   assert.deepEqual([notices[0].topic, notices[0].title], ["aws-costs", `${project.name}: ${alert.title}`]);
   assert.ok(notices[0].message.includes(`/?projectId=${encodeURIComponent(project.id)}&awsCosts=alerts`));
   assert.deepEqual(heard.filter((message) => message.type === "awsCostAlert" && message.title.includes("experiment")).map((message) => [message.projectId, message.page]), [[project.id, "alerts"]]);
+  const followed = await api<any>(node, session, "GET", "/aws-costs/projects?everywhere=1"), waiting = followed.body.projects.find(({ projectId }: any) => projectId === project.id).alerts;
+  assert.deepEqual(waiting.find(({ id }: any) => id === alert.id), { id: alert.id, title: alert.title, at: alert.sentAt, going: false }, "the left bar of every machine lists it");
   await done({ action: "check", accounts: [] });
   await quiet();
   assert.equal(notices.length, 1, "the next check does not say it again");
@@ -398,6 +400,36 @@ test("costs whose person can no longer open the project say so", async () => {
   db.close();
   await done({ action: "check", accounts: [] });
   assert.equal((await quiet()).accounts[0].check.error, null);
+});
+
+test("what a person dismisses is gone from the board and the left bar, is not brought up again by the AI, and can be put back", async () => {
+  const { alerts, analyses, anomalies, suspicions, changes } = await quiet(), written = analyses.find((item: any) => item.reason !== "question"), answer = analyses.find((item: any) => item.reason === "question");
+  const inAccount = (what: string, { account, id, title = what }: any) => ({ what, account: account ?? null, id, title });
+  const finding = { what: "finding", account: null, id: `${written.id}/${written.answer.findings[0].title}`, title: written.answer.findings[0].title }, notice = { what: "notice", account: SHOP, id: "ce", title: "1 part could not be read" };
+  const items = [inAccount("alert", alerts[0]), inAccount("anomaly", anomalies[0]), inAccount("suspicion", suspicions[0]), inAccount("change", changes[0]), inAccount("answer", answer), finding, notice];
+  const counted = (costs: any) => [costs.alerts, costs.anomalies, costs.suspicions, costs.analyses, costs.analyses.find((item: any) => item.id === written.id).answer.findings].map(({ length }) => length);
+  const before = counted(await board()), waiting = async () => (await api<any>(node, session, "GET", "/aws-costs/projects")).body.projects[0].alerts.map(({ id }: any) => id);
+  for (const item of items) await done({ action: "dismiss", item, dismissed: true });
+  const after = await board();
+  assert.deepEqual(counted(after), before.map((count) => count - 1));
+  assert.ok(!after.changes.some(({ id, account }: any) => id === changes[0].id && account === changes[0].account));
+  assert.deepEqual(after.dismissedNotices, [{ account: SHOP, id: "ce" }]);
+  assert.ok(!(await waiting()).includes(alerts[0].id));
+  assert.ok((await done({ action: "activity", accounts: [], only: "change", page: 0 })).items.some(({ change }: any) => change.id === changes[0].id), "the record of what happened keeps it");
+
+  await done({ action: "analyse" });
+  assert.match((await quiet()).analyses[0].answer.summary, new RegExp(`Not again: ${finding.title}\\.`));
+  // What goes on after it was dismissed is told again.
+  const db = openDatabase();
+  const later = { ...suspicions[0], last: Date.now() + 60_000 };
+  db.prepare("UPDATE aws_cost_account_entries SET data=? WHERE owner_id=? AND kind='suspicion' AND id=?").run(JSON.stringify(later), SHOP, later.id);
+  assert.ok((await board()).suspicions.some(({ id }: any) => id === later.id));
+  db.prepare("UPDATE aws_cost_account_entries SET data=json_set(data, '$.last', ?) WHERE owner_id=? AND kind='suspicion' AND id=?").run(suspicions[0].last, SHOP, later.id);
+  db.close();
+
+  for (const item of items) await done({ action: "dismiss", item, dismissed: false });
+  assert.deepEqual(counted(await board()).filter((_, index) => index !== 3), before.filter((_, index) => index !== 3));
+  assert.equal((await ask({ action: "dismiss", item: { ...finding, what: "report" }, dismissed: true })).status, 400);
 });
 
 test("removing the costs of a project removes everything that was kept, and what the AI still writes about them", async () => {

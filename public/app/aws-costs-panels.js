@@ -259,10 +259,10 @@ export const allFound = ({ anomalies, suspicions }) => [...anomalies.map((anomal
   .sort((left, right) => left.at === right.at ? right.from - left.from : right.at - left.at);
 
 const CHANGED = { started: "started", stopped: "stopped", changed: "changed size" };
-/** `when` puts the time of it into words. */
-export function changeItem(ctx, change, when = ago) {
+/** `dismiss` is false in the record of everything that happened. */
+export function changeItem(ctx, change, dismiss = true) {
   const { account, what, resource, before, after, actor, at } = change, title = `${resource.name} ${CHANGED[what]}`, more = after - before, unknown = before === null || after === null;
-  return eventItem(what === "started" ? "warning" : "info", title, [unknown ? "price not known" : `${more < 0 ? "−" : "+"}${anHour(Math.abs(more))}`, resourceWords({ ...resource, account }), actor && `by ${actor}`, when(at)], "", itemTools(ctx, { title: named("change", title), accounts: [account], about: () => change }));
+  return eventItem(what === "started" ? "warning" : "info", title, [moment(at), unknown ? "price not known" : `${more < 0 ? "−" : "+"}${anHour(Math.abs(more))}`, resourceWords({ ...resource, account }), actor && `by ${actor}`], "", itemTools(ctx, { title: named("change", title), dismiss: dismiss && { what: "change", account, id: change.id, title }, accounts: [account], about: () => change }));
 }
 
 /** Longer than this after it happened, an alert was not raised because it happened but because somebody looked. */
@@ -291,9 +291,12 @@ function happened(testid, pick, draw, empty, more) {
 
 // ---- the AI ----
 
-function findingItem(ctx, finding) {
+/** When it happened, as the AI has it from the data, or else when the AI wrote about it. */
+const findingTime = (at, analysed) => /^\d{4}-\d\d-\d\d$/.test(at ?? "") ? dayLabel(at) : Date.parse(at ?? "") ? moment(Date.parse(at)) : `Found ${moment(analysed)}`;
+
+function findingItem(ctx, finding, analysed) {
   const { title, detail, severity, monthlyUsd, action } = finding;
-  return eventItem(severity, title, [typeof monthlyUsd === "number" && Math.abs(monthlyUsd) >= 1 && `${roughly(Math.abs(monthlyUsd))} a month`], detail, itemTools(ctx, { title: named("finding", title), accounts: [], about: () => finding, tune: analysisWords(title) }), [action && written("p", action, { className: "aws-action" })]);
+  return eventItem(severity, title, [findingTime(finding.at, analysed.at), typeof monthlyUsd === "number" && Math.abs(monthlyUsd) >= 1 && `${roughly(Math.abs(monthlyUsd))} a month`], detail, itemTools(ctx, { title: named("finding", title), dismiss: { what: "finding", account: null, id: `${analysed.id}/${title}`, title }, accounts: [], about: () => finding, tune: analysisWords(title) }), [action && written("p", action, { className: "aws-action" })]);
 }
 
 function notAnalysed({ settings, runs, working, live }) {
@@ -310,12 +313,13 @@ function analysisParts(ctx, costs) {
   if (!last) return [nothing(notAnalysed(costs))];
   const { headline, summary, findings } = last.answer;
   return [
-    written("p", headline, { className: "aws-headline", testid: "aws-analysis-headline" }), written("p", summary), el("ul", { className: "aws-events" }, findings.map((finding) => findingItem(ctx, finding))),
-    el("p", { className: "aws-note" }, `Written ${ago(last.at)} by ${last.model}.${settings.analysis.enabled ? ` Next ${ahead(next.analysis)}.` : ""}${runs.analysis?.error ? ` The last try failed: ${runs.analysis.error}` : ""}`),
+    written("p", headline, { className: "aws-headline", testid: "aws-analysis-headline" }), written("p", summary), el("ul", { className: "aws-events" }, findings.map((finding) => findingItem(ctx, finding, last))),
+    el("p", { className: "aws-note" }, `Written ${moment(last.at)} by ${last.model}.${settings.analysis.enabled ? ` Next ${ahead(next.analysis)}.` : ""}${runs.analysis?.error ? ` The last try failed: ${runs.analysis.error}` : ""}`),
   ];
 }
 
-const answerItem = ({ question, text, error, at }) => el("li", { testid: "aws-answer" }, written("strong", question), written("p", error ? `It could not be answered: ${error}` : text), el("small", {}, ago(at)));
+const answerItem = (ctx, { id, question, text, error, at }) => el("li", { className: "aws-event", testid: "aws-answer" }, el("div", {}, written("strong", question), el("small", {}, moment(at)), written("p", error ? `It could not be answered: ${error}` : text)),
+  itemTools(ctx, { title: named("answer to", question), accounts: [], about: () => ({ question, answer: text }), dismiss: { what: "answer", account: null, id, title: question } }));
 
 function analysis(ctx) {
   const last = el("div", { className: "aws-analysis" }), answers = el("ul", { className: "aws-answers" }), question = el("input", { type: "text", dir: "auto", maxLength: 1000, required: true, minLength: 3, placeholder: "Why did yesterday cost more?", testid: "aws-question", attrs: { "aria-label": "Ask about these costs" } });
@@ -333,7 +337,7 @@ function analysis(ctx) {
       again.textContent = working.analysis === null ? "Analyse now" : "Analysing…";
       again.hidden = form.hidden = !ctx.canChange();
       send.disabled = working.question !== null;
-      refill(answers, [...(working.question ? [el("li", { className: "aws-busy" }, written("strong", working.question), el("p", {}, "Looking for the answer…"))] : []), ...answered.map(answerItem)]);
+      refill(answers, [...(working.question ? [el("li", { className: "aws-busy" }, written("strong", working.question), el("p", {}, "Looking for the answer…"))] : []), ...answered.map((item) => answerItem(ctx, item))]);
     },
   };
 }

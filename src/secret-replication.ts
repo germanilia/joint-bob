@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { NotFoundError } from "./not-found.js";
 import { ownedByAdmin } from "./ownership.js";
 import { mkdirSync } from "node:fs";
 import { resolveDataDirectory } from "./data-directory.js";
@@ -7,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { openNodeDatabase } from "./node-database.js";
 import { appendAuditEvent, ensureAuditSchema } from "./audit.js";
 import { getClusterNode } from "./cluster.js";
-import { decryptSecretValue, encryptSecretValue, ensureSecretSchema, normalizeWebsiteOrigin, SECRET_PROVIDERS, type SecretKind, type SecretProvider } from "./secrets.js";
+import { decryptSecretValue, encryptSecretValue, clearSecretAccountFiles, ensureSecretSchema, getScopeSecretAccounts, normalizeWebsiteOrigin, setScopeSecretAccounts, SECRET_PROVIDERS, type SecretKind, type SecretProvider } from "./secrets.js";
 
 /** The material a replicating account carries to a peer. Values travel in the event body,
     which the mesh transport already authenticates and encrypts in flight; each side stores
@@ -256,6 +257,45 @@ export async function receiveSecretCredentialEvents(events: SecretCredentialEven
     handle.exec("COMMIT");
     return received;
   } catch (error) { handle.exec("ROLLBACK"); throw error; }
+}
+
+/** Every account this machine made and still has, whoever owns it here: a twin removes its copy of any other. */
+export async function originSecretAccountIds(): Promise<string[]> {
+  const local = await getClusterNode();
+  return (db().prepare("SELECT id FROM secret_accounts WHERE origin_node_id = '' OR origin_node_id = ? ORDER BY id").all(local.id) as unknown as Array<{ id: string }>).map((row) => row.id);
+}
+
+/** Removes the copies of accounts their owner has deleted. Cluster copies follow their own snapshots. */
+export async function removeDeletedTwinSecrets(originNodeId: string, accountIds: string[]): Promise<string[]> {
+  const handle = db(), live = new Set(accountIds);
+  const has = (name: string) => Boolean(handle.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+  const scoped = has("cluster_v2_scoped_secret_copies") ? "AND id NOT IN (SELECT account_id FROM cluster_v2_scoped_secret_copies)" : "";
+  const tables = ["secret_assignments", "cluster_v2_local_secret_assignments"].filter(has);
+  handle.exec("BEGIN IMMEDIATE");
+  try {
+    const removed = (handle.prepare(`SELECT id FROM secret_accounts WHERE origin_node_id = ? ${scoped}`).all(originNodeId) as unknown as Array<{ id: string }>)
+      .map((row) => row.id).filter((id) => !live.has(id) && ownedByAdmin("secret", id, handle));
+    for (const id of removed) {
+      for (const table of tables) handle.prepare(`DELETE FROM ${table} WHERE account_id = ?`).run(id);
+      handle.prepare("DELETE FROM secret_accounts WHERE id = ?").run(id);
+    }
+    handle.exec("COMMIT");
+    for (const id of removed) clearSecretAccountFiles(id);
+    return removed;
+  } catch (error) { handle.exec("ROLLBACK"); throw error; }
+}
+
+export interface SecretAttachmentChange extends SecretAssignmentPayload { accountId: string; attached: boolean }
+
+/** A twin attached or detached an account this machine owns: kept here, so every twin receives it. */
+export async function applyTwinAttachment(change: SecretAttachmentChange): Promise<void> {
+  const local = await getClusterNode(), handle = db();
+  const account = handle.prepare("SELECT project_id FROM secret_accounts WHERE id = ? AND (origin_node_id = '' OR origin_node_id = ?)").get(change.accountId, local.id) as { project_id: string | null } | undefined;
+  if (!account || !ownsSecretForTwin(handle, local.id, change.accountId, account.project_id)) throw new NotFoundError("Secret account not found");
+  if (change.scopeType !== "conversation" && !ownedByAdmin(change.scopeType, change.scopeId, handle)) throw new NotFoundError("Secret scope not found");
+  const { accountIds } = await getScopeSecretAccounts(change.scopeType, change.scopeId);
+  if (accountIds.includes(change.accountId) === change.attached) return;
+  await setScopeSecretAccounts(change.scopeType, change.scopeId, change.attached ? [...accountIds, change.accountId] : accountIds.filter((id) => id !== change.accountId));
 }
 
 export async function recordSecretCredentialReceipt(peerId: string, eventIds: string[]): Promise<void> {

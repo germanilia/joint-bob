@@ -143,7 +143,9 @@ export const sessionRecoverySchema = z.object({ engine: registeredHarnessIdSchem
   originNodeId: z.string().uuid(),
   createdAt: z.string().datetime(),
 }).strict();
-export const secretCredentialBatchSchema = z.object({ events: z.array(secretCredentialEventSchema).max(100) });
+/** `accountIds` names every account the sender made and still has; a peer from before it only sends events. */
+export const secretCredentialBatchSchema = z.object({ events: z.array(secretCredentialEventSchema).max(100), accountIds: z.array(z.string().uuid()).optional() });
+export const secretAttachmentChangeSchema = z.object({ accountId: z.string().uuid(), scopeType: z.enum(["workspace", "project", "conversation"]), scopeId: z.string().trim().min(1).max(300), attached: z.boolean() }).strict();
 export const socketSecretAccountIdsSchema = z.array(z.string().uuid()).max(100);
 const secretVariableSchema = z.object({ name: z.string().trim().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), kind: z.enum(["value", "file"]), value: z.string().max(100000).optional() }).strict();
 const websiteOriginSchema = z.string().max(2048).refine((value) => { try { normalizeWebsiteOrigin(value); return true; } catch { return false; } }, "Website origin is invalid").transform(normalizeWebsiteOrigin);

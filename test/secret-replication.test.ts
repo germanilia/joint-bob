@@ -604,3 +604,21 @@ test("malformed assignments are rejected rather than half-applied", async () => 
     assert.deepEqual(await secrets.listSecretAccounts(), []);
   });
 });
+
+test("an account its owner deleted leaves the twin with its attachments, and no other account does", async () => {
+  await withNode("deleted-origin", async ({ dataDir, secrets, replication }) => {
+    const own = await secrets.saveSecretAccount({ label: "Own", provider: "custom", variables: [{ name: "OWN_TOKEN", kind: "value", value: "synthetic-own" }] });
+    const owner = randomUUID(), deleted = randomUUID(), kept = randomUUID(), at = new Date().toISOString();
+    await replication.receiveSecretCredentialEvents([deleted, kept].map((entityKey) => ({
+      id: randomUUID(), entityKey, operation: "upsert" as const, updatedAt: at, originNodeId: owner, createdAt: at,
+      value: { label: entityKey === kept ? "Kept" : "Deleted", provider: "custom" as const, variables: [{ name: "TWIN_TOKEN", kind: "value" as const, value: "synthetic-twin" }], assignments: [{ scopeType: "conversation" as const, scopeId: "pi:ghost" }] },
+    })));
+    assert.deepEqual(await replication.originSecretAccountIds(), [own.id], "a machine names only the accounts it made");
+    assert.deepEqual(await replication.removeDeletedTwinSecrets(randomUUID(), []), [], "another machine's list removes nothing");
+    assert.deepEqual(await replication.removeDeletedTwinSecrets(owner, [kept]), [deleted]);
+    assert.deepEqual((await secrets.listSecretAccounts()).map((account: { id: string }) => account.id).sort(), [own.id, kept].sort());
+    assert.deepEqual((await secrets.getScopeSecretAccounts("conversation", "pi:ghost")).accountIds, [kept]);
+    const database = openNodeDatabase(path.join(dataDir, "node.db"));
+    try { assert.equal(database.prepare("SELECT 1 FROM secret_assignments WHERE account_id = ?").get(deleted), undefined); } finally { database.close(); }
+  });
+});

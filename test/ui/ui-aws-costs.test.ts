@@ -215,6 +215,36 @@ test("alerts are put into words or chosen, and one that is raised reaches the op
   await page.getByTestId("aws-alerts").getByText("experiment started: +$60.00 an hour").waitFor();
   await page.getByTestId("aws-alerts").getByText(/AWS costs jumped to \$6\d\.\d\d an hour/).waitFor();
   assert.equal(await page.getByTestId("aws-tab-alerts").getAttribute("aria-pressed"), "true");
+  // The left bar has it too, and leads to that very alert.
+  await tab("overview");
+  await page.getByTestId("foot-alerts").click();
+  const listed = page.getByTestId("foot-alerts-list").getByTestId("bar-alert").filter({ hasText: "experiment started" });
+  assert.match(await listed.innerText(), /Internal Assistant/);
+  await listed.click();
+  await page.locator('[data-testid="aws-alerts"] .pointed').getByText("experiment started").waitFor();
+  await listed.waitFor({ state: "detached" });
+  // The list is shortened without leaving the page.
+  if (!await page.getByTestId("foot-alerts-list").isVisible()) await page.getByTestId("foot-alerts").click();
+  const jumped = page.getByTestId("foot-alerts-list").locator(".bar-alert", { hasText: "AWS costs jumped" });
+  await jumped.getByTestId("bar-alert-close").click();
+  await jumped.waitFor({ state: "detached" });
+  await page.keyboard.press("Escape");
+  assert.equal(await page.getByTestId("aws-tab-alerts").isVisible(), true);
+});
+
+test("everything that is told has its date and time, and can be dismissed and put back", async () => {
+  await tab("overview");
+  const TIME = /\b\d{1,2}\b.* \d{2}:\d{2}/, findings = page.locator(".aws-analysis .aws-event"), first = findings.first(), count = await findings.count(), title = await first.locator("strong").innerText();
+  assert.match(await first.locator("small").innerText(), /Jan 2|2 Jan/, "the AI found when it happened");
+  for (const words of await page.locator(".aws-analysis .aws-event:not(:first-child) small, [data-testid=aws-changes] small, [data-testid=aws-last-alerts] .aws-event small:first-of-type").allInnerTexts()) assert.match(words, TIME);
+  const items = page.locator(".aws-panel .aws-event:visible"), buttons = items.getByTestId("aws-dismiss");
+  assert.equal(await buttons.count(), await items.count());
+  if (process.env.JOINT_BOB_TEST_SHOT) { await first.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.JOINT_BOB_TEST_SHOT}-dismiss.png` }); }
+  await first.getByTestId("aws-dismiss").click();
+  await findings.filter({ hasText: title }).waitFor({ state: "detached" });
+  assert.equal(await findings.count(), count - 1);
+  await page.locator(".toast", { hasText: `Dismissed “${title}”` }).getByRole("button", { name: "Undo" }).click();
+  await findings.filter({ hasText: title }).waitFor();
 });
 
 test("what looks suspicious is listed with who did it, from where and what happened, and can be told of on its own", async () => {

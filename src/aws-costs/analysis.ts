@@ -19,6 +19,8 @@ export const analysisAnswerSchema = z.object({
   findings: z.array(z.object({
     title: z.string().trim().min(1).max(300), detail: z.string().trim().max(2000), severity: z.enum(["good", "info", "warning", "serious", "critical"]),
     service: z.string().max(200).nullish(), monthlyUsd: z.number().nullish(), action: z.string().trim().max(1500).nullish(),
+    /** When it happened, as the data has it: a time or only a day. */
+    at: z.string().trim().max(40).nullish(),
   })).max(15),
   anomalies: z.array(z.object({ id: z.string(), explanation: z.string().trim().min(1).max(1500) })).max(50).default([]),
   suspicions: z.array(z.object({ id: z.string(), explanation: z.string().trim().min(1).max(1500) })).max(50).default([]),
@@ -45,6 +47,8 @@ export interface FactsInput {
   suspicions: Array<Of<Suspicion>>;
   changes: Array<Of<ResourceChange>>;
   events: Array<Of<TrailEvent>>;
+  /** What it said before and the person put away. */
+  dismissed: Array<{ title: string; at: number }>;
 }
 
 const round = (value: number): number => Number(value.toFixed(Math.abs(value) < 1 ? 4 : 2));
@@ -87,6 +91,7 @@ export function analysisFacts(input: FactsInput): object {
     changes: input.changes.filter((change) => change.at >= since).sort((left, right) => Math.abs(addedHourly(right) ?? 0) - Math.abs(addedHourly(left) ?? 0)).slice(0, 60)
       .map((change) => ({ at: time(change.at), what: change.what, name: change.resource.name, kind: change.resource.kind, region: change.resource.region, detail: change.resource.detail, hourlyBefore: priced(change.before), hourlyAfter: priced(change.after), by: change.actor ?? null, ...within(change) })),
     events: input.events.filter((event) => event.at >= since).slice(0, 120).map((event) => ({ at: time(event.at), action: `${event.source}:${event.name}`, region: event.region, by: event.actor, resources: event.resources.slice(0, 4), ...within(event) })),
+    dismissedFindings: input.dismissed.map(({ title, at }) => ({ title, dismissedAt: time(at) })),
   };
 }
 
@@ -104,12 +109,13 @@ export function analysisPrompt(settings: AwsCostSettings, { anomalies, suspicion
     "You analyse the AWS costs of one project, and what looks suspicious in its AWS accounts.",
     ...DATA_RULES,
     "Explain what the money goes to, what changed in the last week and why, whether the month is on course, and what would save money. Tie a change in cost to the resource change or event behind it when the times and the service fit, and name who made it.",
-    "Findings: at most 8, the most useful first. severity is \"good\" (going well), \"info\", \"warning\" (needs a look), \"serious\" (act now) or \"critical\" (somebody may be in the account). monthlyUsd is the saving or extra cost a month, or null. action is one concrete step, or null. Do not suggest what the data shows is already done.",
+    "Findings: at most 8, the most useful first. severity is \"good\" (going well), \"info\", \"warning\" (needs a look), \"serious\" (act now) or \"critical\" (somebody may be in the account). monthlyUsd is the saving or extra cost a month, or null. action is one concrete step, or null. at is when it happened or began, copied from the data (such as 2026-03-04T10:20Z, or 2026-03-04 where only the day is known), or null when it is about no point in time. Do not suggest what the data shows is already done.",
+    "The person dismissed what is in `dismissedFindings`. Do not bring any of it up again, in other words either, unless something new happened after dismissedAt; then say what is new.",
     anomalies.length ? "Explain each anomaly in `anomalies` by its id, in one or two sentences." : "There are no anomalies; return an empty list for them.",
     suspicions.length ? "Explain each suspicion in `suspicions` by its id, in one to three sentences: what probably happened, whether it looks like normal work, a mistake or an attack and why, which others belong to it, and what to check first. Call something an attack only when the data gives a reason. What is serious belongs among the findings, too." : "Nothing looks suspicious; return an empty list for `suspicions`.",
     questions.length ? `Answer each of these questions in \`rules\`: met is true only if the data clearly says yes; reason gives the numbers. Questions: ${JSON.stringify(questions)}` : "Return an empty list for `rules`.",
     ...(settings.analysis.instructions.trim() ? [`The person who set this up also asks: ${JSON.stringify(settings.analysis.instructions.trim())}`] : []),
-    'Return ONLY JSON: {"headline":"one sentence","summary":"two to five sentences","findings":[{"title":"","detail":"","severity":"info","service":null,"monthlyUsd":null,"action":null}],"anomalies":[{"id":"","explanation":""}],"suspicions":[{"id":"","explanation":""}],"rules":[{"id":"","met":false,"reason":""}]}',
+    'Return ONLY JSON: {"headline":"one sentence","summary":"two to five sentences","findings":[{"title":"","detail":"","severity":"info","service":null,"monthlyUsd":null,"action":null,"at":null}],"anomalies":[{"id":"","explanation":""}],"suspicions":[{"id":"","explanation":""}],"rules":[{"id":"","met":false,"reason":""}]}',
   ].join("\n");
 }
 

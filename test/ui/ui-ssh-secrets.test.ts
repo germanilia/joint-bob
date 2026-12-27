@@ -60,6 +60,7 @@ test("provider menu stays horizontal and SSH account saves and edits without exp
     assert.deepEqual(body.account.variables.map(({ name, kind }) => [name, kind]), [["SSH_HOST", "value"], ["SSH_PORT", "value"], ["SSH_USERNAME", "value"], ["SSH_PRIVATE_KEY", "file"], ["SSH_EXPIRES_AT", "value"]]);
     assert.equal(JSON.stringify(body).includes("BEGIN RSA PRIVATE KEY"), false);
     await page.getByTestId("secret-account-dialog").waitFor({ state: "hidden" });
+    await page.getByTestId("secret-attach-cancel-button").click();
     await page.getByTestId("secret-account-list").getByText("Test server · SSH").waitFor();
     await page.getByTestId("secret-account-edit-button").first().click();
     assert.equal(await page.getByTestId("secret-ssh-key").inputValue(), "");
