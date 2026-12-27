@@ -1,12 +1,12 @@
-// What a project's AWS costs page shows, put together from what the checks kept: of every AWS account on the board, or of
-// those the person picked.
+// What a project's Control panel shows, put together from what the checks kept: of every account on the board, or of those the
+// person picked.
 import type { DatabaseSync } from "node:sqlite";
 import { COLOURED } from "../../public/app/aws-cost-charts.js";
 import type { Analysis, Answer } from "../aws-costs/analysis.js";
 import { COST_EXPLORER_REQUEST_USD } from "../aws-costs/billing.js";
 import { dismissedNotices, shownOf, stillShown } from "../aws-costs/dismissed.js";
-import { periodDays, type AwsCostSettings, type Period } from "../aws-costs/config.js";
-import { DAY_MS, dayOf, HOUR_MS } from "../aws-costs/days.js";
+import { billEvery, periodDays, serviceOf, type AwsCostSettings, type Period } from "../aws-costs/config.js";
+import { DAY_MS, dayOf } from "../aws-costs/days.js";
 import type { ResourceChange } from "../aws-costs/live.js";
 import { CLOUDWATCH_METRIC_USD } from "../aws-costs/metrics.js";
 import { sum } from "../aws-costs/numbers.js";
@@ -17,11 +17,12 @@ import { monitorsOf, readEntries, readSamples, type Board, type Monitor, type Sa
 import { sumSamples, type Of, type SharedRate } from "../aws-costs/together.js";
 import type { TrailEvent } from "../aws-costs/trail.js";
 import { costAiWork } from "./aws-cost-ai.js";
+import { isKilling } from "./aws-cost-kill.js";
 import { reportInWork } from "./aws-cost-reports.js";
 import { instantStatus } from "./aws-cost-watch.js";
 import { checkRunning, nextAnalysis, nextCheck, nextReport } from "./aws-costs.js";
 
-export interface CostStatus { enabled: boolean; /** The number of the AWS account, where there is one and it is known. */ account: string | null; /** How many are on the board. */ accounts: number; checkedAt: number | null; error: string | null; spent: number; forecast: number; budget: number | null }
+export interface CostStatus { enabled: boolean; /** The number of the AWS account, or the id of the organization, where there is one account and it is known. */ account: string | null; /** How many are on the board. */ accounts: number; checkedAt: number | null; error: string | null; spent: number; forecast: number; budget: number | null }
 
 /** A project's costs in one line, for lists. */
 export function costStatus(db: DatabaseSync, board: Board, now = Date.now()): CostStatus {
@@ -57,10 +58,12 @@ const points = (samples: Sample[]): Array<Pick<Sample, "at" | "hourly">> => [...
 
 /** How one of the accounts is doing. */
 function accountView(monitor: Monitor, { live, forecast }: AccountSnapshot, canChange: boolean, now: number) {
-  const { id, settings: { name, enabled, bill, security }, state, runs: { watch } } = monitor, { paid } = state;
+  const { id, settings, state, runs: { watch, kill } } = monitor, { name, enabled, bill, security } = settings, { paid } = state, service = serviceOf(settings);
   return {
-    id, name, awsId: state.account?.id ?? null, enabled, working: checkRunning(id), check: state.check ?? null, sources: { ...state.sources, ...(security.enabled && watch ? { security: watch } : {}) }, instant: canChange ? instantStatus(monitor) : null,
-    billed: bill.enabled, billedAt: state.billedAt ?? null, calculatedFrom: state.calculatedFrom ?? null, next: { check: nextCheck(monitor, state.check?.at ?? now), billing: bill.enabled ? (state.billedAt ?? now) + bill.hours * HOUR_MS : null },
+    id, name, service, awsId: state.account?.id ?? null, /** What an organization of OpenAI is called there. */ title: service === "aws" ? null : state.account?.arn ?? null, enabled, working: checkRunning(id), check: state.check ?? null, sources: { ...state.sources, ...(security.enabled && watch ? { security: watch } : {}) }, instant: canChange ? instantStatus(monitor) : null,
+    billed: bill.enabled, billedAt: state.billedAt ?? null, calculatedFrom: state.calculatedFrom ?? null, next: { check: nextCheck(monitor, state.check?.at ?? now), billing: bill.enabled ? (state.billedAt ?? now) + billEvery(settings) : null },
+    /** Its kill switch, for whoever may use it. */
+    kill: settings.kill && canChange ? { going: isKilling(id), last: kill ?? null } : null,
     paid: { ...paid, usd: paid.costExplorer * COST_EXPLORER_REQUEST_USD + paid.metrics * CLOUDWATCH_METRIC_USD }, hourly: live?.hourly ?? null, spent: forecast.spent, forecast: forecast.total,
   };
 }
@@ -68,9 +71,9 @@ function accountView(monitor: Monitor, { live, forecast }: AccountSnapshot, canC
 /** For how long what looked suspicious stays on the page, and how many of its events. */
 const SUSPICION_DAYS = 30, EVENTS_SHOWN = 20;
 
-/** The settings for someone who may only look: without the credentials, who is expected in the accounts, where alerts and reports go, and what the AI is asked. */
+/** The settings for someone who may only look: without the credentials and the kill switches, who is expected in the accounts, where alerts and reports go, and what the AI is asked. */
 function forViewer({ accounts, rules, reports, analysis: { instructions, ...analysis }, ...shown }: AwsCostSettings) {
-  return { ...shown, analysis, accounts: accounts.map(({ credentials, security: { expected, ...security }, ...account }) => ({ ...account, security })), rules: rules.map(({ channels, ...rule }) => rule), reports: reports.map(({ channels, ...plan }) => plan) };
+  return { ...shown, analysis, accounts: accounts.map(({ credentials, kill, security: { expected, ...security }, ...account }) => ({ ...account, security })), rules: rules.map(({ channels, ...rule }) => rule), reports: reports.map(({ channels, ...plan }) => plan) };
 }
 
 /** The names in the order that gives them their colours. Every name keeps the one it has when all accounts are shown; what is only seen among some of them takes those that are free. */

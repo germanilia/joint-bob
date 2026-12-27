@@ -18,11 +18,11 @@ const service = { ...text("Part of its name. Empty means everything."), make: ()
 /** The most events one alert can wait for. */
 const MOST_EVENTS = 40;
 const others = (control) => control.querySelector('[data-testid="aws-rule-names"]');
-/** What is done in AWS: chosen from what people commonly want to hear about, or as CloudTrail calls it. A group is open when something in it is chosen. */
+/** What is done in the accounts: chosen from what people commonly want to hear about, or as CloudTrail and OpenAI's audit log call it. A group is open when something in it is chosen. */
 const events = {
   whole: true,
   make: () => el("fieldset", { className: "aws-fieldset" }, el("legend", {}, "What happens"), EVENTS.map(([group, list], index) => el("details", { className: "aws-event-group" }, el("summary", { testid: `aws-events-${index}` }, group), checklist(group, "aws-event", list))),
-    field("Anything else", input("text", { placeholder: "states:CreateStateMachine, DeleteTable" }), "aws-rule-names", "As CloudTrail calls it: the service and what is done, or a part of it. Commas separate several.")),
+    field("Anything else", input("text", { placeholder: "states:CreateStateMachine, DeleteTable" }), "aws-rule-names", "As CloudTrail or OpenAI's audit log calls it: the service and what is done, or a part of it. Commas separate several.")),
   fill(control, value = []) {
     tick(control, value);
     for (const group of control.querySelectorAll("details")) group.open = ticked(group).length > 0;
@@ -64,7 +64,7 @@ const CONDITIONS = {
   anomaly: ["Spending is unusual", [["minUsd", "At least this much more than usual (USD)", number(FROM_ZERO, "What counts as unusual is in Settings.")], NOT_FOR]],
   suspicion: ["Something looks suspicious", [["severity", "Tell me", severity], NOT_FOR, ["kinds", "", kinds]]],
   resource: ["Something new runs", [["text", "That matches", text("Part of its name, type, service or region. Empty means anything.", "g5")], ["minUsdPerHour", "For at least (USD an hour)", number(FROM_ZERO)], NOT_FOR]],
-  event: ["Someone does something in AWS", [["names", "", events], ["actor", "By", text("Part of the user's or the role's name. Empty means anyone.")], NOT_FOR]],
+  event: ["Someone does something", [["names", "", events], ["actor", "By", text("Part of the user's or the role's name. Empty means anyone.")], NOT_FOR]],
   question: ["The AI answers yes to a question", [["text", "Question", words]]],
 };
 const START = { spend: { usd: 100 }, forecast: { percentOfBudget: 100 }, rate: { usdPerHour: 5 }, spike: { usdPerHour: 1, percent: 20, minutes: 15 }, increase: { percent: 50, minUsd: 10 }, anomaly: { minUsd: 5 }, suspicion: { severity: "medium", kinds: [] }, resource: { minUsdPerHour: 1 }, event: {}, question: {} };
@@ -175,7 +175,7 @@ export function createAlerts(ctx) {
   const needsBudget = ({ condition }) => condition.kind === "forecast" && condition.usd === null && ctx.costs().settings.monthlyBudgetUsd === null;
   const rules = createEditList({
     testid: "aws-rules", empty: "No alert is set up.",
-    adds: [["Add an alert", "aws-rules-add", () => newRule("", { kind: "spend", period: "day", ...START.spend })], ["Choose events to watch", "aws-rules-add-events", () => newRule("What is done in AWS", { kind: "event", actor: "" })]],
+    adds: [["Add an alert", "aws-rules-add", () => newRule("", { kind: "spend", period: "day", ...START.spend })], ["Choose events to watch", "aws-rules-add-events", () => newRule("What is done", { kind: "event", actor: "" })]],
     describe: (rule) => ({ lines: ruleLines(rule), problem: needsBudget(rule) && "It waits for a monthly budget, which is in Settings." }),
     createEditor: (rule) => ruleEditor(ctx, rule), tools: (rule) => itemTools(ctx, { ...ruleSubject(ctx.costs(), rule), pencil: false }), save: (edit) => ctx.save(({ rules: now }) => ({ rules: edit(now) })),
   });

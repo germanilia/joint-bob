@@ -1,4 +1,4 @@
-// Reports about a project's AWS costs: the ones that were made, one made now, and the ones that are made and sent by a
+// Reports about a project's costs: the ones that were made, one made now, and the ones that are made and sent by a
 // schedule.
 import { dayLabel, dollars } from "./aws-cost-charts.js";
 import { askablePanel, itemTools, named } from "./aws-costs-bob.js";
@@ -38,13 +38,13 @@ function planEditor(ctx, plan) {
 }
 
 const firstPlan = () => ({
-  id: crypto.randomUUID(), name: "Weekly AWS costs", accounts: [], period: "last-7-days", sections: FIRST_SECTIONS, enabled: true, channels: { inApp: true, push: true, ntfy: null, telegram: null },
+  id: crypto.randomUUID(), name: "Weekly costs", accounts: [], period: "last-7-days", sections: FIRST_SECTIONS, enabled: true, channels: { inApp: true, push: true, ntfy: null, telegram: null },
   schedule: { frequency: "weekly", hour: 9, minute: 0, weekday: 1, timezone: localTimezone() },
 });
 
 /** A report made now. It joins the list when it is ready, which can take the AI a few minutes. */
 function makeNow(ctx) {
-  const content = contentFields(ctx, "aws-report", { name: "AWS costs", accounts: [], period: "last-30-days", sections: FIRST_SECTIONS }), problem = el("p", { className: "aws-error", attrs: { role: "alert" } }), state = el("p", { className: "aws-note", attrs: { role: "status" }, testid: "aws-report-state" });
+  const content = contentFields(ctx, "aws-report", { name: "Costs", accounts: [], period: "last-30-days", sections: FIRST_SECTIONS }), problem = el("p", { className: "aws-error", attrs: { role: "alert" } }), state = el("p", { className: "aws-note", attrs: { role: "status" }, testid: "aws-report-state" });
   const make = makeButton("Make the report", "aws-report-make", async () => {
     let wanted;
     try { wanted = content.read(); } catch (error) { problem.textContent = error.message; return; }

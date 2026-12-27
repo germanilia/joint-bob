@@ -58,7 +58,7 @@ test("a machine that takes no work from others says what it needs", async () => 
   const allow = async (automations: boolean) => assert.equal((await api(server.node, server.session, "PUT", "/settings", { runnerAccess: { conversations: true, automations } })).status, 200);
   await allow(false);
   await at("aws-start-machine").selectOption(server.node.nodeId);
-  await page.getByText("Server does not follow the AWS costs of Internal Assistant, and does not let you set them up from here.").waitFor(READING);
+  await page.getByText("Server does not follow the costs of Internal Assistant, and does not let you set them up from here.").waitFor(READING);
   await allow(true);
   await at("aws-machine").selectOption(laptop.node.nodeId);
   await at("aws-start").waitFor(READING);

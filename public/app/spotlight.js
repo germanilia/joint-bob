@@ -51,7 +51,7 @@ function settingsWindowPlaces() {
 const PLACE_DETAILS = {
   inbox: "Needs you, running and to review, in every project",
   automations: "Scheduled runs, webhooks and triggers",
-  "control-panel": "What your projects run and cost on AWS",
+  "control-panel": "What your projects run and cost",
   costs: "Costs and subscriptions",
 };
 

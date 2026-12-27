@@ -1,5 +1,5 @@
-// The app with projects whose AWS costs can be followed, for the browser tests of that page. AWS and the AI are stand-ins
-// (../fake-aws.ts), and everything is on a disposable machine with made-up people.
+// The app with projects whose costs can be followed, for the browser tests of that page. AWS, OpenAI and the AI are stand-ins
+// (../fake-aws.ts, ../fake-openai.ts), and everything is on a disposable machine with made-up people.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -9,9 +9,10 @@ import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { webkit, type Browser, type Page } from "playwright-core";
 import { openNodeDatabase } from "../../src/node-database.js";
-import { buildAccount, sampleAccount } from "../aws-costs-sample.js";
+import { buildAccount, sampleAccount, sampleOrganization } from "../aws-costs-sample.js";
 import { api, projectNamed, seedDevEnvironment, signIn, startDevNode, stopDevNode, type SignedIn } from "../dev-nodes.js";
 import { startFakeAws } from "../fake-aws.js";
+import { startFakeOpenAi } from "../fake-openai.js";
 import { launchChrome } from "./launch-chrome.js";
 
 /** Tall enough for the list of projects below the other parts of the left column. */
@@ -22,9 +23,9 @@ export const READING = { timeout: 45_000 };
 export type CostsApp = Awaited<ReturnType<typeof startCostsApp>>;
 
 export async function startCostsApp() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-aws-costs-ui-")), [environment, fake] = await Promise.all([seedDevEnvironment(root, 1), startFakeAws(sampleAccount(), buildAccount())]);
+  const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-aws-costs-ui-")), [environment, fake, openAi] = await Promise.all([seedDevEnvironment(root, 1), startFakeAws(sampleAccount(), buildAccount()), startFakeOpenAi(sampleOrganization())]);
   const node = environment.nodes[0], project = projectNamed(node, "Internal Assistant");
-  const server = await startDevNode(environment, node, { AWS_ENDPOINT_URL: fake.url, AWS_EC2_METADATA_SERVICE_ENDPOINT: fake.url, JOINT_BOB_AWS_COSTS_AGENT: path.resolve("test/fixtures/aws-costs-agent.mjs"), JOINT_BOB_TEST_MULTI_USER_READY: "1" });
+  const server = await startDevNode(environment, node, { AWS_ENDPOINT_URL: fake.url, AWS_EC2_METADATA_SERVICE_ENDPOINT: fake.url, JOINT_BOB_OPENAI_API: openAi.url, JOINT_BOB_AWS_COSTS_AGENT: path.resolve("test/fixtures/aws-costs-agent.mjs"), JOINT_BOB_TEST_MULTI_USER_READY: "1" });
   const session = await signIn(environment, node), executablePath = process.env.JOINT_BOB_TEST_WEBKIT_EXECUTABLE;
   const browser: Browser = executablePath ? await webkit.launch({ headless: true, executablePath, env: { ...process.env, HOME: environment.home } as Record<string, string> }) : await launchChrome({ headless: true });
   /** Errors of the pages, and answers that refused something. */
@@ -91,10 +92,10 @@ export async function startCostsApp() {
   async function close(): Promise<void> {
     await browser.close();
     await stopDevNode(server);
-    await fake.close();
+    await Promise.all([fake.close(), openAi.close()]);
     await rm(root, { recursive: true, force: true });
   }
-  return { node, project, session, fake, errors, refusals, ask, save, costsOf, saveKey, attach, enter, member, giveAway, close };
+  return { node, project, session, fake, openAi, errors, refusals, ask, save, costsOf, saveKey, attach, enter, member, giveAway, close };
 }
 
 /** Waits until something is as it should be, and says what it is when that takes too long. */
@@ -116,6 +117,9 @@ export async function rested(page: Page): Promise<void> {
 
 /** The page slides in when it is shown. */
 export const arrived = (page: Page) => page.waitForFunction(() => document.querySelector("#awsCosts")!.getAnimations().length === 0);
+
+/** Waits until everything has its colours after setTheme, which on a busy machine takes longer than that waits. */
+export const coloured = (page: Page) => page.waitForFunction(() => !document.getAnimations().some((animation) => animation instanceof CSSTransition));
 
 /** Opens a view of the page and waits until it has what it shows. */
 export async function openTab(page: Page, id: string): Promise<void> {

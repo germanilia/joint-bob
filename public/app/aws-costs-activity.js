@@ -1,5 +1,5 @@
-// Everything that happened in a project's AWS account: what started, stopped and changed size, and the changes CloudTrail
-// recorded, the newest first.
+// Everything that happened in a project's accounts: what started, stopped and changed size, and what people and programs did
+// by CloudTrail and by OpenAI's audit log, the newest first.
 import { headTools, itemTools, named } from "./aws-costs-bob.js";
 import { accountName, el, moment, nothing, refill } from "./aws-costs-format.js";
 import { changeItem, eventItem } from "./aws-costs-panels.js";
@@ -27,7 +27,7 @@ function recorded(ctx, event) {
 export function createActivity(ctx) {
   let page = 0, asked = 0, shown = [];
   const list = el("div", { testid: "aws-activity" }), none = nothing("Nothing happened yet, as far as was read."), place = el("span");
-  const only = segmented("aws-activity-only", [["all", "Everything"], ["change", "Cost changes"], ["event", "CloudTrail"]], () => turn(0));
+  const only = segmented("aws-activity-only", [["all", "Everything"], ["change", "Cost changes"], ["event", "What people did"]], () => turn(0));
   const back = makeButton("Newer", "aws-activity-newer", () => turn(page - 1)), next = makeButton("Older", "aws-activity-older", () => turn(page + 1)), pager = el("div", { className: "aws-pager" }, back, place, next);
   const element = el("div", { className: "aws-view" }, el("section", { className: "aws-panel full" }, list, none, pager)), bob = headTools(ctx, { title: "the list of what happened", accounts: [], about: () => shown.map(({ change, event }) => change ?? event) });
 

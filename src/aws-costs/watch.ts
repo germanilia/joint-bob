@@ -16,6 +16,7 @@ import { gpuIn, gpuMeter, gpuRanBefore, gpuSeverity, gpuStart } from "./gpu.js";
 import { readGuardDuty } from "./guardduty.js";
 import { byAws, forgetOld, isFamiliar, isMachine, isPerson, learn, newPerson, see, whoOf, type Habits } from "./habits.js";
 import { isOwnWork } from "./instant.js";
+import { isRightsTest } from "./kill.js";
 import type { LiveRate, PricedResource } from "./live.js";
 import { usd } from "./numbers.js";
 import { currentAnomalies } from "./snapshot.js";
@@ -222,7 +223,7 @@ function keep({ db, id, now }: Check, found: (known: Suspicion[]) => Suspicion[]
 export async function judgeEvents(db: DatabaseSync, monitor: Monitor, records: TrailRecord[], now: number, history?: History): Promise<Suspicion[]> {
   const check = checkOf(db, monitor, now), { id, state } = check, watch = readWatch(db, id), watching: Watching = { ...check, watch };
   if (history) { Object.assign(watch.positions, history.positions); watch.unread = history.unread; }
-  const others = records.filter((record) => !isOwnWork(record, monitor.runs.instant?.name));
+  const others = records.filter((record) => !isOwnWork(record, monitor.runs.instant?.name) && !isRightsTest(record));
   const [machines] = await Promise.all([priceGpus(watching, others, readLive(db, id)!.resources), meet(watching, others)]);
   const signs = judge(watching, others, machines);
   // The credentials may belong to another account by now, whose people have other habits.

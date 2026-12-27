@@ -65,11 +65,11 @@ export interface MonthForecast {
   /** Up to now, and how much of it is measured here and not billed yet. */
   spent: number;
   estimated: number;
-  /** The month's total by AWS's forecast, or at the current rate while AWS has too little history to make one. */
+  /** The month's total by AWS's forecast, or at the current rate while AWS has too little history to make one. Of OpenAI it is taken from the last week. `mixed`: accounts together that have it from different sources. */
   total: number;
   low: number;
   high: number;
-  source: "aws" | "rate";
+  source: "aws" | "week" | "rate" | "mixed";
   /** The month's total if the account keeps costing what it costs now. */
   atCurrentRate: number;
   budget: number | null;
@@ -88,22 +88,23 @@ export function reachedOn(points: ForecastPoint[], budget: number | null): strin
   return budget === null ? null : points.find((point) => (reached += point.usd) >= budget)?.day ?? null;
 }
 
-export function monthForecast(days: CostDay[], aws: ForecastDay[], hourly: number, budget: number | null, now: number): MonthForecast {
+/** `ahead` is what is known about the days to come, and `by` where that is from. */
+export function monthForecast(days: CostDay[], ahead: ForecastDay[], hourly: number, budget: number | null, now: number, by: "aws" | "week" = "aws"): MonthForecast {
   const today = dayOf(now), first = firstOfMonth(today), next = monthStart(today, 1);
   const soFar = days.filter((day) => day.day >= first), spent = sum(soFar.map((day) => day.usd)), todayUsd = soFar.at(-1)?.usd ?? 0;
   const hoursLeftToday = (dayStart(today) + DAY_MS - now) / HOUR_MS;
-  const expected = new Map(aws.map((day) => [day.day, day]));
-  const source = daysBetween(addDays(today, 1), next).every((day) => expected.has(day)) && expected.has(today) ? "aws" : "rate";
-  const ahead = (day: string): ForecastPoint => {
-    const known = source === "aws" ? expected.get(day)! : { usd: hourly * 24, low: hourly * 24, high: hourly * 24 };
+  const expected = new Map(ahead.map((day) => [day.day, day]));
+  const source = daysBetween(addDays(today, 1), next).every((day) => expected.has(day)) && expected.has(today) ? by : "rate";
+  const pointOf = (day: string): ForecastPoint => {
+    const known = source === "rate" ? { usd: hourly * 24, low: hourly * 24, high: hourly * 24 } : expected.get(day)!;
     // Today can no longer cost less than it already has.
     const atLeast = day === today ? todayUsd : 0;
     const rest = source === "rate" && day === today ? { usd: todayUsd + hourly * hoursLeftToday, low: todayUsd, high: todayUsd + hourly * hoursLeftToday } : known;
     return { day, kind: "forecast", usd: Math.max(atLeast, rest.usd), low: Math.max(atLeast, rest.low), high: Math.max(atLeast, rest.high) };
   };
   const past = soFar.filter((day) => day.day < today).map((day): ForecastPoint => ({ day: day.day, kind: day.state, usd: day.usd, low: day.usd, high: day.usd }));
-  const points = [...past, ...daysBetween(today, next).map(ahead)], total = rangeOf(points);
-  const after = aws.filter((day) => day.day >= next), daysNext = daysBetween(next, monthStart(today, 2)).length;
+  const points = [...past, ...daysBetween(today, next).map(pointOf)], total = rangeOf(points);
+  const after = ahead.filter((day) => day.day >= next), daysNext = daysBetween(next, monthStart(today, 2)).length;
   const last = days.filter((day) => monthOf(day.day) === monthOf(monthStart(today, -1)));
   return {
     month: monthOf(today), spent, estimated: sum(soFar.filter((day) => day.state === "estimated").map((day) => day.usd)), total: total.usd, low: total.low, high: total.high, source,

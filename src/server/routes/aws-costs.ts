@@ -1,4 +1,4 @@
-// The AWS costs of projects (docs/aws-costs.md): one address for every command of the page, the same for another machine,
+// The Control panel of projects (docs/aws-costs.md): one address for every command of the page, the same for another machine,
 // and what a browser opens by itself: a report as a page or as a table.
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";

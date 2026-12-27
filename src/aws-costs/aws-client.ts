@@ -30,12 +30,12 @@ const UNANSWERED_ATTEMPTS = 3;
 const THROTTLED = /Throttl|TooManyRequests|RequestLimitExceeded|LimitExceededException|SlowDown/;
 /** The code of an address that is not found. A service has none in a region where it is not offered. But a name is also not found for a moment when many are looked up at once, or when the machine goes offline. */
 export const NO_SUCH_HOST = "ENOTFOUND";
-/** Services whose host is not simply their name. */
-const HOSTS: Record<string, string> = { pricing: "api.pricing", sagemaker: "api.sagemaker" };
+/** Services whose host is not simply their name in the region. IAM has one for all of them. */
+const HOSTS: Record<string, (region: string) => string> = { pricing: (region) => `api.pricing.${region}`, sagemaker: (region) => `api.sagemaker.${region}`, iam: () => "iam" };
 
 function endpoint(service: string, region: string): string {
   // The variable the AWS tools read for another address; the tests point it at a local stand-in.
-  return process.env.AWS_ENDPOINT_URL ?? `https://${HOSTS[service] ?? service}.${region}.amazonaws.com`;
+  return process.env.AWS_ENDPOINT_URL ?? `https://${HOSTS[service]?.(region) ?? `${service}.${region}`}.amazonaws.com`;
 }
 
 function refusal(service: string, status: number, headers: Headers, body: string): AwsError {
@@ -72,7 +72,8 @@ async function exchange(service: string, url: URL, init: RequestInit): Promise<s
   return text;
 }
 
-const worthRetrying = ({ code, status }: AwsError): boolean => THROTTLED.test(code) || status === 429 || status >= 500 || status === 0;
+/** Whether AWS only had no time to answer, which says nothing about what was asked or about the credentials. */
+export const worthRetrying = ({ code, status }: AwsError): boolean => THROTTLED.test(code) || status === 429 || status >= 500 || status === 0;
 
 /** A client that signs each request with the credentials valid at that moment. A throttled or failing service is asked again, waiting longer each time. */
 export function awsClient(credentials: () => Promise<AwsCredentials>): AwsClient {

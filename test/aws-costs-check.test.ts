@@ -287,7 +287,7 @@ test("what the credentials may not read is said, and everything else is still re
   assert.match(state.sources.resources!.error!, /The account's regions could not be listed: .* One list could not be read \(Database\), so something that runs there can be missing\. us-east-1: /);
   assert.equal(state.check!.error, null);
   assert.equal(live.resources.length, 0, "without the bill and the regions only us-east-1 is known");
-  const { awsAccounts: [{ notRead }] } = facts() as { awsAccounts: Array<{ notRead: string[] }> };
+  const { accounts: [{ notRead }] } = facts() as { accounts: Array<{ notRead: string[] }> };
   assert.deepEqual(notRead.map((item) => item.split(":")[0]).sort(), ["activity", "billing", "resources"], "the AI knows it, too");
   // A refused bill is not asked for again a minute later, but is an hour later.
   fake.requests.length = 0;

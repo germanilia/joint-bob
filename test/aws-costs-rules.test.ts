@@ -32,7 +32,7 @@ const send = (condition: Condition, given: RuleInput = input(), raised: Alert[] 
 
 test("spending over a limit counts the day, the week from Monday, or the month", () => {
   assert.deepEqual(send({ kind: "spend", period: "day", usd: 11, service: "" }), []);
-  assert.match(send({ kind: "spend", period: "day", usd: 10, service: "" })[0], /AWS cost today: \$10\.00\. Over your limit of \$10\.00 a day/);
+  assert.match(send({ kind: "spend", period: "day", usd: 10, service: "" })[0], /Cost today: \$10\.00\. Over your limit of \$10\.00 a day/);
   // The 23rd is a Wednesday: three days since Monday.
   assert.deepEqual(send({ kind: "spend", period: "week", usd: 31, service: "" }), []);
   assert.match(send({ kind: "spend", period: "week", usd: 30, service: "" })[0], /this week: \$30\.00/);
@@ -42,7 +42,7 @@ test("spending over a limit counts the day, the week from Monday, or the month",
 test("a cost that only comes with the bill is told, though its day is over, and only once", () => {
   const seen = (cost: number) => days((day) => day === "2026-12-22" ? cost : 10), arrived = input({ before: seen(40), days: seen(60) }), limit = rule({ kind: "spend", period: "day", usd: 50, service: "" });
   const { send: [alert], resolved } = applyRules([limit], arrived, [], randomUUID);
-  assert.deepEqual([alert.title, alert.text, alert.resolvedAt], ["AWS cost on Dec 22: $60.00", "Over your limit of $50.00 a day. That came in after the day had ended.", NOW]);
+  assert.deepEqual([alert.title, alert.text, alert.resolvedAt], ["Cost on Dec 22: $60.00", "Over your limit of $50.00 a day. That came in after the day had ended.", NOW]);
   assert.deepEqual(resolved, []);
   assert.deepEqual(applyRules([limit], arrived, [alert], randomUUID), { send: [], resolved: [] }, "told");
   assert.deepEqual(send({ kind: "spend", period: "day", usd: 50, service: "" }, input({ before: seen(60), days: seen(60) })), [], "known before: a new alert does not look back");
@@ -50,8 +50,8 @@ test("a cost that only comes with the bill is told, though its day is over, and 
   const yesterday = { ...alert, id: "y", at: NOW - 20 * HOUR, resolvedAt: null };
   assert.deepEqual(applyRules([limit], input({ before: seen(60), days: seen(62) }), [yesterday], randomUUID), { send: [], resolved: [{ ...yesterday, resolvedAt: NOW }] });
   const week = (cost: number) => days((day) => day === "2026-12-20" ? cost : 10), month = (cost: number) => days((day) => day === "2026-11-30" ? cost : 10);
-  assert.match(send({ kind: "spend", period: "week", usd: 100, service: "" }, input({ before: week(10), days: week(45) }))[0], /^AWS cost in the week from Dec 14: \$105\.00\. Over your limit of \$100\.00 a week/);
-  assert.match(send({ kind: "spend", period: "month", usd: 310, service: "" }, input({ before: month(10), days: month(45) }))[0], /^AWS cost in the month from Nov 1: \$335\.00\./);
+  assert.match(send({ kind: "spend", period: "week", usd: 100, service: "" }, input({ before: week(10), days: week(45) }))[0], /^Cost in the week from Dec 14: \$105\.00\. Over your limit of \$100\.00 a week/);
+  assert.match(send({ kind: "spend", period: "month", usd: 310, service: "" }, input({ before: month(10), days: month(45) }))[0], /^Cost in the month from Nov 1: \$335\.00\./);
   assert.match(send({ kind: "increase", percent: 100, minUsd: 5, service: "" }, input({ before: days(() => 10), days: days((day) => day === "2026-12-21" ? 25 : 10) }))[0], /went up 150% on Dec 21\. \$25\.00 on Dec 21; the seven days before averaged \$10\.00/);
 });
 
@@ -123,11 +123,11 @@ test("costs that jump within minutes are told with what grew and who started it,
   assert.deepEqual(send(jump.condition, given(4.75, 4)), [], "enough money, and less than 20%");
   assert.deepEqual(send(jump.condition, given(4, 5.5)), []);
   const { send: [told] } = applyRules([jump], given(5.5, 4), [], () => "a");
-  assert.deepEqual([told.title, ...told.text.split("\n")], ["AWS costs jumped to $5.50 an hour", "+$1.50 an hour within 15 minutes, which is $36.00 more a day. Before, it was $4.00 an hour.", "What grew: Amazon EC2 +$1.50.", "• training (g5.2xlarge) in us-west-2 started: +$1.50 an hour, by dana"]);
+  assert.deepEqual([told.title, ...told.text.split("\n")], ["Costs jumped to $5.50 an hour", "+$1.50 an hour within 15 minutes, which is $36.00 more a day. Before, it was $4.00 an hour.", "What grew: Amazon EC2 +$1.50.", "• training (g5.2xlarge) in us-west-2 started: +$1.50 an hour, by dana"]);
   assert.match(send(jump.condition, given(5.5, 4, { names: { [SHOP]: "Shop" } }))[0], /by dana, in Shop$/);
   assert.deepEqual(applyRules([jump], given(6.5, 4), [told], randomUUID), { send: [], resolved: [] }, "it still grows, but not by another 20%");
   const { send: [again] } = applyRules([jump], given(6.7, 4), [told], randomUUID);
-  assert.deepEqual([again.id, again.title, again.hourly], ["a", "AWS costs jumped to $6.70 an hour", 6.7], "the same alert, said again");
+  assert.deepEqual([again.id, again.title, again.hourly], ["a", "Costs jumped to $6.70 an hour", 6.7], "the same alert, said again");
   assert.deepEqual(applyRules([jump], given(6.7, 6.7), [again], randomUUID), { send: [], resolved: [{ ...again, resolvedAt: NOW }] }, "fifteen minutes later that is what everything costs");
 });
 
@@ -156,13 +156,13 @@ test("a jump does not count what its alert leaves out, and tells the rest of it"
   const after = (...changes: Array<typeof runner>): RuleInput => input({ live: rate(4 + changes.reduce((total, change) => total + change.after, 0)), lowestSince: (at) => ({ rate: { at, hourly: 4, services: { "Amazon EC2": 3, "Amazon Simple Storage Service": 1 } }, changes }) });
   assert.equal(send(jump, after(runner)).length, 1);
   assert.deepEqual(send(quiet, after(runner)), []);
-  assert.deepEqual(send(quiet, after(runner, training))[0].split("\n"), ["AWS costs jumped to $6.90 an hour. +$1.50 an hour within 15 minutes, which is $36.00 more a day. What this alert leaves out is not counted in that.", "What grew: Amazon EC2 +$1.50.", "• training (c7i.8xlarge) in us-west-2 started: +$1.50 an hour, by dana"]);
+  assert.deepEqual(send(quiet, after(runner, training))[0].split("\n"), ["Costs jumped to $6.90 an hour. +$1.50 an hour within 15 minutes, which is $36.00 more a day. What this alert leaves out is not counted in that.", "What grew: Amazon EC2 +$1.50.", "• training (c7i.8xlarge) in us-west-2 started: +$1.50 an hour, by dana"]);
   assert.deepEqual(send({ ...jump, except: ["amazon ec2"] }, after(training)), [], "a whole service");
 });
 
 test("an alert about one account says which, and the same in another account is an alert of its own", () => {
   const every = rule({ kind: "suspicion", kinds: [], severity: "medium" }), given = input({ names: { [SHOP]: "Shop", [BUILD]: "Build" }, suspicions: [spied, { ...spied, account: BUILD }] }), sent = applyRules([every], given, [], randomUUID).send;
-  assert.deepEqual(sent.map(({ account, text }) => [account, text.split("\n").at(-1)]), [[SHOP, "AWS account: Shop"], [BUILD, "AWS account: Build"]]);
+  assert.deepEqual(sent.map(({ account, text }) => [account, text.split("\n").at(-1)]), [[SHOP, "Account: Shop"], [BUILD, "Account: Build"]]);
   assert.deepEqual(applyRules([every], given, sent, randomUUID).send, []);
 });
 
@@ -187,9 +187,9 @@ test("settings are checked before they are saved", () => {
   const account = { ...defaultAccount("Asia/Jerusalem"), id: SHOP, name: "Shop", credentials: { kind: "instance-role" as const } }, good = { ...defaultSettings("Asia/Jerusalem"), accounts: [account] };
   const problem = (changes: object): string | undefined => awsCostSettingsSchema.safeParse({ ...good, ...changes }).error?.issues[0].message, refused = (changes: object): boolean => problem(changes) !== undefined, refusedOf = (changes: object): boolean => refused({ accounts: [{ ...account, ...changes }] });
   assert.ok(!refused({}));
-  assert.equal(problem({ accounts: [] }), "Choose at least one AWS account");
-  assert.equal(problem({ accounts: [account, { ...account, name: "Build" }] }), "Two AWS accounts have the same id");
-  assert.equal(problem({ rules: [{ ...good.rules[0], accounts: [BUILD] }] }), "An alert or a report is about an AWS account that is not on the board");
+  assert.equal(problem({ accounts: [] }), "Choose at least one account");
+  assert.equal(problem({ accounts: [account, { ...account, name: "Build" }] }), "Two accounts have the same id");
+  assert.equal(problem({ rules: [{ ...good.rules[0], accounts: [BUILD] }] }), "An alert or a report is about an account that is not on the board");
   assert.ok(!refused({ accounts: [account, { ...account, id: BUILD }], rules: [{ ...good.rules[0], accounts: [BUILD] }] }));
   assert.ok(refusedOf({ credentials: { kind: "profile", name: "a;rm -rf /" } }));
   const role = (roleArn: string, base: object = { kind: "profile", name: "work" }) => ({ credentials: { kind: "role", roleArn, externalId: "", base } });

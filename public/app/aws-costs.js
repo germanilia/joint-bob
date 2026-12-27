@@ -1,5 +1,5 @@
-// A project's AWS costs (docs/aws-costs.md): the page, which machine it reads them from, and keeping them current while it is
-// open. The views are in their own files; `ctx` is what they share.
+// A project's Control panel (docs/aws-costs.md): the page, which machine it reads the costs from, and keeping them current
+// while it is open. The views are in their own files; `ctx` is what they share.
 import { api } from "./api.js";
 import { select } from "./automation-trigger.js";
 import { createActivity } from "./aws-costs-activity.js";
@@ -8,10 +8,10 @@ import { createAnomalies } from "./aws-costs-anomalies.js";
 import { itemTools } from "./aws-costs-bob.js";
 import { createBreakdown } from "./aws-costs-breakdown.js";
 import { localTimezone } from "./aws-costs-fields.js";
-import { count, counting, countOn, drawn, el, moment, nameAccounts, nothing, PERIODS, refill, roughly, SOURCE_NAMES, whyNot } from "./aws-costs-format.js";
+import { count, counting, countOn, drawn, el, moment, nameAccounts, nothing, PERIODS, refill, roughly, SERVICE_NAMES, serviceOf, sourceName, stateIcon, whyNot } from "./aws-costs-format.js";
+import { drawKill } from "./aws-costs-kill.js";
 import { openProjectCosts } from "./aws-costs-open.js";
 import { createOverview } from "./aws-costs-overview.js";
-import { stateIcon } from "./aws-costs-panels.js";
 import { createReports } from "./aws-costs-reports.js";
 import { createCostSettings, createStart } from "./aws-costs-settings.js";
 import { checkRow, followedProjects, loadControlPanel } from "./control-panel.js";
@@ -33,8 +33,8 @@ const READS = new Set(["board", "breakdown", "activity", "options"]);
 const TOLD = [403, 404, 503];
 /** A change the machine refuses for a reason the person can act on: the page warns, and it is no fault to report. */
 const REFUSED = [409];
-/** What is tried without anything being kept. Whatever else is asked is followed by reading the costs again. That an access does not work is no fault of the app either. */
-const TRIES = new Set(["draft", "test-access", "test-alert"]), NOT_WORKING = [400, 403, 409];
+/** What changes nothing on the page. Whatever else is asked is followed by reading the costs again. That an access does not work is no fault of the app either. */
+const TRIES = new Set(["draft", "test-access", "save-key", "test-alert", "kill-preview"]), NOT_WORKING = [400, 403, 409];
 const WATCH_MS = 60_000;
 /** Without an open project or conversation, and with another machine's costs, nothing tells the page that something happened, so it asks more often. */
 const UNTOLD_MS = 10_000;
@@ -60,17 +60,17 @@ const status = el("span", { className: "aws-status", testid: "aws-status" }), ma
 const title = el("h2", { id: "awsCostsTitle", className: "sr-only", attrs: { tabindex: "-1", autofocus: "" } }), projects = createSearchableSelect({ id: "awsCostsProject", testid: "aws-project", label: "Project", placeholder: "Search projects", emptyText: "No projects found" });
 projects.root.classList.add("aws-project");
 projects.onChange((id) => void openProjectCosts(id, view.tab));
-const runsOn = el("label", { className: "aws-runs-on", title: "The machine that reads AWS for this project" }, "Runs on", machines);
+const runsOn = el("label", { className: "aws-runs-on", title: "The machine that reads the costs of this project" }, "Runs on", machines);
 machines.dataset.testid = "aws-machine";
-const check = iconButton("Read AWS now", "aws-check", "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7", () => void view.ctx.ask("check", { accounts: view.ctx.picked() }));
-const periods = select(PERIODS), pace = select(REFRESHES), filter = el("div", { className: "aws-filter", testid: "aws-filter", attrs: { role: "group", "aria-label": "AWS accounts" } });
+const check = iconButton("Read everything now", "aws-check", "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7", () => void view.ctx.ask("check", { accounts: view.ctx.picked() }));
+const periods = select(PERIODS), pace = select(REFRESHES), filter = el("div", { className: "aws-filter", testid: "aws-filter", attrs: { role: "group", "aria-label": "Accounts" } });
 periods.setAttribute("aria-label", "Period");
 periods.dataset.testid = "aws-period";
 pace.setAttribute("aria-label", "How often this page is refreshed");
-pace.title = "How often this page is refreshed. How often AWS is read is in Settings.";
+pace.title = "How often this page is refreshed. How often the accounts are read is in Settings.";
 pace.dataset.testid = "aws-refresh";
 const tools = el("div", { className: "aws-tools" }), toolbar = el("div", { className: "aws-toolbar" }, periods, tools), content = el("div", { className: "aws-content" });
-const tabs = new Map(TABS.map(([id, label]) => [id, makeButton(label, `aws-tab-${id}`, () => show(id), "")])), tabRow = el("nav", { className: "usage-tabs", attrs: { "aria-label": "Views of the AWS costs" } }, ...tabs.values());
+const tabs = new Map(TABS.map(([id, label]) => [id, makeButton(label, `aws-tab-${id}`, () => show(id), "")])), tabRow = el("nav", { className: "usage-tabs", attrs: { "aria-label": "Views of the Control panel" } }, ...tabs.values());
 const dialog = document.querySelector("#awsCosts");
 dialog.append(el("div", { className: "aws-card" },
   el("header", { className: "usage-heading" }, el("div", { className: "usage-title" }, el("span", { className: "eyebrow" }, "Control panel", status), title, projects.root), tabRow, el("div", { className: "usage-head-actions" }, runsOn, pace, check, iconButton("Close", "aws-close", "M6 6l12 12M18 6L6 18", () => dialog.close()))),
@@ -176,7 +176,7 @@ async function readCosts(mine) {
 const current = () => dialog.open && view.machine && document.visibilityState === "visible";
 /** How long until the page asks again, or null when only the person makes it. What they asked for is awaited at any pace. */
 function pause(mine) {
-  const working = mine.costs?.working, busy = Boolean(working && (working.check || working.analysis || working.question || working.report));
+  const working = mine.costs?.working, busy = Boolean(working && (working.check || working.analysis || working.question || working.report || mine.costs.accounts.some(({ kill }) => kill?.going)));
   mine.awaits &&= busy;
   if (busy && (mine.awaits || refreshes === AT_ONCE)) return BUSY_MS;
   if (refreshes === AT_ONCE) return isTold() ? WATCH_MS : UNTOLD_MS;
@@ -190,9 +190,9 @@ function plan() {
 }
 onPageWake(() => { if (current() && refreshes !== BY_HAND) void refresh(view); });
 window.addEventListener("aws-costs-changed", (event) => { if (current() && refreshes === AT_ONCE && view.machine.local && event.detail === view.project.id) void refresh(view); });
-// How long ago AWS was read counts on between two readings.
+// How long ago the accounts were read counts on between two readings.
 setInterval(() => { if (current()) countOn(dialog); }, 1000);
-// An AWS account added in Secrets can be chosen at once.
+// A key added in Secrets can be chosen at once.
 elements.secretScopeDialog.addEventListener("close", () => { if (dialog.open && view.options) void view.ctx.loadOptions(); });
 
 // ---- drawing ----
@@ -200,10 +200,10 @@ elements.secretScopeDialog.addEventListener("close", () => { if (dialog.open && 
 /** The accounts the page is about now. */
 const shownAccounts = ({ accounts, picked }) => accounts.filter(({ id }) => picked.includes(id));
 
-/** When AWS was last read, and when it is next. Of several accounts it is the latest and the soonest. */
+/** When everything was last read, and when it is next. Of several accounts it is the latest and the soonest. */
 function statusWords(costs) {
   const { settings, working } = costs, shown = shownAccounts(costs), read = shown.flatMap(({ check: last }) => last ? [last.at] : []), next = shown.filter(({ enabled }) => enabled).map((account) => account.next.check);
-  if (!read.length) return [working.check ? "Reading AWS…" : ""];
+  if (!read.length) return [working.check ? "Reading…" : ""];
   return ["Read ", counting("ago", Math.max(...read)), settings.enabled && next.length ? "." : ". Paused.", ...(settings.enabled && next.length ? working.check ? [" Reading again…"] : [" Next ", counting("soon", Math.min(...next)), "."] : [])];
 }
 
@@ -211,13 +211,13 @@ const notice = (state, words, tools) => el("div", { className: "aws-notice", att
 
 /** What is wrong with the reading of one account. `whose` begins the sentence when there are several. */
 function accountNotice(ctx, account, whose) {
-  const { id, name, check: last, sources, enabled } = account, failed = Object.entries(sources).filter(([, source]) => source.error), read = last && ` · ${moment(last.at)}`;
+  const { id, name, check: last, sources, enabled } = account, service = SERVICE_NAMES[serviceOf(account)], failed = Object.entries(sources).filter(([, source]) => source.error), read = last && ` · ${moment(last.at)}`;
   // Put away by what it says: something else that cannot be read is told again.
-  const said = last?.error?.slice(0, 500) ?? failed.map(([source]) => source).join(" "), title = last?.error ? "AWS could not be read" : `${count(failed.length, "part")} could not be read`;
+  const said = last?.error?.slice(0, 500) ?? failed.map(([source]) => source).join(" "), title = last?.error ? `${service} could not be read` : `${count(failed.length, "part")} could not be read`;
   if (ctx.costs().dismissedNotices?.some((item) => item.account === id && item.id === said)) return [];
   const tools = (about) => itemTools(ctx, { title: about, accounts: [id], about: () => account, dismiss: { what: "notice", account: id, id: said, title: `${whose}${title}` } });
-  if (last?.error) return [notice("critical", [`${whose}AWS could not be read: ${last.error}${read} `, ctx.canChange() && makeButton("Change the access", "aws-fix-access", () => void show("settings", id), "aws-link")], tools(`why the AWS account “${name}” could not be read`))];
-  if (failed.length) return [notice("warning", el("details", {}, el("summary", { testid: "aws-not-read" }, `${whose}${count(failed.length, "part")} could not be read; everything else is here${read}`), el("ul", {}, failed.map(([source, { error }]) => el("li", {}, el("b", {}, SOURCE_NAMES[source]), `: ${error}`)))), tools(`what could not be read of the AWS account “${name}”`))];
+  if (last?.error) return [notice("critical", [`${whose}${service} could not be read: ${last.error}${read} `, ctx.canChange() && makeButton("Change the access", "aws-fix-access", () => void show("settings", id), "aws-link")], tools(`why the ${service} account “${name}” could not be read`))];
+  if (failed.length) return [notice("warning", el("details", {}, el("summary", { testid: "aws-not-read" }, `${whose}${count(failed.length, "part")} could not be read; everything else is here${read}`), el("ul", {}, failed.map(([source, { error }]) => el("li", {}, el("b", {}, sourceName(account, source)), `: ${error}`)))), tools(`what could not be read of the ${service} account “${name}”`))];
   return last || !enabled ? [] : [notice("info", `${whose}The first reading looks everywhere, so it takes up to a minute.`)];
 }
 
@@ -261,7 +261,7 @@ function drawMachines(inForm) {
 }
 
 /** Why there is nothing to see and nothing to start. A person can always start the costs on the machine they sit at. */
-const refusal = ({ project, machine: { name } }) => `${name} does not follow the AWS costs of ${project.name}, and does not let you set them up from here. It needs this version of Joint Bob or a newer one, with “Let other people's machines create, change and run automations here” on in its Settings → Node, and you have to be the admin of your own machine.`;
+const refusal = ({ project, machine: { name } }) => `${name} does not follow the costs of ${project.name}, and does not let you set them up from here. It needs this version of Joint Bob or a newer one, with “Let other people's machines create, change and run automations here” on in its Settings → Node, and you have to be the admin of your own machine.`;
 
 /** What is there before the first answer. */
 function blank() {
@@ -290,6 +290,7 @@ function draw() {
     content.replaceChildren(nothing(refusal(view)));
   } else if (view.shown === next) view.made.get(next).update();
   else void show(next);
+  drawKill();
 }
 
 /** Shows a view, made when it is first wanted. `wanted` is what in it another view points at. */
@@ -366,7 +367,7 @@ function choose(id) {
 }
 machines.addEventListener("change", () => void choose(machines.value));
 
-/** Opens a project's AWS costs, on a view and at a place in it when they are asked for. */
+/** Opens a project's Control panel, on a view and at a place in it when they are asked for. */
 export async function openAwsCosts(project, tab = null, place = null) {
   const before = view, kept = views.get(project.id), known = kept?.person === state.accountId;
   view = known ? Object.assign(kept, { project, shown: null }) : viewOf(project, [], null, "overview");

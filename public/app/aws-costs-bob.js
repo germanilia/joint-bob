@@ -1,8 +1,8 @@
 // What stands beside everything on the Control panel. Bob's button opens his chat about that very thing, with what the page knows
-// about it and the AWS keys that reach it. The pencil opens the alert behind it, or what the AI goes by, to be changed in the
+// about it and the keys that reach it. The pencil opens the alert behind it, or what the AI goes by, to be changed in the
 // person's own words.
 import { askBobAbout } from "./bob-subject.js";
-import { anomalyWords, channelWords, conditionWords, drawn, el } from "./aws-costs-format.js";
+import { anomalyWords, channelWords, conditionWords, drawn, el, SERVICE_NAMES, serviceOf } from "./aws-costs-format.js";
 import { openProjectCosts } from "./aws-costs-open.js";
 import { toast } from "./shell.js";
 
@@ -26,7 +26,7 @@ function alertBehind({ settings: { rules } }, kind, account, covers, issue) {
 
 const SEVERITIES = ["low", "medium", "high"];
 
-// ---- the items: each with its name in a sentence, what is known about it, the AWS accounts it is in, and what tells about it ----
+// ---- the items: each with its name in a sentence, what is known about it, the accounts it is in, and what tells about it ----
 
 const NAME_LENGTH = 160;
 export const named = (what, name) => `the ${what} “${name.length > NAME_LENGTH ? `${name.slice(0, NAME_LENGTH)}…` : name}”`;
@@ -63,21 +63,25 @@ const behind = ({ settings: { rules } }, { place }) => { const rule = rules.find
 
 // ---- what Bob is told ----
 
-/** How one gets into an AWS account. The role and the profiles of a machine are only there. */
-function wayIn({ kind, accountId, name, roleArn, externalId, base }, machine) {
+/** How one gets into an account. The role and the profiles of a machine are only there. */
+function wayIn({ kind, accountId, name, roleArn, externalId, base }, machine, service) {
   switch (kind) {
-    case "account": return `with the AWS key of the secret account ${accountId}`;
+    case "account": return `with the ${SERVICE_NAMES[service]} key of the secret account ${accountId}`;
     case "instance-role": return `with the role of the machine ${machine}`;
     case "profile": return `with the AWS profile “${name}” of the machine ${machine}`;
-    case "role": return `by taking the role ${roleArn}${externalId ? ` with the external ID ${externalId}` : ""}, ${wayIn(base, machine)}`;
+    case "role": return `by taking the role ${roleArn}${externalId ? ` with the external ID ${externalId}` : ""}, ${wayIn(base, machine, service)}`;
   }
 }
 const keysIn = ({ kind, accountId, base }) => kind === "role" ? keysIn(base) : kind === "account" ? [accountId] : [];
 
+/** How the kill switch of an account went last, without the long list of what is gone. */
+const killFacts = ({ going, last }) => ({ at_work_now: going, used_last: last && { ...last, gone: last.gone.length } });
+
 /** Someone who may only look does not get to know how the accounts are reached. */
-function accountFacts({ accounts }, { id, credentials, regions, tag }, machine) {
-  const { name, awsId, enabled, check, sources, billed, hourly, spent, forecast } = accounts.find((account) => account.id === id);
-  return { name, aws_account: awsId, ...(credentials ? { get_in: wayIn(credentials, machine) } : {}), enabled, last_reading: check, could_not_be_read: Object.entries(sources).flatMap(([source, { error }]) => error ? [`${source}: ${error}`] : []), bill_is_read: billed, hourly, spent_this_month: spent, forecast, regions, tag };
+function accountFacts({ accounts }, account, machine) {
+  const { id, credentials, regions, tag, members } = account, service = serviceOf(account), { name, awsId, title, enabled, check, sources, billed, hourly, spent, forecast, kill } = accounts.find((item) => item.id === id);
+  const own = service === "openai" ? { organization_of_openai: title, organization_id: awsId, only_its_projects: members } : { aws_account: awsId, regions, tag };
+  return { name, ...own, ...(credentials ? { get_in: wayIn(credentials, machine, service) } : {}), ...(kill ? { kill_switch: killFacts(kill) } : {}), enabled, last_reading: check, could_not_be_read: Object.entries(sources).flatMap(([source, { error }]) => error ? [`${source}: ${error}`] : []), bill_is_read: billed, hourly, spent_this_month: spent, forecast };
 }
 
 const SOME = 10;
@@ -91,7 +95,7 @@ const boardFacts = ({ forecast: { days, ...month }, live, anomalies, suspicions,
 const MOST = 60_000;
 const UNITS = "Amounts are US dollars. hourly, before and after are dollars an hour, and an anomaly's actual and expected are for its `per`. Times are in the user's time zone.";
 /** Milliseconds, which a model would have to count. */
-const TIMES = new Set(["at", "last", "from", "to", "happenedAt", "resolvedAt", "sentAt"]);
+const TIMES = new Set(["at", "endedAt", "last", "from", "to", "happenedAt", "resolvedAt", "sentAt"]);
 /** What only the page itself goes by. */
 const INTERNAL = new Set(["ruleId", "subject"]);
 const timeWords = (at) => new Date(at).toLocaleString("sv-SE", { timeZoneName: "short" });
@@ -123,7 +127,7 @@ function askBob(ctx, { title, about, accounts, tune = newAlert("spend", title) }
   const costs = ctx.costs(), project = ctx.project(), concerned = costs.settings.accounts.filter(({ id }) => (accounts.length ? accounts : costs.picked).includes(id));
   askBobAbout({
     title, projectId: project.id, open: () => void openProjectCosts(project.id), secretAccountIds: [...new Set(concerned.flatMap(({ credentials }) => credentials ? keysIn(credentials) : []))],
-    data: written(costs, { units: UNITS, what_they_look_at: about(), ...behind(costs, tune), aws_accounts: concerned.map((account) => accountFacts(costs, account, ctx.machine().name)), ...boardFacts(costs) }),
+    data: written(costs, { units: UNITS, what_they_look_at: about(), ...behind(costs, tune), accounts: concerned.map((account) => accountFacts(costs, account, ctx.machine().name)), ...boardFacts(costs) }),
     tune: ctx.canChange() ? { label: tune.label, run: (words) => openProjectCosts(project.id, tune.tab, { ...tune.place, words }) } : null,
   });
 }

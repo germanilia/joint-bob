@@ -1,4 +1,4 @@
-/* A project's AWS costs (app/aws-costs*.js): the page, its panels, lists and forms. The charts have their own file. */
+/* A project's Control panel (app/aws-costs*.js): the page, its panels, lists and forms. The charts have their own file. */
 #awsCosts {
   width: min(1320px, calc(100vw - 24px)); height: calc(100dvh - 24px); max-width: none; max-height: none; margin: auto; padding: 0; border: 0; overflow: hidden; border-radius: 24px; background: var(--bg); color: var(--text);
   /* States, never used for a series. Each comes with its sign and its words. */
@@ -49,7 +49,7 @@
 .aws-toolbar > select { width: auto; min-height: 36px; padding-block: 5px; font-size: 13px; }
 .aws-tools { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
 .aws-tools > :last-child { margin-left: auto; }
-/* Which of several AWS accounts the page is about. */
+/* Which of several accounts the page is about. */
 .aws-filter { display: flex; flex-wrap: wrap; gap: 6px; }
 .aws-chip { min-height: 32px; max-width: 100%; overflow: hidden; padding: 4px 13px; border: 1px solid var(--line-strong); border-radius: 999px; background: none; color: var(--muted); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .aws-chip:hover { color: var(--text); }
@@ -97,7 +97,7 @@
 .aws-meter[data-state="warning"] { --meter: var(--aws-warning); }
 .aws-meter[data-state="critical"] { --meter: var(--aws-critical); }
 .aws-meter span { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--meter); }
-.aws-body .aws-state { display: flex; align-items: flex-start; gap: 8px; margin: 9px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+:is(.aws-body, .aws-kill-body) .aws-state { display: flex; align-items: flex-start; gap: 8px; margin: 9px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 .aws-state-icon { display: inline-grid; flex: none; place-items: center; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; background: var(--muted); color: var(--surface); font: 700 10.5px/1 var(--sans); }
 .aws-state-icon[data-state="good"] { background: var(--aws-good); color: #10240f; }
 .aws-state-icon[data-state="warning"] { background: var(--aws-warning); color: #2b1d00; }
@@ -142,6 +142,7 @@
 .aws-idle .aws-state-icon { width: 14px; height: 14px; margin-top: 1px; font-size: 9.5px; }
 .aws-table .aws-account-state { display: flex; gap: 6px; margin: 2px 0; color: var(--text); overflow-wrap: anywhere; }
 .aws-table .aws-link { padding: 0; }
+.aws-link.danger { color: var(--danger); }
 .aws-table .aws-not-shown > td { opacity: 0.5; }
 .aws-breakdown td { vertical-align: middle; }
 .aws-open { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--text); font-weight: 600; text-align: left; }
@@ -209,9 +210,11 @@
 .aws-busy { opacity: 0.7; }
 
 /* ---------- alerts, reports and their editors ---------- */
-.aws-list > li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); }
+.aws-list > li { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); }
 .aws-list > li:first-child:not(.aws-editor) { border-top: 0; padding-top: 2px; }
-.aws-list-text { display: grid; gap: 3px; min-width: 0; font-size: 13.5px; }
+/* Beside several buttons there is no room for the words on a phone, so the buttons go below. */
+.aws-list-text { display: grid; flex: 1 1 180px; gap: 3px; min-width: 0; font-size: 13.5px; }
+.aws-list-tools { margin-left: auto; }
 .aws-list-text :is(strong, small) { overflow-wrap: anywhere; }
 .aws-list-text strong { font-weight: 600; }
 .aws-list-text small { color: var(--muted); font-size: 12.5px; }
@@ -236,6 +239,8 @@ ul.aws-error { display: grid; gap: 4px; padding: 0; list-style: none; overflow-w
 .aws-words small:empty { display: none; }
 .aws-fieldset { display: grid; gap: 12px; align-self: stretch; min-width: 0; margin: 0; padding: 12px 14px 14px; border: 1px solid var(--line); border-radius: var(--radius-ctl); }
 .atab-grid > .aws-fieldset { grid-column: 1 / -1; }
+.aws-body .atab-stack > .atab-grid { align-self: stretch; }
+.aws-body .atab-hint a { color: var(--accent); }
 .aws-fieldset legend { padding: 0 5px; font-size: 13px; font-weight: 600; }
 .aws-sections { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 7px 14px; }
 .aws-sections label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
@@ -271,7 +276,22 @@ ul.aws-error { display: grid; gap: 4px; padding: 0; list-style: none; overflow-w
 .aws-save { position: sticky; bottom: -22px; z-index: 1; display: flex; flex-direction: row-reverse; align-items: center; justify-content: flex-end; gap: 14px; margin: 0 -18px -22px; padding: 12px 18px; background: var(--bg); }
 .aws-save .primary { min-width: 110px; min-height: 40px; }
 
-/* ---------- Settings → AWS costs ---------- */
+/* ---------- the kill switch's box ---------- */
+.aws-kill-card { width: min(560px, calc(100vw - 24px)); }
+/* The red of a dark theme is too light to read white words on. */
+.aws-kill-card .destructive { --danger: #b42318; }
+.aws-kill-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-block: 14px; font-size: 13px; }
+.aws-kill-body h3 { margin: 4px 0 0; font-size: 15px; }
+.aws-kill-body .aws-state { margin: 0; color: var(--text); }
+.aws-targets { max-height: 220px; overflow-y: auto; margin: 0; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-ctl); list-style: none; }
+.aws-targets li { display: grid; gap: 1px; padding: 7px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.aws-targets li:first-child { border-top: 0; }
+.aws-targets strong { font-weight: 600; }
+.aws-targets small { color: var(--muted); font-size: 12px; }
+.aws-kill-body .aws-targets { margin-top: 0; }
+.aws-kill-body details .aws-targets { margin-top: 8px; }
+
+/* ---------- Settings → Control panel ---------- */
 .aws-cost-start { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .aws-cost-start .searchable-select { flex: 1 1 240px; max-width: 420px; }
 

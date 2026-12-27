@@ -75,10 +75,13 @@ function trend({ services, ranked }: Report): Markup {
   return markup`${svg}${legend([...names, ...(services.days.some((day) => day >= services.incompleteFrom) ? [{ name: "Faded: measured, not billed yet", series: "other", open: true }] : [])])}`;
 }
 
+const FORECAST_SOURCES: Record<Report["forecast"]["source"], string> = {
+  aws: "AWS's own forecast", week: "what the last seven days cost", rate: "the current cost an hour, because AWS has no forecast yet", mixed: "what is known about each of the accounts",
+};
+
 function forecastPart(report: Report): Markup {
   const { forecast } = report, { svg } = monthChart({ width: WIDTH, height: 260, days: forecast.days, budget: forecast.budget, label: "How this month adds up" }), budget = budgetLine(report);
-  const source = forecast.source === "aws" ? "AWS's own forecast" : "the current cost an hour, because AWS has no forecast yet";
-  return markup`<p>${dollars(forecast.spent)} so far. The month is heading for <strong>${dollars(forecast.total)}</strong>, between ${dollars(forecast.low)} and ${dollars(forecast.high)}${budget && `, ${budget}`}. This is from ${source}. At the current rate it would be ${dollars(forecast.atCurrentRate)}.</p>${svg}`;
+  return markup`<p>${dollars(forecast.spent)} so far. The month is heading for <strong>${dollars(forecast.total)}</strong>, between ${dollars(forecast.low)} and ${dollars(forecast.high)}${budget && `, ${budget}`}. This is from ${FORECAST_SOURCES[forecast.source]}. At the current rate it would be ${dollars(forecast.atCurrentRate)}.</p>${svg}`;
 }
 
 function summary({ analysis, analysisError }: Report): Markup {
@@ -148,7 +151,7 @@ let chartStyle: string | undefined;
 export function reportHtml(report: Report): string {
   chartStyle ??= readFileSync(new URL("../../public/aws-cost-charts.css", import.meta.url), "utf8");
   const { name, project, account, at, total, open, forecast, sections } = report, against = compared(report), budget = budgetLine(report);
-  const page = markup`<body><main><h1 dir="auto">${name}</h1><p class="quiet">${project}${account && `, AWS ${report.names ? "accounts" : "account"} ${account}`}. ${days(report)}. Made ${time(at)}. Days are UTC, amounts are US dollars${report.calculated && ", calculated from what ran and was used at list prices, not billed"}.</p>
+  const page = markup`<body><main><h1 dir="auto">${name}</h1><p class="quiet">${project}${account && `, ${report.names ? "accounts" : account.startsWith("org-") ? "OpenAI organization" : "AWS account"} ${account}`}. ${days(report)}. Made ${time(at)}. Days are UTC, amounts are US dollars${report.calculated && ", calculated from what ran and was used at list prices, not billed"}.</p>
 <dl class="figures"><div><dt>${days(report)}</dt><dd>${dollars(total)}<small>${against}</small></dd></div><div><dt>Forecast for this month</dt><dd>${dollars(forecast.total)}<small>${budget}</small></dd></div>${open > 0.005 && markup`<div><dt>Measured, not billed yet</dt><dd>${dollars(open)}</dd></div>`}</dl>
 ${sections.map((id) => section(SECTIONS[id].title, SECTIONS[id].body(report)))}</main></body>`;
   return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${markup`<title>${name}: ${project}</title>`}<style>${chartStyle}${STYLE}</style></head>${page}</html>\n`;

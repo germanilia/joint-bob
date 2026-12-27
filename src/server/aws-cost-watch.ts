@@ -95,8 +95,8 @@ async function take(id: string, { records, findings }: Pick<Arrived, "records" |
 
 // ---- from the event history ----
 
-/** What the credentials belong to is known, and there is something of it to look at. */
-const canWatch = ({ settings, state }: Monitor): boolean => settings.enabled && settings.security.enabled && state.account !== undefined && !state.failing;
+/** What the credentials belong to is known, and there is something of it to look at. OpenAI is only looked at with each check. */
+const canWatch = ({ settings, state }: Monitor): boolean => !settings.service && settings.enabled && settings.security.enabled && state.account !== undefined && !state.failing;
 
 async function readRound(id: string, watcher: Watcher, thorough: boolean): Promise<void> {
   const at = Date.now();

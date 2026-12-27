@@ -1,9 +1,9 @@
-// The settings of a project's AWS cost board, as its page saves them: the AWS accounts on it, and what is said about all of them.
+// The settings of a project's cost board, as its page saves them: the accounts on it, of AWS or of OpenAI, and what is said about all of them.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { scheduleSchema, type Schedule } from "../schedule.js";
 import { credentialSourceSchema } from "./credentials.js";
-import { addDays, monthStart } from "./days.js";
+import { addDays, HOUR_MS, monthStart } from "./days.js";
 import { isNameOrAddress } from "./expected.js";
 import { regionSchema } from "./regions.js";
 
@@ -54,7 +54,7 @@ export const conditionSchema = z.discriminatedUnion("kind", [
 ]);
 export type Condition = z.infer<typeof conditionSchema>;
 
-/** Which of the board's AWS accounts something is about; all of them when none is named. */
+/** Which of the board's accounts something is about; all of them when none is named. */
 const chosenAccounts = z.array(z.string().uuid()).max(50).default([]);
 
 export const ruleSchema = z.object({
@@ -87,19 +87,25 @@ export type ReportPlan = z.infer<typeof reportPlanSchema>;
 export const WIDGETS = ["month", "watched", "daily", "live", "services", "regions", "accounts", "resources", "idle", "anomalies", "activity", "analysis", "alerts"] as const;
 const widgetSchema = z.object({ id: z.enum(WIDGETS), width: z.enum(["half", "full"]) }).strict();
 
-/** One AWS account on a project's board: how to get in, what of it counts, and how it is watched. */
+/** What the accounts on a board can be of, and what each of them is called. */
+export const SERVICE_NAMES = { aws: "AWS", openai: "OpenAI" } as const;
+export type Service = keyof typeof SERVICE_NAMES;
+
+/** One account on a project's board: how to get in, what of it counts, and how it is watched. */
 export const followedSchema = z.object({
   id: z.string().uuid(),
   /** What the person calls it. */
   name: label,
+  /** An account of AWS does not have it, so that a machine with an earlier version takes a board of those too. */
+  service: z.literal("openai").optional(),
   enabled: z.boolean(),
   credentials: credentialSourceSchema,
   regions: z.object({ mode: z.enum(["active", "all", "chosen"]), chosen: z.array(regionSchema).max(50) }).strict()
     .refine((value) => value.mode !== "chosen" || value.chosen.length > 0, "Choose at least one region"),
   /** What belongs to this project in the account: everything, or what carries a tag. */
   tag: z.object({ key: z.string().trim().min(1).max(128), values: z.array(z.string().max(256)).min(1).max(50) }).strict().nullable(),
-  /** Of an organization's bill, only these of its accounts; all of them when none is named. */
-  members: z.array(z.string().regex(/^\d{12}$/, "An AWS account number has 12 digits")).max(100),
+  /** Of an organization's bill, only these of its accounts, or projects of OpenAI; all of them when none is named. */
+  members: z.array(z.string().regex(/^(\d{12}|proj_\w+)$/, "An AWS account number has 12 digits, and the id of a project of OpenAI begins with proj_")).max(100),
   /** How many seconds after a scan the next one begins; by the schedule when null. A scan reads what runs, what is used and what was done. */
   scanSeconds: z.number().int().min(10).max(86_400).nullable(),
   schedule: scheduleSchema,
@@ -111,13 +117,18 @@ export const followedSchema = z.object({
   bill: z.object({ enabled: z.boolean(), hours: z.number().int().min(1).max(24) }).strict(),
   /** Whether what people and programs do in the account is watched, whether AWS brings it at once (instant.ts), and who and what is expected there: names, addresses and ranges of addresses. */
   security: z.object({ enabled: z.boolean(), instant: z.boolean(), expected: z.array(z.string().trim().min(1).max(200).refine(isNameOrAddress, "A range of addresses looks like 203.0.113.0/24")).max(100) }).strict(),
-}).strict();
+  /** The kill switch (kill.ts), where the account has one: what it gets in with, which is what the account is read with when null, and whom it leaves alone, by their exact names. */
+  kill: z.object({ credentials: credentialSourceSchema.nullable(), keep: z.array(z.string().trim().min(1).max(200)).max(200) }).strict().optional(),
+}).strict().refine(({ service, credentials, kill }) => !service || [credentials, kill?.credentials ?? credentials].every(({ kind }) => kind === "account"), "An organization of OpenAI is read with an admin key in Secrets");
 export type Followed = z.infer<typeof followedSchema>;
+export const serviceOf = ({ service }: Pick<Followed, "service">): Service => service ?? "aws";
+/** How long the bill of an account is good for. OpenAI's costs nothing to read, but those who ask from the same network share a limit. */
+export const billEvery = ({ service, bill }: Pick<Followed, "service" | "bill">): number => service === "openai" ? HOUR_MS / 6 : bill.hours * HOUR_MS;
 
 /** A project's board. */
 export const awsCostSettingsSchema = z.object({
   enabled: z.boolean(),
-  accounts: z.array(followedSchema).min(1, "Choose at least one AWS account").max(50).refine(uniqueIds, "Two AWS accounts have the same id"),
+  accounts: z.array(followedSchema).min(1, "Choose at least one account").max(50).refine(uniqueIds, "Two accounts have the same id"),
   costBasis: z.enum(["unblended", "amortized"]),
   includeCredits: z.boolean(),
   monthlyBudgetUsd: money.nullable(),
@@ -128,7 +139,7 @@ export const awsCostSettingsSchema = z.object({
   rules: z.array(ruleSchema).max(50).refine(uniqueIds, "Two alerts have the same id"),
   reports: z.array(reportPlanSchema).max(20).refine(uniqueIds, "Two reports have the same id"),
   widgets: z.array(widgetSchema).max(WIDGETS.length).refine((items) => uniqueIds(items), "A panel is on the page twice"),
-}).strict().refine(({ accounts, rules, reports }) => [...rules, ...reports].every((item) => item.accounts.every((id) => accounts.some((account) => account.id === id))), "An alert or a report is about an AWS account that is not on the board");
+}).strict().refine(({ accounts, rules, reports }) => [...rules, ...reports].every((item) => item.accounts.every((id) => accounts.some((account) => account.id === id))), "An alert or a report is about an account that is not on the board");
 export type AwsCostSettings = z.infer<typeof awsCostSettingsSchema>;
 /** What the check of one account goes by: its own settings, and what the board says about all of them. */
 export type AccountSettings = Followed & Pick<AwsCostSettings, "costBasis" | "includeCredits" | "breakdownTags" | "anomalies" | "rules">;
@@ -144,6 +155,8 @@ const dailyAt = (hour: number, timezone: string): Schedule => ({ frequency: "dai
 export const defaultAccount = (timezone: string): Omit<Followed, "id" | "name" | "credentials"> => ({
   enabled: true, regions: { mode: "active", chosen: [] }, tag: null, members: [], scanSeconds: 60, schedule: everyMinutes(5, timezone), live: true, usageMinutes: 5, bill: { enabled: false, hours: 8 }, security: { enabled: true, instant: true, expected: [] },
 });
+/** The same for an organization of OpenAI. It has no regions and no tags, nothing brings its events at once, and its bill is always read. */
+export const defaultOpenAiAccount = (timezone: string): Omit<Followed, "id" | "name" | "credentials"> => ({ ...defaultAccount(timezone), service: "openai", bill: { enabled: true, hours: 1 }, security: { enabled: true, instant: false, expected: [] } });
 
 /** What a board starts with, before there are accounts on it. */
 export function defaultSettings(timezone: string): AwsCostSettings {

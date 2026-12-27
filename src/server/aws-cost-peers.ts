@@ -16,8 +16,11 @@ import { peerMayRunHere } from "./cluster-helpers.js";
 import { peerSnapshot, storedPeerSnapshot } from "./peer-snapshots.js";
 import { listRuntimePeers } from "./runtime-peers.js";
 
-/** The AI writes a draft while the person waits, an access test asks AWS about twenty times, and other settings and an end wait for the check under way. */
-const PATIENCE_MS: Partial<Record<CostCommand["action"], number>> = { draft: 150_000, "test-access": 90_000, save: 90_000, remove: 90_000 };
+/** The AI writes a draft while the person waits, an access test and a look at who would go ask about twenty times, and other settings and an end wait for the check under way. */
+const PATIENCE_MS: Partial<Record<CostCommand["action"], number>> = { draft: 150_000, "test-access": 90_000, "save-key": 90_000, "kill-preview": 90_000, save: 90_000, remove: 90_000 };
+
+/** What a machine answers to a command in which it does not know a word (cluster-v2.ts). */
+const NOT_UNDERSTOOD = "Invalid cluster request";
 
 /** `admin`: the person who asks is the admin of the machine that signs. */
 const signedCommandSchema = z.object({ command: costCommandSchema, admin: z.boolean() }).strict();
@@ -25,8 +28,11 @@ const signedCommandSchema = z.object({ command: costCommandSchema, admin: z.bool
 async function signedCostCommand(peer: ClusterPeer, command: CostCommand, admin: boolean): Promise<unknown> {
   try { return await askMachine(peer, COMMANDS, { command, admin }, PATIENCE_MS[command.action]); }
   catch (error) {
+    const { status, message } = error as AwsCostError;
     // Up to 2.406 a project had one AWS account and no board, and that machine does not know the word.
-    if ((error as AwsCostError).status === 400 && command.action === "board") throw new AwsCostError(409, `${peer.name} runs an older Joint Bob. Update it to see its AWS costs from here.`);
+    if (status === 400 && command.action === "board") throw new AwsCostError(409, `${peer.name} runs an older Joint Bob. Update it to see its costs from here.`);
+    // Up to 2.423 there were no accounts of OpenAI and no kill switches.
+    if (status === 400 && message === NOT_UNDERSTOOD) throw new AwsCostError(409, `${peer.name} runs an older Joint Bob, which does not know this yet. Update it first.`);
     throw error;
   }
 }

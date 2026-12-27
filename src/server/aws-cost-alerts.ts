@@ -1,9 +1,9 @@
 // Raises a project's cost alerts: what its rules find now is compared with what was already raised, kept, and sent. A rule is
-// about some AWS accounts of the board or about all of them, which it takes together.
+// about some accounts of the board or about all of them, which it takes together.
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Anomaly } from "../aws-costs/anomalies.js";
-import { isAbout, type AlertRule, type AwsCostSettings, type Channels } from "../aws-costs/config.js";
+import { isAbout, SERVICE_NAMES, serviceOf, type AlertRule, type AwsCostSettings, type Channels } from "../aws-costs/config.js";
 import type { CostDay } from "../aws-costs/costs.js";
 import { addDays, DAY_MS, dayOf, HOUR_MS } from "../aws-costs/days.js";
 import { without, type ResourceChange } from "../aws-costs/live.js";
@@ -26,8 +26,9 @@ export interface News {
 
 const changedSince = (db: DatabaseSync, id: string, since: number): ResourceChange[] => readEntries<ResourceChange>(db, id, "change", { since });
 
-/** What an account cost an hour at a time, and at every reading since. A bill brings other prices with it, and those are no jump, so what was read before it gets its prices: it cost what the reading with the bill did, but for what was started or changed in between. */
-function ratesSince(db: DatabaseSync, { id, state: { billedAt = 0 } }: Monitor, at: number): Sample[] {
+/** What an account cost an hour at a time, and at every reading since. A bill brings other prices with it, and those are no jump, so what was read before it gets its prices: it cost what the reading with the bill did, but for what was started or changed in between. The use of OpenAI's models comes and goes with people's days, so there it takes more than the busiest hour of the week before to be a jump. */
+function ratesSince(db: DatabaseSync, { id, settings: { service }, state: { billedAt = 0 } }: Monitor, at: number): Sample[] {
+  if (service) return [{ ...readSamples(db, id, at - 7 * DAY_MS).filter((sample) => sample.at <= at).reduce((most, sample) => sample.hourly > most.hourly ? sample : most, rateAt(db, id, at)), at }];
   const first = rateAt(db, id, at), readings = [first, ...readSamples(db, id, first.at + 1)];
   if (billedAt <= first.at) return readings;
   const billed = rateAt(db, id, billedAt), changes = changedSince(db, id, first.at + 1).filter((change) => change.at <= billedAt);
@@ -84,7 +85,7 @@ export function closeUnchecked(db: DatabaseSync, projectId: string, { rules, acc
 const distinct = <T>(items: Array<T | null>): T[] => [...new Map(items.filter((item): item is T => item !== null).map((item) => [JSON.stringify(item), item])).values()];
 
 /** Everywhere the rules send to, each place once. */
-function everyChannel(rules: AlertRule[]): Channels[] {
+export function everyChannel(rules: AlertRule[]): Channels[] {
   const all = rules.filter((rule) => rule.enabled).map((rule) => rule.channels), ntfy = distinct(all.map((channels) => channels.ntfy)), telegram = distinct(all.map((channels) => channels.telegram));
   return Array.from({ length: Math.max(1, ntfy.length, telegram.length) }, (_, index) => ({
     inApp: index === 0 && all.some((channels) => channels.inApp), push: index === 0 && all.some((channels) => channels.push), ntfy: ntfy[index] ?? null, telegram: telegram[index] ?? null }));
@@ -95,6 +96,6 @@ export async function tellFailing(monitor: Monitor, project: string, now: number
   const { id, settings, state } = monitor;
   if (!state.failing || state.failing.told || now - state.failing.since < HOUR_MS) return;
   state.failing.told = true;
-  const message = { title: `${project}: the AWS account ${settings.name} cannot be read`, text: `No alert about it can come until this is fixed. ${state.check!.error}`, page: "settings" };
+  const message = { title: `${project}: the ${SERVICE_NAMES[serviceOf(settings)]} account ${settings.name} cannot be read`, text: `No alert about it can come until this is fixed. ${state.check!.error}`, page: "settings" };
   for (const channels of everyChannel(settings.rules.filter((rule) => isAbout(rule, id)))) await deliverCostMessage(monitor, channels, message);
 }

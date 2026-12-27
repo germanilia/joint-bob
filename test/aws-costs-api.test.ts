@@ -1,4 +1,4 @@
-// A project's AWS costs through the API of a running machine: a key from Secrets, stand-ins for AWS, for the AI and for
+// A project's costs through the API of a running machine: keys from Secrets, stand-ins for AWS, for OpenAI, for the AI and for
 // an ntfy server, and an open page that listens.
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
@@ -12,13 +12,15 @@ import test, { after, before } from "node:test";
 import WebSocket from "ws";
 import type { BoardRuns } from "../src/aws-costs/store.js";
 import { openNodeDatabase } from "../src/node-database.js";
-import { BEDROCK, EC2, GLUE, sampleAccount, SUSPICIOUS } from "./aws-costs-sample.js";
+import { BEDROCK, EC2, GLUE, OPENAI_KEY, sampleAccount, sampleOrganization, SUSPICIOUS } from "./aws-costs-sample.js";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode, type DevEnvironment, type SeededNode, type SignedIn } from "./dev-nodes.js";
 import { startFakeAws, type FakeAws } from "./fake-aws.js";
+import { usersIn } from "./fake-iam.js";
+import { startFakeOpenAi, type FakeOpenAi } from "./fake-openai.js";
 
-/** `SHOP` is the AWS account on the board. */
-const OTHER_ID = "11111111-1111-4111-8111-111111111111", SHOP = "6d1f0a3e-5b7c-4d2a-9e8f-0c1b2a3d4e5f", TIMEZONE = "Asia/Jerusalem";
-let root: string, environment: DevEnvironment, node: SeededNode, session: SignedIn, child: ChildProcess, fake: FakeAws, ntfy: Server, page: WebSocket;
+/** `SHOP` is the AWS account on the board, and `ORGANIZATION` one of OpenAI beside it. */
+const OTHER_ID = "11111111-1111-4111-8111-111111111111", SHOP = "6d1f0a3e-5b7c-4d2a-9e8f-0c1b2a3d4e5f", ORGANIZATION = "7e20fb4f-6c8d-4e3b-8f90-1dc3b4e5f6a7", TIMEZONE = "Asia/Jerusalem";
+let root: string, environment: DevEnvironment, node: SeededNode, session: SignedIn, child: ChildProcess, fake: FakeAws, openAi: FakeOpenAi, ntfy: Server, page: WebSocket;
 let project: SeededNode["projects"][number], keyId: string, ntfyId: string, settings: any;
 const notices: Array<{ topic: string; title: string; message: string }> = [], heard: Array<Record<string, any>> = [];
 
@@ -56,7 +58,7 @@ const saveKey = async (as: SignedIn, label: string, accessKeyId: string) => (awa
 
 before(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-aws-costs-api-"));
-  [environment, fake] = await Promise.all([seedDevEnvironment(root, 1), startFakeAws(sampleAccount())]);
+  [environment, fake, openAi] = await Promise.all([seedDevEnvironment(root, 1), startFakeAws(sampleAccount()), startFakeOpenAi(sampleOrganization())]);
   node = environment.nodes[0];
   project = node.projects[0];
   ntfy = createServer(async (request, response) => {
@@ -68,7 +70,7 @@ before(async () => {
   await new Promise<void>((resolve) => ntfy.listen(0, "127.0.0.1", resolve));
   await mkdir(path.join(environment.home, ".aws"), { recursive: true });
   await writeFile(path.join(environment.home, ".aws", "config"), "[default]\nregion = eu-central-1\n[profile build]\nregion = us-east-1\n");
-  child = await startDevNode(environment, node, { AWS_ENDPOINT_URL: fake.url, AWS_EC2_METADATA_SERVICE_ENDPOINT: fake.url, JOINT_BOB_AWS_COSTS_AGENT: path.resolve("test/fixtures/aws-costs-agent.mjs"), JOINT_BOB_TEST_MULTI_USER_READY: "1" });
+  child = await startDevNode(environment, node, { AWS_ENDPOINT_URL: fake.url, AWS_EC2_METADATA_SERVICE_ENDPOINT: fake.url, JOINT_BOB_OPENAI_API: openAi.url, JOINT_BOB_AWS_COSTS_AGENT: path.resolve("test/fixtures/aws-costs-agent.mjs"), JOINT_BOB_TEST_MULTI_USER_READY: "1" });
   session = await signIn(environment, node);
   keyId = await saveKey(session, "Costs", "AKIASAMPLE");
   ntfyId = (await api<any>(node, session, "POST", "/ntfy/services", { name: "Phone", url: `http://127.0.0.1:${(ntfy.address() as AddressInfo).port}` })).body.service.id;
@@ -79,7 +81,7 @@ before(async () => {
 after(async () => {
   page?.close();
   if (child) await stopDevNode(child);
-  await fake?.close();
+  await Promise.all([fake?.close(), openAi?.close()]);
   await new Promise((resolve) => ntfy.close(resolve));
   await rm(root, { recursive: true, force: true });
 });
@@ -134,7 +136,7 @@ test("settings can only name what exists and what fits", async () => {
   const rule = settings.rules[0], [shop] = settings.accounts;
   assert.equal((await save({ monthlyBudgetUsd: -5 })).status, 400);
   assert.equal((await save({ accounts: [{ ...shop, credentials: { kind: "account", accountId: OTHER_ID } }] })).status >= 400, true);
-  assert.match((await save({ rules: [{ ...rule, accounts: [OTHER_ID] }] })).body.error, /about an AWS account that is not on the board/);
+  assert.match((await save({ rules: [{ ...rule, accounts: [OTHER_ID] }] })).body.error, /about an account that is not on the board/);
   assert.match((await save({ rules: [{ ...rule, channels: { ...rule.channels, ntfy: { serviceId: OTHER_ID, topic: "x" } } }] })).body.error, /Choose an ntfy server that is saved/);
   assert.match((await save({ rules: [{ ...rule, channels: { ...rule.channels, telegram: { teamId: OTHER_ID, chatId: "-100" } } }] })).body.error, /Choose a Telegram group that is connected/);
   assert.equal((await ask({ action: "status", projectId: OTHER_ID })).status, 404);
@@ -363,6 +365,54 @@ test("keys that were deleted are replaced one at a time, and the rest of the set
   await saved({ accounts });
 });
 
+test("an organization of OpenAI is followed with an admin key that comes from the page, is tried, and is kept in Secrets for nothing else", async () => {
+  const give = (key: string, label = "OpenAI") => ask({ action: "save-key", label, key });
+  const refusals = await Promise.all([give("sk-proj-0123456789"), give("sk-admin-wrong-0123456789")]);
+  assert.deepEqual(refusals.map(({ status }) => status), [400, 400]);
+  assert.match(refusals[0].body.error, /This is no whole admin key of OpenAI\. One begins with sk-admin-/);
+  assert.equal(refusals[1].body.error, "This key does not work: Incorrect API key provided.");
+  const { body: { accountId } } = await give(OPENAI_KEY), { openAiKeys, openAiAccount, killPolicy } = await done({ action: "options", timezone: TIMEZONE }), credentials = { kind: "account", accountId };
+  assert.equal((await give(OPENAI_KEY, "Once more")).body.accountId, accountId, "one that is there already is taken as it is");
+  assert.deepEqual(openAiKeys, [{ id: accountId, label: "OpenAI", ofProject: false, attached: false }], "no conversation gets it");
+  assert.ok(killPolicy.Statement[0].Action.includes("iam:DeleteUser"));
+  const { account, sources } = await done({ action: "test-access", service: "openai", credentials, region: null, bill: true });
+  assert.deepEqual([account.id, account.arn, sources], ["org-shop", "Shop", { billing: null, usage: null, security: null, activity: null }]);
+  const follow = (more: object) => save({ accounts: [...settings.accounts, { ...openAiAccount, id: ORGANIZATION, name: "OpenAI", credentials, ...more }] });
+  assert.match((await follow({ credentials: { kind: "instance-role" } })).body.error, /An organization of OpenAI is read with an admin key in Secrets/);
+  const lost = await follow({ credentials: { kind: "account", accountId: randomUUID() } });
+  assert.deepEqual([lost.status, lost.body.error], [409, "An admin key of OpenAI chosen from Secrets was deleted, or you may not use it. Choose other credentials for that account."]);
+  assert.match((await follow({ credentials: { kind: "account", accountId: keyId } })).body.error, /This account in Secrets has no admin key of OpenAI/);
+  await saved({ accounts: [...settings.accounts, { ...openAiAccount, id: ORGANIZATION, name: "OpenAI", credentials }] });
+  const { accounts, live } = await until(board, (costs) => costs.accounts[1].check && !costs.working.check, "the first check of the organization");
+  assert.deepEqual(accounts.map(({ name, service, title, check }: any) => [name, service, title, check.error]), [["Production", "aws", null, null], ["OpenAI", "openai", "Shop", null]]);
+  assert.ok(live.services.some(({ service }: any) => service === "OpenAI gpt-6.3-astra") && live.services.some(({ service }: any) => service === EC2), "on the same board");
+});
+
+test("a kill switch shows who would go, wants the account's name, and says how it ended wherever the alerts go", async () => {
+  const [shop, ...others] = settings.accounts, ended = (id: string) => until(async () => (await board()).accounts.find((account: any) => account.id === id).kill, (kill) => kill.last?.endedAt && !kill.going, "the end of it");
+  assert.equal((await ask({ action: "kill-preview", account: SHOP })).body.error, "This account has no kill switch. Set one up in the account's settings first.");
+  fake.account.users = [{ name: "joint-bob-costs", has: { keys: ["AKIASAMPLE"] } }, { name: "dana", password: true, has: { keys: ["AKIADANA"] } }, { name: "ci", has: { keys: ["AKIACI"] } }, { name: "deploy-bot", has: { keys: ["AKIADEPLOY"] } }];
+  await saved({ accounts: [{ ...shop, kill: { credentials: null, keep: ["deploy-bot"] } }, ...others.map((account: any) => ({ ...account, kill: { credentials: null, keep: [] } }))] });
+  const { targets, strangers, missing } = await done({ action: "kill-preview", account: SHOP });
+  assert.deepEqual([targets.map(({ name, kept }: any) => [name, kept]), strangers, missing], [[["joint-bob-costs", "Joint Bob gets in with it"], ["dana", null], ["ci", null], ["deploy-bot", "On the list of those that stay"]], [], []]);
+  const wrong = await ask({ action: "kill", account: SHOP, confirm: "production" });
+  assert.deepEqual([wrong.status, wrong.body.error, usersIn(fake.account).length], [400, "Nothing was done. Type the name of the account to confirm: Production", 4]);
+  notices.length = 0;
+  heard.length = 0;
+  await done({ action: "kill", account: SHOP, confirm: "Production" });
+  const { last: { total, gone, left, error } } = await ended(SHOP), title = `${project.name}: the kill switch of Production was used`;
+  assert.deepEqual([total, gone.map(({ name }: any) => name).sort(), left, error, usersIn(fake.account)], [2, ["ci", "dana"], [], null, ["joint-bob-costs", "deploy-bot"]]);
+  const [{ topic, title: told, message }] = notices;
+  assert.deepEqual([notices.length, topic, told, message.split("\n")[0]], [1, "aws-costs", title, "2 of 2 IAM users deleted."]);
+  assert.deepEqual(heard.filter((item) => item.type === "awsCostAlert").map((item) => [item.title, item.page]), [[title, "overview"]]);
+  await done({ action: "kill", account: ORGANIZATION, confirm: "OpenAI" });
+  const { last } = await ended(ORGANIZATION), { adminKeys, projects } = openAi.organization;
+  assert.deepEqual([last.total, last.gone.length, last.left, adminKeys.map(({ name }) => name), projects.flatMap(({ keys }) => keys)], [4, 4, [], ["Joint Bob"], []]);
+  assert.equal(notices.at(-1)!.message.split("\n")[0], "4 of 4 API keys revoked.");
+  await saved({ accounts: [shop] });
+  assert.equal((await board()).accounts[0].kill, null);
+});
+
 test("a member uses their own keys only, and sees nothing of another person's project", async () => {
   const created = await api<any>(node, session, "POST", "/users", { username: "bea", email: "bea@example.test" });
   const signedIn = await fetch(`${node.url}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "bea", password: created.body.oneTimePassword }) });
@@ -383,7 +433,7 @@ test("a member uses their own keys only, and sees nothing of another person's pr
   const gone = await start({ kind: "account", accountId: randomUUID() });
   assert.deepEqual([gone.status, gone.body.error], [409, "An AWS access key chosen from Secrets was deleted, or you may not use it. Choose other credentials for that account."]);
   const key = { kind: "account", accountId: await saveKey(bea, "Bea's key", "AKIASAMPLE") }, taken = await start(key, SHOP);
-  assert.deepEqual([taken.status, taken.body.error], [400, "One of these AWS accounts is on the board of another project. Add it here as a new one."]);
+  assert.deepEqual([taken.status, taken.body.error], [400, "One of these accounts is on the board of another project. Add it here as a new one."]);
   assert.equal((await start(key)).status, 200);
   assert.deepEqual((await api<any>(node, bea, "GET", "/aws-costs/projects")).body.projects.map((item: any) => item.name), ["Bea's shop"]);
 });

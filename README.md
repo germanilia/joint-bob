@@ -382,13 +382,15 @@ Choose **GitHub issues** in the project menu for that project's repositories. Th
 
 Issues use each local repository's GitHub `origin` and the project's existing GitHub credentials. Public repositories can be read without a token; private repositories need an attached account with Issues read permission. Issue browsing is read-only, and issue titles link to GitHub. Combined issue discovery uses the project folders on the node serving the request.
 
-### AWS costs
+### Costs and security of the accounts
 
-Open **Control panel** in the left bar and choose a project there to follow what it costs in AWS, in one account or in several: what runs, what it costs right now, the forecast for the month, a breakdown by service, region, account or tag, jumps and unusual spending, and who changed what. The costs are calculated from what runs and what is used, every minute or as often as you choose for each account; AWS's own bill, which is hours behind, can be read as well.
+Open **Control panel** in the left bar and choose a project there to follow what it costs in AWS and at OpenAI, in one account or in several: what runs, what it costs right now, the forecast for the month, a breakdown by service, region, account or tag, jumps and unusual spending, and who changed what. The costs are calculated from what runs and what is used, every minute or as often as you choose for each account; AWS's own bill, which is hours behind, can be read as well.
 
 It also tells you what looks suspicious, within seconds if you want: a new user, role, access key or Bedrock API key, the first GPU machine, a service nobody used before, an unknown IP address, secrets or databases used in an unusual way, and protection switched off. You can choose any other event to be told of. An AI explains the numbers and answers questions about them.
 
-It works with AWS access keys from Secrets, AWS CLI profiles, the IAM role of the EC2 instance the machine runs on, and IAM roles that one of these takes. You choose which of the machines that share the project reads AWS, such as a server that is always on. Alerts go to Joint Bob, push notifications, ntfy or Telegram, and reports are made on request or by a schedule. AWS charges about $5 a month for each account at the default pace. See [docs/aws-costs.md](docs/aws-costs.md).
+It works with AWS access keys from Secrets, AWS CLI profiles, the IAM role of the EC2 instance the machine runs on, and IAM roles that one of these takes. An organization of OpenAI is read with an admin key: its bill, what its models cost right now, new keys and its audit log. You choose which of the machines that share the project reads the accounts, such as a server that is always on. Alerts go to Joint Bob, push notifications, ntfy or Telegram, and reports are made on request or by a schedule. AWS charges about $5 a month for each account at the default pace, and OpenAI nothing.
+
+For an emergency each account can have a kill switch, which you set up in its settings: for AWS it deletes all IAM users, and for OpenAI it revokes all API keys. It first shows who would go and who stays, and does nothing before you type the account's name. See [docs/aws-costs.md](docs/aws-costs.md).
 
 ## Conversation settings
 

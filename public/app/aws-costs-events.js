@@ -1,5 +1,5 @@
-// What people commonly want to hear about when somebody does it in AWS, as an alert names it: "service:Action", or a part of
-// that. The server compares it with what CloudTrail records (src/aws-costs/rules.ts matchesEvent).
+// What people commonly want to hear about when somebody does it, as an alert names it: "service:Action", or a part of that. The
+// server compares it with what CloudTrail and OpenAI's audit log record (src/aws-costs/rules.ts matchesEvent).
 
 export const EVENTS = [
   ["Users, keys and rights", [
@@ -25,6 +25,10 @@ export const EVENTS = [
   ]],
   ["What binds for long", [
     ["savingsplans:CreateSavingsPlan", "A savings plan is bought"], ["ec2:PurchaseReservedInstancesOffering", "Reserved machines are bought"], ["rds:PurchaseReservedDBInstancesOffering", "Reserved databases are bought"], ["marketplace:", "Anything is bought in the AWS Marketplace"],
+  ]],
+  ["OpenAI", [
+    ["openai:api_key.created", "An API key is created"], ["openai:api_key.deleted", "An API key is revoked"], ["openai:service_account.created", "A service account is created"], ["openai:user.added", "Somebody joins the organization"], ["openai:invite.sent", "Somebody is invited"],
+    ["openai:role.assignment.created", "Somebody gets a role"], ["openai:project.created", "A project is created"], ["openai:rate_limit.updated", "A rate limit is changed"], ["openai:organization.updated", "The organization's settings are changed"],
   ]],
 ];
 

@@ -1,8 +1,10 @@
-# Control panel: AWS costs
+# Control panel: costs and security of the accounts
 
-A project can follow what it costs in AWS, in one account or in several: what runs, what it costs right now, where the month is heading, what is unusual, and who changed what. It also tells you what looks suspicious, within seconds: a new user, role or key, the first GPU machine, a service nobody used before, an unknown IP address, secrets or a database used in an unusual way. Code reads all of it from AWS and calculates the costs, and an AI explains them. Alerts and reports go to the channels Joint Bob already has.
+A project can follow what it costs in AWS and at OpenAI, in one account or in several: what runs, what it costs right now, where the month is heading, what is unusual, and who changed what. It also tells you what looks suspicious, within seconds: a new user, role or key, the first GPU machine, a service nobody used before, an unknown IP address, secrets or a database used in an unusual way. Code reads all of it and calculates the costs, and an AI explains them. Alerts and reports go to the channels Joint Bob already has. Each account can have a kill switch for an emergency.
 
-Open **Control panel** in the left bar, or on a phone in the menu. The name at the top of the page lists all your projects; choose the one you want. A project's row menu leads there too. The first time, choose under **Runs on** which machine reads the costs, if several share the project. One that is always on is best, such as a server, and you use the page from your own machine all the same (see [Several machines](#several-machines)). Then tick the AWS accounts to follow, one or several, and press **Start**: Joint Bob tries each of them first and says what does not work. From then on the project is in the left bar under **Control panel**, with what it spent this month, whichever machine follows it.
+Most of this page is about AWS accounts. What is different for OpenAI is under [OpenAI](#openai).
+
+Open **Control panel** in the left bar, or on a phone in the menu. The name at the top of the page lists all your projects; choose the one you want. A project's row menu leads there too. The first time, choose under **Runs on** which machine reads the costs, if several share the project. One that is always on is best, such as a server, and you use the page from your own machine all the same (see [Several machines](#several-machines)). Then tick the AWS accounts to follow, one or several, or choose **OpenAI** and paste an admin key, and press **Start**: Joint Bob tries each of them first and says what does not work. From then on the project is in the left bar under **Control panel**, with what it spent this month, whichever machine follows it.
 
 The page offers the access keys in Secrets that are meant for this project: first those attached to it or its workspace, which are ticked already, then those shared with a cluster that has the project. **Others on** the machine opens the rest: your other access keys, the machine's AWS CLI profiles and its own role. Every project has its own accounts, budget, alerts, reports and panels. **Settings → Control panel** lists the projects this machine follows, with what each has spent and is heading for.
 
@@ -61,11 +63,50 @@ Some costs cannot be calculated from what runs and what is used: storage in S3 a
 
 ## Several accounts
 
-Every AWS account has an access of its own, such as one access key in Secrets for each. Add accounts under **Settings → AWS accounts** on the page, several at once if you want. Each also has its own scan interval, regions, security settings and its own switch, so one can be paused while the others go on. The **AWS accounts** panel shows how each one does, when it was read, and what it costs.
+Every account has an access of its own, such as one access key in Secrets for each. Add accounts under **Settings → Accounts** on the page: choose AWS or OpenAI, then what to get in with. Several AWS accounts can be added at once. Each also has its own scan interval, regions, security settings and its own switch, so one can be paused while the others go on. The **Accounts** panel shows how each one does, when it was read, and what it costs.
 
 With two accounts or more, the row of buttons above the page chooses which ones it is about: the amounts, charts, anomalies, activity, alerts and answers of the AI then cover only those. Your choice is remembered in your browser and does not change what others see. An alert or a report can be about some of the accounts too. The monthly budget is for all of them together.
 
-An AWS account counts once: the same one with other credentials or another tag is refused. When an account cannot be read any more, because its key was deleted for example, choose a new key for it in the same place. It takes the place of the old one, and the account keeps its settings and its history.
+An account counts once: the same one with other credentials or another tag is refused. When an account cannot be read any more, because its key was deleted for example, choose a new key for it in the same place. It takes the place of the old one, and the account keeps its settings and its history.
+
+## OpenAI
+
+An organization of OpenAI is on the board beside the AWS accounts, with the same amounts, charts, alerts and reports. It is read with an **admin key**, which an owner of the organization makes at [platform.openai.com](https://platform.openai.com/settings/organization/admin-keys). The API key of one project cannot do it. Under **Add accounts** choose **OpenAI**, give it a name and paste the key. Joint Bob tries it first, then keeps it in Secrets of the machine that reads the costs, as the variable `OPENAI_ADMIN_KEY`. It is attached to nothing, so no conversation gets it unless you ask Bob about this account. A key that is in Secrets already can be chosen instead.
+
+| What | Where it comes from | Read |
+| --- | --- | --- |
+| What was spent, by model and project | The organization's bill, which has today's use too | Every ten minutes |
+| What it costs right now | The tokens of the last hour for each model, at the prices of the bill | With every scan, every minute unless you choose otherwise |
+| The forecast for this month | What was spent, and days like those of the last week | With every scan |
+| The keys of all projects, and the admin keys | Their lists | With every scan |
+| Who did what | The audit log, once an owner has switched it on for the organization | With every scan |
+
+All of this is free. What looks suspicious there is a new API key, a new admin key and the first use of a model in 30 days. With the audit log also people and service accounts that are added, new roles and rights, protection that is switched off, and five failed sign-ins from one address within an hour. Without the log the page says that it could not be read, and shows the rest.
+
+By default the whole organization counts. In the account's settings you can name some of its projects by their ids, such as `proj_abc123`: then only their costs and keys count, and the admin keys are left out.
+
+## The kill switch
+
+For an emergency, such as a key that leaked, an account can have a switch that takes everybody's access away at once. What it does belongs to the service:
+
+| Account | The switch |
+| --- | --- |
+| AWS | deletes all IAM users, with their access keys, passwords, second factors and rights |
+| OpenAI | revokes the API keys of all projects and the admin keys of the organization |
+
+It is off until you switch it on in the settings of an account, and each account has its own. There you also choose:
+
+- **What it gets in with.** What the account is read with, or something else. For AWS it needs rights that reading does not, and the page has a policy to copy. Whoever has those rights can delete every user, so it is best to give them to a user or a role that is used for nothing else, and to choose that here. At OpenAI the admin key has to be allowed to delete keys.
+- **Who stays.** Names, one in each line: users in AWS; at OpenAI keys, their owners or whole projects. What Joint Bob itself gets in with, for any account of the board, always stays.
+
+The account then has the button **Kill switch…** in the settings and in the **Accounts** panel, for those who may change the board. It opens a box that changes nothing yet: it looks up who would go, who stays and why, names on your list that were found nowhere, and rights that are missing. The red button works once you have typed the name of the account. Then everybody is locked out first, with the access keys and passwords, and the users are deleted after that; at OpenAI the admin keys go before the others, because they can make new ones. Whoever is made meanwhile goes too. The box shows how far it is, and it goes on when you close it. In the end it says what is gone and what is left with the reason, and the same is sent wherever the alerts about the account go. If Joint Bob is restarted in between, the box says that it was cut off, and you can use it again.
+
+**It cannot be undone**, and only a person can use it: no alert, no schedule and not Bob. What it does not reach:
+
+- In AWS, roles, people of IAM Identity Center and the root user are no IAM users and stay. Whoever already took a role keeps it until that session ends. Programs that use a role go on working, and those that use a user's access key stop.
+- At OpenAI a revoked key mostly stops within seconds, and after 15 minutes at the latest. Whoever can sign in to OpenAI can make new keys.
+
+Its own work is in the account's activity as well, so an alert can tell you of it, such as a second factor that was removed.
 
 ## What looks suspicious
 
@@ -98,7 +139,7 @@ A program that does more than can be looked up, and a role whose machines come a
 
 ## Access
 
-An account on the page is one of these:
+Joint Bob gets into an AWS account with one of these:
 
 - **An access key in Secrets.** An AWS account in Secrets that this project may use. If it is deleted or taken away from the project later, the checks stop and say so, until you choose another one. Everything else can still be changed meanwhile.
 - **An AWS CLI profile.** A profile on the machine, which can use single sign-on or a role in another account. It needs the AWS CLI on the machine.
@@ -107,7 +148,9 @@ An account on the page is one of these:
 
 **The permissions this needs in AWS** holds an IAM policy to copy. It only reads: activity, metrics, prices, lists of what runs, and the bill if you want it. If you leave a part out, the page says what AWS refused and shows the rest. Only **Tell me within seconds** needs more, and has a policy of its own. If nobody has used Cost Explorer in the account yet and you want the bill, open it once in the AWS console, which switches it on; AWS then needs about a day to prepare it. Use credentials of the management account of an organization to see the bill of all of the organization's accounts.
 
-Everyone who can open the project on the machine can look, except people signed in from another machine of the cluster, who have no Settings. They see the costs, but not the credentials, where alerts and reports go, or what the AI was told to pay attention to. Changing the settings, running a check and asking the AI are for the person who saved the settings last and for the machine's admin. The machine's role, its CLI profiles and its Telegram groups reach further than one project, so only the admin can choose them. What people at other machines may do is under [Several machines](#several-machines).
+An organization of OpenAI is read with an admin key in Secrets, see [OpenAI](#openai).
+
+Everyone who can open the project on the machine can look, except people signed in from another machine of the cluster, who have no Settings. They see the costs, but not the credentials, where alerts and reports go, or what the AI was told to pay attention to. Changing the settings, running a check, using a kill switch and asking the AI are for the person who saved the settings last and for the machine's admin. The machine's role, its CLI profiles and its Telegram groups reach further than one project, so only the admin can choose them. What people at other machines may do is under [Several machines](#several-machines).
 
 Everything runs as the person who saved the settings last. If they can no longer open the project, the checks stop and the page says so, until the admin saves the settings again. Costs that were set up from another machine belong to nobody of this one, and use access keys only for as long as they are meant for the project.
 
@@ -121,7 +164,7 @@ By default the regions where something runs or is billed are read with every che
 
 Two things have a pace of their own:
 
-- **How often AWS is read** is set for each account, under **How often** in its settings: every 10 seconds, every minute, every hour. **On a schedule…** takes a schedule instead. Press **Change**, write it in your own words (“Every 10 minutes on workdays, but not at night”) and the AI fills in the form, or fill it in yourself. How much is used and the bill have paces of their own, because AWS charges for asking.
+- **How often an account is read** is set for each one, under **How often** in its settings: every 10 seconds, every minute, every hour. **On a schedule…** takes a schedule instead. Press **Change**, write it in your own words (“Every 10 minutes on workdays, but not at night”) and the AI fills in the form, or fill it in yourself. How much is used and the bill have paces of their own, because AWS charges for asking.
 - **How often the page is refreshed** is chosen at the top of the page and remembered in your browser. **Live** shows everything as soon as it is known. Otherwise it is refreshed every 5 seconds to 5 minutes, or only by hand.
 
 Analyses and reports have schedules of the same kind as an account. When AWS refuses the bill, it is asked for again after an hour, then after two, four and so on. The button at the top reads the accounts you look at now, and the bill of those whose bill is read.
@@ -140,14 +183,14 @@ An alert waits for one of these:
 | Spending is unusual | At least $5 more than usual |
 | Something looks suspicious | Everything, what is worth a look, or only what is serious; of every kind or of some |
 | Something new runs | Anything matching `g5`, from $1 an hour or at a price that is not known |
-| Someone does something in AWS | A role is created, a machine is started, a secret is read, by anyone or by somebody you name |
+| Someone does something | A role is created, a machine is started, a secret is read, an API key of OpenAI is made, by anyone or by somebody you name |
 | The AI answers yes to a question | “Is anything running that nobody used this week?” |
 
 A jump is counted from the lowest cost within its minutes, so what ends meanwhile does not hide it. Spending, the cost right now and a day's increase can be limited to one service. **In your own words** fills in the form of a new alert for you. A project starts with four alerts: something suspicious that is worth a look, a jump of $0.50 an hour and 20% within 15 minutes, unusual spending, and a forecast over the monthly budget, which waits until you enter a budget.
 
-**Choose events to watch** lists what people commonly want to hear about, in groups: users, keys and rights, machines, AI, databases and storage, network, secrets and protection, and what binds for long. Tick what you want to be told of, and add anything else as CloudTrail calls it, such as `states:CreateStateMachine`. A part of a name is enough: `rds:` is everything that is changed in RDS. Reading is not recorded, except that of secrets.
+**Choose events to watch** lists what people commonly want to hear about, in groups: users, keys and rights, machines, AI, databases and storage, network, secrets and protection, what binds for long, and OpenAI. Tick what you want to be told of, and add anything else as CloudTrail calls it, such as `states:CreateStateMachine`, or as OpenAI's audit log does, such as `openai:project.archived`. A part of a name is enough: `rds:` is everything that is changed in RDS. Reading is not recorded, except that of secrets.
 
-**But not for** leaves out what you expect: parts of the names of people, resources, services or regions, or an address, with commas between them, such as `github-runner`. A jump, unusual spending, something suspicious, something new and what is done in AWS can have it. A jump is then counted without what is left out. The alert does not tell you of those any more; the page still shows them.
+**But not for** leaves out what you expect: parts of the names of people, resources, services or regions, or an address, with commas between them, such as `github-runner`. A jump, unusual spending, something suspicious, something new and what somebody does can have it. A jump is then counted without what is left out. The alert does not tell you of those any more; the page still shows them.
 
 **To change an alert**, press the pencil beside anything it told you about, or **Edit** in the Alerts tab. Say what should change in your own words, such as “not for the CI runners, and only from 2 dollars an hour”, and press **Change it**. The form then shows the alert as it would be, with a sentence that sums it up. Nothing is saved until you press **Save**. “This” in your words is the thing whose pencil you pressed. Without an alert for such a thing, the pencil begins a new one. You can also tell Bob, see [Asking Bob](#asking-bob).
 
@@ -158,7 +201,7 @@ Each alert goes to the channels you choose for it, and **Send a test** tries the
 - **ntfy:** a server saved in Settings → Notifications of the machine that reads the costs, and a topic.
 - **Telegram:** a group connected to an assistant team on that machine.
 
-A condition that goes on is one alert, repeated only if you ask for it every so many hours. When it stops and starts again, that is a new alert. Some costs only come with the bill and take a day, a week or a month over its amount after it has ended; you are told that too, once. What one alert finds in one check is one message. The Alerts tab shows how each channel took it. If AWS cannot be read for an hour, all channels your alerts use get one message saying so, since no alert can come until it is fixed.
+A condition that goes on is one alert, repeated only if you ask for it every so many hours. When it stops and starts again, that is a new alert. Some costs only come with the bill and take a day, a week or a month over its amount after it has ended; you are told that too, once. What one alert finds in one check is one message. The Alerts tab shows how each channel took it. If an account cannot be read for an hour, all channels your alerts use get one message saying so, since no alert can come until it is fixed.
 
 ## Reports
 
@@ -166,29 +209,29 @@ Make a report now, or let a schedule make and send it. Choose its period (yester
 
 ## The page
 
-**Arrange panels** on the overview chooses its panels, their order and their width; everyone who opens the project's costs sees the same. There are thirteen: this month, the AWS accounts, cost a day, right now, services, regions, accounts, running resources, what looks unused, anomalies, latest changes, analysis and alerts. Every chart can be read with the keyboard and shown as a table. The period you choose is remembered in your browser. When the settings were changed somewhere else since the page read them, on your phone for example, it says so instead of undoing that change.
+**Arrange panels** on the overview chooses its panels, their order and their width; everyone who opens the project's costs sees the same. There are thirteen: this month, the accounts, cost a day, right now, services, regions, cost by account, running resources, what looks unused, anomalies, latest changes, analysis and alerts. Every chart can be read with the keyboard and shown as a table. The period you choose is remembered in your browser. When the settings were changed somewhere else since the page read them, on your phone for example, it says so instead of undoing that change.
 
 **Breakdown** shows a period by service, region, account or tag next to the same number of days before it, each with its parts. **Anomalies** shows unusual costs and what looks suspicious, together or apart. **Activity** shows what started, stopped and changed size, and what people and services did.
 
 ## Asking Bob
 
-Bob's hat stands beside everything on the page: each alert, anomaly, event, resource, account, service, report and finding of the AI, and each panel. It opens his chat with that one thing named over the message box, and with a question in the box that you send or type over. He is told what the page knows about it, about its AWS account and about the costs as a whole. On a computer the page makes room for his window, so you keep seeing what you asked about. Your messages are about it until you press ✕ beside its name, ask about something else or leave the page.
+Bob's hat stands beside everything on the page: each alert, anomaly, event, resource, account, service, report and finding of the AI, and each panel. It opens his chat with that one thing named over the message box, and with a question in the box that you send or type over. He is told what the page knows about it, about its account and about the costs as a whole. On a computer the page makes room for his window, so you keep seeing what you asked about. Your messages are about it until you press ✕ beside its name, ask about something else or leave the page.
 
-- **A question** is answered from what the page knows. In his chat Bob has no access to AWS.
-- **Something to do**, such as “look into this” or “close that port”, becomes a conversation in this project, and Bob's answer has a button that opens it. It is told what you and Bob said about the item before, so after his advice “yes, do it” is enough. It gets the AWS keys from Secrets with which the page reads that account, for this conversation alone; they do not have to be attached to the project. A key of another project is left out, and the answer says which keys it has. The conversation looks first, changes only what you asked for, and has no auto respond, so its questions wait for you.
+- **A question** is answered from what the page knows. In his chat Bob has no access to your accounts.
+- **Something to do**, such as “look into this” or “close that port”, becomes a conversation in this project, and Bob's answer has a button that opens it. It is told what you and Bob said about the item before, so after his advice “yes, do it” is enough. It gets the keys from Secrets with which the page reads that account, for this conversation alone; they do not have to be attached to the project. A key of another project is left out, and the answer says which keys it has. The conversation looks first, changes only what you asked for, and has no auto respond, so its questions wait for you.
 - **What the alert should do**, such as “only from 5 dollars” or “not for the CI runners”, opens the alert behind it with your words filled in, for you to check and save.
 
 Bob's decision model tells these apart. When it is less than 60% sure, or there is none, Bob only answers. A role of a machine or a profile on it has no key in Secrets: the conversation is told how the page gets in, which works on the machine that reads the costs. Someone who may only see the costs can ask, and gets no keys and nothing to change.
 
 ## The AI
 
-The AI is the background agent of [Settings → System AI](system-ai.md). It gets the collected numbers as text. It has no tools and no access to AWS, and what it answers is checked before it is used.
+The AI is the background agent of [Settings → System AI](system-ai.md). It gets the collected numbers as text. It has no tools and no access to your accounts, and what it answers is checked before it is used.
 
 It analyses the costs every day at 08:00 and when something unusual starts, at most once an hour for the latter. It says what the money goes to, what changed and why, explains each unusual cost and each suspicion, and suggests what would save money. Tell it in the settings what to pay attention to; the pencil beside something it said leads there. Ask it a question in the **Analysis** panel, or switch it off: everything else keeps working.
 
 ## What reading costs
 
-This is for each account:
+Reading OpenAI is free. This is for each AWS account:
 
 - **What runs, who did what, GuardDuty's findings and the price list** are free, however often they are read.
 - **What is used** costs $0.01 for every 1,000 metrics that CloudWatch is asked for. An account with 40 of them costs about $3.50 a month at the default 5 minutes, and five times that at 1 minute. In an account with hundreds of tables or load balancers use is measured less often, so that this stays under about $11. The use of the databases, asked for once an hour, adds a few cents for each of them.
@@ -201,9 +244,9 @@ The page's settings show what reading has cost this month.
 
 One machine reads a project's costs: a server that is always on, or the EC2 instance whose role may read the account. **Runs on** at the top of the page says which, and lists the machines that share the project. On all of them the page shows the same, because it asks the one that reads.
 
-Your own machines (twins) can change everything from there. If you are the admin of another machine in the cluster, you can also set the costs up on the machine that reads them and change them, with access keys that are meant for the project. A machine that takes no automations from others (**Settings → Node**) only lets you look, and so does every machine if you are not the admin of your own.
+Your own machines (twins) can change everything from there. If you are the admin of another machine in the cluster, you can also set the costs up on the machine that reads them and change them, with access keys that are meant for the project. An admin key of OpenAI that you paste there goes to Secrets of the machine that reads the costs, for this project. A machine that takes no automations from others (**Settings → Node**) only lets you look, and so does every machine if you are not the admin of your own.
 
-To move the costs, choose the other machine under **Runs on** and press **Move to** it. The accounts with their settings, the budget, the alerts, the planned reports and the panels go along. Keys, profiles and roles belong to a machine, so you choose again what each account gets in with, unless the other machine has the same. What was read and told until then is forgotten, with the reports that were made, and the other machine reads the accounts anew. What was made in AWS to be told within seconds is made anew too, and the first machine deletes its own, also when its key was deleted, if it can use the new one. An ntfy server or a Telegram group that the other machine does not have is left out, and the page tells you to choose again.
+To move the costs, choose the other machine under **Runs on** and press **Move to** it. The accounts with their settings, the budget, the alerts, the planned reports and the panels go along. Keys, profiles and roles belong to a machine, so you choose again what each account gets in with, unless the other machine has the same. What was read and told until then is forgotten, with the reports that were made, and the other machine reads the accounts anew. What was made in AWS to be told within seconds is made anew too, and the first machine deletes its own, also when its key was deleted, if it can use the new one. An ntfy server or a Telegram group that the other machine does not have is left out, and a kill switch is off when the other machine does not have what it gets in with. The page tells you to choose again.
 
 Both machines need a version of Joint Bob that has **Runs on**. Settings and history stay on the machine that reads. Bills are kept for about two years, readings for 120 days (one an hour after two days), alerts, unusual spending, suspicions and reports for 400 days, and changes, activity and analyses for 120 days. **Stop and forget everything read** removes all of it, and what was made in AWS to be told within seconds. **Follow these costs** only pauses the reading.
 
@@ -214,13 +257,16 @@ Both machines need a version of Joint Bob that has **Runs on**. Settings and his
 - Prices without the bill are AWS's public ones for on-demand use. Savings plans, reservations, free tiers and discounts of your own are not in them. A Bedrock model that is not on AWS's price list is left out.
 - What runs can only be listed in the account the credentials belong to. On an organization's bill the other accounts count at their usual billed day; to follow them live, add each of them with a role.
 - A usual billed day is the middle one of the last seven complete days, so one expensive day does not change it. When two days in a row are both well above or below the week before them, the last one counts instead. What begins or ends there therefore shows after two complete days on the bill.
+- Of OpenAI, only the organization's bill, the use of its text and embedding models by the minute, its keys and its audit log are read. What else is used, such as images, speech or web searches, counts at its usual billed day until the bill has it.
 - With a tag, usage counts as the project's usual share of the account's usage, and AWS Cost Anomaly Detection is left out because it looks at the whole account.
 - With the bill, the first check goes back four months. The cost right now is compared with your own history after two days, and until then with a usual billed day where there is a bill. A day has busy hours, so up to twice its average hour is usual.
 - AWS GovCloud and the China regions are not supported.
 
 ## For developers
 
-`src/aws-costs/` reads AWS, stores and computes; it knows nothing about the web server. There `calculated.ts` adds up what was spent, and `ended.ts` finds what had ended before the first scan. `src/server/aws-cost*.ts` has the schedule, access, alerts, AI, reports and other machines. `public/app/aws-cost*.js` is the page. Reports and pages draw their charts with the same `public/app/aws-cost-charts.js`. Requests to AWS are signed by hand (`src/s3-client.ts`), so there is no AWS SDK.
+`src/aws-costs/` reads the accounts, stores and computes; it knows nothing about the web server. AWS is read by `check.ts` and what it calls, and OpenAI by `openai.ts`, with `openai-watch.ts` for what looks suspicious there; both fill the same tables, so everything after that does not ask whose costs they are. What a kill switch does in each service is in `kill.ts`, and `src/server/aws-cost-kill.ts` uses it for the person who asked. There `calculated.ts` adds up what was spent, and `ended.ts` finds what had ended before the first scan. `src/server/aws-cost*.ts` has the schedule, access, alerts, AI, reports and other machines. `public/app/aws-cost*.js` is the page. Reports and pages draw their charts with the same `public/app/aws-cost-charts.js`. Requests to AWS are signed by hand (`src/s3-client.ts`), so there is no AWS SDK.
+
+Another service to follow needs what `openai.ts` answers, its name in `config.ts`, and an entry in the tables of `public/app/aws-costs-access.js`, `aws-costs-accounts.js` and `aws-costs-kill.js`.
 
 A new kind of resource is one more collector in `src/aws-costs/inventory.ts`, with the usage types it accounts for on the bill and the permissions it needs. A service measured by its use is one more driver in `src/aws-costs/usage.ts`. What looks suspicious starts in `src/aws-costs/watch.ts`; a rare thing worth a word is one more line in `src/aws-costs/deeds.ts`.
 
@@ -228,7 +274,7 @@ A new kind of resource is one more collector in `src/aws-costs/inventory.ts`, wi
 
 `src/server/aws-cost-watch.ts` decides when the event history is read, waits at the queues, and has every event judged and told as soon as it comes. `src/aws-costs/instant.ts` makes, tries and removes what that needs in AWS. A check does not read the event history where the watch does, because CloudTrail answers only twice a second in a region.
 
-`test/fake-aws.ts` stands in for AWS in the tests, with `test/fake-aws-events.ts` for queues, rules, trails and buckets:
+`test/fake-aws.ts` stands in for AWS in the tests, with `test/fake-aws-events.ts` for queues, rules, trails and buckets and `test/fake-iam.ts` for users. `test/fake-openai.ts` stands in for OpenAI, which the server finds through `JOINT_BOB_OPENAI_API`. Never try a kill switch on an account that somebody uses.
 
 ```bash
 npm run test:file -- test/aws-costs-*.test.ts

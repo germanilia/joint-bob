@@ -23,10 +23,10 @@ function markSeen(key) {
   draw();
 }
 
-/** The alerts of every project whose AWS costs are followed. One that goes on stays until it is over, also after it was opened. */
+/** The alerts of every project whose costs are followed. One that goes on stays until it is over, also after it was opened. */
 function costAlerts() {
   return followedProjects().flatMap(({ projectId, name, error, checkedAt, alerts = [] }) => [
-    ...(error ? [{ key: `unread:${projectId}:${error}`, title: "AWS could not be read", detail: error, from: name, at: checkedAt, costs: true, open: () => openProjectCosts(projectId, "settings") }] : []),
+    ...(error ? [{ key: `unread:${projectId}:${error}`, title: "An account could not be read", detail: error, from: name, at: checkedAt, costs: true, open: () => openProjectCosts(projectId, "settings") }] : []),
     ...alerts.map(({ id, title, at, going }) => ({ key: `cost:${id}:${at}`, title, from: name, at, going, costs: true, open: () => openProjectCosts(projectId, "alerts", { raised: id }) })),
   ]);
 }

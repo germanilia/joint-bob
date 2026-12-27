@@ -86,11 +86,11 @@ test("a GPU machine somebody starts in one of the accounts is told within second
   app.fake.happen({ id: "gpu-start", at: since, name: "RunInstances", source: "ec2", region: HOME, user: "dana", role: "engineer", request: { instanceType: "g5.12xlarge" }, response: { instancesSet: { items: [{ instanceId: id, instanceType: "g5.12xlarge" }] } } }, build);
   const notice = page.locator(".toast");
   await notice.filter({ hasText: "engineer / dana started a GPU machine, g5.12xlarge: $7.09 an hour" }).waitFor({ timeout: 15_000 });
-  await notice.filter({ hasText: /AWS costs jumped to .*Before that: .*engineer \/ dana started a GPU machine/ }).waitFor({ timeout: 15_000 });
+  await notice.filter({ hasText: /Costs jumped to .*Before that: .*engineer \/ dana started a GPU machine/ }).waitFor({ timeout: 15_000 });
   await notice.getByRole("button", { name: "Show" }).click();
   const raised = at("aws-alerts").getByRole("listitem");
   await raised.filter({ hasText: /engineer \/ dana started a GPU machine.*told \d+ s after it happened.*joint-bob in 777788889999/ }).waitFor();
-  assert.match(await raised.filter({ hasText: "AWS costs jumped to" }).innerText(), /experiment \(g5\.12xlarge.*\) in eu-central-1 started: \+\$7\.09 an hour, by engineer \/ dana, in joint-bob in 777788889999/);
+  assert.match(await raised.filter({ hasText: "Costs jumped to" }).innerText(), /experiment \(g5\.12xlarge.*\) in eu-central-1 started: \+\$7\.09 an hour, by engineer \/ dana, in joint-bob in 777788889999/);
   await openTab(page, "overview");
   await at("aws-account-row").filter({ hasText: `${ROLE_NAME}` }).filter({ hasText: dollars(before + 7.09) }).waitFor();
 });
@@ -161,7 +161,7 @@ test("an account whose key was deleted can still be changed, and gets another ke
   await at("aws-followed-add").click();
   const choice = at("aws-choice").getByRole("group", { name: "AWS accounts to follow" }).getByRole("checkbox", { name: "New shop key" });
   assert.equal(await choice.isChecked(), false, "nothing is added without being chosen");
-  await at("aws-choice").getByText("Shop cannot be read. What you choose here for the same AWS account replaces what it gets in with").waitFor();
+  await at("aws-choice").getByText("Shop cannot be read. What you choose here for the same account replaces what it gets in with").waitFor();
   await choice.check();
   await at("aws-choice-add").click();
   await at("aws-followed-item").filter({ hasText: "New shop key (access key in Secrets)" }).waitFor(READING);

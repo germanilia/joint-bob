@@ -13,6 +13,10 @@ export function el(tag, { testid, attrs = {}, ...properties } = {}, ...children)
   return node;
 }
 
+const GLYPHS = { good: "✓", info: "i", warning: "!", serious: "!", critical: "!" };
+/** The sign of a state. The words beside it say the same, so the colour is never the only thing that does. */
+export const stateIcon = (state) => el("i", { className: "aws-state-icon", attrs: { "data-state": state, "aria-hidden": "true" } }, GLYPHS[state]);
+
 /** Charts and legends are written as markup (aws-cost-charts.js), so that a report can carry them too. */
 export const drawn = (markup) => document.adoptNode(new DOMParser().parseFromString(String(markup), "text/html").body.firstElementChild);
 
@@ -23,7 +27,7 @@ const KINDS = {
   instance: "EC2 instance", volume: "EBS volume", address: "Public IPv4 address", "nat-gateway": "NAT gateway", "vpc-endpoint": "VPC endpoint", "load-balancer": "Load balancer", database: "Database",
   cache: "ElastiCache cluster", search: "OpenSearch domain", warehouse: "Redshift cluster", kubernetes: "EKS cluster", fargate: "Fargate service", "machine-learning": "SageMaker",
 };
-/** What the AWS accounts of the board that is shown are called. */
+/** What the accounts of the board that is shown are called. */
 let called = new Map();
 export const nameAccounts = (accounts) => { called = new Map(accounts.map(({ id, name }) => [id, name])); };
 /** The name of the account something is in, where there are several to tell apart. */
@@ -33,10 +37,19 @@ export const accountWords = (ids) => new Intl.ListFormat("en").format(ids.map((i
 /** "EC2 instance, g5.2xlarge, us-east-1". */
 export const resourceWords = ({ kind, detail, region, account }) => [KINDS[kind], detail, region, accountName(account)].filter(Boolean).join(", ");
 
-export const SOURCE_NAMES = {
+/** What the accounts on a board can be of, and what each of them is called. In the settings an AWS account does not say so, and a machine with an earlier version never does. */
+export const SERVICE_NAMES = { aws: "AWS", openai: "OpenAI" };
+export const serviceOf = ({ service }) => service ?? "aws";
+/** Which account of its service it is, once it was read: the number at AWS, and what the organization is called at OpenAI. */
+export const whichAccount = (account) => serviceOf(account) === "openai" ? ["OpenAI", account.title].filter(Boolean).join(", ") : account.awsId;
+
+const SOURCE_NAMES = {
   billing: "The bill (Cost Explorer)", forecast: "AWS's forecast", detector: "AWS Cost Anomaly Detection", resources: "Running resources", prices: "Public prices", usage: "Usage (CloudWatch)", activity: "Activity (CloudTrail)",
   security: "What people and programs do (CloudTrail)", databases: "Use of the databases (CloudWatch)", guardduty: "GuardDuty",
 };
+const OPENAI_SOURCES = { billing: "The bill", usage: "What the models are used for right now", prices: "Prices on the bill", activity: "The audit log", security: "The API keys" };
+/** What a part of what is read is called. */
+export const sourceName = (account, source) => (serviceOf(account) === "openai" ? OPENAI_SOURCES : SOURCE_NAMES)[source];
 
 /** What can look suspicious, as src/aws-costs/config.ts SUSPICION_KINDS has it. */
 export const SUSPICIONS = {
@@ -136,7 +149,7 @@ export function conditionWords(condition) {
     case "anomaly": return `Unusual spending of ${dollars(condition.minUsd)} or more${not}`;
     case "suspicion": return `${{ low: "Anything suspicious", medium: "Something suspicious that is worth a look", high: "Something suspicious that is serious" }[condition.severity]}${condition.kinds.length ? `, of these kinds: ${condition.kinds.map((kind) => SUSPICIONS[kind]).join(", ")}` : ""}${not}`;
     case "resource": return `Something new runs${condition.text ? ` that matches “${condition.text}”` : ""}${condition.minUsdPerHour ? `, for ${dollars(condition.minUsdPerHour)} an hour or more` : ""}${not}`;
-    case "event": return `One of these is done in AWS${condition.actor ? ` by ${condition.actor}` : ""}${not}: ${eventsNamed(condition.names)}`;
+    case "event": return `One of these is done${condition.actor ? ` by ${condition.actor}` : ""}${not}: ${eventsNamed(condition.names)}`;
     case "question": return `The AI answers yes to: “${condition.text}”`;
   }
 }
