@@ -74,6 +74,18 @@ function moves({ goal, completed }: { goal: string; completed: { moves: string; 
   return act({ ...click("the board", 300, 768), irreversible: true });
 }
 
+// What the decision model says of the page that is learned in the scenario "tour": what a press shows, what stands side by side, what a command puts into the page,
+// which one makes a new page, how to answer the app's question about it, and whether the page has its two columns.
+function judged({ state, questions }: { state: string; questions: Record<string, { type: string; instructions: string; criteria: object }> }) {
+  const said: Record<string, string> = { press: /"control":"(?:Format|File → Page Setup…|.*(?:Show \w+|Settings…|Passwords…|Release Notes…))"/.test(state) ? "shows" : "sets", row: state.includes('"Style"') ? "sections" : "values",
+    puts: state.includes("Insert → Table") ? "thing" : "sign" };
+  return Object.fromEntries(Object.entries(questions).map(([name, { type, instructions, criteria }]) => {
+    if (type !== "choice") return [name, { noul: Number(instructions.startsWith("Has everything `goal` asks for been done?") && JSON.parse(state).completed.some((done: { label: string }) => done.label === "Two")) }];
+    const choice = said[name] ?? Object.keys(criteria).find(answer => /^File → New Page$|Delete$/.test(answer)) ?? "none";
+    return [name, { choice, confidence: 1, probabilities: { [choice]: 1 } }];
+  }));
+}
+
 // Only the model is scripted. It must find each target in the latest real AX snapshot.
 function choose({ goal, site, controls, completed, before, menus }: Snapshot) {
   const named = (kind: string, label: string) => ({ kind, label, index: controls.find(c => c.label === label && c.actions.includes(kind))?.index ?? -1 });
@@ -84,6 +96,15 @@ function choose({ goal, site, controls, completed, before, menus }: Snapshot) {
     if (!completed.length) return { kind: "command", value: "Shapes: Square" };
     assert.match(completed[0].problem!, /greyed out/);
     return { kind: "blocked", reply: "Nothing is selected to draw a square around." };
+  }
+  if (goal.includes("in two columns")) {
+    if (completed.length) return completed.length > 1 ? { kind: "done", reply: "Verified" } : named("press", "Two");
+    // Nothing of it is in view, and the tour showed where it is.
+    assert(!controls.some(c => c.label === "Columns"), "The panel is open already");
+    const far = menus!.slice(menus!.indexOf("Not in view:") + 1), ways = far.flatMap(line => { const [name, ...rest] = line.split(": "); return rest.join(": ").split("; ").map(way => name + " → " + way); });
+    for (const way of ["Format → Text", "Format → Text → Columns", "Format → Text → Indent", "Format → Style → Border kind → Thin", "Format → Table → Rows", "File → Page Setup… → Paper size → A5", "View → Show Ruler → Ruler unit"]) assert(ways.includes(way), way + " is not offered: " + ways);
+    assert(!ways.some(way => /Border kind$/.test(way) && !way.includes("Style") || /Cancel|OK/.test(way)), "Offered as well: " + ways);
+    return { kind: "command", value: "Format → Text → Columns" };
   }
   if (goal.includes("pack the marked parcels")) {
     if (!completed.length) return { kind: "command", value: "Parcels → Pack Together" };
@@ -438,10 +459,11 @@ async function checkWorkbooks(stdout: string) {
   assert.equal(masterHistory(session.sessionId)[0].result, "Ten rows");
 }
 
-// What the window test goes through, in two groups that run side by side.
+// What the window test goes through, in groups that run side by side. In the last one Bob learns an app, which takes a decision model and a folder of its own for what he learns.
 const groups = [
   ["copies", "stream", "form", "flows", "commands", "row", "names", "list", "several", "ways", "clock", "sliders", "week"],
   ["keys", "people", "calendar", "painted", "dictation", "editor", "press", "busy", "field", "sections", "settings", "page", "browser"],
+  ["tour"],
 ];
 // How many actions were done at each question to the model. Four actions take one decision and a look at the result. A control that changed takes one more.
 const decisions: Record<string, Record<string, number[]>> = {
@@ -456,6 +478,7 @@ const decisions: Record<string, Record<string, number[]>> = {
   clock: { "stop the clock": [0, 1] },
   sliders: { "leave after ten": [0, 2] },
   week: { "accept the Sail repair": [0, 1, 2] },
+  tour: { "in two columns": [0, 1, 2] },
 };
 
 // The test answers the accessibility calls itself: its window is never seen and takes no key from the person at the Mac. JOINT_BOB_TEST_SCREEN=1 sends them
@@ -469,8 +492,15 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
     const binary = join(contents, "MacOS", "Workflow");
     const original = masterSettings();
     const calls: Snapshot[] = [];
+    let unanswered = 0;
     const server = createServer(async (req, res) => {
       const body = JSON.parse(await text(req));
+      if (body.questions) {
+        // Once it gives no answer to what the app asks about Bob's page.
+        if (body.state.includes('"words"') && !unanswered++) { res.statusCode = 503; res.end(); return; }
+        res.end(JSON.stringify({ answers: judged(body) }));
+        return;
+      }
       if (body.messages[0].content.includes("Bring up Notes followed by Calendar")) {
         res.setHeader("Content-Type", "application/x-ndjson");
         res.write(JSON.stringify({ message: { content: '{"step":{"kind":"open","target":"Notes"}}\n' } }) + "\n");
@@ -537,8 +567,10 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
     try {
       const address = server.address();
       assert(address && typeof address !== "string");
-      const planner = { provider: "ollama", model: "fixture", endpoint: "http://127.0.0.1:" + address.port };
+      const endpoint = "http://127.0.0.1:" + address.port, planner = { provider: "ollama", model: "fixture", endpoint }, learning = join(dir, "learning");
       saveMasterSettings(masterSettingsSchema.parse({ planner }));
+      const learns = promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", 'import { masterSettingsSchema, saveMasterSettings } from "./src/bob-master/core.ts"; saveMasterSettings(masterSettingsSchema.parse(' +
+        JSON.stringify({ planner, decision: { provider: "jev" } }) + "));"], { env: { ...process.env, JOINT_BOB_DATA_DIR: learning } });
       await mkdir(join(contents, "MacOS"), { recursive: true });
       await writeFile(join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
         <plist version="1.0"><dict>
@@ -547,14 +579,19 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         <key>CFBundleIdentifier</key><string>org.fixture.workflow-${process.pid}</string>
         <key>CFBundlePackageType</key><string>APPL</string>
         </dict></plist>`);
-      const files = ["Desktop", "BrowserTab", "BrowserPage", "LinkWorkbook", "Bridge", "Learning", "Interaction", "Visual", "Moves", "Sight", "Drawing", "Dictation", "MacActions", "MacControls", "MacSettings", "Voice"];
+      const files = ["Desktop", "BrowserTab", "BrowserPage", "LinkWorkbook", "Bridge", "Learning", "Interaction", "Tour", "Visual", "Moves", "Sight", "Drawing", "Dictation", "MacActions", "MacControls", "MacSettings", "Voice"];
       await promisify(execFile)("xcrun", ["swiftc", "-swift-version", "5", "-parse-as-library", "-o", binary,
         ...files.map(f => "scripts/bob-master/" + f + ".swift"), "test/bob-master-mac.swift", ...(onScreen ? [] : ["test/bob-master-mac-in-process.swift", "-D", "IN_PROCESS"])]);
       // A group takes about eighty seconds, and longer on a Mac that is doing other work. Only one window at a time can have the keyboard.
-      const go = async (scenarios: string[]) => (await promisify(execFile)(binary, [process.execPath, resolve("src/bob-master/cli.ts"), resolveDataDirectory(), ...scenarios],
-        { timeout: 400_000, env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import tsx"].filter(Boolean).join(" ") } })
-        .catch(error => { throw new Error(error.stdout + error.message + (error.killed ? " (fixture timed out)" : "")); })).stdout;
-      const all = groups.flat(), stdout = (await Promise.all((chosen ? [chosen] : onScreen ? [all] : groups).map(go))).join("");
+      const go = async (scenarios: string[]) => (await promisify(execFile)(binary, [process.execPath, resolve("src/bob-master/cli.ts"), scenarios.includes("tour") ? learning : resolveDataDirectory(), ...scenarios],
+        { timeout: 400_000, env: { ...process.env, JOINT_BOB_TYPESAFE_ENDPOINT: endpoint, TYPESAFE_API_KEY: "test", NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import tsx"].filter(Boolean).join(" ") } })
+        .catch(error => { throw new Error(error.stdout + error.stderr + error.message + (error.killed ? " (fixture timed out)" : "")); })).stdout;
+      await learns;
+      const all = groups.flat(), going = groups.map(group => group.filter(scenario => !chosen || chosen.includes(scenario))).filter(group => group.length);
+      for (const scenario of chosen ?? []) assert.ok(all.includes(scenario), "There is no scenario " + scenario);
+      let stdout = "";
+      if (onScreen) for (const group of going) stdout += await go(group);
+      else stdout = (await Promise.all(going.map(go))).join("");
       for (const scenario of chosen ?? all) {
         assert.match(stdout, new RegExp("^Verified " + scenario + " in ", "m"));
         for (const [words, done] of Object.entries(decisions[scenario] ?? {})) assert.deepEqual(calls.filter(c => c.goal.includes(words)).map(c => c.completed.length), done, scenario + ": " + words);

@@ -10,6 +10,7 @@ import { decideInteraction, interactionSchema, plannerKey } from "../src/bob-mas
 import { forgetLearned, learnedPlaces } from "../src/bob-master/learned.js";
 import { commandIn, menuLines } from "../src/bob-master/menus.js";
 import { learnPlace, learnPlaces, listPlaces, notesFor, placesRoot, readPlace, savePlace, unfit, workSchema, type Work } from "../src/bob-master/places.js";
+import { keepRooms } from "../src/bob-master/rooms.js";
 
 const settings = masterSettingsSchema.parse({ planner: { provider: "ollama", model: "fixture" }, allowAllApps: true });
 const shed = "com.example.paint-shed", at = "2026-12-01T10:00:00.000Z";
@@ -195,6 +196,13 @@ test("what Bob learned is listed by app and website, and goes one by one or with
   assert.deepEqual(learnedPlaces()[1]!.notes.map(({ id }) => id), ["b"]);
   forgetLearned(shed, paint!.flows[0]!.id);
   assert.deepEqual([learnedPlaces()[1]!.flows, learnedPlaces()[0]!.flows.length], [[], 1]);
+  // Where its controls are stands beside them, panel by panel.
+  const format = { role: "AXButton", label: "Format" }, text = { role: "AXRadioButton", label: "Text" };
+  keepRooms(shed, "Paint Shed", [{ through: [format, text], holds: [{ role: "AXTextField", label: "Columns" }, { role: "AXButton", label: "Bold" }] }, { through: [format], holds: [text] }]);
+  const rooms = learnedPlaces()[1]!.rooms;
+  assert.deepEqual(rooms.map(({ text }) => text), ["Format → Text: Columns, Bold", "Format: Text"]);
+  forgetLearned(shed, rooms[0]!.id);
+  assert.deepEqual([learnedPlaces()[1]!.rooms.map(({ text }) => text), learnedPlaces()[1]!.notes.length], [["Format: Text"], 1]);
   for (const place of [shed, "boats.example"]) forgetLearned(place);
   assert.deepEqual(learnedPlaces(), []);
 });

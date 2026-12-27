@@ -68,6 +68,8 @@ struct Step: Codable, Equatable {
     var people: [String]? = nil
     // All the person wants is a search, and it is typed. What is left is to make the app look everywhere they mean.
     var everywhere: Bool? = nil
+    // With "menu": the way to a place in the app that Bob knows and that no menu has.
+    var way: Way? = nil
 
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
@@ -452,7 +454,7 @@ struct Step: Codable, Equatable {
         if kind == "dictate" { return "Writing it down…" }
         let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent ?? target
         if kind == "exportLinks" { return "Taking the links to \(app)…" }
-        if kind == "menu" { return "Choosing \(control ?? "a menu command") in \(app)…" }
+        if kind == "menu" { return "\(way == nil ? "Choosing" : "Going to") \(control ?? "a menu command") in \(app)…" }
         if kind == "calendar" { return "Turning the calendar in \(app)…" }
         if kind == "keys" { return "Pressing \(Self.shortcutName(value ?? "")) in \(app)…" }
         if kind == "type" { return "Typing in \(app)…" }
@@ -462,6 +464,7 @@ struct Step: Codable, Equatable {
                     "previous": "Going back a track…"][value ?? ""] ?? "Pressing play or pause…"
         }
         if kind == "scroll" { return "Scrolling in \(app)…" }
+        if kind == "learn" { return "Learning \(app)…" }
         return "Working in \(app)…"
     }
 }
@@ -507,6 +510,8 @@ struct AppUnreadable: LocalizedError {
 // focus. Nothing was changed, so Bob can go on in the app's own window.
 struct FlowUnavailable: LocalizedError {
     let why: String
+    // Bob came to the place he knew, and what is left there is work in the window.
+    var reached = false
     var errorDescription: String? { why }
 }
 
@@ -663,6 +668,8 @@ struct Part {
     var sight: Sight?
     // The planner reads a picture of the window with each decision.
     var pictures = false
+    // On a tour of an app Bob types nothing, so a field for a password is passed by and nobody signs in.
+    var touring = false
     // The app that the last step left in front. A step done beside work in a window can put it over the app of that work.
     static var leftInFront: pid_t?
     // Lets clicks through Bob's own panel to what lies below it, or no longer.
@@ -772,6 +779,7 @@ struct Part {
         case "press", "set", "expect":
             return try await accessibility(step, approve: approve)
         case "menu":
+            if let way = step.way { return try await go(way, for: step) }
             return try await chooseMenu(step, approve: approve)
         case "calendar":
             return try await showCalendar(step, approve: approve)

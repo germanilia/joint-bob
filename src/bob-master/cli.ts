@@ -16,6 +16,7 @@ import { goneOn, locate } from "./driver.js";
 import { drawSchema } from "./drawing.js";
 import { onWait } from "./output.js";
 import { learnPlaces, workSchema } from "./places.js";
+import { learnRooms } from "./rooms.js";
 import { randomUUID } from "node:crypto";
 
 // Without this every model seems to be down on a slow network, and no request gets a plan.
@@ -54,7 +55,9 @@ const inputSchema = z.discriminatedUnion("op", [
     // From a Mac app that writes down what the person dictates: the field the last words went into, the end of its text, and whether the person has said all of them.
     writing: z.strictObject({ field: z.enum(dictatedFields).optional(), text: z.string().max(400).optional(), ended: z.boolean().optional() }).optional(),
     // The first day of the week, 1 for Sunday, from a Mac app that can turn a calendar to a day.
-    weekStart: z.int().min(1).max(7).optional() }),
+    weekStart: z.int().min(1).max(7).optional(),
+    // From a Mac app that goes by itself to a control behind others.
+    goes: z.boolean().optional() }),
   drawSchema,
   z.strictObject({ op: z.literal("remember"), text: z.string().trim().min(1).max(160), steps: masterStepsSchema }),
 ]);
@@ -136,6 +139,11 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
           .catch(error => ({ notLearned: error instanceof Error ? error.message : String(error) })) : {};
       // A request that failed shows as well how an app works.
       const noting = !testing && settings.learnFlows && input.work ? learnPlaces(input.work, said, settings, undefined, signal) : undefined;
+      if (!testing && settings.learnFlows && input.work && settings.decision.provider === "jev") {
+        const { askJev } = await import("./providers.js");
+        await learnRooms(input.work, (state, questions) => askJev(settings.decision, state, questions, AbortSignal.any([signal, AbortSignal.timeout(3_000)])))
+          .catch(error => { console.error("Could not keep where things are: " + (error instanceof Error ? error.message : String(error))); });
+      }
       const { rest, asked } = toRemember(said);
       // What the model makes of an ordinary task can be unfit to keep. The person asked for nothing there and is told nothing.
       const memory = await reviewMemory(rest, settings, undefined, signal, asked)
@@ -219,7 +227,7 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
     catch (error) { route.push((error as Error).message); }
     const { apps, open, have, systemApps, named } = ownApps(input, preferences);
     const known = [...(apps ?? []), ...(open ?? [])];
-    const mac = { preferences, unfinished: input.unfinished, heldLinks: input.heldLinks, front: input.front, named, systemApps, open, browser: input.browser, site: input.site, have, bobPage: input.bobPage, linked: input.linked, writing: input.rest === undefined ? input.writing : undefined, weekStart: input.weekStart, drawn: input.drawn && { parts: input.drawn, last: input.drewLast === true }, ahead: input.probe && input.ahead, early: !input.probe && input.ahead, rules: input.probe && !input.ahead };
+    const mac = { preferences, unfinished: input.unfinished, heldLinks: input.heldLinks, front: input.front, named, systemApps, open, browser: input.browser, site: input.site, have, bobPage: input.bobPage, linked: input.linked, writing: input.rest === undefined ? input.writing : undefined, weekStart: input.weekStart, goes: input.goes, drawn: input.drawn && { parts: input.drawn, last: input.drewLast === true }, ahead: input.probe && input.ahead, early: !input.probe && input.ahead, rules: input.probe && !input.ahead };
     // A line to the planning model takes half a second to open, and until it is asked something it costs nothing.
     if (serveMode && input.probe) await warmLine("plan");
     // A probe asks while the person may still be speaking. The built-in rules answer it, and Jev when the probe is one

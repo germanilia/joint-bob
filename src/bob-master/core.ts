@@ -10,6 +10,7 @@ import { GOOGLE_REALTIME_MODELS } from "./google-realtime.js";
 import { calendarRequest, periodIn, periodOf, today, type Period } from "./calendar.js";
 import { dictatedFields, dictation, sendsNow, withEnd } from "./dictation.js";
 import { drawingCommand, shows, type Drawn } from "./drawing-commands.js";
+import { waysFrom, waySchema, wayTo } from "./rooms.js";
 import { answersLast, closedLast, closes, dropsNothing, titled, windowCommands } from "./window-commands.js";
 import { undatedSearch } from "./way.js";
 import type { askPlanner, rankCandidates, ProviderConfig } from "./providers.js";
@@ -78,6 +79,8 @@ const stepSchema = z.discriminatedUnion("kind", [
     limit: z.int().min(1).max(50).optional(), goal: z.string().trim().min(1).max(6000) }),
   z.strictObject({ kind: z.literal("readWindow"), target: bundleId }),
   z.strictObject({ kind: z.literal("guide"), target: bundleId, goal: desktopTaskSchema.shape.goal }),
+  // Bob learns an app by opening its panels, menus and boxes one after the other (`tour.ts`).
+  z.strictObject({ kind: z.literal("learn"), target: bundleId }),
   z.strictObject({ kind: z.literal("overlay"), target: z.literal("screen"), value: z.string().trim().min(1).max(240) }),
   // A drawing over everything on the screen. "picture": it is about something to be seen there, so the model gets a picture of the screen.
   z.strictObject({ kind: z.literal("draw"), target: z.enum(["screen", "picture"]), value: z.string().trim().min(1).max(6000) }),
@@ -98,8 +101,9 @@ const stepSchema = z.discriminatedUnion("kind", [
   // flow may name more paths in `options`, where the first one the app has counts, a shortcut in `value` to press
   // when it has none of them, `stay` for a command that leaves the app where it is, behind the others, and in
   // `ifMissing` what to say when the app has neither right now.
+  // `way`: `control` names what comes into view only behind other controls, which Bob knows from an earlier time in that app.
   z.strictObject({ kind: z.literal("menu"), target: bundleId, control: menuPath, options: z.array(menuPath).max(7).optional(),
-    value: chord.optional(), stay: z.boolean().optional(), ifMissing: label.optional() }),
+    value: chord.optional(), stay: z.boolean().optional(), ifMissing: label.optional(), way: waySchema.optional() }),
   // The other steps of a built-in flow. Only the flows that ship with Bob make them, never a model: a shortcut, text
   // for the field that the command in `control` puts the keyboard focus in, a link the app opens itself, and the
   // keys that play, pause and skip whatever is playing.
@@ -826,6 +830,18 @@ function lookedFor(text: string) {
   return where && what && (!dated.test(what) || undatedSearch(what)) ? { where: normalize(where).replace(/^(?:inbox|mailbox)$/, "email"), what } : undefined;
 }
 
+// Bob does not look around in an app that keeps the person's passwords.
+export const keepsPasswords = /\b(?:1password|bitwarden|dashlane|enpass|keepass\w*|keychain access|lastpass|nordpass|passwords|proton pass)\b/i;
+
+// "Learn this app", "learn how to use Keynote": a tour of it. An app counts by its whole name alone, since "learn Spanish" asks for something else.
+function lesson(text: string, apps: DesktopApps): Plan | undefined {
+  const asked = /^(?:learn|study|get to know)(?: how to use| to use| how)? (?:(this) (?:app|application|program|site|website)|(?:the )?(.+?)(?: app(?:lication)?)?)(?: works)?$/i.exec(text);
+  const app = asked && apps.find(app => asked[1] ? app.active : called(app).includes(normalize(asked[2]!)));
+  if (!app) return;
+  if (app.browser) return { reply: "I learn a website while I work on it. A tour is for the other apps." };
+  return keepsPasswords.test(app.name) ? { reply: app.name + " keeps your passwords, so I do not look around in it." } : { steps: [{ kind: "learn", target: app.id }] };
+}
+
 // Someone who told Bob which calendar, mail or notes app they use means that one by "the calendar", not the app of macOS that
 // is called so. The one of macOS counts when it is in front, or when the words say whose it is.
 export function ownApps<Told extends { text: string; apps?: DesktopApps } & Pick<MacState, "front" | "open" | "have" | "systemApps" | "named">>(told: Told, preferences: Preference[] = []): Told {
@@ -1383,6 +1399,8 @@ export interface MacState {
   drawn?: Drawn;
   // The first day of the week on this Mac, 1 for Sunday. A Mac app that cannot turn a calendar to a day says nothing of it.
   weekStart?: number;
+  // The Mac app goes by itself to a control behind others (`rooms.ts`).
+  goes?: boolean;
 }
 
 // Jev's part of a request. It may pick among the apps this request is about and the ones that come with macOS.
@@ -1899,6 +1917,8 @@ export async function resolveMasterRequest(
     const goal = askedBefore(history) + "\nThe person then said: " + request.trim();
     return via("An answer to the question before", { request: goal, steps: [{ kind: "operate", target: asking.id, goal, answered: true }] });
   }
+  const learns = lesson(text, places.apps);
+  if (learns) return via("A tour of an app, by the wording", config.learnFlows ? learns : { reply: "Learning is off. Turn it on in Settings → Bob Master → What Bob has learned." });
   const calendar = calendarPlan(text, places);
   if (calendar) return via("A part of the calendar, by the wording", calendar);
   const windows = windowsIn(request);
@@ -2612,9 +2632,11 @@ export async function resolveMasterRequest(
     let shown = false, over = false, remark = false, late = false;
     // Words after such a command go on from it: "and centre it", "undo that".
     const chose = open && lastApp === front?.id && /^Chose .+ in .+\.$/.test(outcome!.text) ? { request: earlier!.text.slice(0, 600), outcome: outcome!.text } : undefined;
+    // What Bob knows of the app's panels, tabs and boxes stands beside the commands.
+    const ways = menu && front && mac.goes && config.learnFlows ? waysFrom(front.id, menu) : new Map<string, never>();
     const inMenus = menu && front && !front.browser && front.id !== places.settings && place?.id === front.id && !namesAnotherApp(front.id)
       && !/\b(?:the|this|my) (?:mac|computer)\b/i.test(text)
-      ? menuCommandFor(inPlace, front.name, menu, ask, chose).catch(() => undefined) : undefined;
+      ? menuCommandFor(inPlace, front.name, [...menu, ...ways.keys()], ask, chose).catch(() => undefined) : undefined;
     // The flow every app has for that command acts on what is selected, and the person named something else: "make the word harbour bold".
     const commandName = (path: string) => path.split(" → ").at(-1)!.toLowerCase();
     const same = (step: Step, command: string) => step.kind === "menu" && [step.control, ...(step.options ?? [])].some(path => commandName(path) === commandName(command));
@@ -2660,11 +2682,17 @@ export async function resolveMasterRequest(
     const ownFlow = drove.finished && (relearned !== undefined || picked !== undefined && !(picked as FlowMatch).anyApp);
     const inMenu = ownFlow || leans && !chose || learnedThere(front?.id ?? "") ? undefined : await inMenus;
     const work = { kind: "operate" as const, target: front?.id ?? "", goal: leans ? askedBefore(history) + "\nThe person then said: " + text : text };
-    if (inMenu && !inMenu.fits && config.planner.provider !== "local" && drove.steps.some(step => same(step, inMenu.command))) {
+    const way = inMenu && ways.get(inMenu.command), plans = config.planner.provider !== "local";
+    // Bob goes straight to the panel it knows. What is still to do there follows in the window, with that place in view.
+    if (inMenu && way) {
+      const go = { kind: "menu" as const, target: front!.id, control: inMenu.command, way: wayTo(way) }, all = inMenu.fits && go.way.press;
+      if (all || plans) return via("A place in " + front!.name + " that Bob knows, chosen by Jev", { steps: all ? [go] : appWork([go, work], text, places, writes).steps, ...(plans ? { fallback: work } : {}) });
+    }
+    if (inMenu && !inMenu.fits && plans && drove.steps.some(step => same(step, inMenu.command))) {
       return via("Work inside " + front!.name + ": “" + inMenu.command.split(" → ").at(-1) + "” is not all of it", appWork([work], text, places, writes));
     }
     if (inMenu?.fits) {
-      const plans = config.planner.provider !== "local", command = { kind: "menu" as const, target: front!.id, control: inMenu.command };
+      const command = { kind: "menu" as const, target: front!.id, control: inMenu.command };
       return via("A command in the menus of " + front!.name + ", chosen by Jev",
         { steps: inMenu.opensBox && plans ? appWork([command, work], text, places, writes).steps : [command], ...(plans ? { fallback: work } : {}) });
     }

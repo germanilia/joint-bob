@@ -283,6 +283,8 @@ JOINT_BOB_TEST_SCREEN=1 npm run test:file -- test/bob-master-mac.test.ts
 ```
 
 The second form runs only the scenarios it names; `verify` in `test/bob-master-mac.swift` lists them. The
+scenarios run in three groups side by side, each in a process of its own. `tour` has a group to itself, with a
+stand-in for the decision model and a data folder of its own, because Bob learns the test window there. The
 third sends the calls through macOS, as in real use. Its window comes forward and takes the keyboard for a
 few minutes, so run it only while nobody uses that Mac. Do that before a release that changes how Bob
 Master reads a window or sends keys and clicks.

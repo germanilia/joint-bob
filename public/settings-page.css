@@ -872,7 +872,12 @@ dialog:not(#settingsDialog) .settings-section-head { display: none; }
 #settingsPanel-bob-master label.master-checkbox > input { flex: none; width: auto; margin: 0; }
 #settingsPanel-bob-master fieldset > button { justify-self: start; }
 #master-workflows, #master-allowed-apps { width: 100%; font-family: monospace; }
+.master-teach:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .3rem .65rem; }
+.master-teach > label { display: grid; gap: .3rem; min-width: 0; }
+.master-teach > p { grid-column: 1 / -1; }
+#master-learn-status:empty { display: none; }
 #master-learned { display: grid; gap: .25rem; }
+#master-learned details details { margin: .25rem 0 .85rem; }
 #master-learned ul { display: grid; gap: .35rem; margin: .25rem 0 .85rem; padding: 0; list-style: none; }
 #master-learned li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 #master-learned li > span { min-width: 0; overflow-wrap: anywhere; }

@@ -144,6 +144,8 @@ struct StoppedWork {
     }
     // How often the person has taken over from Bob. What Bob had decided before is decided anew.
     private var takeovers = 0
+    // Bob is on a tour of an app. `windingUp`: the person stopped it, and he closes what he opened there before anything else goes on.
+    private var touring = false, windingUp = false
     @Published var pending: Step?
     @Published var voiceEnabled = false
     @Published var workflowName = ""
@@ -425,6 +427,14 @@ struct StoppedWork {
         turn = Task { await handle(text, planned: planned, thought: thought, early: work, carrying: stopped) }
     }
 
+    // The person chose the app in Settings. Work in progress ends first.
+    func learn(_ app: String) {
+        let request = "Learn " + app
+        guard turn == nil else { later = request; return }
+        draft = request
+        send()
+    }
+
     // `beside` is for what Bob does while work in a window waits: it must not wait with it. `work` is what he did for the same words
     // while they were being said.
     private func desktop(_ config: MasterConfig?, beside: Bool = false, for work: EarlyWork? = nil) -> Desktop {
@@ -596,7 +606,8 @@ struct StoppedWork {
     func mouseTakeover() {
         guard busy, inWindow, pending == nil, pauseReason == nil else { return }
         takeovers += 1
-        pauseReason = "Mouse control is yours. Resume when ready."
+        // A tour ends there by itself, and leaves the Mac to the person.
+        if !touring { pauseReason = "Mouse control is yours. Resume when ready." }
     }
 
     func resumeAutomation() { pauseReason = nil }
@@ -606,7 +617,7 @@ struct StoppedWork {
     // Check the whole plan before launching a search. A previous release's grant can be stale.
     func prepareAccess(_ steps: [Step]) async throws {
         guard steps.contains(where: {
-            ["exportLinks", "guide", "inspect", "visibleInbox", "press", "set", "expect", "menu", "keys", "type", "media", "scroll", "window", "calendar", "dictate"].contains($0.kind) ||
+            ["exportLinks", "guide", "inspect", "visibleInbox", "press", "set", "expect", "menu", "keys", "type", "media", "scroll", "window", "calendar", "dictate", "learn"].contains($0.kind) ||
             ($0.kind == "browser" && $0.goal != nil)
         }) else { return }
         try await checkpoint(false)
@@ -633,7 +644,7 @@ struct StoppedWork {
             pauseReason = "Sign in directly in the app, then resume. Keep passwords out of Bob."
         }
         let paused = pauseReason != nil
-        while pauseReason != nil || onHold { try await Task.sleep(for: .milliseconds(80)) }
+        while pauseReason != nil || onHold || windingUp { try await Task.sleep(for: .milliseconds(80)) }
         try Task.checkCancellation()
         return paused
     }
@@ -855,7 +866,7 @@ struct StoppedWork {
                                                      before: before, after: rest.map(\.outline), usedLater: rest.contains { $0.kind == "operate" },
                                                      editor: start, mail: start != nil && response.mail == true, overText: response.overText == true,
                                                      typed: previous?.kind == "type" && previous?.target == task.target ? previous?.value : nil,
-                                                     chose: previous?.kind == "menu" && previous?.target == task.target ? previous?.control : nil,
+                                                     chose: previous?.kind == "menu" && previous?.target == task.target ? previous : nil,
                                                      bridge: bridge, approve: approve, hold: {
                                                          self.taken = $0
                                                          self.holding = Desktop.together($0)
@@ -892,6 +903,12 @@ struct StoppedWork {
             // The app does not offer what a built-in flow uses, or the command Jev found is switched off, and nothing was changed: Bob does the
             // request in the app's window, as it would without them. The question comes before that work starts.
             func inWindowInstead(of step: Step, _ missing: Error) async throws -> (String, Step) {
+                // A place that was not where Bob knew it is forgotten after some tries.
+                if let way = step.way, (missing as? FlowUnavailable)?.reached != true {
+                    var log = WorkLog(goal: asked)
+                    log.add(.init(kind: "go", label: step.control ?? "", changed: false), by: way, in: (step.target, Desktop.running(step.target)?.localizedName ?? step.target))
+                    worked += log.works
+                }
                 let turned = step.kind == "calendar" ? Step(kind: "operate", target: step.target, control: nil, value: nil, ifMissing: nil, goal: asked) : nil
                 guard let task = response.fallback ?? turned, response.config?.planner != nil else { throw missing }
                 if !kinds.isEmpty, !commits {
@@ -994,6 +1011,10 @@ struct StoppedWork {
                             : "Took \(chosen.count) links from the page.")
                         lines += missing
                     }
+                } else if step.kind == "learn" {
+                    touring = true
+                    defer { (touring, windingUp) = (false, false) }
+                    lines.append(try await Tour.run(step.target, on: desktop, config: response.config, bridge: bridge) { [weak self] in self?.status = $0 })
                 } else if step.kind == "overlay", let message = step.value {
                     guide.show(nil, title: "Bob Master", text: message)
                     lines.append(message)
@@ -1057,7 +1078,7 @@ struct StoppedWork {
                 throw MasterError(failures.joined(separator: " "))
             }
             if let last = steps.last {
-                lastRun = last.kind == "exportLinks" && steps.first?.kind != "browser" ? [] : steps
+                lastRun = last.kind == "learn" || last.kind == "exportLinks" && steps.first?.kind != "browser" ? [] : steps
                 lastApp = ["operate", "guide", "menu", "keys", "type", "link", "scroll", "calendar", "dictate"].contains(last.kind) ? last.target : workedIn
                 drewLast = last.draws
             }
@@ -1256,6 +1277,7 @@ struct StoppedWork {
         if let pending { flow.note("ask", pending.approvalQuestion, detail: "Stopped before an answer", since: askedAt, failed: true) }
         pauseReason = nil
         inWindow = false
+        windingUp = touring
         working = nil
         carried = nil
         // What happens from here leads up to the next request.
@@ -1976,6 +1998,7 @@ struct StoppedWork {
         request.drawn = drawing.parts.isEmpty && !pens.isEmpty ? ["drawing"] : drawing.parts.map(\.name)
         request.drewLast = drewLast
         request.weekStart = Calendar.current.firstWeekday
+        request.goes = true
         // As it was when these words began: what they brought already is no part of it.
         work.writing = work.writing ?? dictation.going(on: desktop(config), in: NSWorkspace.shared.menuBarOwningApplication?.bundleIdentifier)
         request.writing = work.writing
@@ -3285,6 +3308,18 @@ struct StoppedWork {
         register(["ctrl+option+b", "ctrl+option+m", "ctrl+option+escape"])
         if shown { show() } else { model.refresh() }
         model.showMissingPermissions()
+        learnFromSettings()
+    }
+
+    // Joint Bob writes down which app the person wants him to learn, and opens this one.
+    private func learnFromSettings() {
+        let order = statusFile.deletingLastPathComponent().appendingPathComponent("bob-master-learn.json")
+        guard let data = try? Data(contentsOf: order) else { return }
+        do {
+            try FileManager.default.removeItem(at: order)
+            guard let app = try JSONDecoder().decode([String: String].self, from: data)["app"] else { return }
+            model.learn(app)
+        } catch { NSLog("Could not read which app to learn: %@", error.localizedDescription) }
     }
 
     private func register(_ chords: [String]) {
@@ -3358,6 +3393,7 @@ struct StoppedWork {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         show()
+        learnFromSettings()
         return true
     }
 
@@ -4503,7 +4539,7 @@ struct StoppedWork {
                      listed("File → Import…", "dispatch:"), listed("File → Print…", "dispatch:", shortcut: true),
                      listed("Safari → Clear History…", "clearHistory:"), listed("History → Clear History…", "clearHistory:"),
                      listed("Window → Halves", ""), listed("Window → Quarters", "")]
-        precondition(Desktop.commands(menus) == ["File → New Tab", "Window → Pin Tab", "File → Import…", "File → Print…",
+        precondition(Desktop.commands(menus).map(\.path) == ["File → New Tab", "Window → Pin Tab", "File → Import…", "File → Print…",
                                                  "Safari → Clear History…", "History → Clear History…", "Window → Halves", "Window → Quarters"],
                      "A list of pages was read as commands")
         let send = Step(kind: "press", target: "com.test", control: "AXButton · Send", value: nil, ifMissing: nil)

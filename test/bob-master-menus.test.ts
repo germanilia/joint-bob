@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { masterSettingsSchema, resolveMasterRequest, type Step } from "../src/bob-master/core.js";
 import { menuCommandFor, type AskJev } from "../src/bob-master/driver.js";
 import { sameCommandQuestion, wholeCommandQuestion } from "../src/bob-master/driver-questions.js";
+import { savePlace } from "../src/bob-master/places.js";
+import { keepRooms } from "../src/bob-master/rooms.js";
 
 // Jev as a script. `picks` is the command it takes from the menus and `sure` its share, `fits` what it says about that command alone. `other` holds the
 // answers to the questions the planner asks beside it, and an action is finished after its first step.
@@ -76,12 +78,12 @@ const settings = masterSettingsSchema.parse({ planner: { provider: "ollama", mod
 const shed = { id: "com.example.page-shed", name: "Page Shed", active: true }, notes = { id: "com.apple.Notes", name: "Notes", active: false };
 const safari = { id: "com.apple.Safari", name: "Safari", active: false, browser: true };
 type History = { role: "user" | "assistant"; text: string }[];
-type Before = { history?: History; lastApp?: string; memory?: Parameters<typeof resolveMasterRequest>[10] };
-async function plan(text: string, script: Script, { history = [], lastApp, memory = [] }: Before = {}, front = shed) {
+type Before = { history?: History; lastApp?: string; memory?: Parameters<typeof resolveMasterRequest>[10]; goes?: boolean };
+async function plan(text: string, script: Script, { history = [], lastApp, memory = [], goes }: Before = {}, front = shed, own = settings) {
   const { ask, asked, inMenus } = jev(script), early: Step[] = [], route: string[] = [];
-  const apps = [shed, notes, safari].map(app => ({ ...app, active: app.id === front.id }));
-  const result = await resolveMasterRequest(text, settings, history, { rank: async () => undefined, jev: ask, plan: async () => ({ reply: "the planning model" }) }, undefined, undefined,
-    apps, lastApp, undefined, step => early.push(step), memory, name => route.push(name), menu, { front: front.name, browser: safari.id, have: apps, open: apps });
+  const apps = [shed, notes, safari].map(app => app.id === front.id ? { ...front, active: true } : { ...app, active: false });
+  const result = await resolveMasterRequest(text, own, history, { rank: async () => undefined, jev: ask, plan: async () => ({ reply: "the planning model" }) }, undefined, undefined,
+    apps, lastApp, undefined, step => early.push(step), memory, name => route.push(name), menu, { front: front.name, browser: safari.id, have: apps, open: apps, goes });
   return { ...result, early, route: route.at(-1), asked, inMenus };
 }
 const work = (goal: string) => ({ kind: "operate", target: shed.id, goal }), choose = (control: string) => ({ kind: "menu", target: shed.id, control });
@@ -96,6 +98,33 @@ test("a request in an app nobody told Bob about runs the command of its menus", 
   assert.deepEqual((await plan("this one is for Lena", { picks: "Card → Assign To…" })).steps, [choose("Card → Assign To…"), work("this one is for Lena")]);
   // Work in the window, when no command does all of it.
   assert.equal((await plan("turn the second word into capitals", {})).reply, "the planning model");
+});
+
+test("a request for something behind a panel that Bob knows goes there at once", async () => {
+  const format = { role: "AXButton", label: "Format" }, text = { role: "AXRadioButton", label: "Text" }, columns = { role: "AXTextField", label: "Columns" }, left = { role: "AXButton", label: "Align Left" };
+  keepRooms(shed.id, shed.name, [{ through: [format, text], holds: [columns, left] }]);
+  const go = (parts: object[], press: boolean) => ({ ...choose(parts.map(part => (part as typeof left).label).join(" → ")), way: { parts, press } });
+  // A button at its end is all of it. Should it not be there this time, the work goes on in the window.
+  const aligned = await plan("line this up on the left", { picks: "Format → Text → Align Left" }, { goes: true });
+  assert.deepEqual([aligned.steps, aligned.fallback], [[go([format, text, left], true)], work("line this up on the left")]);
+  assert.equal(aligned.route, "A place in Page Shed that Bob knows, chosen by Jev");
+  // A field comes into view, and what goes into it follows. So does the rest of a request that the button is only a part of.
+  assert.deepEqual((await plan("two columns for this", { picks: "Format → Text → Columns" }, { goes: true })).steps, [go([format, text, columns], false), work("two columns for this")]);
+  assert.deepEqual((await plan("the second line goes to the left", { picks: "Format → Text → Align Left", fits: 0.2 }, { goes: true })).steps, [go([format, text, left], true), work("the second line goes to the left")]);
+  // An app that cannot go such a way is not told of it.
+  assert.equal((await plan("line this up on the left", { picks: "Format → Text → Align Left" })).reply, "the planning model");
+  savePlace({ place: shed.id, name: shed.name, notes: [], rooms: [] });
+});
+
+test("Bob goes on a tour of an app that the person names or has in front", async () => {
+  const tour = [{ kind: "learn", target: shed.id }];
+  for (const said of ["Learn this app.", "Please learn how this app works", "Learn how to use Page Shed", "Get to know the Page Shed app"]) assert.deepEqual((await plan(said, {})).steps, tour, said);
+  // By its name also an app that is not in front.
+  assert.deepEqual((await plan("Learn Page Shed", {}, {}, { ...safari, active: true })).steps, tour);
+  assert.match((await plan("Learn this website", {}, {}, { ...safari, active: true })).reply!, /while I work on it/);
+  assert.match((await plan("Learn this app", {}, {}, { ...shed, name: "Keychain Access" })).reply!, /keeps your passwords/);
+  assert.match((await plan("Learn this app", {}, {}, shed, { ...settings, learnFlows: false })).reply!, /^Learning is off/);
+  for (const said of ["Learn Spanish", "Learn this", "Learn to draw a page shed", "What did you learn about this app"]) assert.equal((await plan(said, {})).reply, "the planning model", said);
 });
 
 test("a command of the app in front goes before a standard action, which waits for it", async () => {

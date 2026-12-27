@@ -2,8 +2,10 @@ import { builtInFlows } from "../../bob-master/app-flows.js";
 import { flowCatalog } from "../../bob-master/flows.js";
 import { forgetLearned, learnedPlaces } from "../../bob-master/learned.js";
 import { deleteMasterSession, masterHistory, masterSessions } from "../../bob-master/history.js";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import type { Request, Response } from "express";
 import { z } from "zod";
 import { googleRealtimeAccounts, realtimeAccounts } from "../../secrets.js";
 import { masterJevAccounts } from "../../bob-master/providers.js";
@@ -11,7 +13,7 @@ import { masterSources, masterSourceModels } from "../../bob-master/connections.
 import { fileURLToPath } from "node:url";
 import { bundledMasterAvailable, openBundledMaster, reopenOutdatedMaster } from "../../../scripts/bob-master/launch.mjs";
 import { resolveDataDirectory } from "../../data-directory.js";
-import { masterSettings, masterSettingsSchema, saveMasterSettings, verifyMasterModels } from "../../bob-master/core.js";
+import { keepsPasswords, masterSettings, masterSettingsSchema, saveMasterSettings, verifyMasterModels } from "../../bob-master/core.js";
 import { requireAdmin } from "../admin.js";
 import { sendError } from "../http-auth.js";
 import { app } from "../state.js";
@@ -92,7 +94,8 @@ export function reopenMasterAfterUpdate(port: number): void {
     .catch((error) => console.warn("Bob Master could not be opened again after the update", error));
 }
 
-app.post("/api/bob-master/open", requireAdmin, async (request, response) => {
+// Opens the Mac app and answers with what `message` says then.
+async function openMaster(request: Request, response: Response, message: (version: string) => string) {
   if (!bundledMasterAvailable()) {
     sendError(response, 409, "The Bob Master companion is missing from this installation.");
     return;
@@ -101,10 +104,35 @@ app.post("/api/bob-master/open", requireAdmin, async (request, response) => {
   if (!port) { sendError(response, 503, "Could not determine the local Joint Bob port."); return; }
   try {
     const version = await openBundledMaster(packageRoot, `http://127.0.0.1:${port}`, resolveDataDirectory());
-    response.json({ message: `Bob Master v${version} opened on this Mac.` });
+    response.json({ message: message(version) });
   } catch (error) {
     sendError(response, 502, error instanceof Error ? error.message : "Could not open Bob Master.");
   }
+}
+
+app.post("/api/bob-master/open", requireAdmin, (request, response) => openMaster(request, response, version => `Bob Master v${version} opened on this Mac.`));
+
+// The apps of this Mac that Bob can take a tour of, by the names he knows them by. Some stand in a folder of their own, such as Utilities.
+function appsToLearn(): string[] {
+  const folders = ["/Applications", "/System/Applications", path.join(os.homedir(), "Applications")].filter(folder => existsSync(folder));
+  const inside = folders.flatMap(folder => readdirSync(folder, { withFileTypes: true }).filter(entry => entry.isDirectory() && !/^\.|\.app$/.test(entry.name)).map(entry => path.join(folder, entry.name)));
+  const names = [...folders, ...inside].flatMap(folder => readdirSync(folder)).filter(name => name.endsWith(".app")).map(name => name.slice(0, -4));
+  return [...new Set(names)].filter(name => !/^(?:Bob Master|Safari|Google Chrome|Firefox|Microsoft Edge|Brave Browser|Terminal|iTerm)$/.test(name) && !keepsPasswords.test(name)).sort((a, b) => a.localeCompare(b));
+}
+
+app.get("/api/bob-master/apps", requireAdmin, (_request, response) => {
+  response.json({ apps: process.platform === "darwin" ? appsToLearn() : [] });
+});
+
+// The Mac app reads which app to learn as soon as it is open.
+app.post("/api/bob-master/learn", requireAdmin, async (request, response) => {
+  const input = z.strictObject({ app: z.string() }).safeParse(request.body);
+  if (!input.success || process.platform !== "darwin" || !appsToLearn().includes(input.data.app)) { sendError(response, 400, "Choose an app of this Mac."); return; }
+  const order = path.join(resolveDataDirectory(), "bob-master-learn.json");
+  writeFileSync(order, JSON.stringify(input.data), { mode: 0o600 });
+  await openMaster(request, response, () => `Bob is learning ${input.data.app}. Its panel shows how far it is.`);
+  // An order that did not reach the app must not wait for the next time it opens.
+  if (response.statusCode !== 200) rmSync(order, { force: true });
 });
 
 app.get("/api/bob-master/history", requireAdmin, (request, response) => {

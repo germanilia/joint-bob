@@ -113,8 +113,10 @@ enum InProcess {
         let window = fixtureWindow!
         switch name {
         case kAXRoleAttribute: return (.success, "AXApplication" as CFString)
-        case kAXWindowsAttribute, kAXChildrenAttribute: return (.success, ([window] + (window.childWindows ?? [])).map(element) as CFArray)
-        case kAXFocusedWindowAttribute, kAXMainWindowAttribute: return (.success, element(shownWindow!))
+        case kAXWindowsAttribute, kAXChildrenAttribute: return (.success, ([window] + [window.parent].compactMap { $0 } + (window.childWindows ?? [])).map(element) as CFArray)
+        case kAXFocusedWindowAttribute: return (.success, element(shownWindow!))
+        // A sheet or a panel leaves the main window what it is.
+        case kAXMainWindowAttribute: return (.success, element(window is NSPanel ? window.parent ?? window : window))
         case kAXFocusedUIElementAttribute: return focused.map { (.success, element($0)) } ?? (.noValue, nil)
         case kAXFrontmostAttribute: return (.success, kCFBooleanTrue)
         case kAXMenuBarAttribute: return sent(older(NSApp, name)).map { (.success, $0) } ?? (.noValue, nil)

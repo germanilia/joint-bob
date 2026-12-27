@@ -25,16 +25,22 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
     await route.fulfill({ json: { ...await response.json(), bundled: true, available: true, shortcut: { release: opened ? "2.378.30" : undefined, show: "ctrl+option+b", failed: ["ctrl+option+b"] } } });
   });
   let learned = [
-    { place: "boats.example", name: "boats.example", notes: [{ id: "b", text: "Return does nothing in the search field: press Look." }], flows: [] },
-    { place: "com.example.paint-shed", name: "Paint Shed", notes: [{ id: "a", text: "The theme is in Settings under Look." }], flows: [{ id: "flow-1", text: "Name a page with <name>" }] },
+    { place: "boats.example", name: "boats.example", notes: [{ id: "b", text: "Return does nothing in the search field: press Look." }], flows: [], rooms: [] },
+    { place: "com.example.paint-shed", name: "Paint Shed", notes: [{ id: "a", text: "The theme is in Settings under Look." }], flows: [{ id: "flow-1", text: "Name a page with <name>" }], rooms: [{ id: "c", text: "Format → Text: Columns, Bold" }, { id: "d", text: "Format: Style, Text" }] },
   ];
   await page.route("**/api/bob-master/learned*", async route => {
     const { searchParams } = new URL(route.request().url()), place = searchParams.get("place"), item = searchParams.get("item");
     if (route.request().method() === "DELETE") {
-      learned = learned.map(entry => entry.place !== place ? entry : { ...entry, notes: entry.notes.filter(({ id }) => item && id !== item), flows: entry.flows.filter(({ id }) => item && id !== item) })
-        .filter(({ notes, flows }) => notes.length + flows.length);
+      learned = learned.map(entry => entry.place !== place ? entry : { ...entry, notes: entry.notes.filter(({ id }) => item && id !== item), flows: entry.flows.filter(({ id }) => item && id !== item), rooms: entry.rooms.filter(({ id }) => item && id !== item) })
+        .filter(({ notes, flows, rooms }) => notes.length + flows.length + rooms.length);
     }
     await route.fulfill({ json: { places: learned } });
+  });
+  await page.route("**/api/bob-master/apps", route => route.fulfill({ json: { apps: ["Paint Shed", "Reel Shed"] } }));
+  await page.route("**/api/bob-master/learn", async route => {
+    assert.deepEqual([route.request().method(), route.request().postDataJSON()], ["POST", { app: "Reel Shed" }]);
+    learned.push({ place: "com.example.reel-shed", name: "Reel Shed", notes: [], flows: [], rooms: [{ id: "e", text: "View: Grid" }] });
+    await route.fulfill({ json: { message: "Bob is learning Reel Shed." } });
   });
   await page.route("**/api/bob-master/open", async route => {
     assert.equal(route.request().method(), "POST");
@@ -78,15 +84,30 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   }
   // What Bob learned is a list by app and website, where each part can be dropped.
   const places = panel.locator("#master-learned > details");
-  assert.deepEqual(await places.locator("summary").allTextContents(), ["boats.example · 1 note", "Paint Shed · 1 job · 1 note"]);
-  await places.nth(1).locator("summary").click();
+  const titles = places.locator("> summary");
+  assert.deepEqual(await titles.allTextContents(), ["boats.example · 1 note", "Paint Shed · 1 job · 1 note · 2 panels"]);
+  await titles.nth(1).click();
   await places.nth(1).getByRole("button", { name: "Remove “Name a page with <name>”" }).click();
-  await places.locator("summary").getByText("Paint Shed · 1 note").waitFor();
+  await titles.getByText("Paint Shed · 1 note · 2 panels").waitFor();
   assert.equal(await places.nth(1).getAttribute("open"), "", "the list stays unfolded");
+  // What the panels of an app hold is folded away by itself.
+  assert.equal(await places.nth(1).getByText("Format → Text: Columns, Bold").isVisible(), false);
+  await places.nth(1).getByText("Where its controls are").click();
+  await places.nth(1).getByRole("button", { name: "Remove “Format → Text: Columns, Bold”" }).click();
+  await titles.getByText("Paint Shed · 1 note · 1 panel").waitFor();
+  await places.nth(1).getByText("Format: Style, Text").waitFor();
+  // Bob learns an app when the person chooses it, and what he found is there when they come back to the page.
+  const teach = panel.locator("#master-learn");
+  assert.equal(await teach.isEnabled(), false);
+  await panel.locator("#master-learn-app").selectOption("Reel Shed");
+  await teach.click();
+  await panel.getByRole("status").getByText("Bob is learning Reel Shed.").waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await titles.getByText("Reel Shed · 1 panel").waitFor();
   await places.nth(1).getByRole("button", { name: "Forget all that Bob learned in Paint Shed" }).click();
   await page.locator("#confirmDialog[open]").getByRole("button", { name: "Forget" }).click();
-  await places.nth(1).waitFor({ state: "detached" });
-  assert.deepEqual(await places.locator("summary").allTextContents(), ["boats.example · 1 note"]);
+  await titles.getByText("Paint Shed").waitFor({ state: "detached" });
+  assert.deepEqual(await titles.allTextContents(), ["boats.example · 1 note", "Reel Shed · 1 panel"]);
   assert.equal(await panel.locator("#master-memory-provider").inputValue(), "planner");
   assert.equal(await panel.locator('#master-memory-provider option[value="jev"]').count(), 0);
   await panel.locator("#master-memory-provider").selectOption("ollama");

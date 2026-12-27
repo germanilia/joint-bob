@@ -2135,7 +2135,13 @@
           <fieldset class="settings-fieldset">
             <legend>What Bob has learned</legend>
             <label class="master-checkbox"><input type="checkbox" id="master-learn-flows" /> Learn from the work Bob does on this Mac</label>
-            <p>Bob keeps the way through a job that worked. It also notes how an app or a website works, such as which menu holds a setting, so that the next job there takes fewer tries. Everything it learns stays encrypted on this Mac, and what you typed is left out. Turning learning off also stops its use. Bob still asks before sending, deleting, buying or replacing existing text.</p>
+            <p>Bob keeps the way through a job that worked. It also notes how an app or a website works, such as which menu holds a setting, and what each panel holds, so that the next job there takes fewer tries. Everything it learns stays encrypted on this Mac, and what you typed is left out. Turning learning off also stops its use. Bob still asks before sending, deleting, buying or replacing existing text.</p>
+            <div class="master-teach" id="master-teach" hidden>
+              <label>Learn an app <select id="master-learn-app"></select></label>
+              <button class="ghost" type="button" id="master-learn" disabled>Learn</button>
+              <p>Bob goes through the app’s panels, tabs, menus and settings and remembers where everything is, so that your next request there goes straight to the right place. It works in a new, empty document of its own, types nothing, and closes what it opened. This takes up to two minutes. A click anywhere stops it.</p>
+              <p id="master-learn-status" role="status"></p>
+            </div>
             <div id="master-learned"></div>
           </fieldset>
           <fieldset class="settings-fieldset">

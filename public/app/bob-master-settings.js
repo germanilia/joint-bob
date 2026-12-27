@@ -298,14 +298,20 @@ function forgetButton(label, description, forget) {
   return button;
 }
 
-// What Bob learned in one app or on one website: the jobs it can do there again, and how the place works.
-function learnedPlace({ place, name, notes, flows }, open) {
+// One part of the list that folds open. What the person had open stays so when the list is shown again.
+function fold(id, title, open) {
   const details = document.createElement("details"), summary = document.createElement("summary");
-  details.dataset.place = place;
-  details.open = open;
-  summary.textContent = [name, amount(flows.length, "job"), amount(notes.length, "note")].filter(Boolean).join(" · ");
+  details.dataset.place = id;
+  details.open = open.has(id);
+  summary.textContent = title;
   details.append(summary);
-  for (const [heading, entries] of [["Jobs Bob can do again", flows], ["How it works", notes]]) {
+  return details;
+}
+
+// What Bob learned in one app or on one website: the jobs it can do there again, how the place works and what its panels hold.
+function learnedPlace({ place, name, notes, flows, rooms }, open) {
+  const details = fold(place, [name, amount(flows.length, "job"), amount(notes.length, "note"), amount(rooms.length, "panel")].filter(Boolean).join(" · "), open);
+  for (const [heading, entries] of [["Jobs Bob can do again", flows], ["How it works", notes], ["Where its controls are", rooms]]) {
     if (!entries.length) continue;
     const title = document.createElement("strong"), list = document.createElement("ul");
     title.textContent = heading;
@@ -315,7 +321,11 @@ function learnedPlace({ place, name, notes, flows }, open) {
       item.append(words, forgetButton("Remove", `Remove “${text}”`, () => forget({ place, item: id })));
       return item;
     }));
-    details.append(title, list);
+    if (entries === rooms) {
+      const panels = fold(place + " panels", heading, open);
+      panels.append(list);
+      details.append(panels);
+    } else details.append(title, list);
   }
   details.append(forgetButton(`Forget ${name}`, `Forget all that Bob learned in ${name}`, async () => {
     if (await confirmAction({ eyebrow: "Bob Master", title: `Forget ${name}?`, message: `Bob drops all it learned there and starts anew the next time you ask for something in ${name}.`, confirmLabel: "Forget", destructive: true })) await forget({ place });
@@ -326,9 +336,29 @@ function learnedPlace({ place, name, notes, flows }, open) {
 function showLearned({ places }) {
   const list = field("learned");
   const open = new Set([...list.querySelectorAll("details[open]")].map(details => details.dataset.place));
-  list.replaceChildren(...places.map(entry => learnedPlace(entry, open.has(entry.place))));
+  list.replaceChildren(...places.map(entry => learnedPlace(entry, open)));
   if (!places.length) list.textContent = "Nothing yet.";
 }
+
+const listLearned = () => api("/api/bob-master/learned").then(showLearned, error => { field("learned").textContent = error.message; });
+
+async function showApps() {
+  const { apps } = await api("/api/bob-master/apps");
+  field("learn-app").replaceChildren(new Option("Choose an app", ""), ...apps.map(name => new Option(name)));
+  field("learn").disabled = true;
+  field("teach").hidden = !apps.length;
+}
+field("learn-app").addEventListener("change", () => { field("learn").disabled = !field("learn-app").value; });
+field("learn").addEventListener("click", async () => {
+  const button = field("learn"), told = field("learn-status");
+  button.disabled = true;
+  told.textContent = "Opening Bob Master on this Mac…";
+  try { told.textContent = (await api("/api/bob-master/learn", { method: "POST", body: JSON.stringify({ app: field("learn-app").value }) })).message; }
+  catch (error) { told.textContent = error.message; }
+  finally { button.disabled = false; }
+});
+// The app that Bob learns is in front meanwhile. Whoever comes back to this page finds what he learned.
+window.addEventListener("focus", () => { if (!panel.hidden) void listLearned(); });
 
 async function forget(what) {
   try {
@@ -370,7 +400,8 @@ export async function loadBobMasterSettings() {
   field("sight").checked = settings.sight;
   field("learn-flows").checked = settings.learnFlows;
   void showFlows();
-  api("/api/bob-master/learned").then(showLearned, error => { field("learned").textContent = error.message; });
+  void listLearned();
+  if (bundled) showApps().catch(error => { status.textContent = error.message; });
   for (const id of ["show", "mute", "kill"]) field(id).value = settings.shortcuts[id];
   field("all-apps").checked = settings.allowAllApps;
   showAppList();

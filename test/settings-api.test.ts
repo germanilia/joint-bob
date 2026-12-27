@@ -56,17 +56,24 @@ test("settings API persists runtime choices without returning secrets", async ()
     // What Bob Master learned is listed by app and website. A note goes alone, and a place with all of it.
     const { savePlace } = await import("../src/bob-master/places.js");
     const note = (id: string, text: string) => ({ id, text, at: "2026-12-01T10:00:00.000Z" }), shed = "com.example.paint-shed";
-    savePlace({ place: shed, name: "Paint Shed", notes: [note("a", "The theme is in Settings under Look."), note("b", "Sync is in Settings beside Look.")] });
+    savePlace({ place: shed, name: "Paint Shed", rooms: [], notes: [note("a", "The theme is in Settings under Look."), note("b", "Sync is in Settings beside Look.")] });
     const learned = async (query: string, method: string) => {
       const answer = await fetch(node!.baseUrl + "/api/bob-master/learned" + query, { method, headers });
       assert.equal(answer.status, 200);
       return (await answer.json()).places;
     };
-    assert.deepEqual(await learned("", "GET"), [{ place: shed, name: "Paint Shed", flows: [],
+    assert.deepEqual(await learned("", "GET"), [{ place: shed, name: "Paint Shed", flows: [], rooms: [],
       notes: [{ id: "a", text: "The theme is in Settings under Look." }, { id: "b", text: "Sync is in Settings beside Look." }] }]);
     assert.deepEqual((await learned("?place=" + shed + "&item=a", "DELETE"))[0].notes.map(({ id }: { id: string }) => id), ["b"]);
     assert.deepEqual(await learned("?place=" + shed, "DELETE"), []);
     assert.equal((await fetch(node.baseUrl + "/api/bob-master/learned", { method: "DELETE", headers })).status, 400);
+    // Bob learns an app of this Mac by its name. Anything else is refused before the Mac app opens.
+    const { apps } = await (await fetch(node.baseUrl + "/api/bob-master/apps", { headers })).json();
+    assert.equal(apps.includes("Calculator"), process.platform === "darwin");
+    assert.ok(!["Safari", "Bob Master", "Passwords"].some(name => apps.includes(name)));
+    for (const body of [{ app: "Paint Shed" }, { app: "../Calculator" }, {}]) {
+      assert.equal((await fetch(node.baseUrl + "/api/bob-master/learn", { method: "POST", headers, body: JSON.stringify(body) })).status, 400);
+    }
     const initialSettings = await (await fetch(`${node.baseUrl}/api/settings`, { headers })).json();
     assert.equal(initialSettings.strictResourceIsolation, true);
     assert.equal(initialSettings.newConversationWorktree, true, "new conversations default to their own worktree");

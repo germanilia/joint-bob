@@ -65,7 +65,7 @@ extension Desktop {
         return flipped(screen.visibleFrame)
     }
 
-    private static func value(_ item: AXUIElement, _ name: String) -> CFTypeRef? {
+    static func value(_ item: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(item, name as CFString, &value) == .success ? value : nil
     }
@@ -121,7 +121,7 @@ extension Desktop {
         return (long.isEmpty ? words : long).contains { names.joined(separator: " ").localizedStandardContains($0) }
     }
 
-    private static func press(_ button: String, of window: AXUIElement) -> Bool {
+    static func press(_ button: String, of window: AXUIElement) -> Bool {
         guard let item = value(window, button), CFGetTypeID(item) == AXUIElementGetTypeID() else { return false }
         return AXUIElementPerformAction(unsafeBitCast(item, to: AXUIElement.self), kAXPressAction as CFString) == .success
     }

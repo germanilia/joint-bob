@@ -13,15 +13,23 @@ import type { askPlanner, Check, checkCandidate } from "./providers.js";
 export const placesRoot = join(resolveDataDirectory(), "bob-master", "places");
 // How many notes Bob keeps for a place, how many of them go with a decision there, and how many one run may add.
 const mostNotes = 40, mostOffered = 12, mostNew = 4;
+// How many of the controls that an action brought the notes are made of.
+const mostTold = 12;
+// How many panels, tabs and boxes, how many controls of each, and how many presses one may be away.
+export const mostRooms = 200, mostHeld = 60, mostThrough = 5;
 const noteSchema = z.strictObject({ id: z.string().max(40), text: z.string().trim().min(8).max(260), at: z.iso.datetime() });
-const placeSchema = z.strictObject({ place: z.string().min(1).max(253), name: z.string().min(1).max(160), notes: z.array(noteSchema).max(mostNotes) });
+// Controls that are in view only once something was opened: `through` are the menu commands, buttons and tabs that lead there, in their order. `missed`: how often
+// Bob did not get there since it last saw them.
+export const partSchema = z.strictObject({ role: z.string().max(80), label: z.string().min(1).max(320) });
+const roomSchema = z.strictObject({ id: z.string().max(40), through: z.array(partSchema).min(1).max(mostThrough), holds: z.array(partSchema).min(1).max(mostHeld), at: z.iso.datetime(), missed: z.int().default(0) });
+const placeSchema = z.strictObject({ place: z.string().min(1).max(253), name: z.string().min(1).max(160), notes: z.array(noteSchema).max(mostNotes), rooms: z.array(roomSchema).max(mostRooms).default([]) });
 export type Place = z.infer<typeof placeSchema>;
 
 // What Bob did in one place for a request, with what came of each action. `role` is missing for what Bob did by the picture alone.
 // `typed` is never told to a model here: it only shows whether a note holds words of the person.
 const triedSchema = z.strictObject({
   kind: z.string().max(40), role: z.string().max(80).optional(), label: z.string().max(2_000), changed: z.boolean(), typed: z.string().max(4_000).optional(),
-  brought: z.array(z.strictObject({ role: z.string().max(80).optional(), label: z.string().max(320) })).max(12).optional(), problem: z.string().max(320).optional(),
+  brought: z.array(z.strictObject({ role: z.string().max(80).optional(), label: z.string().max(320) })).max(mostHeld).optional(), problem: z.string().max(320).optional(),
 });
 export const workSchema = z.strictObject({
   place: z.string().min(1).max(253), name: z.string().min(1).max(160), goal: z.string().min(1).max(6_000), done: z.boolean(),
@@ -44,7 +52,7 @@ export function readPlace(place: string): Place | undefined {
 
 export function savePlace(place: Place) {
   const kept = placeSchema.parse({ ...place, place: sameHost(place.place) });
-  if (kept.notes.length) writeAtomically(placesRoot, fileOf(place.place), encrypt(JSON.stringify(kept)));
+  if (kept.notes.length || kept.rooms.length) writeAtomically(placesRoot, fileOf(place.place), encrypt(JSON.stringify(kept)));
   else rmSync(fileOf(place.place), { force: true });
 }
 
@@ -139,9 +147,9 @@ const alike = (a: string, b: string) => {
 // Bob notes what a run taught it about the place. A run that went straight to its goal teaches nothing. Says how many notes are new.
 export async function learnPlace(work: Work, said: string, settings: MasterSettings, plan?: typeof askPlanner, signal?: AbortSignal, judge?: typeof checkCandidate): Promise<{ noted: string[]; refused: string[] }> {
   if (settings.planner.provider === "local" || !work.tried.length || work.looks < 3 && work.tried.every(({ changed }) => changed)) return { noted: [], refused: [] };
-  const before = readPlace(work.place) ?? { place: work.place, name: work.name, notes: [] };
+  const before = readPlace(work.place) ?? { place: work.place, name: work.name, notes: [], rooms: [] };
   const did = work.tried.map((action, index) => ({ number: index, [action.kind]: nameOf(action) ?? "an entry of the window",
-    ...(action.changed ? { brought: action.brought?.flatMap(control => nameOf(control) ?? []) } : { failed: action.problem ?? "nothing changed" }) }));
+    ...(action.changed ? { brought: action.brought?.flatMap(control => nameOf(control) ?? []).slice(0, mostTold) } : { failed: action.problem ?? "nothing changed" }) }));
   const { askPlanner, checkCandidate } = await import("./providers.js"), ask = plan ?? askPlanner, check = judge ?? checkCandidate;
   const answer = notesSchema.parse(await ask(settings.planner, noting + "\n" + JSON.stringify({ place: work.name, request: work.goal, reached: work.done, did,
     known: before.notes.map(({ id, text }) => ({ id, text })) }), signal, true, undefined, undefined, "notes"));

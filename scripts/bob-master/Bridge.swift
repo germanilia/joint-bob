@@ -210,6 +210,8 @@ struct MasterRequest: Encodable {
     var have: [DesktopApp.Known]? = nil
     // The website of the page in front in that browser, by its host. Nothing else of the address is passed on.
     var site: String? = nil
+    // Bob goes by himself to a place in an app that he knows, see `Way`.
+    var goes: Bool? = nil
     // What Bob has drawn on the screen, by the names of its parts, and whether the last command was about it.
     var drawn: [String]? = nil
     var drewLast: Bool? = nil

@@ -451,11 +451,12 @@ final class Suggestion: NSView {
 // A link or a button inside a page. A browser that serves assistive software lets it be pressed.
 final class PagePart: NSView {
     var role = NSAccessibility.Role.button, label = "", pressed: () -> Void = {}, reached: () -> Void = {}, asked: () -> Void = {}
-    // Whether a press is answered with a yes.
-    var answers = true
+    // Whether a press is answered with a yes, and for a tab or a box to tick whether it is on.
+    var answers = true, on: Bool?
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { asked(); return role }
     override func accessibilityLabel() -> String? { label }
+    override func accessibilityValue() -> Any? { on.map { $0 ? 1 : 0 } }
     override func accessibilityPerformPress() -> Bool { pressed(); return answers }
     // A browser brings a part of its page into view when it is asked to.
     override func accessibilityPerformAction(_ action: NSAccessibility.Action) { if action.rawValue == "AXScrollToVisible" { reached() } }
@@ -500,6 +501,102 @@ final class OpenMenu: NSView {
         }
         return menu
     }
+}
+
+// A page of an app, and what can be set for it: a button that opens a panel, tabs in that with what belongs to each, and lists of choices.
+final class WholePage: NSView {
+    var left: () -> Void = {}
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with event: NSEvent) { if event.keyCode == 53 { left() } }
+}
+
+@MainActor final class Paper: NSObject, NSWindowDelegate {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 240), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    // What was chosen for it or put into it, and what it does before it closes.
+    private(set) var changes: [String] = []
+    var asks: () -> Bool = { false }
+    private var open = false, tab = "Style", table = false
+    private lazy var tabs = ["Style", "Text", "Whole Page", "Table"].enumerated().map { index, name in
+        Self.part(.radioButton, name, x: 170 + CGFloat(index % 3) * 110, y: 190 + CGFloat(index / 3) * 25) { [unowned self] in
+            if name == "Whole Page" { showWhole() } else { tab = name; arrange() }
+        }
+    }
+    private lazy var held: [String: [NSView]] = [
+        "Style": [list("Border kind", ["Thin", "Thick"], y: 150), Self.part(.checkBox, "Shadow", y: 120) { [unowned self] in changes.append("Shadow") }],
+        "Text": [list("Columns", ["One", "Two"], y: 150), indent], "Table": [list("Rows", ["Three", "Four"], y: 150)]]
+    private let indent = NSTextField(string: "")
+
+    init(_ title: String) {
+        super.init()
+        window.isReleasedWhenClosed = false
+        (window.title, window.delegate, window.alphaValue) = (title, self, 0)
+        (indent.placeholderString, indent.frame) = ("Indent", NSRect(x: 170, y: 120, width: 140, height: 24))
+        window.contentView!.addSubview(Self.part(.button, "Format", x: 10, y: 10) { [unowned self] in open.toggle(); arrange() })
+    }
+
+    static func part(_ role: NSAccessibility.Role, _ label: String, x: CGFloat = 170, y: CGFloat, pressed: @escaping () -> Void) -> PagePart {
+        let made = PagePart(frame: NSRect(x: x, y: y, width: 100, height: 24))
+        (made.role, made.label, made.pressed) = (role, label, pressed)
+        if role == .checkBox { made.on = false }
+        return made
+    }
+
+    // A list of choices opens as a menu over the window it is in.
+    func list(_ label: String, _ choices: [String], y: CGFloat) -> PagePart {
+        let made = Self.part(.popUpButton, label, y: y) {}
+        made.pressed = { [unowned self, unowned made] in
+            var menu: OpenMenu!
+            menu = .with(choices.map { choice in (choice, nil, { [unowned self] in changes.append(label + " " + choice); menu.closed() }) })
+            menu.closed = { menu.removeFromSuperview() }
+            made.window!.contentView!.addSubview(menu)
+        }
+        return made
+    }
+
+    private func arrange() {
+        let shown: [NSView] = open ? Array(tabs.prefix(table ? 4 : 3)) + held[tab]! : []
+        for one in tabs { one.on = one.label == tab }
+        for view in tabs as [NSView] + held.values.joined() {
+            if !shown.contains(view) { view.removeFromSuperview() }
+            else if view.superview == nil { window.contentView!.addSubview(view) }
+        }
+    }
+
+    // It comes in the place of the page's window, as a slide show does. Escape leads back.
+    private func showWhole() {
+        let whole = NSWindow(contentRect: window.frame, styleMask: .titled, backing: .buffered, defer: false), view = WholePage(frame: window.contentView!.frame), under = window.parent
+        (whole.title, whole.alphaValue, whole.isReleasedWhenClosed) = ("Show of " + window.title, 0, false)
+        whole.contentView!.addSubview(view)
+        whole.makeFirstResponder(view)
+        func swap(_ old: NSWindow, _ new: NSWindow) {
+            under?.removeChildWindow(old)
+            old.orderOut(nil)
+            under?.addChildWindow(new, ordered: .above)
+            fixtureWindow = new
+        }
+        view.left = { [unowned self] in swap(whole, window) }
+        swap(window, whole)
+    }
+
+    // With a table in it the page has something more to set.
+    @objc func putTable() {
+        changes.append("Table")
+        table = true
+        arrange()
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { !asks() }
+}
+
+// A command of a menu.
+final class Command: NSMenuItem {
+    private var done: () -> Void = {}
+    convenience init(_ title: String, _ done: @escaping () -> Void) {
+        self.init(title: title, action: #selector(run), keyEquivalent: "")
+        (target, self.done) = (self, done)
+    }
+    @objc private func run() { done() }
+    @objc func _handleInsertFromPasswordsCommand() { done() }
 }
 
 // A meeting as Outlook has it in its calendar: a button that has the name and does nothing, around one that has no name,
@@ -1628,6 +1725,125 @@ final class Meeting: NSView {
         precondition(fixtureWindow === window && !finder.isVisible, "The small window is still open")
     }
 
+    // Bob learns an app he has never seen, in an empty page of its own, and goes to what stands behind its panels at once after that.
+    func verifyTour() async throws {
+        let mine = Paper("Plan of the garden"), menus = NSApp.mainMenu, bar = NSMenu()
+        var papers = [mine], wrong: [String] = [], answers: [String] = []
+        // A box of the app: what it says, what stands in it, and its buttons. Return presses the last one.
+        func box(_ words: String, _ parts: [NSView] = [], in page: NSWindow?, _ buttons: [(String, () -> Void)]) {
+            let box = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 200), styleMask: .titled, backing: .buffered, defer: false), text = NSTextField(labelWithString: words)
+            (box.isReleasedWhenClosed, box.alphaValue, text.frame) = (false, 0, NSRect(x: 20, y: 150, width: 380, height: 22))
+            let row = buttons.enumerated().map { index, button in
+                let command = Command(button.0) { box.sheetParent?.endSheet(box); box.parent?.removeChildWindow(box); box.close(); button.1() }
+                let made = NSButton(title: button.0, target: command, action: command.action)
+                (made.cell!.representedObject, made.frame) = (command, NSRect(x: 20 + CGFloat(index) * 110, y: 10, width: 100, height: 30))
+                made.keyEquivalent = button.0 == "Cancel" ? "\u{1b}" : index == buttons.count - 1 ? "\r" : ""
+                return made
+            }
+            for part in [text] + parts + row { box.contentView!.addSubview(part) }
+            if let page { page.beginSheet(box) } else { mine.window.addChildWindow(box, ordered: .above); bring(box) }
+        }
+        // The app asks first what kind of page it is to be, and before one with something in it closes whether to keep it.
+        func newPage() {
+            let page = Paper("Untitled")
+            func closed() { page.window.close(); bring(mine.window) }
+            page.asks = { [unowned page] in
+                guard !page.changes.isEmpty else { self.bring(mine.window); return false }
+                box("Do you want to keep the new page “Untitled”?", in: page.window, ["Delete", "Cancel", "Save"].map { answer in
+                    (answer, { answers.append(answer); if answer != "Cancel" { closed() } })
+                })
+                return true
+            }
+            box("Kind of page", in: nil, [("Cancel", { self.bring(mine.window) }), ("Create", {
+                papers.append(page)
+                mine.window.addChildWindow(page.window, ordered: .above)
+                self.bring(page.window)
+            })])
+        }
+        func menu(_ title: String, _ commands: [Command]) -> NSMenuItem {
+            let holder = NSMenuItem(title: title, action: nil, keyEquivalent: ""), menu = NSMenu(title: title)
+            menu.autoenablesItems = false
+            commands.forEach(menu.addItem)
+            holder.submenu = menu
+            return holder
+        }
+        let last = { papers.last { $0.window.isVisible }! }
+        // Its view can show a ruler, with a check mark at the command then. The grid is on already.
+        let unit = mine.list("Ruler unit", ["Inches", "Points"], y: 60), grid = Command("Show Grid") { wrong.append("Show Grid") }
+        var ruler: Command!, turned = 0
+        ruler = Command("Show Ruler") {
+            (ruler.state, turned) = (ruler.state == .on ? .off : .on, turned + 1)
+            if ruler.state == .on { last().window.contentView!.addSubview(unit) } else { unit.removeFromSuperview() }
+        }
+        grid.state = .on
+        // What macOS puts there itself, and the help of the app, are none of Bob's business.
+        let passwords = Command("Passwords…") { wrong.append("Passwords") }
+        passwords.action = #selector(Command._handleInsertFromPasswordsCommand)
+        let services = Command("Services") {}
+        services.submenu = NSMenu(title: "Services")
+        services.submenu!.addItem(Command("Services Settings…") { wrong.append("Services Settings…") })
+        bar.items = [menu(appName, [Command("Show All") { wrong.append("Show All") }, services]), menu("View", [ruler, grid, passwords]), menu("File", [Command("New Page", newPage), Command("Page Setup…") {
+            box("Page setup", [last().list("Paper size", ["A4", "A5"], y: 100)], in: last().window, [("Cancel", {}), ("OK", { wrong.append("OK") })])
+        }] + ["Save…", "Print…"].map { name in Command(name) { wrong.append(name) } }),
+            menu("Insert", [Command("Table") { last().putTable() }, Command("Page Number") { wrong.append("Page Number") }]),
+            menu("Help", [Command("Release Notes…") { wrong.append("Release Notes") }])]
+        NSApp.mainMenu = bar
+        bring(mine.window)
+        var taken = 0
+        desktop.takeovers = { taken }
+        defer { (NSApp.mainMenu, desktop.takeovers) = (menus, { 0 }) }
+        let config = try await bridge.request(.init(op: "config")).config
+        func learn(_ progress: @escaping (String) -> Void = { _ in }) async throws -> String {
+            let said = try await Tour.run(Self.target, on: desktop, config: config, bridge: bridge, progress: progress)
+            precondition(fixtureWindow === mine.window && mine.window.attachedSheet == nil && mine.changes.isEmpty && wrong.isEmpty, "The person's page after a tour: \(mine.changes), pressed as well: \(wrong)")
+            precondition(!papers.last!.window.isVisible, "Bob's own page is still open")
+            return said
+        }
+        // Where the person takes the mouse he puts away what is his and stops.
+        var steps: [String] = []
+        _ = try await learn { steps.append($0); if $0.hasSuffix("· Format") { taken += 1 } }
+        precondition(steps.last?.hasSuffix("· Format") == true && papers.count == 2 && answers.isEmpty, "After the person took over: \(steps), \(answers)")
+        // So he does where the person stops him, also when the decision model gives no answer at first to what the app asks about his page.
+        var stopped: Task<String, Error>?
+        stopped = Task { try await learn { steps.append($0); if $0.hasSuffix("· Insert → Table") { stopped?.cancel() } } }
+        var said = try await stopped!.value
+        precondition(steps.last?.hasSuffix("· Insert → Table") == true && papers.count == 3 && papers[2].changes == ["Table"] && answers == ["Cancel", "Delete"], "After a stop: \(steps.last ?? ""), \(answers), \(said)")
+        precondition(said.hasPrefix("I know my way around ") && !said.contains("still open"), said)
+        answers = []
+        said = try await learn()
+        precondition(papers.count == 4 && papers[3].changes == ["Table"] && answers == ["Delete"], "\(said) In Bob's own page: \(papers.last!.changes), \(answers)")
+        precondition(turned == 2 && ruler.state == .off && unit.superview == nil, "The ruler was turned \(turned) times")
+        // What is behind the panel is offered by its name, and Bob goes there by himself.
+        let work = Step(kind: "operate", target: Self.target, control: nil, value: nil, ifMissing: nil, goal: "set the page in two columns")
+        var works: [PlaceWork] = []
+        let (reply, learned) = try await desktop.operate(work, config: config, history: [], bridge: bridge, approve: { _ in true }, worked: { works = $0 }, progress: { print($0) })
+        precondition(reply == "Verified" && mine.changes == ["Columns Two"], "\(reply) Changed: \(mine.changes)")
+        precondition(learned.route?.map(\.label) == ["Format", "Text", "Columns", "Two"], "The way to it: \(learned.route?.map(\.label) ?? [])")
+        precondition(works.first?.tried.map(\.label) == ["Columns", "Two"], "What was tried: \(works)")
+        // A request that names such a place needs no planner.
+        func go(_ way: [(String, String)], press: Bool) async throws -> String {
+            try await desktop.execute(Step(kind: "menu", target: Self.target, control: way.map(\.1).joined(separator: " → "), value: nil, ifMissing: nil,
+                                           way: Way(parts: way.map { .init(role: $0, label: $1) }, press: press))) { _ in true }
+        }
+        let panel = ("AXButton", "Format"), text = ("AXRadioButton", "Text")
+        var went = try await go([panel, ("AXRadioButton", "Style")], press: true)
+        precondition(went.hasPrefix("Chose Style in "), went)
+        went = try await go([panel, text, ("AXTextField", "Indent")], press: false)
+        precondition(went.hasPrefix("Went to Indent in "), went)
+        do {
+            went = try await go([panel, ("AXRadioButton", "Table"), ("AXPopUpButton", "Rows")], press: true)
+            preconditionFailure("A page without a table: \(went)")
+        } catch is FlowUnavailable {}
+        // What is chosen in a box counts only with its OK, which is left to the work in the window.
+        do {
+            went = try await go([("AXMenuItem", "File → Page Setup…"), ("AXPopUpButton", "Paper size"), ("AXMenuItem", "A5")], press: true)
+            preconditionFailure("The box still waits for its OK: \(went)")
+        } catch let open as FlowUnavailable { precondition(open.reached && mine.window.attachedSheet != nil, open.why) }
+        mine.window.endSheet(mine.window.attachedSheet!)
+        mine.window.close()
+        bring(window)
+    }
+
     func verifyBusyApp() async throws {
         let busy = BusyButton(frame: NSRect(x: 330, y: 190, width: 150, height: 30))
         window.contentView!.addSubview(busy)
@@ -2658,6 +2874,7 @@ final class Meeting: NSView {
             try await verifyLatePress()
             try await verifyAnswer()
             try await verifyLateClose()
+        case "tour": try await verifyTour()
         case "busy": try await verifyBusyApp()
         case "week": try await verifyWeek()
         case "field": try await verifyLateField()
