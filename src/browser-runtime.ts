@@ -919,13 +919,8 @@ export class BrowserRuntime {
       const epoch = session.loginVerificationEpoch;
       const url = page.url();
       const valid = () => this.sessions.get(session.id) === session && !session.stopped && session.loginVerificationEpoch === epoch && session.activePageId === pageId && session.pages.get(pageId) === page && page.url() === url && this.store.loginRequest(session.id)?.id === request.id && session.human === human;
-      const location = new URL(url);
-      // Salesforce Developer sign-in lands on the org's own Lightning hostname.
-      const salesforceLanding = request.expectedOrigin === "https://developer.salesforce.com"
-        && location.protocol === "https:" && !location.port && location.hostname.endsWith(".lightning.force.com");
-      if (location.origin !== request.expectedOrigin && location.origin !== request.returnOrigin && !salesforceLanding) {
-        return fail("Return to the sign-in website or the page it sent you back to, then choose Done.");
-      }
+      // Sign-in often ends on another site, so the page's origin is not checked. A sign-in form,
+      // a challenge or a page still loading holds the browser wherever it is.
       let observation: Awaited<ReturnType<typeof detectBrowserLogin>>;
       let ready: boolean;
       let documentReady: boolean;

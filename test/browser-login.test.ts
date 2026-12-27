@@ -373,35 +373,37 @@ test("explicit return follows the login request across tabs and origins", async 
   } finally { await cleanup(runtime, session.id, "cleanup"); }
 });
 
-test("automatic Salesforce login completion accepts the Lightning landing page", async t => {
+test("automatic sign-in that lands on a different site returns control on Done", async t => {
   const f = fixture(t), runtime = f.runtime();
-  const session = await runtime.create({ ...start(), url: "https://developer.salesforce.com" });
+  const session = await runtime.create({ ...start(), url: "https://app.example.test" });
   const page = f.pages.at(-1)!;
   try {
     page.detectionResult = "credentials";
-    page.setUrl("https://developer.salesforce.com/signin");
+    page.setUrl("https://login.example.net/signin");
     const paused = await waitForAssertion(async () => {
       const view = await runtime.get(session.id);
       assert.ok(view.loginRequest?.automatic);
       return view;
     });
+    assert.equal(paused.loginRequest!.expectedOrigin, "https://login.example.net");
+    assert.equal(paused.loginRequest!.returnOrigin, "https://app.example.test");
     await runtime.execute(session.id, { action: "takeControl" }, human("owner"));
     const done = () => runtime.execute(session.id, { action: "completeLogin", requestId: paused.loginRequest!.id, expectedPageId: paused.activePageId! }, human("owner"));
 
+    // Neither the site that showed the form nor the one the browser was sent to.
+    const landing = "https://app.example.org/home";
     page.visible.set("body", true);
-    page.detectionResult = null;
-    page.setUrl("https://example.lightning.force.com.example.test/lightning/page");
-    await assert.rejects(done(), /could not be verified/);
-
-    page.setUrl("https://example.develop.lightning.force.com/lightning/n/devapp__Welcome");
     page.detectionResult = "challenge";
+    page.setUrl(landing);
     await assert.rejects(done(), /verification challenge/);
     assert.equal((await runtime.get(session.id)).loginRequest?.id, paused.loginRequest!.id);
 
     page.detectionResult = null;
-    await done();
-    assert.equal((await runtime.get(session.id)).loginRequest, null);
-    assert.equal((await runtime.get(session.id)).owner, "agent");
+    const returned = await done() as Awaited<ReturnType<BrowserRuntime["get"]>>;
+    assert.equal(returned.loginRequest, null);
+    assert.equal(returned.owner, "agent");
+    assert.equal(returned.tabs.find(tab => tab.id === returned.activePageId)?.url, landing);
+    await runtime.execute(session.id, { action: "snapshot" }, agent);
   } finally { await cleanup(runtime, session.id); }
 });
 

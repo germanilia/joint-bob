@@ -78,31 +78,35 @@ test("with sign-in codes turned off, matching-secret MFA remains human-only and 
 });
 
 for (const action of ["navigate", "newTab"] as const) {
-  test(`SSO completion after ${action} is bounded to identity and application origins`, { timeout: 30_000 }, async t => {
+  test(`SSO completion after ${action} returns control on the site sign-in lands on`, { timeout: 30_000 }, async t => {
+    const landing = http.createServer((_request, response) => { response.setHeader("content-type", "text/html"); response.end("<h1>Authenticated application</h1>"); });
+    const landingOrigin = `http://127.0.0.1:${await listen(landing)}`;
     let port = 0;
     const sso = http.createServer((request, response) => {
       if (request.url === "/sso") { response.writeHead(302, { location: `http://localhost:${port}/login` }); response.end(); return; }
+      // Sign-in ends on a third host, neither the application nor its identity provider.
+      if (request.url === "/login" && request.method === "POST") { response.writeHead(302, { location: `${landingOrigin}/home` }); response.end(); return; }
       response.setHeader("content-type", "text/html");
-      response.end(request.url === "/ready" ? "<h1>Authenticated application</h1>" : '<form><input type="email"><input type="password"><button>Sign in</button></form>');
+      response.end(request.url === "/login" ? '<form method="post" action="/login"><input type="email"><input type="password"><button>Sign in</button></form>' : "<h1>Internal application</h1>");
     });
     port = await listen(sso); const appOrigin = `http://127.0.0.1:${port}`; const identityOrigin = `http://localhost:${port}`;
-    const unrelated = http.createServer((_request, response) => { response.setHeader("content-type", "text/html"); response.end("<h1>Authenticated application</h1>"); });
-    const unrelatedPort = await listen(unrelated); const unrelatedOrigin = `http://127.0.0.1:${unrelatedPort}`;
-    const runtime = new BrowserRuntime({ capability }); t.after(async () => { await runtime.close(); close(sso); close(unrelated); });
-    const session = await runtime.create(start("pi", unrelatedOrigin, `sso-bounds-${action}`));
+    const runtime = new BrowserRuntime({ capability }); t.after(async () => { await runtime.close(); close(sso); close(landing); });
+    const session = await runtime.create(start("pi", appOrigin, `sso-landing-${action}`));
     await runtime.execute(session.id, { action, url: `${appOrigin}/sso` }, agent());
     const paused = await pending(t, runtime, session.id);
     assert.equal(paused.loginRequest!.expectedOrigin, identityOrigin);
     assert.equal(paused.loginRequest!.returnOrigin, appOrigin);
-    assert.notEqual(paused.loginRequest!.returnOrigin, unrelatedOrigin);
+    assert.notEqual(landingOrigin, paused.loginRequest!.expectedOrigin); assert.notEqual(landingOrigin, appOrigin);
     await runtime.execute(session.id, { action: "takeControl", loginRequestId: paused.loginRequest!.id }, human);
-    await runtime.execute(session.id, { action: "navigate", url: unrelatedOrigin }, human);
-    assert.equal(await runtime.execute(session.id, { action: "evaluate", expression: "document.body.innerText" }, human), "Authenticated application");
-    const done = () => runtime.execute(session.id, { action: "completeLogin", requestId: paused.loginRequest!.id, expectedPageId: paused.activePageId! }, human);
-    await assert.rejects(done(), /could not be verified/i);
-    await runtime.execute(session.id, { action: "navigate", url: `${appOrigin}/ready` }, human);
-    const completed = await done() as Awaited<ReturnType<BrowserRuntime["get"]>>;
+    await runtime.execute(session.id, { action: "clickElement", selector: "text=Sign in" }, human);
+    const landed = await waitForAssertion(async () => {
+      const view = await runtime.get(session.id);
+      assert.equal(view.tabs.find(tab => tab.id === view.activePageId)!.url, `${landingOrigin}/home`);
+      return view;
+    }, 15_000);
+    const completed = await runtime.execute(session.id, { action: "completeLogin", requestId: paused.loginRequest!.id, expectedPageId: landed.activePageId! }, human) as Awaited<ReturnType<BrowserRuntime["get"]>>;
     assert.equal(completed.loginRequest, null); assert.equal(completed.owner, "agent");
+    assert.equal(await runtime.execute(session.id, { action: "evaluate", expression: "document.body.innerText" }, agent()), "Authenticated application");
   });
 }
 
