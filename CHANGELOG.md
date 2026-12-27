@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.424.1 — 2026-12-27
+
+- **Done works wherever sign-in ends.** After you signed in to a website for the agent, Done could refuse with “Return to the sign-in website” because the site had sent you on to another address, as Salesforce does after its sign-in. Done now hands the browser back to the agent from whatever page is open, as long as no sign-in form or check is left on it and the page has finished loading.
+
 ## 2.424.0 — 2026-12-27
 
 - **Everything on the Control panel has its date and time, and can be dismissed.** That goes for alerts, anomalies, changes, what the AI found, its answers, and notices. What you dismiss is gone on all your devices, **Undo** brings it back, and the AI does not bring it up again unless something new happened. The Activity tab keeps everything.
