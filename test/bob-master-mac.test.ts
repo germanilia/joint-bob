@@ -85,6 +85,11 @@ function choose({ goal, site, controls, completed, before, menus }: Snapshot) {
     assert.match(completed[0].problem!, /greyed out/);
     return { kind: "blocked", reply: "Nothing is selected to draw a square around." };
   }
+  if (goal.includes("pack the marked parcels")) {
+    if (!completed.length) return { kind: "command", value: "Parcels → Pack Together" };
+    assert(controls.some(c => c.label === "Packed [5, 29]"), "Not packed: " + JSON.stringify(completed));
+    return { kind: "done", reply: "Verified" };
+  }
   if (goal.includes("to the guest list")) {
     // Everything the form needs is in one list, so it is decided at once.
     if (controls.some(c => ["Dana Levi, vegetarian", "Dana Katz, vegetarian"].includes(c.label))) return { kind: "done", reply: "Verified" };
@@ -108,6 +113,12 @@ function choose({ goal, site, controls, completed, before, menus }: Snapshot) {
   if (goal.includes("drop the plan")) {
     if (!completed.length) return named("press", controls.find(c => /(?:^|→ )Delete$/.test(c.label))!.label);
     assert.equal(completed[0].closedWindow, "Plan of the week");
+    return { kind: "done", reply: "Verified" };
+  }
+  if (goal.includes("find the parcels")) {
+    if (!completed.length) return named("press", "Find");
+    assert(!controls.some(c => c.label === "Looking…"), "The window that closed is still listed");
+    assert.equal(completed[0].closedWindow, "Find parcels");
     return { kind: "done", reply: "Verified" };
   }
   if (goal.includes("the parcel form")) {
@@ -436,6 +447,7 @@ const groups = [
 const decisions: Record<string, Record<string, number[]>> = {
   row: { "the guest list as written": [0, 4], "the guest list as changed": [0, 2, 4], "the guest list as interrupted": [0, 1, 3] },
   ways: { "pick a colour": [0, 1, 2] },
+  several: { "pack the marked parcels": [0, 1, 0, 1] },
   commands: { "a star from the menus": [0, 1], "a square from the menus": [0, 1] },
   list: { "the note Harbour plans": [0, 1], "the file Crew names": [0, 1], "the file Anchor list": [0, 1], "the shopping notes": [0, 2], "the folder Sent": [0, 1], "the message from Dana": [0, 1],
     "what the list says": [0, 1, 0, 1], "sort the stones": [0, 1], "mark Stone 250": [0, 1, 2], "take care of the stones": [0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1], "Keel in the sidebar": [0, 1],

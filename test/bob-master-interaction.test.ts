@@ -2009,7 +2009,9 @@ test("a planner that goes on after the goal is reached looks once more", async (
   const tick = { kind: "press", index: 2 }, image = "picture", closed = [{ kind: "press", label: "Close", changed: true, closedWindow: "Trip notes" }];
   assert.deepEqual(await run([again, tick], true, { image }), { result: tick, planned: 2, asked: once });
   assert.deepEqual(await run([again, again], true, { image }), { result: over, planned: 2, asked: twice });
-  assert.deepEqual(await run([tick, tick], true, { image, completed: closed }), { result: { kind: "done", reply: "Closed “Trip notes”." }, planned: 2, asked: twice });
+  assert.deepEqual(await run([tick, tick], true, { image, completed: closed }), { result: over, planned: 2, asked: twice });
+  // Which window closed is what the person hears where they wanted one closed.
+  assert.deepEqual(await run([tick, tick], true, { image, completed: closed, goal: "Close the trip notes" }), { result: { kind: "done", reply: "Closed “Trip notes”." }, planned: 2, asked: twice });
   // A command of the menus that was chosen before is not chosen again either.
   const command = { kind: "command", value: "File → New…" }, chosen = { image, commands: ["File → New…"], completed: [{ kind: "press", label: "File → New…", changed: true }, { kind: "press", label: "Start", changed: true }] };
   assert.deepEqual(await run([command, command], true, chosen), { result: over, planned: 2, asked: twice });

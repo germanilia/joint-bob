@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { calendarRequest, dayComesFirst, dayIn, daysAround, withoutDay, withoutPeriod, periodIn, periodOf } from "../src/bob-master/calendar.js";
+import { calendarRequest, dayComesFirst, dayIn, daysAround, namesTime, withoutDay, withoutPeriod, periodIn, periodOf } from "../src/bob-master/calendar.js";
 import { masterSettingsSchema, resolveMasterRequest, type MacState, type Step } from "../src/bob-master/core.js";
 import type { AskJev } from "../src/bob-master/driver.js";
 
@@ -168,5 +168,12 @@ test("a model is told the days a request can mean, and does not reckon them out"
 test("what a request is about is told without the days it gives", () => {
   for (const [what, rest] of [["invoices", "invoices"], ["invoices from October", "invoices"], ["October's invoices", "invoices"], ["October 2026 invoices", "invoices"], ["receipts from October to December", "receipts"], ["invoices sent in September 2026", "invoices"],
     ["invoices from the 16th of December", "invoices"], ["emails from Dana from last month", "emails from Dana"], ["receipts of the third quarter", "receipts"], ["bills for the last seven days", "bills"], ["notes for Monday", "notes"],
+    ["emails from Dana last week", "emails from Dana"], ["photos yesterday", "photos"], ["receipts between the first and the tenth of October", "receipts"], ["bills from the sixteenth of December", "bills"], ["letters from Ann from two days ago", "letters from Ann"],
+    ["statements from the summer of 2025", "statements"], ["invoices from 12/10", "invoices"], ["invoices from 2026-10-12", "invoices"], ["reminders sent on Friday", "reminders"], ["emails about October invoices", "emails about invoices"], ["songs about May Hale", "songs about May Hale"],
     ["emails from Dana", "emails from Dana"], ["letters from May Hale", "letters from May Hale"], ["contacts from the fair", "contacts from the fair"], ["songs about the sea", "songs about the sea"]] as const) assert.equal(withoutPeriod(what), rest);
+});
+
+test("a request that names a time is told from one that does not", () => {
+  for (const text of ["Search my email for invoices from October", "find the photos of last weekend", "receipts from 12/10", "what came on Friday", "bills since 2024"]) assert.ok(namesTime(text), text);
+  for (const text of ["Search my email for invoices", "find the photos of the harbour", "put these two into one email", "invoice 104"]) assert.ok(!namesTime(text), text);
 });

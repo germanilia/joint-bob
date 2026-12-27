@@ -69,6 +69,10 @@ export const thresholds = {
                   // more, and the 40 others 0.33 or less
   transfer: 0.75, // reuse of the same material across apps scored 0.79–0.92. Independent commands scored at most 0.50.
   defaultApp: 0.85, // the whole job belongs in this kind of app, and the person left the choice open
+  defaultHere: 0.75, // the same, and that app is the one in front. Of 124 made-up requests 40 of the 64 that belong in such an app gave as much, 32 of
+                    // them 0.85 or more. Of the 60 others three did, each of them one the app in front can do, such as "save this page as a PDF"
+  dated: 0.35,    // the days in a search say from when the entries are. All of 51 made-up searches like "invoices from October" gave 0.38 or more, and all of
+                  // 42 like "the trip in May" and "the October newsletter" 0.24 or less. As a yes/no question both came to 0.5
   otherJob: 0.6,  // beside the job in the person's usual app another one is asked for: of 40 made-up requests the 20 that do gave 0.64 or more, and the others
                   // 0.06 or less, but one that needs a search of the web first gave 0.66
   whole: 0.2,     // a plan that ends with a page or an app does all the person asked for: of 30 such plans, the 14 complete ones
@@ -799,6 +803,14 @@ export const lookUpQuestion: JevQuestion = { type: "noul",
 
 // Asked about a plan of the planning model that ends with a page or an app. Asked to look something up and write it into
 // a note, the model at times planned only the search.
+// "Invoices from October" can be picked out of a list by its days, and an email about "the trip in May" is of any day.
+export const timeQuestion: JevQuestion = { type: "choice",
+  instructions: "A person asked an assistant for `request`, and `words` are what it is to search for in the app `app`. What does the time in `words` say?",
+  criteria: {
+    dated: "From when the entries are: invoices from October, receipts of last week, photos from May, what somebody sent yesterday. The person wants those that came or were made then.",
+    event: "When something happens that the entries are about, or what time they are for: a trip in May, a meeting on Friday, a flight on the third, the budget for 2027.",
+    name: "It is a part of a name or a title: the October newsletter, the Friday report, Black Friday, or a person called April.",
+  } };
 export const wholeQuestion: JevQuestion = { type: "noul",
   instructions: "A person said `request` to an assistant that operates their Mac for them. `steps` is all the assistant is going to do for it, in "
     + "order. A step of kind browser opens the page of its address and does nothing there. Do `steps` do everything the person asked for?",

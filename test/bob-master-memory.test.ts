@@ -322,6 +322,22 @@ test("what is called a calendar or mail opens in the app the person uses, at tha
   assert.deepEqual(await forUsual("in my calendar, create an event tomorrow at ten called standup", usual, "calendar"), ["menu File → New → Event", "operate com.microsoft.Outlook"]);
 });
 
+test("with the app the person uses in front, Jev need not be as sure that a request is for it", async () => {
+  const words = "Put the invoices of May into one email to robin@boats.example", planned: string[] = [];
+  const ask = async (active: boolean, sure: number) => (await resolveMasterRequest(words, { ...settings, allowAllApps: true }, [], {
+    plan: async () => { planned.push("plan"); return { steps: [{ kind: "open", target: "Notes" }] }; }, rank: async () => undefined,
+    jev: async (_state, questions) => {
+      if (!("otherJob" in questions)) throw new Error("No other decisions");
+      return { otherJob: { noul: 0.05 }, app0: { noul: sure }, app1: { noul: 0.2 } };
+    },
+  }, undefined, undefined, [{ ...have[0]!, active }, { name: "Notes", id: "com.apple.Notes", active: !active }], undefined, undefined, undefined, [], undefined, undefined, { front: active ? "Microsoft Outlook" : "Notes", preferences: usual })).steps?.map(step => step.kind + " " + step.target);
+  assert.deepEqual(await ask(true, 0.8), ["operate com.microsoft.Outlook"]);
+  assert.deepEqual(planned, []);
+  assert.deepEqual(await ask(false, 0.9), ["operate com.microsoft.Outlook"]);
+  for (const [active, sure] of [[false, 0.8], [true, 0.7]] as const) assert.deepEqual(await ask(active, sure), ["open Notes"], sure + (active ? " in front" : ""));
+  assert.equal(planned.length, 2);
+});
+
 test("a job beside the one in the app the person uses is not left out", async () => {
   // The rules read both.
   const calendar = "menu View → Go To → Calendar";
@@ -358,14 +374,15 @@ test("what is in front does it after words such as from there, and once Bob has 
 
 test("a search in my email looks through all the mail of the app the person uses for it", async () => {
   // Jev reads the words: what is searched for is `what`, and that is all of the request.
-  const search = async (text: string, what: string, preferences = usual, own: object = {}) => {
+  const search = async (text: string, what: string, preferences = usual, own: object = {}, time = "dated") => {
     const told = ownApps({ text, front: "TextEdit", have: [...system, have[0]], systemApps: system }, preferences);
     const { steps } = await resolveMasterRequest(text, { ...settings, allowAllApps: true, ...own }, [], {
       plan: async () => ({ steps: [{ kind: "operate", target: have[0].id, goal: text }] }), rank: async () => undefined,
       jev: async (_, questions) => {
-        if (!("fits" in questions)) throw new Error("No other decisions");
+        if (!("fits" in questions || "time" in questions)) throw new Error("No other decisions");
         return Object.fromEntries(Object.entries(questions).map(([id, question]) => {
           if (question.type === "noul") return [id, { noul: id === "fits" ? 0.98 : 0.02 }];
+          if (id === "time") return [id, { choice: time, probabilities: { dated: 0.1, event: 0.1, name: 0.1, [time]: 0.8 } }];
           const option = Object.entries(question.criteria).find(([, words]) => words === what || words === "“" + what + "”")?.[0] ?? Object.keys(question.criteria)[0]!;
           return [id, { choice: option, confidence: 0.97, probabilities: { [option]: 0.97 } }];
         }));
@@ -379,8 +396,13 @@ test("a search in my email looks through all the mail of the app the person uses
   }
   // On a website the address of its page holds the words, and that looks through all of it.
   assert.deepEqual(await search("Search my email for harbour lamps", "harbour lamps", online), ["browser https://mail.google.com/mail/u/0/#search/harbour%20lamps"]);
-  // No search of the mail: a day in it, more to do, the calendar in the same app, and a place that is none of the person's apps.
-  for (const text of ["Search my email for invoices from last month", "Search my calendar for the dentist", "Search the garage for the lamps"]) {
+  // No email of last month has these words in it. The entries are picked by their days, so only what they are is typed, unless the days belong to what they are about.
+  for (const [text, what, typed] of [["Search my email for invoices from last month", "invoices from last month", "invoice"], ["look for the receipts from May 3 in my email", "receipts from May 3", "receipt"]]) {
+    assert.deepEqual(await search(text!, what!), found(typed!), text);
+  }
+  assert.deepEqual(await search("Search my email for the trip in May", "the trip in May", usual, {}, "event"), found("the trip in May"));
+  // No search of the mail: nothing but a day to search for, more to do, the calendar in the same app, and a place that is none of the person's apps.
+  for (const text of ["Search my email for the newest invoices", "Search my email for everything from last month", "Search my calendar for the dentist", "Search the garage for the lamps"]) {
     assert.ok(!(await search(text, "invoices"))?.some(step => step.startsWith("type ") || step.endsWith("everywhere")), text);
   }
   // Without the decision model or a planning model the search is all Bob does.

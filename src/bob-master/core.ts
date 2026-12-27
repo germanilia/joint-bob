@@ -5,12 +5,13 @@ import { cleanTopic, rankTopics } from "../control-center/memory-store.js";
 import { save, settingsDatabase, value } from "../settings-store.js";
 import { appAliases, appRoutines, calendarCommands, calendarOf, chord, linkSchemes, matchFlow, namedApps, namedWebsites, otherSite, pageInFront, placedFlow, searchSite, siteHome, siteSearch, type FlowContext, type FlowMatch } from "./app-flows.js";
 import { browsers, drive, leansOn, looksUp, mediaPrefix, menuCommandFor, saidValues, searchedSite, searchPage, standardRoutines, type AskJev, type Drive } from "./driver.js";
-import { doingQuestion, folders, goesOnQuestion, heldQuestion, hereQuestion, linksQuestion, needsPageQuestion, nextWordsQuestion, panes, settingsPageQuestion, settingsWorkQuestion, theirPanes, unfinishedQuestions, thresholds, wholeQuestion, windowValues, type App, type JevQuestion, type Routine } from "./driver-questions.js";
+import { doingQuestion, folders, goesOnQuestion, heldQuestion, hereQuestion, linksQuestion, needsPageQuestion, nextWordsQuestion, panes, settingsPageQuestion, settingsWorkQuestion, theirPanes, timeQuestion, unfinishedQuestions, thresholds, wholeQuestion, windowValues, type App, type JevQuestion, type Routine } from "./driver-questions.js";
 import { GOOGLE_REALTIME_MODELS } from "./google-realtime.js";
 import { calendarRequest, periodIn, periodOf, today, type Period } from "./calendar.js";
 import { dictatedFields, dictation, sendsNow, withEnd } from "./dictation.js";
 import { drawingCommand, shows, type Drawn } from "./drawing-commands.js";
 import { answersLast, closedLast, closes, dropsNothing, titled, windowCommands } from "./window-commands.js";
+import { undatedSearch } from "./way.js";
 import type { askPlanner, rankCandidates, ProviderConfig } from "./providers.js";
 
 const appName = z.string().trim().min(1).max(120).regex(/^[\p{L}\p{N}][\p{L}\p{N} .&+'’_()-]*$/u);
@@ -807,12 +808,12 @@ function plainWords({ key }: Preference) {
 }
 
 // "Search my email for hotel", "look for hotel in my inbox": where to look, and what for. An email holds no "last week" to look for, so a search with a day in it is
-// work in the window.
+// work in the window, unless there is something else to search for and the entries are picked by their days.
 function lookedFor(text: string) {
   const { where, what } = /^(?:search|check|look|go)(?: in| through)? (?:all )?(?:of )?(?:my |the )?(?<where>\p{L}+)(?: app)? for (?<what>.+)$/iu.exec(text)?.groups
     ?? /^(?:search|look|find)(?: for)? (?<what>.+?) in (?:my |the )?(?<where>\p{L}+)(?: app)?$/iu.exec(text)?.groups ?? {};
   const dated = /\b(?:today|yesterday|tonight|this|last|past|since|between|before|after|recent|new|newest|latest|(?:jan|febr)uary|march|april|may|june|july|august|(?:sept|nov|dec)ember|october|\d{4}|\d+(?:st|nd|rd|th))\b/i;
-  return where && what && !dated.test(what) ? { where: normalize(where).replace(/^(?:inbox|mailbox)$/, "email"), what } : undefined;
+  return where && what && (!dated.test(what) || undatedSearch(what)) ? { where: normalize(where).replace(/^(?:inbox|mailbox)$/, "email"), what } : undefined;
 }
 
 // Someone who told Bob which calendar, mail or notes app they use means that one by "the calendar", not the app of macOS that
@@ -2091,8 +2092,16 @@ export async function resolveMasterRequest(
   // A flow the wording named, with its words read.
   async function reading(flow: FlowMatch | undefined) {
     if (!flow?.said) return flow;
-    const words = await readWords(flow.said);
-    return words && flow.said.with(words);
+    const [words, dated] = await Promise.all([readWords(flow.said), byDays(flow)]), made = words && flow.said.with(words);
+    return made && dated ? { ...made, steps: made.steps.map(step => step.kind === "type" ? { ...step, value: undatedSearch(step.value) ?? step.value } : step) } : made;
+  }
+  // Whether the words of a search that goes on in the app's window say from when the entries are. An app looks for "October" in the text of an email: with "invoices from
+  // October" Outlook found hardly one of that month. So Bob types "invoice", and marks those of October by the days the list shows.
+  async function byDays({ app, steps }: FlowMatch) {
+    const typed = steps.find(step => step.kind === "type");
+    if (mac?.rules || config.decision.provider !== "jev" || !typed || !steps.some(step => step.kind === "operate" && step.everywhere) || !undatedSearch(typed.value)) return false;
+    const said = await quickly({ request: text, words: typed.value, app }, { time: timeQuestion }).catch(() => { signal?.throwIfAborted(); return undefined; });
+    return said !== undefined && (said.time as { probabilities: Record<string, number> }).probabilities.dated >= thresholds.dated;
   }
   // A reference to work in the current editor takes precedence over a standalone "new item" shortcut.
   // A different recipient, an explicit new item or a change of application must still get its own plan.
@@ -2288,13 +2297,13 @@ export async function resolveMasterRequest(
   const placeless = (item: Preference) => text.replace(new RegExp("^(?:in|on|from|using) (?:my |the )?(?:" + plainWords(item).join("|") + ")(?: app)?,? ", "i"), "");
   if (defaults.length + online.length && !navigation && !steps && !explicit && !(asked && ofMac(asked))
       && !namedBrowser(text) && !requestedWebsites(text).length && !/^run /i.test(text)) {
-    const usual = [...defaults, ...online].map(choice => choice.item), choice = JSON.stringify([text, usual]);
+    const usual = [...defaults, ...online].map(choice => choice.item), here = defaults.filter(({ app }) => app.active).map(choice => choice.item), choice = JSON.stringify([text, usual, here]);
     if (mac?.rules && !answers.has(choice)) return {};
     if (mac?.rules || config.decision.provider === "jev") {
       const patience = AbortSignal.timeout(1500);
       const waiting = signal ? AbortSignal.any([signal, patience]) : patience;
       const ask = services?.jev ?? (async (state, questions) => (await import("./providers.js")).askJev(config.decision, state, questions, waiting));
-      const choosing = once(choice, async () => (await preferredApp(text, usual, ask))?.key).catch(() => {
+      const choosing = once(choice, async () => (await preferredApp(text, usual, ask, here))?.key).catch(() => {
         signal?.throwIfAborted();
         route?.("Jev could not check app preferences");
       });

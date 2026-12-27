@@ -420,6 +420,8 @@ struct Interaction: Encodable {
     let history: [MasterRequest.Message]
     let controls: [AppControl]
     var completed: [Attempt]
+    // How many entries of a list are marked together, also those out of view: an earlier request marked them, or the person.
+    var marked: Int? = nil
     // The commands in the menus of the app, as paths: "File → Print…".
     var commands: [String]? = nil
     // This Mac writes the day of a date before its month. The helper compares the dates of a list.
@@ -548,6 +550,17 @@ struct AppWindow {
 
     // What names an entry of a list, or nil for any other control.
     func name(of row: AXUIElement) -> AXUIElement? { entries.first { CFEqual($0.row, row) }?.name }
+
+    // The window that was in front and has closed by the next look. The one in front can be a box that hangs in another window, and no window of
+    // its own: "Delete" in it closes that window.
+    func closed(in next: AppWindow) -> AXUIElement? {
+        let hangs = !windows.contains { CFEqual($0, window) }
+        return windows.first { one in (hangs || CFEqual(one, window)) && !next.windows.contains { CFEqual($0, one) } }
+    }
+
+    func title(of window: AXUIElement) -> String? {
+        elements.firstIndex { CFEqual($0, window) }.map { controls[$0].label.replacingOccurrences(of: AppControl.otherWindow, with: "") }
+    }
 
     // The look that followed Bob's last action, a moment ago.
     var fresh: Bool { read.duration(to: .now) < .milliseconds(400) }
@@ -2001,38 +2014,45 @@ extension Desktop {
     }
 
     // Marks several entries of a list together. Many lists take all of them at once, and Outlook's keeps only one. A click with the Command key held adds an entry,
-    // as a person does it. `adding`: what is marked already stays so.
+    // or takes one away that is marked, as a person does it. `adding`: what is marked already stays so.
     func mark(_ rows: [AXUIElement], adding: Bool, in window: AppWindow, unless takenOver: Int) async throws {
         let failed = MasterError("Could not mark these entries together.", recoverable: true)
         guard let list = try around(rows[0], { rowCount(of: $0) != nil }), try rows.allSatisfy({ row in try around(row) { CFEqual($0, list) } != nil }) else { throw failed }
         let marked = { (row: AXUIElement) in try self.attribute(row, kAXSelectedAttribute) as? Bool == true }
         // A row shows its mark within a twentieth of a second.
-        func takes(_ row: AXUIElement) async throws -> Bool {
-            for _ in 0..<60 where try !marked(row) { try await Task.sleep(for: .milliseconds(15)) }
-            return try marked(row)
+        func shows(_ row: AXUIElement, _ mark: Bool) async throws -> Bool {
+            for _ in 0..<60 where try marked(row) != mark { try await Task.sleep(for: .milliseconds(15)) }
+            return try marked(row) == mark
         }
-        let all = { (try self.attribute(list, kAXSelectedRowsAttribute) as? [AXUIElement])?.count }
+        let all = { try self.attribute(list, kAXSelectedRowsAttribute) as? [AXUIElement] }
         if !adding {
             _ = AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString, rows as CFArray)
-            for _ in 0..<3 where try !rows.allSatisfy(marked) { try await Task.sleep(for: .milliseconds(20)) }
-            if try !rows.allSatisfy(marked) { try await markAlone(rows[0], in: list) }
-            guard try await takes(rows[0]) else { throw failed }
+            // All of them can be marked with others beside them.
+            let done = { let now = try all()?.count; return try rows.allSatisfy(marked) && (now == nil || now == rows.count) }
+            for _ in 0..<3 where try !done() { try await Task.sleep(for: .milliseconds(20)) }
+            if try !done() {
+                try await markAlone(rows[0], in: list)
+                for _ in 0..<20 where try all().map({ $0.count > 1 }) == true { try await Task.sleep(for: .milliseconds(15)) }
+            }
+            guard try await shows(rows[0], true) else { throw failed }
         }
-        let before = try adding ? all() : 0, left = try rows.filter { try !marked($0) }
+        let before = try adding ? all()?.count : 0, left = try rows.filter { try !marked($0) }
+        let others = try adding ? [] : (all() ?? []).filter { one in !rows.contains { CFEqual($0, one) } }
         let area = try around(list) { try attribute($0, kAXRoleAttribute) as? String == "AXScrollArea" }
-        for row in left {
+        for row in left + others {
             try await checkpoint()
             guard takeovers() == takenOver else { throw ObservationError.stale }
+            let stood = try marked(row)
             if let area { try await bring(row, of: list, into: area) }
             // The first row of a page and its last one are often in view only in part.
             guard let whole = frame(window.name(of: row) ?? row) else { throw failed }
             do { try sendInput("click", window: window.window, element: row, visual: VisualLabel(text: "", frame: area.flatMap(frame).map(whole.intersection) ?? whole), holding: .maskCommand) }
             catch let covered as MasterError { throw MasterError(covered.message, recoverable: true) }
-            guard try await takes(row) else { throw failed }
+            guard try await shows(row, !stood) else { throw failed }
         }
         // What the next step does goes for everything that is marked.
         let wanted = adding ? before.map { $0 + left.count } : rows.count
-        guard try rows.allSatisfy(marked), try all().flatMap({ now in wanted.map { now == $0 } }) != false else { throw failed }
+        guard try rows.allSatisfy(marked), try all().flatMap({ now in wanted.map { now.count == $0 } }) != false else { throw failed }
     }
 
     // Marks one entry and lets go of the others. Outlook's list says yes to the first way and does nothing, and most others do nothing for a row that is told to be
@@ -2127,6 +2147,17 @@ extension Desktop {
         return try listEntries(rows, texts, parents: parents, unnamed: &unnamed, in: &result).first.map { ($0.control, result.entries.first?.name) }
     }
 
+    // The entries of a list that are marked together, also those out of view. A row that went out of view can be gone from its list, so the next one is asked then.
+    func marked(in window: AppWindow) throws -> [AXUIElement] {
+        var known = Set<Int>()
+        for (index, control) in window.controls.enumerated() {
+            guard control.role == "AXRow", let number = control.list, !known.contains(number), let list = try around(window.elements[index], { rowCount(of: $0) != nil }) else { continue }
+            known.insert(number)
+            if let rows = try attribute(list, kAXSelectedRowsAttribute) as? [AXUIElement], rows.count > 1 { return rows }
+        }
+        return []
+    }
+
     // A command can be off only because one of the marked entries is not on this Mac in full yet. Outlook forwards several emails together once it has loaded each of
     // them, and it begins to load one when that one alone has been marked for more than a fifth of a second. False: the command stays off.
     func wake(_ rows: [AXUIElement], for command: String, in window: AppWindow, unless takenOver: Int, progress: (String) -> Void) async throws -> Bool {
@@ -2192,10 +2223,11 @@ extension Desktop {
         "\(places.count) entries: " + places.prefix(4).map { String(window.controls[$0].label.prefix(70)) }.joined(separator: "; ") + (places.count > 4 ? "; …" : "")
     }
 
-    private func apply(_ decision: AppDecision, in snapshot: AppWindow, visual: Bool, goal: String, target: String, holding: String,
-                       approve: @MainActor (Step) async throws -> Bool) async throws -> (AppWindow, Interaction.Attempt) {
+    func apply(_ decision: AppDecision, in snapshot: AppWindow, visual: Bool, goal: String, target: String, holding: String,
+               approve: @MainActor (Step) async throws -> Bool) async throws -> (AppWindow, Interaction.Attempt) {
+        // An entry that is marked offers no "select", and it can be one of those that are to be marked without others beside them.
         guard let index = decision.index, snapshot.controls.indices.contains(index),
-              snapshot.controls[index].actions.contains(decision.kind) else { throw MasterError("Invalid app action.") }
+              snapshot.controls[index].actions.contains(decision.kind) || decision.also != nil && snapshot.controls[index].state == "selected" else { throw MasterError("Invalid app action.") }
         let control = snapshot.controls[index], element = snapshot.elements[index]
         if decision.kind == "inspectMenu" {
             let next = try await observe(target, menu: element, visual: visual)
@@ -2206,7 +2238,7 @@ extension Desktop {
         guard try await approve(action) else { throw CancellationError() }
         try Task.checkCancellation()
         let before = snapshot.menu != nil ? try await observe(target, visual: visual) : nil
-        let others = decision.also ?? [], together = !others.isEmpty || decision.keep == true
+        let others = decision.also ?? [], together = decision.also != nil
         // Right after a look, and in a window that takes long to read, Bob asks about the chosen control alone. What asks
         // the person first always gets a second look at the whole window. Entries that are marked together can be out of view, where no look lists them.
         let known = !visual && snapshot.menu == nil && !action.asksFirst && (together || snapshot.fresh || snapshot.slow) && !decision.kind.hasPrefix("scroll")
@@ -2383,7 +2415,7 @@ extension Desktop {
         let rest = { (window: AppWindow) in window.controls.filter { $0.role != "AXSearchField" } }
         // A search that was folded into a button changes the window by opening, before the app looks for anything.
         next.searched = decision.kind == "set" && control.role == "AXSearchField" && !control.actions.contains("press") && rest(next) != rest(current)
-        var attempt = Interaction.Attempt(kind: decision.kind, label: together ? Self.told([index] + others, in: snapshot) : control.label, changed: changed)
+        var attempt = Interaction.Attempt(kind: decision.kind, label: others.isEmpty ? control.label : Self.told([index] + others, in: snapshot), changed: changed)
         if scrolls, changed, let name = decision.value {
             (next, attempt.problem) = try await scrollOn(decision.kind, control, to: name, from: next, besides: snapshot, target: target)
         }
@@ -2831,6 +2863,30 @@ extension Desktop {
             wrote = pieces
             dictation.keep(pieces, in: snapshot.window)
         }
+        // Closing an editor can give the keyboard to a different background window. Bob goes on in the window that opened the editor.
+        // Never raise it over a new dialog or an explicit switch.
+        func backToOpener(from next: AppWindow) async throws -> AppWindow {
+            guard let sourceWindow, snapshot.canRaise(next.window), next.canRaise(sourceWindow), try await !checkpoint() else { return next }
+            try await focusWorkWindow(target, returningTo: sourceWindow)
+            return try await observe(target, visual: visual)
+        }
+        // Goes on from what the app shows now. What came up or closed since the last action is what that did.
+        func takeIn(_ shown: AppWindow) async throws {
+            var next = shown
+            if let last = completed.last, !last.changed, last.problem == nil, next.controls != snapshot.controls {
+                var updated = Interaction.Attempt(kind: last.kind, label: last.label, changed: true)
+                updated.recordChanges(from: snapshot.controls, to: next.controls)
+                completed[completed.count - 1] = updated
+            }
+            log.brought(from: snapshot.controls, to: next.controls)
+            // The window with the control Bob used last. Not told that it has closed, the model closes the one behind it as well.
+            if browser == nil, let acted, snapshot.elements.contains(where: { CFEqual($0, acted) }), let closed = snapshot.closed(in: next), !completed.isEmpty {
+                completed[completed.count - 1].closedWindow = snapshot.title(of: closed)
+                next = try await backToOpener(from: next)
+                sourceWindow = nil
+            }
+            snapshot = next
+        }
         while true {
             try await checkpoint()
             keepWork()
@@ -2903,7 +2959,13 @@ extension Desktop {
                     }
                 }
                 interaction.site = snapshot.page?.host
-                interaction.box = try question(in: snapshot)
+                interaction.marked = (try? marked(in: snapshot)).flatMap { $0.isEmpty ? nil : $0.count }
+                // A window can close a moment after the button in it was pressed, as Outlook's search does once it has begun. Bob goes on from what is there then.
+                do { interaction.box = try question(in: snapshot) } catch is AppUnreadable where waits < 8 {
+                    waits += 1
+                    try await takeIn(observe(target, visual: visual))
+                    continue
+                }
                 if let previousTest, !completed.isEmpty {
                     interaction.repeatedTest = previousTest == Interaction.TestRun(target: target, site: interaction.site, completed: completed)
                 }
@@ -3073,14 +3135,7 @@ extension Desktop {
                     snapshot = try await observe(target)
                     continue
                 }
-                let next = try await change(from: snapshot, in: target, visual: visual)
-                if let last = completed.last, !last.changed, last.problem == nil, next.controls != snapshot.controls {
-                    var updated = Interaction.Attempt(kind: last.kind, label: last.label, changed: true)
-                    updated.recordChanges(from: snapshot.controls, to: next.controls)
-                    completed[completed.count - 1] = updated
-                }
-                log.brought(from: snapshot.controls, to: next.controls)
-                snapshot = next
+                try await takeIn(change(from: snapshot, in: target, visual: visual))
                 continue
             }
             let invalid = MasterError("Stopped before an invalid or excess action.")
@@ -3128,6 +3183,8 @@ extension Desktop {
                 var command = try present(named, pid: processID(snapshot.window))
                 progress("Choosing \(command)…")
                 var (listed, at, through) = try await reach(command, from: snapshot, in: target, visual: visual)
+                // Loading them one by one takes a third of a second each.
+                if at == nil, marks.isEmpty, case let before = try marked(in: snapshot), before.count <= 40 { marks = before }
                 if at == nil, !marks.isEmpty, try await wake(marks, for: command, in: snapshot, unless: takenOver, progress: progress) {
                     command = try present(command, pid: processID(snapshot.window))
                     (listed, at, through) = try await reach(command, from: observe(target, visual: visual), in: target, visual: visual)
@@ -3182,6 +3239,8 @@ extension Desktop {
                     continue
                 }
             }
+            // Whether this answers an app that asks about a document before it quits. The box is gone after that.
+            let quits = goal.contains(#/(?i)\b(?:quit|exit)\b/#) && (try? question(in: snapshot)) != nil
             var next: AppWindow
             var attempt: Interaction.Attempt
             do {
@@ -3191,7 +3250,7 @@ extension Desktop {
                     (next, attempt) = try await press(wanted, with: sight, in: snapshot, visual: visual, goal: goal, target: target,
                                                       key: key, bridge: bridge, approve: confirm)
                 } else {
-                    progress(decision.also.map { "Marking \($0.count + 1) entries…" } ?? "\(decision.kind.capitalized) · \(control.label)")
+                    progress(decision.also.flatMap { $0.isEmpty ? nil : "Marking \($0.count + 1) entries…" } ?? "\(decision.kind.capitalized) · \(control.label)")
                     try bridge.prepare()
                     snapshot.restless = restless
                     (next, attempt) = try await apply(decision, in: snapshot, visual: visual, goal: goal, target: target, holding: held, approve: confirm)
@@ -3220,7 +3279,7 @@ extension Desktop {
             }
             log.add(attempt, role: control.role, typed: RouteAction.typing.contains(decision.kind) ? decision.value : nil, in: placeOf(index))
             if attempt.changed { log.brought(from: snapshot.controls, to: next.controls) }
-            if attempt.changed, decision.also != nil || decision.keep == true {
+            if attempt.changed, decision.also != nil {
                 marks = (decision.keep == true ? marks : []) + ([index] + (decision.also ?? [])).map { snapshot.elements[$0] }
             }
             // The planner sees that nothing changed and may choose another way, twice.
@@ -3240,23 +3299,14 @@ extension Desktop {
                                            irreversible: pressed.approvalFamily == nil && decision.answered != true ? decision.irreversible : true, value: typed, people: decision.people))
                 if let value = decision.value { inputs.insert(value) }
             }
-            // Closing an editor can give the keyboard to a different background window. Verify the change
-            // in the window that opened the editor. Never raise it over a new dialog or an explicit switch.
+            // Verify the change in the window that opened the one that closed.
             if browser == nil, !CFEqual(snapshot.window, next.window) {
-                // The one in front can be a box that hangs in another window, and no window of its own. "Delete" in it closes that window.
-                let hangs = !snapshot.windows.contains { CFEqual($0, snapshot.window) }
-                let closed = snapshot.windows.first { window in (hangs || CFEqual(window, snapshot.window)) && !next.windows.contains { CFEqual($0, window) } }
-                if let closed, let index = snapshot.elements.firstIndex(where: { CFEqual($0, closed) }) {
-                    attempt.closedWindow = snapshot.controls[index].label.replacingOccurrences(of: AppControl.otherWindow, with: "")
-                }
-                if closed != nil, let sourceWindow, decision.kind != "raise", snapshot.canRaise(next.window),
-                   next.canRaise(sourceWindow), try await !checkpoint() {
-                    try await focusWorkWindow(target, returningTo: sourceWindow)
-                    next = try await observe(target, visual: visual)
-                }
+                let closed = snapshot.closed(in: next)
+                attempt.closedWindow = closed.flatMap(snapshot.title)
+                if closed != nil, decision.kind != "raise" { next = try await backToOpener(from: next) }
                 sourceWindow = next.canRaise(snapshot.window) && !snapshot.canRaise(next.window) ? snapshot.window : nil
                 // An app that quits asks about one document after the other, and the next question takes a moment to come up. Once the app is gone, no look at it succeeds.
-                if closed != nil, goal.contains(#/(?i)\b(?:quit|exit)\b/#), try question(in: snapshot) != nil {
+                if closed != nil, quits {
                     for _ in 0..<10 {
                         if try question(in: next) != nil { break }
                         try await Task.sleep(for: .milliseconds(150))

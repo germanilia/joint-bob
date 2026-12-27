@@ -100,15 +100,17 @@ function gardenMail({ held = emails, page = 6, best = 2, marks = true, further =
     now.loading = false;
     return now.building > 0 && build();
   };
-  return { now, controls, act, rows, settle, commands: () => now.draft ? ["Draft → Attach…"] : ["File → New Email", "Message → Forward", "Message → Flag"] };
+  // An app says how many entries are marked in all where it says what is out of view.
+  const together = () => further && now.marked.size > 1 ? { marked: now.marked.size } : {};
+  return { now, controls, act, rows, settle, together, commands: () => now.draft ? ["Draft → Attach…"] : ["File → New Email", "Message → Forward", "Message → Flag"] };
 }
 
 // The models as a script. What each was asked is kept.
-interface Script { way?: string[] | string[][]; several?: boolean; here?: "front" | "unsaid" | "other"; worth?: boolean; placed?: boolean; copies?: boolean; whole?: boolean | ((way: string[]) => boolean); forGood?: boolean; ahead?: boolean; useful?: (way: string[]) => boolean; wants?: RegExp; not?: RegExp; from?: string; to?: string; ranked?: boolean; kind?: RegExp; mistaken?: RegExp; next?: string; works?: string; again?: boolean; open?: boolean; anew?: string }
-function models(app: ReturnType<typeof gardenMail>, { way = [], several = true, here = "other", worth = false, placed = false, copies = false, whole = true, forGood, ahead, useful = () => true, wants = /send/, not, from, to, ranked, kind = /invoice|receipt|bill/i, mistaken, next = "all done", works = "none", again, open, anew = "" }: Script) {
+interface Script { way?: string[] | string[][]; several?: boolean; here?: "front" | "unsaid" | "other"; worth?: boolean; placed?: boolean; copies?: boolean; whole?: boolean | ((way: string[]) => boolean); forGood?: boolean; ahead?: boolean; useful?: (way: string[]) => boolean; wants?: RegExp; not?: RegExp; from?: string; to?: string; ranked?: boolean; kind?: RegExp; mistaken?: RegExp; next?: string; works?: string; again?: boolean; open?: boolean; anew?: string; taken?: boolean }
+function models(app: ReturnType<typeof gardenMail>, { way = [], several = true, here = "other", worth = false, placed = false, copies = false, whole = true, forGood, ahead, useful = () => true, wants = /send/, not, from, to, ranked, kind = /invoice|receipt|bill/i, mistaken, next = "all done", works = "none", again, open, anew = "", taken = false }: Script) {
   const asked: string[] = [], pages: string[][] = [], prompts: string[] = [];
   const ways = (Array.isArray(way[0]) ? way : [way, way]) as string[][];
-  const judges: [RegExp, string, (state: { step?: string; entry?: string; way?: string[]; goal?: string; first?: string[] }, question: string) => boolean | undefined][] = [[/they say `words`\. Does doing that/, "again", () => again], [/leave open which entries/, "open", () => open], [/to do it after all/, "ahead", () => ahead], [/do with the marked entries what/, "useful", ({ way }) => useful(way!)], [/Does `goal` ask the assistant to/, "asks to", ({ goal }, question) => wants.test(goal!) && question.includes("send something off")], [/marking several entries/, "several", () => several], [/worth going through that list/, "worth", () => worth], [/in which one folder/, "placed", () => placed], [/hold the same entry twice/, "copies", () => copies],
+  const judges: [RegExp, string, (state: { step?: string; entry?: string; way?: string[]; goal?: string; first?: string[] }, question: string) => boolean | undefined][] = [[/exactly the entries that are marked/, "taken", () => taken], [/they say `words`\. Does doing that/, "again", () => again], [/leave open which entries/, "open", () => open], [/to do it after all/, "ahead", () => ahead], [/do with the marked entries what/, "useful", ({ way }) => useful(way!)], [/Does `goal` ask the assistant to/, "asks to", ({ goal }, question) => wants.test(goal!) && question.includes("send something off")], [/marking several entries/, "several", () => several], [/worth going through that list/, "worth", () => worth], [/in which one folder/, "placed", () => placed], [/hold the same entry twice/, "copies", () => copies],
     [/Is that a mistake/, "mistaken", ({ entry }) => mistaken?.test(entry!) ?? false], [/go to the end of the job/, "whole", ({ way }) => typeof whole === "function" ? whole(way!) : whole], [/Is this list such an offer/, "offer", ({ first }) => first![0] === "invoice"], [/is not to be done/, "ruled out", ({ step }) => not?.test(step!) ?? false], [/about to press the button/, "for good", () => forGood]];
   const chooses: [RegExp, string, (state: Record<string, any>, options: Record<string, string>) => string | undefined][] = [
     [/In which step does it mark/, "marks", ({ way }) => { const at = way.findIndex((step: string) => /^\d+\. (?:Select|Mark)\b/.test(step)); return at < 0 ? "none" : "step " + (at + 1); }],
@@ -135,12 +137,12 @@ function models(app: ReturnType<typeof gardenMail>, { way = [], several = true, 
 
 let made = 0;
 const input = (target: string, goal: string, app: ReturnType<typeof gardenMail>, completed: Interaction["completed"], more: object = {}) =>
-  interactionSchema.parse({ target, goal, appName: "Garden Mail", plannerKey: "0".repeat(64), history: [], commands: app.commands(), controls: app.controls(), completed, dayFirst: true, ...more });
+  interactionSchema.parse({ target, goal, appName: "Garden Mail", plannerKey: "0".repeat(64), history: [], commands: app.commands(), controls: app.controls(), completed, dayFirst: true, ...app.together(), ...more });
 // Goes on for as long as Bob needs no window decision of the planning model: what it did, and how it ended.
-async function work(goal: string, app: ReturnType<typeof gardenMail>, asks: Asks, more: object = {}, target = "com.example.mail" + ++made) {
+async function work(goal: string, app: ReturnType<typeof gardenMail>, asks: Asks, more: object = {}, target = "com.example.mail" + ++made, first?: Next) {
   const completed: Interaction["completed"] = [], did: string[] = [];
   for (let turn = 0; turn < 40; turn++) {
-    const next = await alongTheWay(input(target, goal, app, completed, more), [], asks);
+    const next = !turn && first || await alongTheWay(input(target, goal, app, completed, more), [], asks);
     if (!next || !("own" in next) || next.own.kind === "blocked") return { next, did, completed, target };
     did.push(next.own.kind);
     if (next.own.kind !== "wait") completed.push(...app.act(next.own));
@@ -221,7 +223,7 @@ test("an entry that shows no day where the others do is left out, and the person
 });
 
 test("one word that names many things is searched for as one of them", async () => {
-  for (const [at, [words, typed]] of [["invoices", "invoice"], ["receipts", "receipt"], ["news", "news"], ["Harbour Club", "Harbour Club"], ["Reeds", "Reeds"], ["boat plans", "boat plans"]].entries()) {
+  for (const [at, [words, typed]] of [["invoices", "invoice"], ["receipts", "receipt"], ["news", "news"], ["Harbour Club", "Harbour Club"], ["Reeds", "Reeds"], ["boat plans", "boat plan"], ["taxes", "tax"], ["addresses", "address"]].entries()) {
     const app = gardenMail(), { asks } = models(app, { way: ["Search for \"" + words + "\"", ...way.slice(1)], ...december });
     const next = await alongTheWay(input("com.example.words" + at, goal, app, []), [], asks);
     assert.equal(next && "own" in next && next.own.kind === "set" && next.own.value, typed);
@@ -341,6 +343,61 @@ test("what is said after a job is a request of its own, and nothing of the job i
   assert.ok(prompts.some(prompt => prompt.includes(JSON.stringify(goal + ". And quickly please"))) && !prompts.some(prompt => prompt.includes("The person then said")), "the pieces are not one text");
 });
 
+test("the entries that are marked are taken as they are when the person means them", async () => {
+  const history = [{ role: "user" as const, text: "Search my email for invoices of December" }, { role: "assistant" as const, text: "Worked in com.example.mail.\nFound these 5: “Dana Shore, Invoice 104” and 4 more." }];
+  const then = history[0]!.text + "\nThe person then said: Combine them into one email to robin@boats.example", script = { way, taken: true, again: true, anew: goal, ...december };
+  // The walk is no invoice, and Bob had said it is one of the five. Two of them are out of view.
+  const searched = (more: Parameters<typeof gardenMail>[0] = {}) => {
+    const app = gardenMail({ best: 0, page: 4, further: 6, ...more });
+    Object.assign(app.now, { everywhere: true, searching: true, marked: new Set([0, 2, 3, 4, 5]) });
+    return app;
+  };
+  const app = searched({ slow: 1 }), { asks, asked } = models(app, script), { did, next } = await work(then, app, asks, { history });
+  assert.deepEqual([did, app.now.draft], [["command", "wait", "set"], { to: "robin@boats.example", about: [0, 2, 3, 4, 5] }]);
+  assert.equal((next as { over: string }).over, "Done with the 5 marked entries.");
+  // Nobody has to say which days and which lines are meant.
+  assert.ok(asked.includes("taken") && !asked.includes("asked") && !asked.includes("entries"));
+  // A step before it took the marks away. They are set again, and where some of them were out of view the person is asked for them.
+  const flags = ["Choose Message → Flag", ...way];
+  for (const [page, end] of [[8, ["command", "select", "command", "set"]], [4, "The 5 entries that were marked are not marked any more. Mark them again and say “go on”."]] as const) {
+    const app = searched({ page }), { asks } = models(app, { ...script, way: flags }), target = "com.example.unmarked" + page, first = await alongTheWay(input(target, then, app, [], { history }), [], asks);
+    assert.equal((first as { own: { value: string } }).own.value, "Message → Flag");
+    app.now.marked.clear();
+    const completed: Interaction["completed"] = [{ kind: "press", label: "Message → Flag", changed: true }], second = await alongTheWay(input(target, then, app, completed, { history }), [], asks);
+    if (typeof end === "string") assert.equal((second as { own: { reply: string } }).own.reply, end);
+    else {
+      const own = (second as { own: Extract<Own, { kind: "select" }> }).own, rows = app.controls().map(({ label }) => label);
+      assert.deepEqual([own.keep, [own.index, ...own.also].map(at => rows[at])], [false, [0, 2, 3, 4, 5].map(at => says(emails[at]!))]);
+    }
+  }
+  // One entry is marked in most windows, and nobody is asked about that.
+  const one = searched(), alone = models(one, { way, ...december });
+  one.now.marked = new Set([4]);
+  await work(goal, one, alone.asks);
+  assert.ok(!alone.asked.includes("taken"));
+});
+
+test("what is marked beside the entries that are meant is let go", async () => {
+  const goal = "Put the invoices of December in this folder into one email to robin@boats.example", marked = async (places: number[], more: Parameters<typeof gardenMail>[0] = {}) => {
+    const app = gardenMail({ further: 6, best: 0, ...more }), { asks } = models(app, { way, here: "front", ...december });
+    Object.assign(app.now, { folder: "Inbox", marked: new Set(places) });
+    return { ...await work(goal, app, asks), about: app.now.draft?.about };
+  };
+  // An earlier request took the walk for an invoice, and the bill was open. All that is meant is marked, and so is more.
+  const mixed = await marked([0, 2, 3, 4, 5]);
+  assert.deepEqual([mixed.did, mixed.about], [["scrollUp", "scrollDown", "select", "command", "set"], [0, 2, 3, 5]]);
+  // Older than the first day, one is further down than Bob reads.
+  const old = await marked([0, 2, 3, 5, 9], { page: 4, further: 4 });
+  assert.deepEqual([old.did.slice(-3), old.about], [["select", "command", "set"], [0, 2, 3, 5]]);
+  // With nothing else marked there is nothing to do.
+  assert.deepEqual((await marked([0, 2, 3, 5])).did, ["scrollUp", "scrollDown", "command", "set"]);
+  for (const [page, tries] of [[12, 2], [4, 1]] as const) {
+    const stuck = await marked([0, 2, 3, 4, 5], { marks: false, page });
+    assert.match((stuck.next as { own: { reply: string } }).own.reply, /^I could not mark these entries together: “Dana Shore, Invoice 104, /);
+    assert.equal(stuck.did.filter(one => one === "select").length, tries);
+  }
+});
+
 test("a job that was stopped goes on when the person says so, and after a no there is nothing left of it", async () => {
   const then = goal + "\nThe person then said: ", asked = async (words: string, before: string, script: Script) => {
     const app = gardenMail(), one = models(app, { way, ...december, ...script }), { next } = await work(then + words, app, one.asks, { history: [{ role: "user", text: goal }, { role: "assistant", text: before }] });
@@ -418,6 +475,41 @@ test("a search that a flow typed is only made to look everywhere, with no planni
   assert.deepEqual((await work(search, wide, models(wide, {}).asks, { everywhere: true })).did, []);
   const there = begun();
   assert.deepEqual((await work("Search this folder for lamps", there, models(there, { placed: true }).asks, { everywhere: true })).did, []);
+});
+
+test("a search for entries of some days marks them in what it found, and says which they are", async () => {
+  const search = "Search my email for invoices from December";
+  // The flow typed "invoice", and the app tells so with the first look alone.
+  const found = async (days: object, words = "invoice", request = search, looks: object = {}, everywhere = false) => {
+    const app = gardenMail({ further: 4, ...looks }), told = models(app, days);
+    app.now.everywhere = everywhere;
+    app.act({ kind: "set", index: 1, value: words, irreversible: false });
+    const target = "com.example.days" + ++made, first = await alongTheWay(input(target, request, app, [], { everywhere: true, searched: words }), [], told.asks);
+    return { app, ...told, ...await work(request, app, told.asks, { everywhere: true }, target, first) };
+  };
+  const { app, asked, did, next } = await found(december);
+  assert.ok(app.now.everywhere);
+  assert.deepEqual([...app.now.marked].map(at => app.rows()[at]).sort(), [0, 2, 3, 5]);
+  assert.match((next as { over: string }).over, /^Found these 4: “Dana Shore, Invoice 104, /);
+  // It marks them and does nothing else, and nobody is asked for a way.
+  assert.ok(did.every(kind => ["press", "wait", "select", "scrollUp", "scrollDown"].includes(kind)), did.join());
+  assert.ok(!asked.includes("text") && !asked.includes("several"), asked.join());
+  // The app looks everywhere already, and its results come a moment after the first look. Until then only the folders are listed.
+  const quick = await found(december, "invoice", search, {}, true);
+  assert.deepEqual([...quick.app.now.marked].map(at => quick.app.rows()[at]).sort(), [0, 2, 3, 5]);
+  assert.ok(!quick.pages.flat().some(line => ["Inbox", "Drafts", "Sent"].includes(line)), "a folder was taken for an email");
+  // The words that were typed hold the days, or the days are of what the entries are about: the search stands as it is.
+  for (const [days, words] of [[december, "invoice December"], [{}, "invoice"]] as const) {
+    const plain = await found(days, words);
+    assert.deepEqual([plain.next, plain.app.now.marked.size], [{ over: "Done." }, 0], words);
+  }
+  // None of that month is there, so Bob looks for them with other words.
+  const others = /^None of the entries listed is one of “invoices” from 2026-12-01 to 2026-12-31\. Look for them another way/;
+  assert.match(((await found(december, "invoice", search, { held: emails.slice(7) })).next as { step: string }).step, others);
+  // With no results at all a folder is not taken for one.
+  const nothing = await found(december, "invoice", search, { held: [] }, true);
+  assert.match((nothing.next as { step: string }).step, others);
+  assert.deepEqual(nothing.pages, []);
 });
 
 test("other work goes on look by look, and costs a question at most", async () => {

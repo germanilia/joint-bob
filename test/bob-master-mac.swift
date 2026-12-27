@@ -8,6 +8,8 @@ import ApplicationServices
 @MainActor var fixtureRows: [AXUIElement] = []
 // The events that say no key such as Shift is held.
 @MainActor var unheld = 0
+// What happens in the app while Bob takes the next picture of its window.
+@MainActor var whilePictured: (() -> Void)?
 
 // A part of an app whose handler fails. Who asked it gets an error.
 func refuse(_ reason: String) {
@@ -48,6 +50,8 @@ extension Desktop {
 
     // A test program may take no picture of a window. It draws its own window's content instead.
     func capture(pid: pid_t, frame: CGRect, title: String? = nil) async throws -> CGImage {
+        whilePictured?()
+        whilePictured = nil
         guard let view = shownWindow?.contentView, let drawn = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
             throw MasterError("No window to draw")
         }
@@ -352,13 +356,14 @@ final class Place: NSTextField {
     override func mouseDown(with event: NSEvent) { clicked() }
 }
 
-// An entry that is marked by a click. With the Command key held it is added to those that are marked.
+// An entry that is marked by a click. With the Command key held it is added to those that are marked, or taken away from them.
 final class Parcel: NSTextField {
     override func mouseDown(with event: NSEvent) {
         var above = superview
         while let view = above, !(view is NSTableView) { above = view.superview }
         guard let list = above as? NSTableView else { return }
-        list.selectRowIndexes([list.row(for: self)], byExtendingSelection: event.modifierFlags.contains(.command))
+        let row = list.row(for: self), more = event.modifierFlags.contains(.command)
+        if more, list.isRowSelected(row) { list.deselectRow(row) } else { list.selectRowIndexes([row], byExtendingSelection: more) }
     }
 }
 
@@ -1071,6 +1076,14 @@ final class Meeting: NSView {
         bar.items = [own, holder]
         NSApp.mainMenu = bar
         defer { NSApp.mainMenu = menus }
+        final class Turn: NSObject {
+            var done = {}
+            @objc func go() { done() }
+        }
+        let packs = Turn(), said = NSTextField(labelWithString: "Nothing packed")
+        (pack.target, pack.action) = (packs, #selector(Turn.go))
+        window.contentView!.addSubview(said)
+        defer { said.removeFromSuperview() }
         for table in [NSTableView(), OneByOne()] {
             let parcels = Entries(40) { row, _ in Parcel(labelWithString: "Parcel \(row + 1)") }, pane = parcels.pane([120], in: table)
             table.allowsMultipleSelection = true
@@ -1101,8 +1114,32 @@ final class Meeting: NSView {
             precondition(more == [1, 2, 12, 30, 33], "Marked \(Array(more)) in the end")
             _ = try await mark([4, 28])
             precondition(!pack.isEnabled)
+            // Both are marked, and so are others beside them.
+            table.selectRowIndexes([4, 6, 28, 35], byExtendingSelection: false)
+            let only = try await mark([4, 28])
+            precondition(only == [4, 28], "Marked \(Array(only)) beside others")
+            // A request names them by the lines of the window. One that is marked already offers nothing to press there.
+            for also in [[2], []] {
+                table.scrollRowToVisible(0)
+                table.selectRowIndexes([1, 2, 3], byExtendingSelection: false)
+                let look = try await desktop.observe(Self.target), line = { (place: Int) in look.elements.firstIndex { CFEqual($0, rows[place]) }! }
+                var decision = AppDecision(kind: "select", index: line(1), value: nil, reply: nil)
+                (decision.also, decision.keep) = (also.map(line), false)
+                let (_, done) = try await desktop.apply(decision, in: look, visual: false, goal: "", target: Self.target, holding: "", approve: { _ in true })
+                precondition(done.changed && table.selectedRowIndexes == IndexSet([1] + also), "Marked \(Array(table.selectedRowIndexes)) and not \([1] + also)")
+            }
+            _ = try await mark([4, 28])
             let woken = try await desktop.wake([4, 28].map { rows[$0] }, for: "Parcels → Pack Together", in: seen, unless: desktop.takeovers(), progress: { _ in })
             precondition(woken && pack.isEnabled && table.selectedRowIndexes == [4, 28], "The command stayed off, with \(Array(table.selectedRowIndexes)) marked")
+            // A request finds them marked by an earlier one, and has to open each of them for the command itself. The app tells of the one out of view too.
+            open.removeAll()
+            pack.isEnabled = false
+            said.stringValue = "Nothing packed"
+            packs.done = { [weak table] in said.stringValue = "Packed \(table!.selectedRowIndexes.map { $0 + 1 })" }
+            let together = try await desktop.marked(in: desktop.observe(Self.target)).count
+            precondition(together == 2, "\(together) entries are marked")
+            _ = try await run("In \(appName), pack the marked parcels")
+            precondition(said.stringValue == "Packed [5, 29]", said.stringValue)
             fixtureRows = []
             pane.removeFromSuperview()
         }
@@ -1566,6 +1603,29 @@ final class Meeting: NSView {
         month.endSheet(box)
         month.close()
         bring(window)
+    }
+
+    @objc func findParcels(_ button: NSButton) {
+        button.title = "Looking…"
+        whilePictured = { [self] in
+            button.window?.close()
+            bring(window)
+        }
+    }
+
+    // A small window can close only once its search has begun, while Bob is getting ready for the next decision. The work goes on in what is there then.
+    func verifyLateClose() async throws {
+        let finder = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
+        let find = NSButton(title: "Find", target: self, action: #selector(findParcels))
+        finder.isReleasedWhenClosed = false
+        finder.title = "Find parcels"
+        find.frame = NSRect(x: 20, y: 20, width: 120, height: 30)
+        finder.contentView!.addSubview(find)
+        bring(finder)
+        desktop.pictures = true
+        _ = try await run("In \(appName), find the parcels")
+        desktop.pictures = false
+        precondition(fixtureWindow === window && !finder.isVisible, "The small window is still open")
     }
 
     func verifyBusyApp() async throws {
@@ -2597,6 +2657,7 @@ final class Meeting: NSView {
         case "press":
             try await verifyLatePress()
             try await verifyAnswer()
+            try await verifyLateClose()
         case "busy": try await verifyBusyApp()
         case "week": try await verifyWeek()
         case "field": try await verifyLateField()

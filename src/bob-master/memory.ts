@@ -205,14 +205,14 @@ export async function recall(question: string, kept: Preference[], ask: AskJev) 
   return (await pick(question, kept, factQuestion, thresholds.fact, ask)).map(fact).join(" ") || undefined;
 }
 
-// Jev sees the kinds of jobs only. It never chooses a bundle identifier or supplies an action.
-export async function preferredApp(request: string, apps: Preference[], ask: AskJev) {
+// Jev sees the kinds of jobs only. It never chooses a bundle identifier or supplies an action. `here` are those whose app is in front.
+export async function preferredApp(request: string, apps: Preference[], ask: AskJev, here: Preference[] = []) {
   const defaults = apps.map(item => item.key.replaceAll("-", " "));
   const answers = await ask({ request, defaults }, defaultQuestions(defaults));
   if (answers.otherJob && "noul" in answers.otherJob && answers.otherJob.noul >= thresholds.otherJob) return;
-  const matches = apps.filter((_, i) => {
+  const matches = apps.filter((item, i) => {
     const answer = answers["app" + i];
-    return answer && "noul" in answer && answer.noul >= thresholds.defaultApp;
+    return answer && "noul" in answer && answer.noul >= (here.includes(item) ? thresholds.defaultHere : thresholds.defaultApp);
   });
   if (matches.length === 1) return matches[0];
 }

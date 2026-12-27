@@ -211,11 +211,18 @@ export function withoutDay(text: string) {
   return [inFull, numbers, dayThenMonth, monthThenDay, "(today|yesterday)", weekday, clock].reduce((rest, form) => rest.replace(new RegExp(alone(form), "gi"), ""), text);
 }
 
+const time = "(?:" + monthWord + "|" + weekday + "|\\d{1,4}[/.-]\\d{1,2}(?:[/.-]\\d{2,4})?|\\d{4}|\\d{1,2}(?:st|nd|rd|th)|today|yesterday|(?:week|month|quarter|year)s?|days|weekend|spring|summer|autumn|winter)";
+// Whether a request names a day, a month or another time.
+export const namesTime = (text: string) => new RegExp("\\b" + time + "\\b", "i").test(text);
+
 // What a request is about, without the days it gives for that: "invoices from October" and "October's invoices" are invoices. A bill for September can have come in October.
 export function withoutPeriod(what: string) {
-  const some = "(?:the|last|this|past|first|second|third|fourth|two|three|four|five|six|seven|\\d{1,2}|few|whole|start of|end of|month of)", joins = "(?:from|of|in|since|during|for|until|before|after|between|dated|sent|received)";
-  const period = "(?:" + monthWord + "|" + weekday + "|\\d{4}|\\d{1,2}(?:st|nd|rd|th)|today|yesterday|week|month|quarter|year|days|weeks|months)", more = "(?:[\\s,–-]+(?:and|to|until|till|through|or|of|the|\\d{1,2}|" + period + "))*";
-  return what.replace(new RegExp("(?:\\s+" + joins + ")+\\s+(?:" + some + "\\s+)*" + period + more + "$", "i"), "").replace(new RegExp("^(?:the )?" + monthWord + "(?:['’]s)?(?: \\d{4})? ", "i"), "");
+  const some = "(?:the|last|this|past|two|three|four|five|six|seven|\\d{1,2}|few|whole|start of|end of|month of)", joins = "(?:from|of|in|on|since|during|for|until|before|after|between|dated|sent|received)";
+  const day = "(?:" + time + "|(?:(?:twenty|thirty)[ -])?(?:" + ordinals.join("|") + "))", more = "(?:[\\s,–-]+(?:and|to|until|till|through|or|of|the|ago|\\d{1,2}|" + day + "))*";
+  const joined = "(?:\\s+" + joins + ")+\\s+(?:" + some + "\\s+)*" + day, bare = "\\s+(?:today|yesterday|(?:last|this|past)\\s+(?:" + some + "\\s+)*" + time + ")";
+  return what.replace(new RegExp("(?:" + joined + "|" + bare + ")" + more + "$", "i"), "")
+    // The month before a thing, and not the first name of somebody: "emails about October invoices", "letters from May Hale".
+    .replace(new RegExp("(^|\\b(?:about|for|of|with|on) )(?:the )?" + monthWord + "(?:['’]s)?(?: \\d{4})? (?=(\\S))", "i"), (all: string, before: string, _: string, next: string) => /[a-z]/.test(next) ? before : all);
 }
 
 // The days a request can mean, for a model that would reckon them out: it took "last month" for the one before that.

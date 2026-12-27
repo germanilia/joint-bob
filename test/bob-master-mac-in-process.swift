@@ -34,8 +34,9 @@ enum InProcess {
         return number == getpid() ? NSApp : parts[number]
     }
 
-    // A view taken out of the window is gone.
+    // A view taken out of the window is gone, and so is a window that has closed.
     static func gone(_ part: NSObject) -> Bool {
+        if let window = part as? NSWindow { return !window.isVisible }
         guard let view = view(of: part) else { return false }
         return view.window == nil
     }

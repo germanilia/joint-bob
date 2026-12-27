@@ -38,6 +38,8 @@ export const interactionSchema = desktopTaskSchema.pick({ target: true, goal: tr
     list: z.int().nonnegative().optional(),
     // The Mac app lists up to 240, and more where Bob read a list on below what is in view.
   })).min(1).max(4_000),
+  // How many entries of a list are marked together, also those out of view. Left out for fewer than two.
+  marked: z.int().positive().optional(),
   // The commands in the menus of the app, as paths: "File → Print…".
   commands: z.array(label).max(400).optional(),
   replayed: z.boolean().optional(),
@@ -224,6 +226,9 @@ async function endsWithAnswer({ goal, box, completed, history, asked }: Interact
   if (last.closedWindow) return appAsks(asks) && !/\b(?:quit|exit)\b/i.test(request) ? { kind: "done", reply: "Closed “" + last.closedWindow + "”." } as const : undefined;
   return await judge(callsOff, JSON.stringify({ request, asks, answer }), 0.7) ? { kind: "done", reply: "Pressed “" + answer + "”." } as const : undefined;
 }
+
+// The words of a request to close something.
+const closes = /\b(?:clos(?:e|ing)|shut|quit|exit|drop|discard|dismiss|get rid|put away|throw (?:away|out))\b/i;
 
 // The words of a request that can be a test. Told these rules for any other, planners ended work with a report that nobody asked for.
 const canTest = /\b(?:(?:re-?)?tests?|testing|tested|try|bugs?|reproduc\w*|compar\w*|differ\w*|document|steps|explor\w*|behav\w*|works?|working|expect\w*|verif\w*|check\w*|implement\w*|again|pass|fail\w*|report\w*)\b/i;
@@ -1468,9 +1473,9 @@ async function decideHere(settings: MasterSettings, input: Interaction, plan?: t
   const read = completed.map(action => action.verifiedInput === undefined ? action : { ...action, verifiedInput: entered(action.verifiedInput, holding) });
   const state = JSON.stringify({ ...evidence, ...followUp(input), completed: read });
   const check = () => verdict ??= judge(question, state);
-  // The work ends with the question who a name means, where that is still open. What closed is told by its name: the person's next words, such as
-  // "and this one too", go on from there.
-  const shut = last?.closedWindow && !wantsTelling.test(goal) ? "Closed “" + last.closedWindow + "”." : undefined;
+  // The work ends with the question who a name means, where that is still open. What the person wanted closed is told by its name: their next words,
+  // such as "and this one too", go on from there. A small window that closed on the way, such as one for a search, is not what they asked for.
+  const shut = last?.closedWindow && closes.test(goal) && !wantsTelling.test(goal) ? "Closed “" + last.closedWindow + "”." : undefined;
   const end = (reply: string) => open ? whichOne(open.text, open.entries, reply + " ") : { kind: "done" as const, reply: shut ?? reply };
   // A saved route that ran in full is judged by the decision model alone: a clear yes, and the work is done with no
   // planner asked. Without that yes the planner looks at the window, as it does after any action, so a route never
