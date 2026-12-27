@@ -6,7 +6,7 @@ import type { Anomaly } from "../aws-costs/anomalies.js";
 import { isAbout, type AlertRule, type AwsCostSettings, type Channels } from "../aws-costs/config.js";
 import type { CostDay } from "../aws-costs/costs.js";
 import { addDays, DAY_MS, dayOf, HOUR_MS } from "../aws-costs/days.js";
-import { addedHourly, type ResourceChange } from "../aws-costs/live.js";
+import { without, type ResourceChange } from "../aws-costs/live.js";
 import { applyRules, type Alert, type RuleInput } from "../aws-costs/rules.js";
 import { currentAnomalies, ofAll, snapshot, type AccountSnapshot } from "../aws-costs/snapshot.js";
 import { monitorsOf, NO_LIMIT, putEntry, rateAt, readEntries, readLive, readSamples, type Board, type Monitor, type Sample } from "../aws-costs/store.js";
@@ -22,17 +22,6 @@ export interface News {
   before?: CostDay[];
   anomalies?: Anomaly[]; changes?: ResourceChange[]; events?: TrailEvent[]; suspicions?: Suspicion[];
   answers?: RuleInput["answers"];
-}
-
-/** What an account would have cost an hour at a reading without some changes. */
-function without({ at, hourly, services }: Sample, changes: ResourceChange[]): Sample {
-  const less = { at, hourly, services: { ...services } };
-  for (const change of changes) {
-    const { service } = change.resource, more = addedHourly(change) ?? 0;
-    less.hourly -= more;
-    less.services[service] = (less.services[service] ?? 0) - more;
-  }
-  return less;
 }
 
 const changedSince = (db: DatabaseSync, id: string, since: number): ResourceChange[] => readEntries<ResourceChange>(db, id, "change", { since });

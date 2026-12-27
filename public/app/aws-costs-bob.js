@@ -1,0 +1,141 @@
+// What stands beside everything on the Control panel. Bob's button opens his chat about that very thing, with what the page knows
+// about it and the AWS keys that reach it. The pencil opens the alert behind it, or what the AI goes by, to be changed in the
+// person's own words.
+import { askBobAbout } from "./bob-subject.js";
+import { anomalyWords, channelWords, conditionWords, drawn, el } from "./aws-costs-format.js";
+import { openProjectCosts } from "./aws-costs-open.js";
+
+// ---- what tells about something, and can be changed ----
+
+/** The server takes this much of what the person looks at. */
+const ISSUE_LENGTH = 2000;
+const issueOf = (...lines) => lines.filter(Boolean).join("\n").slice(0, ISSUE_LENGTH);
+
+/** `label` is for a sentence, `hint` for the pencil; `tab` and `place` are where it is changed. */
+const alertNamed = (rule, issue) => ({ label: `the alert “${rule.name}”`, hint: `Edit the alert “${rule.name}”`, tab: "alerts", place: { rule: rule.id, issue } });
+const newAlert = (kind, issue) => ({ label: "a new alert", hint: "Add an alert for this", tab: "alerts", place: { kind, issue } });
+/** What the AI is asked to pay attention to; `finding` is what it said, when it is about that. */
+export const analysisWords = (finding = "") => ({ label: "what the AI pays attention to", hint: finding ? "Tell the AI what to make of this" : "Edit what the AI pays attention to", tab: "settings", place: { analysis: finding } });
+
+/** The alert that tells about something in an account: the one that covers it, else the first of that kind, else one that is still to be made. */
+function alertBehind({ settings: { rules } }, kind, account, covers, issue) {
+  const those = rules.filter(({ condition }) => condition.kind === kind), covering = those.find(({ enabled, accounts, condition }) => enabled && (!accounts.length || accounts.includes(account)) && covers(condition)), rule = covering ?? those[0];
+  return rule ? alertNamed(rule, issue) : newAlert(kind, issue);
+}
+
+const SEVERITIES = ["low", "medium", "high"];
+
+// ---- the items: each with its name in a sentence, what is known about it, the AWS accounts it is in, and what tells about it ----
+
+const NAME_LENGTH = 160;
+export const named = (what, name) => `the ${what} “${name.length > NAME_LENGTH ? `${name.slice(0, NAME_LENGTH)}…` : name}”`;
+
+export const anomalySubject = (costs, anomaly) => ({
+  title: named("anomaly", anomalyWords(anomaly)), accounts: [anomaly.account], about: () => anomaly,
+  tune: alertBehind(costs, "anomaly", anomaly.account, ({ minUsd }) => anomaly.impact >= minUsd, issueOf(anomalyWords(anomaly), anomaly.region && `In ${anomaly.region}`, ...anomaly.causes, anomaly.explanation)),
+});
+
+export const suspicionSubject = (costs, suspicion) => {
+  const { account, kind, severity, title, text, actor, from, region, service } = suspicion;
+  return {
+    title: named("suspicion", title), accounts: [account], about: () => suspicion,
+    tune: alertBehind(costs, "suspicion", account, ({ severity: least, kinds }) => SEVERITIES.indexOf(severity) >= SEVERITIES.indexOf(least) && (!kinds.length || kinds.includes(kind)), issueOf(title, text, actor && `By ${actor}`, from && `From ${from}`, region && `In ${region}`, service)),
+  };
+};
+
+/** An alert as it is set up, the way Bob reads it. */
+const definition = ({ name, enabled, condition, channels, repeatHours }) => ({ name, enabled, waits_for: conditionWords(condition), condition, ...(channels ? { tells: channelWords(channels) } : {}), repeatHours });
+
+export const alertSubject = ({ settings: { rules }, anomalies, suspicions, changes }, alert) => {
+  const rule = rules.find(({ id }) => id === alert.ruleId);
+  return {
+    title: named("alert", alert.title), accounts: alert.account ? [alert.account] : [], tune: rule && alertNamed(rule, issueOf(alert.title, alert.text)),
+    // What it is about can be on the page too, with more about it.
+    about: () => ({ ...alert, ...(rule ? {} : { alert_behind_it: "deleted" }), what_it_is_about: [...anomalies, ...suspicions, ...changes].find(({ id, account }) => alert.subject.startsWith(`${account}/${id}`)) }),
+  };
+};
+
+export const ruleSubject = (costs, rule) => ({ title: named("alert", rule.name), accounts: rule.accounts, tune: alertNamed(rule), about: () => ({ name: rule.name, raised: costs.alerts.filter(({ ruleId }) => ruleId === rule.id).slice(0, 10) }) });
+export const rulesFacts = ({ settings: { rules } }) => rules.map(definition);
+/** The alert that tells about an item, when there is one. */
+const behind = ({ settings: { rules } }, { place }) => { const rule = rules.find(({ id }) => id === place.rule); return rule ? { alert_behind_it: definition(rule) } : {}; };
+
+// ---- what Bob is told ----
+
+/** How one gets into an AWS account. The role and the profiles of a machine are only there. */
+function wayIn({ kind, accountId, name, roleArn, externalId, base }, machine) {
+  switch (kind) {
+    case "account": return `with the AWS key of the secret account ${accountId}`;
+    case "instance-role": return `with the role of the machine ${machine}`;
+    case "profile": return `with the AWS profile “${name}” of the machine ${machine}`;
+    case "role": return `by taking the role ${roleArn}${externalId ? ` with the external ID ${externalId}` : ""}, ${wayIn(base, machine)}`;
+  }
+}
+const keysIn = ({ kind, accountId, base }) => kind === "role" ? keysIn(base) : kind === "account" ? [accountId] : [];
+
+/** Someone who may only look does not get to know how the accounts are reached. */
+function accountFacts({ accounts }, { id, credentials, regions, tag }, machine) {
+  const { name, awsId, enabled, check, sources, billed, hourly, spent, forecast } = accounts.find((account) => account.id === id);
+  return { name, aws_account: awsId, ...(credentials ? { get_in: wayIn(credentials, machine) } : {}), enabled, last_reading: check, could_not_be_read: Object.entries(sources).flatMap(([source, { error }]) => error ? [`${source}: ${error}`] : []), bill_is_read: billed, hourly, spent_this_month: spent, forecast, regions, tag };
+}
+
+const SOME = 10;
+/** How things are on the board besides, what matters most first. */
+const boardFacts = ({ forecast: { days, ...month }, live, anomalies, suspicions, changes, alerts }) => ({
+  right_now: live && { at: live.at, hourly: live.hourly, services: [...live.services].sort((left, right) => right.hourly - left.hourly).slice(0, SOME) }, this_month: month, latest_changes: changes.slice(0, SOME),
+  latest_alerts: alerts.slice(0, SOME).map(({ account, title, rule, at, resolvedAt }) => ({ account, title, rule, at, resolvedAt })), anomalies: anomalies.slice(0, SOME), suspicions: suspicions.slice(0, SOME).map(({ events, ...suspicion }) => suspicion),
+});
+
+/** The server takes this many characters. */
+const MOST = 60_000;
+const UNITS = "Amounts are US dollars. hourly, before and after are dollars an hour, and an anomaly's actual and expected are for its `per`. Times are in the user's time zone.";
+/** Milliseconds, which a model would have to count. */
+const TIMES = new Set(["at", "last", "from", "to", "happenedAt", "resolvedAt", "sentAt"]);
+/** What only the page itself goes by. */
+const INTERNAL = new Set(["ruleId", "subject"]);
+const timeWords = (at) => new Date(at).toLocaleString("sv-SE", { timeZoneName: "short" });
+
+/** All of it as JSON. The first parts matter most: a later one that does not fit any more stays out. */
+function written({ accounts }, parts) {
+  const names = new Map(accounts.map(({ id, name }) => [id, name])), plain = (key, value) => INTERNAL.has(key) ? undefined : key === "account" ? names.get(value) : typeof value !== "number" ? value : TIMES.has(key) ? timeWords(value) : Number(value.toPrecision(6));
+  let text = "";
+  for (const [name, part] of Object.entries(parts)) {
+    const next = `${text && ",\n"}${JSON.stringify(name)}: ${JSON.stringify(part, plain)}`;
+    if (text.length + next.length < MOST - 2) text += next;
+  }
+  return `{${text}}`;
+}
+
+/** The button that was pressed last. The page makes room for Bob's window and gets it back when he goes: what he was asked about stays where it is. */
+let pressed = null;
+window.addEventListener("bob-room-changes", () => {
+  if (!pressed?.isConnected) return;
+  const page = pressed.closest(".aws-body"), { top } = pressed.getBoundingClientRect(), laidOut = new ResizeObserver(() => { page.scrollTop += pressed.getBoundingClientRect().top - top; });
+  laidOut.observe(page.querySelector(".aws-content"));
+  // The charts are drawn for their new width a moment after everything else.
+  setTimeout(() => laidOut.disconnect(), 300);
+});
+
+/** Without anything that tells about an item, words can still make a new alert. */
+function askBob(ctx, { title, about, accounts, tune = newAlert("spend", title) }, button) {
+  pressed = button;
+  const costs = ctx.costs(), project = ctx.project(), concerned = costs.settings.accounts.filter(({ id }) => (accounts.length ? accounts : costs.picked).includes(id));
+  askBobAbout({
+    title, projectId: project.id, open: () => void openProjectCosts(project.id), secretAccountIds: [...new Set(concerned.flatMap(({ credentials }) => credentials ? keysIn(credentials) : []))],
+    data: written(costs, { units: UNITS, what_they_look_at: about(), ...behind(costs, tune), aws_accounts: concerned.map((account) => accountFacts(costs, account, ctx.machine().name)), ...boardFacts(costs) }),
+    tune: ctx.canChange() ? { label: tune.label, run: (words) => openProjectCosts(project.id, tune.tab, { ...tune.place, words }) } : null,
+  });
+}
+
+// ---- the buttons: `pencil` is false where there is an Edit button already ----
+
+const hat = () => el("img", { src: "/icon-mark.svg", alt: "" });
+const iconButton = (testid, label, icon, onclick) => el("button", { type: "button", className: "aws-icon-button", title: label, testid, onclick, attrs: { "aria-label": label } }, icon);
+const tuneButton = (ctx, { tune, pencil = true }) => tune && pencil && ctx.canChange() && iconButton("aws-tune", tune.hint, drawn('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"></path></svg>'), () => ctx.open(tune.tab, tune.place));
+
+/** Beside an item. */
+export const itemTools = (ctx, item) => el("div", { className: "aws-item-tools" }, tuneButton(ctx, item), iconButton("aws-ask-bob", `Ask Bob about ${item.title}`, hat(), ({ currentTarget }) => askBob(ctx, item, currentTarget)));
+
+/** In the heading of a panel or over a view, where there is room for words. */
+export const headTools = (ctx, item) => [tuneButton(ctx, item), el("button", { type: "button", className: "ghost compact aws-ask-bob", testid: "aws-ask-bob-panel", onclick: ({ currentTarget }) => askBob(ctx, item, currentTarget), attrs: { "aria-label": `Ask Bob about ${item.title}` } }, hat(), el("span", {}, "Ask Bob"))];
+export const askablePanel = (ctx, title, subject, ...parts) => el("section", { className: "aws-panel" }, el("header", {}, el("h3", {}, title), el("div", { className: "aws-panel-tools" }, headTools(ctx, { ...subject, accounts: [] }))), parts);

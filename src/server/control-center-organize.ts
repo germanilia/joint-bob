@@ -517,7 +517,9 @@ export async function handleBobOrganize(turn: BobTurn, decision: BobDecision | n
 /** What the page does for the person after Bob's reply: opens something, or works its controls toward a goal (public/app/bob-hands.js). */
 export type ScreenWork =
   | { open: { projectId: string; conversationId?: string; title: string } }
-  | { goal: string; flowSteps?: UiFlowStep[]; flowName?: string };
+  | { goal: string; flowSteps?: UiFlowStep[]; flowName?: string }
+  /** What should be different about the item the message was about, in the person's words (bob-about.ts). */
+  | { tune: string };
 
 async function organize(turn: BobTurn, decision: BobDecision | null, attachments: BobAttachments, onScreen: ((work: ScreenWork) => void) | null): Promise<BobMessage | null> {
   // Whether the message is about a team is the decision model's answer (decision.team), not a word in it. Teams are looked up over

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { z } from "zod";
 import type { Anomaly } from "../aws-costs/anomalies.js";
-import { analysisAnswerSchema, analysisFacts, analysisPrompt, draftPrompt, draftSchemas, parseAnswer, questionPrompt, splitId, type Analysis, type Answer, type Draft } from "../aws-costs/analysis.js";
+import { alertSchema, analysisAnswerSchema, analysisFacts, analysisPrompt, changePrompt, draftPrompt, draftSchemas, parseAnswer, questionPrompt, splitId, type AlertChange, type Analysis, type Answer, type Draft } from "../aws-costs/analysis.js";
 import { factsFor, knownAccounts, pickedAccounts, rankedNames, snapshot } from "../aws-costs/snapshot.js";
 import { getBoard, monitorsOf, putEntry, readEntry, saveBoardRun, type Board, type Monitor } from "../aws-costs/store.js";
 import type { Suspicion } from "../aws-costs/suspicions.js";
@@ -111,8 +111,12 @@ export async function answerCostQuestion(projectId: string, question: string, pi
   await awsCostsChanged(projectId);
 }
 
-/** A person's words as a schedule or an alert, for them to check and save. */
-export async function draftFromWords(projectId: string, what: keyof typeof draftSchemas, words: string, timezone: string): Promise<Draft> {
+/** What a person says they want, and the alert they want changed when it is about one that is there. */
+export interface Wish { what: keyof typeof draftSchemas; words: string; timezone: string; rule?: AlertChange["rule"]; issue?: string }
+
+/** A person's words as a schedule or an alert, for them to check and save. `places` is where an alert can go. */
+export async function draftFromWords(projectId: string, { what, words, timezone, rule, issue }: Wish, places: Pick<AlertChange, "ntfy" | "telegram">): Promise<Draft> {
   const db = await awsCostDatabase(), board = getBoard(db, projectId), now = Date.now(), services = board ? rankedNames(db, snapshot(db, knownAccounts(monitorsOf(db, board)), null, now), "usage") : [];
-  return (await askFor(projectId, draftSchemas[what], draftPrompt(what, timezone, now, services), { words })).value as Draft;
+  if (rule && board) return (await askFor(projectId, alertSchema, changePrompt({ rule, issue, accounts: board.settings.accounts.map(({ id, name }) => ({ id, name })), ...places }, now, services), { words })).value;
+  return (await askFor(projectId, draftSchemas[what], draftPrompt(what, timezone, now, services, issue), { words })).value as Draft;
 }

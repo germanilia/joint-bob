@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.422.0 — 2026-12-27
+
+- **Ask Bob about anything on the Control panel.** Bob's hat stands beside every alert, anomaly, event, resource, account, service and report, and in the heading of every panel. It opens his chat about that one thing, in its project. He knows what the page knows about it, and the page makes room for his window. Ask what it means and he explains it. Say “fix it”, “look into this” or “close that port”, and he starts a conversation in the project that has the AWS keys of that account, looks first, and changes only what you asked for. After his advice, “yes, do it” is enough.
+- **Change an alert in your own words.** The pencil beside an anomaly, a suspicion or an alert opens the alert behind it. Write what should be different, such as “not for the CI runners, and only from 2 dollars an hour”, and the form shows the alert as it would be. Nothing is saved until you press **Save**. You can also just tell Bob. Beside what the AI said, the pencil leads to what the AI pays attention to.
+- **But not for** is new on alerts about cost jumps, unusual spending, suspicious activity, new resources and what is done in AWS. It leaves out people, resources, services, regions or addresses that you expect.
+- Bob's window now opens over the Control panel also when his own page is behind it, and it keeps to the project of the page. On a phone his round button is there too.
+
 ## 2.421.1 — 2026-12-27
 
 - **"Search my email for the invoices from October" finds them.** Bob Master typed all of that into Outlook's search, which knows words and no dates, and found hardly any. It now searches for the invoices, goes through the results, marks the ones from October and tells you which they are.

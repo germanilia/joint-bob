@@ -29,6 +29,9 @@ export type SuspicionKind = typeof SUSPICION_KINDS[number];
 export const SEVERITIES = ["low", "medium", "high"] as const;
 export type Severity = typeof SEVERITIES[number];
 
+/** What an alert leaves out: names, or parts of them, of users, roles, resources, services, regions and addresses. An alert that leaves nothing out has no list, which a machine with an earlier version takes too. */
+const except = z.array(z.string().trim().min(2, "What an alert leaves out needs at least two characters").max(200)).max(50).optional();
+
 export const conditionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("spend"), period: z.enum(["day", "week", "month"]), usd: money, service }).strict(),
   /** Over an amount, or over a share of the project's monthly budget. */
@@ -36,16 +39,16 @@ export const conditionSchema = z.discriminatedUnion("kind", [
     .refine((value) => value.usd !== null || value.percentOfBudget !== null, "Enter an amount or a percentage of the budget"),
   z.object({ kind: z.literal("rate"), usdPerHour: money, service }).strict(),
   /** What everything costs an hour went up by this much within some minutes. */
-  z.object({ kind: z.literal("spike"), usdPerHour: money, percent: z.number().int().min(1).max(10_000), minutes: z.number().int().min(5).max(1440) }).strict(),
+  z.object({ kind: z.literal("spike"), usdPerHour: money, percent: z.number().int().min(1).max(10_000), minutes: z.number().int().min(5).max(1440), except }).strict(),
   /** Yesterday against the average of the seven days before it. */
   z.object({ kind: z.literal("increase"), percent: z.number().int().min(1).max(10_000), minUsd: z.number().min(0).max(1_000_000), service }).strict(),
-  z.object({ kind: z.literal("anomaly"), minUsd: z.number().min(0).max(1_000_000) }).strict(),
+  z.object({ kind: z.literal("anomaly"), minUsd: z.number().min(0).max(1_000_000), except }).strict(),
   /** Something looks suspicious, from a severity on; every kind when none is named. */
-  z.object({ kind: z.literal("suspicion"), kinds: z.array(z.enum(SUSPICION_KINDS)).max(SUSPICION_KINDS.length).default([]), severity: z.enum(SEVERITIES) }).strict(),
+  z.object({ kind: z.literal("suspicion"), kinds: z.array(z.enum(SUSPICION_KINDS)).max(SUSPICION_KINDS.length).default([]), severity: z.enum(SEVERITIES), except }).strict(),
   /** Something new runs. */
-  z.object({ kind: z.literal("resource"), text: z.string().trim().max(200).default(""), minUsdPerHour: z.number().min(0).max(1_000_000) }).strict(),
+  z.object({ kind: z.literal("resource"), text: z.string().trim().max(200).default(""), minUsdPerHour: z.number().min(0).max(1_000_000), except }).strict(),
   /** Someone made a change CloudTrail recorded. */
-  z.object({ kind: z.literal("event"), names: z.array(z.string().trim().min(1).max(100)).min(1).max(40), actor: z.string().trim().max(200).default("") }).strict(),
+  z.object({ kind: z.literal("event"), names: z.array(z.string().trim().min(1).max(100)).min(1).max(40), actor: z.string().trim().max(200).default(""), except }).strict(),
   /** The AI answers it from the collected numbers, each time it analyses them. */
   z.object({ kind: z.literal("question"), text: z.string().trim().min(5).max(1000) }).strict(),
 ]);

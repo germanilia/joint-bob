@@ -2,6 +2,7 @@
 // counted, and what the AI does. Alerts, reports and the panels are changed where they are shown.
 import { dollars } from "./aws-cost-charts.js";
 import { accountChoice, createAccounts } from "./aws-costs-accounts.js";
+import { headTools } from "./aws-costs-bob.js";
 import { moveHere } from "./aws-costs-move.js";
 import { FROM_ZERO, listIn, MONEY, needed, numberIn, scheduleField, wholeTo } from "./aws-costs-fields.js";
 import { count, el } from "./aws-costs-format.js";
@@ -56,11 +57,18 @@ function analysisCard(ctx) {
     element: card("Analysis by the AI", "", on.row, rest),
     fill({ analysis }) { on.input.checked = analysis.enabled; onAnomaly.input.checked = analysis.onAnomaly; schedule.fill(analysis.schedule); instructions.value = analysis.instructions; sync(); },
     read: () => ({ analysis: { enabled: on.input.checked, schedule: schedule.read(), onAnomaly: onAnomaly.input.checked, instructions: instructions.value } }),
+    /** The person goes on writing what the AI should pay attention to, about something it said. */
+    tell({ analysis: finding, words = "" }) {
+      const line = [finding && `About “${finding}”:`, words].filter(Boolean).join(" ");
+      if (line) instructions.value = [instructions.value.trim(), `${line}${words ? "" : " "}`].filter(Boolean).join("\n");
+      instructions.focus();
+      instructions.setSelectionRange(instructions.value.length, instructions.value.length);
+    },
   };
 }
 
 export function createCostSettings(ctx) {
-  const limits = limitsCard(), cards = [limits, billCard(), analysisCard(ctx)], accounts = createAccounts(ctx), followed = card("AWS accounts", "As many as you want, each with an access key or a role of its own.", accounts.element);
+  const limits = limitsCard(), ai = analysisCard(ctx), cards = [limits, billCard(), ai], accounts = createAccounts(ctx), followed = card("AWS accounts", "As many as you want, each with an access key or a role of its own.", accounts.element);
   const enabled = switchRow("Follow these costs", "Off keeps what was read and reads nothing more.", "aws-enabled"), problem = el("p", { className: "aws-error", attrs: { role: "alert" }, testid: "aws-settings-problem" }), save = makeButton("Save", "aws-settings-save", () => store(), "primary");
   const stop = makeTwoStepButton({ label: "Stop and forget everything read", armedLabel: "Forget it all?", testid: "aws-remove", onConfirm: () => ctx.remove() }), paid = hint();
   /** The settings the form was filled from, and what is in it that was not typed since. */
@@ -100,16 +108,21 @@ export function createCostSettings(ctx) {
     paid.textContent = `Reading them cost ${dollars(spent.usd)} this month: ${count(spent.costExplorer, "request")} to Cost Explorer and ${count(spent.metrics, "CloudWatch metric")}.`;
   }
 
-  /** `place` is what another view points at: the budget, or the id of an account whose editor is wanted. */
+  /** Alerts and reports have a view of their own, and the accounts come along with everything. */
+  const facts = () => { const { accounts: _accounts, rules, reports, widgets, ...rest } = ctx.costs().settings; return rest; };
+  const parts = { budget: limits.element, accounts: followed };
+  /** `place` is what another view or Bob points at: one of these parts, the id of an account whose editor is wanted, or what the AI should make of something. */
   function show(place) {
     if (place) requestAnimationFrame(() => {
-      if (place !== "budget") accounts.edit(place);
-      (place === "budget" ? limits.element : followed).scrollIntoView({ block: "start" });
+      const isAccount = typeof place === "string" && !parts[place];
+      if (isAccount) accounts.edit(place);
+      else if (!parts[place]) ai.tell(place);
+      (parts[place] ?? (isAccount ? followed : ai.element)).scrollIntoView({ block: "start" });
     });
   }
   return {
     element: el("div", { className: "aws-view atab aws-settings", testid: "aws-settings" }, el("section", { className: "atab-card" }, enabled.row, paid), followed, cards.map((item) => item.element),
       el("section", { className: "atab-card" }, el("div", { className: "aws-actions" }, stop)), el("div", { className: "aws-save" }, problem, save)),
-    tools: [], offer: accounts.offer, show, update,
+    tools: headTools(ctx, { title: "the settings of these costs", accounts: [], about: facts }), offer: accounts.offer, show, update,
   };
 }

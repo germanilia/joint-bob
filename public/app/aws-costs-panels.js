@@ -2,6 +2,7 @@
 // the person opened, chose or typed stays. `ctx` is what the page shares: `ask(action, params)` sends a command and says so
 // when it fails, `open(tab, place)` goes to another view, `canChange()` whether this person may change anything.
 import { dayLabel, daySpan, dollars, legend, monthChart, rateChart, seriesOf } from "./aws-cost-charts.js";
+import { alertSubject, analysisWords, anomalySubject, itemTools, named, rulesFacts, suspicionSubject } from "./aws-costs-bob.js";
 import { createChart, dailySource } from "./aws-costs-chart.js";
 import { accountName, ago, ahead, anHour, anomalyWords, changeWords, count, counting, createPager, drawn, el, everyWords, HOURS_PER_MONTH, lasting, moment, nothing, periodName, refill, resourceWords, roughly, scheduleWords, sinceWords, SOURCE_NAMES } from "./aws-costs-format.js";
 import { segmented } from "./automation-trigger.js";
@@ -103,9 +104,10 @@ function watched(ctx) {
   const change = link("Add or change accounts", "aws-change-accounts", () => ctx.open("settings", "accounts"));
   const rows = el("tbody"), table = el("div", { className: "aws-scroll" }, el("table", { className: "aws-table", testid: "aws-accounts" }, el("thead", {}, el("tr", {}, ["AWS account", "An hour", "This month", "Forecast"].map((head, index) => el("th", { className: index ? "number" : "", scope: "col" }, head)))), rows));
   function row(account, settings, picked, several) {
+    const tools = itemTools(ctx, { title: named("AWS account", account.name), accounts: [account.id], about: () => account });
     const { id, name, awsId, hourly, spent, forecast } = account, [state, ...words] = accountState(account), isOnly = picked.length === 1 && picked[0] === id;
     const title = several ? el("button", { type: "button", className: "aws-link", testid: "aws-account-only", title: isOnly ? "Show all accounts" : "Show only this account", onclick: () => ctx.pick(isOnly ? [] : [id]), attrs: { "aria-pressed": String(isOnly) } }, name) : el("strong", {}, name);
-    return el("tr", { className: picked.includes(id) ? "" : "aws-not-shown", testid: "aws-account-row", attrs: { "data-account": id } }, el("td", {}, title, el("small", { className: "aws-account-state" }, stateIcon(state), el("span", {}, words)), el("small", {}, [awsId, pace(settings)].filter(Boolean).join(" · "))),
+    return el("tr", { className: picked.includes(id) ? "" : "aws-not-shown", testid: "aws-account-row", attrs: { "data-account": id } }, el("td", {}, el("div", { className: "aws-cell-head" }, title, tools), el("small", { className: "aws-account-state" }, stateIcon(state), el("span", {}, words)), el("small", {}, [awsId, pace(settings)].filter(Boolean).join(" · "))),
       ...[hourly, hourly === null ? null : spent, hourly === null ? null : forecast].map((usd, index) => el("td", { className: "number" }, usd === null ? "" : index === 2 ? roughly(usd) : dollars(usd))));
   }
   return { body: [table, change], actions: [], update({ accounts, picked, settings }) {
@@ -198,17 +200,18 @@ function ranked(key, dimension, many) {
   };
 }
 
-function resourceRow({ name, running, startedAt, hourly, idle, ...rest }) {
+function resourceRow(ctx, resource) {
+  const { name, running, startedAt, hourly, idle, ...rest } = resource, tools = itemTools(ctx, { title: named("resource", name), accounts: [resource.account], about: () => resource });
   const since = running && startedAt ? sinceWords(startedAt) : running ? "" : "not running";
   return el("tr", { testid: "aws-resource" },
-    el("td", {}, el("strong", {}, name), el("small", {}, resourceWords(rest)), idle && el("small", { className: "aws-idle" }, stateIcon("warning"), idle)),
+    el("td", {}, el("div", { className: "aws-cell-head" }, el("strong", {}, name), tools), el("small", {}, resourceWords(rest)), idle && el("small", { className: "aws-idle" }, stateIcon("warning"), idle)),
     el("td", { className: "aws-since" }, since), el("td", { className: "number" }, hourly === null ? "not known" : dollars(hourly)), el("td", { className: "number" }, hourly === null ? "" : roughly(hourly * HOURS_PER_MONTH)));
 }
 
 /** Resources as a table a page at a time; `pick` chooses which. */
 function resourceTable(testid, pick, words, empty) {
-  return () => {
-    const note = el("p", { className: "aws-note" }), rows = el("tbody"), none = nothing(empty), pager = createPager(10, `${testid}-pager`, (items) => refill(rows, items.map(resourceRow)));
+  return (ctx) => {
+    const note = el("p", { className: "aws-note" }), rows = el("tbody"), none = nothing(empty), pager = createPager(10, `${testid}-pager`, (items) => refill(rows, items.map((resource) => resourceRow(ctx, resource))));
     const table = el("div", { className: "aws-scroll" }, el("table", { className: "aws-table", testid }, el("thead", {}, el("tr", {}, ["Resource", "Since", "An hour", "A month"].map((head, index) => el("th", { className: ["", "aws-since", "number", "number"][index], scope: "col" }, head)))), rows));
     return {
       body: [note, table, none, pager.element], actions: [],
@@ -233,21 +236,23 @@ const idle = resourceTable("aws-idle", (live) => live.idle, (items) => `${count(
 /** Words that a person or the AI wrote, in the direction of their own language. */
 const written = (tag, text, properties = {}) => el(tag, { dir: "auto", ...properties }, text);
 
-/** One thing that happened: its sign, what it is, when and how much, and the details. */
-export const eventItem = (state, title, facts, text, extra = []) => el("li", { className: "aws-event" }, stateIcon(state), el("div", {}, written("strong", title), el("small", {}, facts.filter(Boolean).join(" · ")), text && written("p", text), ...extra));
+/** One thing that happened: its sign, what it is, when and how much, the details, and what can be done about it. */
+export const eventItem = (state, title, facts, text, tools, extra = []) => el("li", { className: "aws-event" }, stateIcon(state), el("div", {}, written("strong", title), el("small", {}, facts.filter(Boolean).join(" · ")), text && written("p", text), ...extra), tools);
 
 const CONFIRMED = { daily: "The bill confirmed it.", aws: "AWS found it too." };
-export function anomalyItem(anomaly) {
+export function anomalyItem(ctx, anomaly) {
   const { account, from, to, impact, per, causes, explanation, confirmed } = anomaly, going = to === null, when = per === "day" ? daySpan(from, to) : going ? `since ${moment(from)}` : `${moment(from)} to ${moment(to)}`;
   return eventItem(going ? "serious" : "info", anomalyWords(anomaly), [going ? `going on ${when}` : when, `${dollars(impact)} more ${per === "hour" ? "a day" : "than usual"}`, anomaly.service && anomaly.region, accountName(account)],
-    [explanation ?? causes.join("; "), confirmed && CONFIRMED[confirmed.by]].filter(Boolean).join(" "));
+    [explanation ?? causes.join("; "), confirmed && CONFIRMED[confirmed.by]].filter(Boolean).join(" "), itemTools(ctx, anomalySubject(ctx.costs(), anomaly)));
 }
 
 const SUSPICION_STATES = { low: "info", medium: "warning", high: "critical" };
 const span = (from, to) => moment(from) === moment(to) ? moment(from) : `${moment(from)} to ${moment(to)}`;
 /** What looked suspicious, in short: what the AI makes of it, or else why it is told. */
-export const suspicionItem = ({ account, severity, title, at, last, day, from, region, service, text, explanation }, whole = [explanation ?? text]) =>
-  eventItem(SUSPICION_STATES[severity], title, [day ? dayLabel(day) : span(at, last), !title.includes(service) && service, !title.includes(region) && region, from && !title.includes(from) && `from ${from}`, accountName(account)], "", whole.filter(Boolean).map((part) => typeof part === "string" ? written("p", part) : part));
+export function suspicionItem(ctx, suspicion, whole = [suspicion.explanation ?? suspicion.text]) {
+  const { account, severity, title, at, last, day, from, region, service } = suspicion;
+  return eventItem(SUSPICION_STATES[severity], title, [day ? dayLabel(day) : span(at, last), !title.includes(service) && service, !title.includes(region) && region, from && !title.includes(from) && `from ${from}`, accountName(account)], "", itemTools(ctx, suspicionSubject(ctx.costs(), suspicion)), whole.filter(Boolean).map((part) => typeof part === "string" ? written("p", part) : part));
+}
 
 /** Unusual costs and what looked suspicious, in one list: what still goes on, then the latest. */
 export const allFound = ({ anomalies, suspicions }) => [...anomalies.map((anomaly) => ({ anomaly, at: anomaly.to ?? Infinity, from: anomaly.from })), ...suspicions.map((suspicion) => ({ suspicion, at: suspicion.last, from: suspicion.at }))]
@@ -255,20 +260,23 @@ export const allFound = ({ anomalies, suspicions }) => [...anomalies.map((anomal
 
 const CHANGED = { started: "started", stopped: "stopped", changed: "changed size" };
 /** `when` puts the time of it into words. */
-export function changeItem({ account, what, resource, before, after, actor, at }, when = ago) {
-  const more = after - before, unknown = before === null || after === null;
-  return eventItem(what === "started" ? "warning" : "info", `${resource.name} ${CHANGED[what]}`, [unknown ? "price not known" : `${more < 0 ? "−" : "+"}${anHour(Math.abs(more))}`, resourceWords({ ...resource, account }), actor && `by ${actor}`, when(at)]);
+export function changeItem(ctx, change, when = ago) {
+  const { account, what, resource, before, after, actor, at } = change, title = `${resource.name} ${CHANGED[what]}`, more = after - before, unknown = before === null || after === null;
+  return eventItem(what === "started" ? "warning" : "info", title, [unknown ? "price not known" : `${more < 0 ? "−" : "+"}${anHour(Math.abs(more))}`, resourceWords({ ...resource, account }), actor && `by ${actor}`, when(at)], "", itemTools(ctx, { title: named("change", title), accounts: [account], about: () => change }));
 }
 
 /** Longer than this after it happened, an alert was not raised because it happened but because somebody looked. */
 const RAISED_AT_ONCE_MS = 10 * 60_000;
-export const alertItem = ({ account, title, text, at, happenedAt, resolvedAt, rule }) => eventItem(resolvedAt === null ? "warning" : "info", title,
-  [resolvedAt === null ? `since ${moment(at)}` : moment(at), happenedAt && at - happenedAt < RAISED_AT_ONCE_MS && `told ${lasting(at - happenedAt)} after it happened`, rule, accountName(account)], text);
+export function alertItem(ctx, alert, extra) {
+  const { account, title, text, at, happenedAt, resolvedAt, rule } = alert;
+  return eventItem(resolvedAt === null ? "warning" : "info", title, [resolvedAt === null ? `since ${moment(at)}` : moment(at), happenedAt && at - happenedAt < RAISED_AT_ONCE_MS && `told ${lasting(at - happenedAt)} after it happened`, rule, accountName(account)],
+    text, itemTools(ctx, alertSubject(ctx.costs(), alert)), extra);
+}
 
 /** A list of things that happened, a few at a time. */
 function happened(testid, pick, draw, empty, more) {
   return (ctx) => {
-    const list = el("ul", { className: "aws-events", testid }), none = nothing(empty), pager = createPager(5, `${testid}-pager`, (items) => refill(list, items.map((item) => draw(item))));
+    const list = el("ul", { className: "aws-events", testid }), none = nothing(empty), pager = createPager(5, `${testid}-pager`, (items) => refill(list, items.map((item) => draw(ctx, item))));
     return {
       body: [list, none, pager.element, more && link(more.label, `${testid}-more`, () => ctx.open(more.tab))].filter(Boolean), actions: [],
       update(costs) {
@@ -283,8 +291,9 @@ function happened(testid, pick, draw, empty, more) {
 
 // ---- the AI ----
 
-function findingItem({ title, detail, severity, monthlyUsd, action }) {
-  return eventItem(severity, title, [typeof monthlyUsd === "number" && Math.abs(monthlyUsd) >= 1 && `${roughly(Math.abs(monthlyUsd))} a month`], detail, [action && written("p", action, { className: "aws-action" })]);
+function findingItem(ctx, finding) {
+  const { title, detail, severity, monthlyUsd, action } = finding;
+  return eventItem(severity, title, [typeof monthlyUsd === "number" && Math.abs(monthlyUsd) >= 1 && `${roughly(Math.abs(monthlyUsd))} a month`], detail, itemTools(ctx, { title: named("finding", title), accounts: [], about: () => finding, tune: analysisWords(title) }), [action && written("p", action, { className: "aws-action" })]);
 }
 
 function notAnalysed({ settings, runs, working, live }) {
@@ -294,12 +303,14 @@ function notAnalysed({ settings, runs, working, live }) {
   return live ? "Nothing was analysed yet." : "The first analysis follows the first reading.";
 }
 
-function analysisParts(costs) {
-  const { analyses, settings, runs, next } = costs, last = analyses.find((item) => item.reason !== "question");
+const lastAnalysis = ({ analyses }) => analyses.find((item) => item.reason !== "question") ?? null;
+
+function analysisParts(ctx, costs) {
+  const { settings, runs, next } = costs, last = lastAnalysis(costs);
   if (!last) return [nothing(notAnalysed(costs))];
   const { headline, summary, findings } = last.answer;
   return [
-    written("p", headline, { className: "aws-headline", testid: "aws-analysis-headline" }), written("p", summary), el("ul", { className: "aws-events" }, findings.map(findingItem)),
+    written("p", headline, { className: "aws-headline", testid: "aws-analysis-headline" }), written("p", summary), el("ul", { className: "aws-events" }, findings.map((finding) => findingItem(ctx, finding))),
     el("p", { className: "aws-note" }, `Written ${ago(last.at)} by ${last.model}.${settings.analysis.enabled ? ` Next ${ahead(next.analysis)}.` : ""}${runs.analysis?.error ? ` The last try failed: ${runs.analysis.error}` : ""}`),
   ];
 }
@@ -317,7 +328,7 @@ function analysis(ctx) {
     body: [last, form, answers], actions: [again],
     update(costs) {
       const { working, analyses } = costs, answered = analyses.filter((item) => item.reason === "question").slice(0, 3);
-      refill(last, analysisParts(costs));
+      refill(last, analysisParts(ctx, costs));
       again.disabled = working.analysis !== null;
       again.textContent = working.analysis === null ? "Analyse now" : "Analysing…";
       again.hidden = form.hidden = !ctx.canChange();
@@ -327,12 +338,25 @@ function analysis(ctx) {
   };
 }
 
-/** Every panel a project can put on its page. */
+// ---- what Bob is told about a panel ----
+
+/** So many rows of a list. */
+const TOLD = 40;
+/** The names that cost most, with their days or without. */
+const daysOf = ({ rows, ...whole }) => ({ ...whole, rows: rows.slice(0, 15).map(({ details, ...row }) => row) });
+const namesOf = ({ rows, days, ...whole }) => ({ ...whole, rows: rows.slice(0, 20).map(({ days: each, details, ...row }) => row) });
+/** One reading an hour is enough to see where the cost an hour went. */
+const hourlyOf = ({ live, samples }) => live && { at: live.at, hourly: live.hourly, services: live.services, hours_before: samples.filter(({ at }, index) => !index || Math.floor(at / HOUR) !== Math.floor(samples[index - 1].at / HOUR)) };
+export const alertsFacts = (costs) => ({ raised: costs.alerts.slice(0, 20), alerts_that_are_set_up: rulesFacts(costs) });
+
+/** Every panel a project can put on its page, and what of it Bob gets to know. */
 export const PANELS = {
-  month: { title: "This month", make: month }, watched: { title: "AWS accounts", make: watched }, daily: { title: "Cost a day", make: daily }, live: { title: "Right now", make: liveRate },
-  services: { title: "Services", make: ranked("services", "usage", "services") }, regions: { title: "Regions", make: ranked("regions", "region", "regions") }, accounts: { title: "Cost by account", make: ranked("byAccount", "account", "accounts") },
-  resources: { title: "Running resources", make: resources }, idle: { title: "Looks unused", make: idle },
-  anomalies: { title: "Anomalies", make: happened("aws-anomalies", allFound, ({ anomaly, suspicion }) => anomaly ? anomalyItem(anomaly) : suspicionItem(suspicion), "Nothing unusual was found.", { label: "All anomalies", tab: "anomalies" }) },
-  activity: { title: "Latest changes", make: happened("aws-changes", ({ changes }) => changes, changeItem, "No resource started, stopped or changed size in the last week.", { label: "All activity", tab: "activity" }) },
-  analysis: { title: "Analysis", make: analysis }, alerts: { title: "Alerts", make: happened("aws-last-alerts", ({ alerts }) => alerts.slice(0, 20), alertItem, "No alert was raised.", { label: "All alerts", tab: "alerts" }) },
+  month: { title: "This month", make: month, about: ({ forecast }) => forecast }, watched: { title: "AWS accounts", make: watched, about: ({ accounts }) => accounts },
+  daily: { title: "Cost a day", make: daily, about: ({ services }) => daysOf(services) }, live: { title: "Right now", make: liveRate, about: hourlyOf },
+  services: { title: "Services", make: ranked("services", "usage", "services"), about: ({ services }) => namesOf(services) }, regions: { title: "Regions", make: ranked("regions", "region", "regions"), about: ({ regions }) => namesOf(regions) },
+  accounts: { title: "Cost by account", make: ranked("byAccount", "account", "accounts"), about: ({ byAccount }) => namesOf(byAccount) },
+  resources: { title: "Running resources", make: resources, about: ({ live }) => live && live.resources.slice(0, TOLD) }, idle: { title: "Looks unused", make: idle, about: ({ live }) => live && live.idle.slice(0, TOLD) },
+  anomalies: { title: "Anomalies", about: (costs) => allFound(costs).slice(0, 20), make: happened("aws-anomalies", allFound, (ctx, { anomaly, suspicion }) => anomaly ? anomalyItem(ctx, anomaly) : suspicionItem(ctx, suspicion), "Nothing unusual was found.", { label: "All anomalies", tab: "anomalies" }) },
+  activity: { title: "Latest changes", about: ({ changes }) => changes, make: happened("aws-changes", ({ changes }) => changes, (ctx, change) => changeItem(ctx, change), "No resource started, stopped or changed size in the last week.", { label: "All activity", tab: "activity" }) },
+  analysis: { title: "Analysis", make: analysis, about: lastAnalysis, tune: analysisWords() }, alerts: { title: "Alerts", about: alertsFacts, make: happened("aws-last-alerts", ({ alerts }) => alerts.slice(0, 20), (ctx, alert) => alertItem(ctx, alert), "No alert was raised.", { label: "All alerts", tab: "alerts" }) },
 };

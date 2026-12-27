@@ -8,6 +8,7 @@ import { focusProject, newConversation, openConversation, projectColor, refreshC
 import { takeControl } from "./control-lease.js";
 import { answerHands, handsNow, stopHands, undoHands, workOnScreen } from "./bob-hands.js";
 import { initBobSettingsUi } from "./bob-settings-ui.js";
+import { bobSubject } from "./bob-subject.js";
 import { initBobVoice } from "./bob-voice.js";
 import { currentScreen } from "./current-screen.js";
 import { selectProject } from "./project-selection.js";
@@ -623,8 +624,8 @@ async function sendReply(message, about, text) {
     }
     if (message.resolvedAt && entryOf(message.id)) await vanish(entryOf(message.id), "Replied", { collapse: true });
     if (!about?.open) {
-      const asked = message.text.split("\n")[0].trim();
-      void send(`About “${asked.length > 120 ? `${asked.slice(0, 117)}…` : asked}”: ${text}`, [], false);
+      const asked = message.text.split("\n")[0].trim(), about = answeredAbout.get(message.id) ?? null;
+      void send(about ? text : `About “${asked.length > 120 ? `${asked.slice(0, 117)}…` : asked}”: ${text}`, [], false, false, about);
     }
   });
 }
@@ -650,9 +651,12 @@ async function addChatAttachments(files) {
 
 const ofKind = (list, kind) => list.filter((attachment) => attachment.kind === kind).map(({ name, mimeType, data }) => ({ name, mimeType, data }));
 
-/** Resolves with what Bob answered, for the voice conversation to say; empty when it failed. */
-async function send(text, sent, answerOnly, spoken = false) {
-  const projectId = elements.controlChatProject.value || undefined;
+/** Bob's answers about an item of a page, by their id, with that item: a reply to one is about it too. */
+const answeredAbout = new Map();
+
+/** Resolves with what Bob answered, for the voice conversation to say; empty when it failed. `about` is the item of a page the person asks about (bob-subject.js), or null. */
+async function send(text, sent, answerOnly, spoken = false, about = answerOnly ? null : bobSubject()) {
+  const projectId = about?.projectId ?? (elements.controlChatProject.value || undefined);
   elements.controlChatSend.disabled = true;
   document.body.classList.add("bob-answering"); // he stays in view when his answer opens another page (bob-page.js)
   const key = crypto.randomUUID();
@@ -664,7 +668,8 @@ async function send(text, sent, answerOnly, spoken = false) {
     const quick = !answerOnly && !sent.length ? await quickAnswer(text) : null;
     if (quick !== null) return quick;
     // The display settings go along, so Bob's display agent can change them in this page.
-    const result = await api("/api/control-center/bob/message", { method: "POST", body: JSON.stringify({ message: text, ...files, appearance: appearanceContext(), screen: currentScreen().text, ...(projectId ? { projectId } : {}), ...(answerOnly ? { answerOnly: true } : {}), ...(spoken ? { spoken: true } : {}) }) });
+    const result = await api("/api/control-center/bob/message", { method: "POST", body: JSON.stringify({ message: text, ...files, appearance: appearanceContext(), screen: currentScreen().text, ...(projectId ? { projectId } : {}), ...(answerOnly ? { answerOnly: true } : {}), ...(spoken ? { spoken: true } : {}), ...(about ? { about: { title: about.title, data: about.data, secretAccountIds: about.secretAccountIds, tune: about.tune ? about.tune.label : null } } : {}) }) });
+    if (about) answeredAbout.set(result.reply.id, about);
     if (result.appearance) applyAppearance(result.appearance);
     // The timeline may already hold the person's message: it was read again while Bob worked.
     for (const message of [result.user, result.reply]) if (matchesFilter(message) && !messages.some((shown) => shown.id === message.id)) messages.push(message);
@@ -672,7 +677,7 @@ async function send(text, sent, answerOnly, spoken = false) {
     if (result.screen) {
       // The message is answered: what follows on the screen has its own line.
       pending.delete(key);
-      return await onScreen(result.screen, result.reply.text);
+      return await onScreen(result.screen, result.reply.text, about);
     }
     return result.reply.text;
   } catch (error) {
@@ -690,7 +695,8 @@ async function send(text, sent, answerOnly, spoken = false) {
 }
 
 /** What a message asked to see or to have done in the app, done in this page. */
-async function onScreen(work, said) {
+async function onScreen(work, said, about) {
+  if (work.tune) { await about.tune.run(work.tune); return said; }
   if (work.goal) return handsResult(workOnScreen(work.goal, { flowSteps: work.flowSteps, flowName: work.flowName }));
   if (work.open.conversationId) await openConversation(work.open);
   else { await selectProject(work.open.projectId); window.dispatchEvent(new CustomEvent("workspace-place", { detail: { place: "project" } })); }
@@ -880,13 +886,16 @@ elements.controlChatFilterProject.addEventListener("change", () => {
 elements.controlChatProject.addEventListener("change", () => {
   switchChatProject(elements.controlChatProject.value, { syncBoard: document.body.classList.contains("view-control") });
 });
+/** The project whose Control panel is open. It lies over the project that the app is on. */
+let pageProject = null;
 // Moving between projects in the app switches Bob's floating chat to that project's own conversation history.
-for (const eventName of ["project-selected", "bob-project-context"]) {
-  window.addEventListener(eventName, (event) => {
-    if (document.body.classList.contains("view-control")) return;
-    switchChatProject(event.detail?.projectId || "");
-  });
+function followProject() {
+  if (!document.body.classList.contains("view-control")) switchChatProject(pageProject ?? state.activeProjectId);
 }
+window.addEventListener("project-selected", followProject);
+window.addEventListener("aws-costs-page", ({ detail }) => { pageProject = detail; followProject(); });
+// An item of a page belongs to a project, whichever one the chat was about.
+window.addEventListener("bob-subject-chosen", ({ detail }) => switchChatProject(detail.projectId));
 elements.controlChatClear?.addEventListener("click", () => {
   void (async () => {
     const projectId = elements.controlChatProject.value || null;
@@ -965,25 +974,27 @@ elements.controlChatInput.addEventListener("keydown", (event) => {
   }
 });
 
-// The project lists follow the board's, so a person can pick or filter by project. They are filled again only when the
-// projects changed: the board is drawn every few seconds while agents run, and refilling a list closes it on a phone.
+// The project lists follow the board's, or the app's until a board was drawn, so a person can pick or filter by project. They
+// are filled again only when the projects changed: the board is drawn every few seconds while agents run, and refilling a list
+// closes it on a phone.
 let listedProjects = "";
+function listProjects(projects) {
+  const listed = JSON.stringify(projects.map((project) => [project.id, project.name, project.color]));
+  if (listed === listedProjects) return;
+  listedProjects = listed;
+  const choose = (select, first, wanted) => {
+    select.replaceChildren(...first, ...projects.map((project) => new Option(project.name, project.id)));
+    select.value = wanted;
+  };
+  choose(elements.controlChatProject, [new Option("Auto", "")], filter.project === "general" ? "" : filter.project);
+  choose(elements.controlChatFilterProject, [new Option("All projects", ""), new Option("General", "general")], filter.project);
+  // A project's color is known once its projects are listed, or changed in its settings: the messages take it.
+  drawnMessages = "";
+  renderMessages();
+}
 window.addEventListener("control-center-rendered", (event) => {
   boardNow = new Map(event.detail.cards.map((card) => [`${card.projectId}:${card.conversationId}`, card.column]));
-  const choose = (select, first, wanted) => {
-    const chosen = wanted ?? select.value;
-    select.replaceChildren(...first, ...event.detail.projects.map((project) => new Option(project.name, project.id)));
-    select.value = chosen;
-  };
-  const projects = JSON.stringify(event.detail.projects.map((project) => [project.id, project.name, project.color]));
-  if (projects !== listedProjects) {
-    listedProjects = projects;
-    choose(elements.controlChatProject, [new Option("Auto", "")], filter.project === "general" ? "" : filter.project);
-    choose(elements.controlChatFilterProject, [new Option("All projects", ""), new Option("General", "general")], filter.project);
-    // A project's color is known once the board has its projects, or changed in its settings: the messages take it.
-    drawnMessages = "";
-    renderMessages();
-  }
+  listProjects(event.detail.projects);
   updateNow();
   applyLayout();
   // Only sync from the Control Center board's project chips when actually on the Control Center page.
@@ -1008,10 +1019,12 @@ window.addEventListener("control-center-changed", () => {
 
 for (const opened of ["control-center-activated", "bob-chat-opened"]) window.addEventListener(opened, () => {
   void (async () => {
-    if (opened === "bob-chat-opened" && !document.body.classList.contains("view-control") && state.activeProjectId && filter.project !== state.activeProjectId) {
-      filter.project = state.activeProjectId;
-      elements.controlChatProject.value = state.activeProjectId;
-      elements.controlChatFilterProject.value = state.activeProjectId;
+    const here = pageProject ?? state.activeProjectId;
+    if (opened === "bob-chat-opened") listProjects(state.projects);
+    if (opened === "bob-chat-opened" && here && filter.project !== here) {
+      filter.project = here;
+      elements.controlChatProject.value = here;
+      elements.controlChatFilterProject.value = here;
       messages = [];
       drawnMessages = "";
       renderMessages();

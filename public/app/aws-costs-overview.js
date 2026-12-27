@@ -1,4 +1,5 @@
 // The overview of a project's AWS costs: the panels the project chose, in its order, and the mode in which they are chosen.
+import { headTools, named } from "./aws-costs-bob.js";
 import { el } from "./aws-costs-format.js";
 import { PANELS } from "./aws-costs-panels.js";
 import { makeButton } from "./relay-ui.js";
@@ -41,7 +42,7 @@ export function createOverview(ctx) {
 
   function panelOf(id) {
     if (!panels.has(id)) {
-      const { title, make } = PANELS[id], { body, actions, update: fill } = make(ctx), tools = el("div", { className: "aws-panel-tools" }, actions), places = handles(id, title);
+      const { title, make, about, tune } = PANELS[id], { body, actions, update: fill } = make(ctx), tools = el("div", { className: "aws-panel-tools" }, actions, headTools(ctx, { title: named("panel", title), accounts: [], about: () => about(ctx.costs()), tune })), places = handles(id, title);
       panels.set(id, { fill, tools, places, element: el("section", { className: "aws-panel", testid: `aws-panel-${id}`, attrs: { "aria-label": title } }, el("header", {}, el("h3", {}, title), tools, places), body) });
     }
     return panels.get(id);

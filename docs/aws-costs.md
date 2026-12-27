@@ -143,9 +143,13 @@ An alert waits for one of these:
 | Someone does something in AWS | A role is created, a machine is started, a secret is read, by anyone or by somebody you name |
 | The AI answers yes to a question | “Is anything running that nobody used this week?” |
 
-A jump is counted from the lowest cost within its minutes, so what ends meanwhile does not hide it. Spending, the cost right now and a day's increase can be limited to one service. **In your own words** fills in the form for you. A project starts with four alerts: something suspicious that is worth a look, a jump of $0.50 an hour and 20% within 15 minutes, unusual spending, and a forecast over the monthly budget, which waits until you enter a budget.
+A jump is counted from the lowest cost within its minutes, so what ends meanwhile does not hide it. Spending, the cost right now and a day's increase can be limited to one service. **In your own words** fills in the form of a new alert for you. A project starts with four alerts: something suspicious that is worth a look, a jump of $0.50 an hour and 20% within 15 minutes, unusual spending, and a forecast over the monthly budget, which waits until you enter a budget.
 
 **Choose events to watch** lists what people commonly want to hear about, in groups: users, keys and rights, machines, AI, databases and storage, network, secrets and protection, and what binds for long. Tick what you want to be told of, and add anything else as CloudTrail calls it, such as `states:CreateStateMachine`. A part of a name is enough: `rds:` is everything that is changed in RDS. Reading is not recorded, except that of secrets.
+
+**But not for** leaves out what you expect: parts of the names of people, resources, services or regions, or an address, with commas between them, such as `github-runner`. A jump, unusual spending, something suspicious, something new and what is done in AWS can have it. A jump is then counted without what is left out. The alert does not tell you of those any more; the page still shows them.
+
+**To change an alert**, press the pencil beside anything it told you about, or **Edit** in the Alerts tab. Say what should change in your own words, such as “not for the CI runners, and only from 2 dollars an hour”, and press **Change it**. The form then shows the alert as it would be, with a sentence that sums it up. Nothing is saved until you press **Save**. “This” in your words is the thing whose pencil you pressed. Without an alert for such a thing, the pencil begins a new one. You can also tell Bob, see [Asking Bob](#asking-bob).
 
 Each alert goes to the channels you choose for it, and **Send a test** tries them:
 
@@ -166,11 +170,21 @@ Make a report now, or let a schedule make and send it. Choose its period (yester
 
 **Breakdown** shows a period by service, region, account or tag next to the same number of days before it, each with its parts. **Anomalies** shows unusual costs and what looks suspicious, together or apart. **Activity** shows what started, stopped and changed size, and what people and services did.
 
+## Asking Bob
+
+Bob's hat stands beside everything on the page: each alert, anomaly, event, resource, account, service, report and finding of the AI, and each panel. It opens his chat with that one thing named over the message box, and with a question in the box that you send or type over. He is told what the page knows about it, about its AWS account and about the costs as a whole. On a computer the page makes room for his window, so you keep seeing what you asked about. Your messages are about it until you press ✕ beside its name, ask about something else or leave the page.
+
+- **A question** is answered from what the page knows. In his chat Bob has no access to AWS.
+- **Something to do**, such as “look into this” or “close that port”, becomes a conversation in this project, and Bob's answer has a button that opens it. It is told what you and Bob said about the item before, so after his advice “yes, do it” is enough. It gets the AWS keys from Secrets with which the page reads that account, for this conversation alone; they do not have to be attached to the project. A key of another project is left out, and the answer says which keys it has. The conversation looks first, changes only what you asked for, and has no auto respond, so its questions wait for you.
+- **What the alert should do**, such as “only from 5 dollars” or “not for the CI runners”, opens the alert behind it with your words filled in, for you to check and save.
+
+Bob's decision model tells these apart. When it is less than 60% sure, or there is none, Bob only answers. A role of a machine or a profile on it has no key in Secrets: the conversation is told how the page gets in, which works on the machine that reads the costs. Someone who may only see the costs can ask, and gets no keys and nothing to change.
+
 ## The AI
 
 The AI is the background agent of [Settings → System AI](system-ai.md). It gets the collected numbers as text. It has no tools and no access to AWS, and what it answers is checked before it is used.
 
-It analyses the costs every day at 08:00 and when something unusual starts, at most once an hour for the latter. It says what the money goes to, what changed and why, explains each unusual cost and each suspicion, and suggests what would save money. Tell it in the settings what to pay attention to, ask it a question in the **Analysis** panel, or switch it off: everything else keeps working.
+It analyses the costs every day at 08:00 and when something unusual starts, at most once an hour for the latter. It says what the money goes to, what changed and why, explains each unusual cost and each suspicion, and suggests what would save money. Tell it in the settings what to pay attention to; the pencil beside something it said leads there. Ask it a question in the **Analysis** panel, or switch it off: everything else keeps working.
 
 ## What reading costs
 
@@ -209,6 +223,8 @@ Both machines need a version of Joint Bob that has **Runs on**. Settings and his
 `src/aws-costs/` reads AWS, stores and computes; it knows nothing about the web server. There `calculated.ts` adds up what was spent, and `ended.ts` finds what had ended before the first scan. `src/server/aws-cost*.ts` has the schedule, access, alerts, AI, reports and other machines. `public/app/aws-cost*.js` is the page. Reports and pages draw their charts with the same `public/app/aws-cost-charts.js`. Requests to AWS are signed by hand (`src/s3-client.ts`), so there is no AWS SDK.
 
 A new kind of resource is one more collector in `src/aws-costs/inventory.ts`, with the usage types it accounts for on the bill and the permissions it needs. A service measured by its use is one more driver in `src/aws-costs/usage.ts`. What looks suspicious starts in `src/aws-costs/watch.ts`; a rare thing worth a word is one more line in `src/aws-costs/deeds.ts`.
+
+`public/app/aws-costs-bob.js` says for each kind of item what Bob is told about it and which alert is behind it. It hands that to `public/app/bob-subject.js`, which any page can use to have Bob asked about one thing. `src/server/bob-about.ts` finds out what the person wants with it.
 
 `src/server/aws-cost-watch.ts` decides when the event history is read, waits at the queues, and has every event judged and told as soon as it comes. `src/aws-costs/instant.ts` makes, tries and removes what that needs in AWS. A check does not read the event history where the watch does, because CloudTrail answers only twice a second in a region.
 

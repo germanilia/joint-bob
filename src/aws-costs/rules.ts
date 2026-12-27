@@ -5,7 +5,7 @@ import type { Anomaly } from "./anomalies.js";
 import { SEVERITIES, type AlertRule, type Condition } from "./config.js";
 import type { CostDay, MonthForecast } from "./costs.js";
 import { addDays, dayOf, daysBetween, firstOfMonth } from "./days.js";
-import { addedHourly, type ResourceChange } from "./live.js";
+import { addedHourly, without, type ResourceChange } from "./live.js";
 import { sum, usd } from "./numbers.js";
 import type { Sample } from "./store.js";
 import type { Suspicion } from "./suspicions.js";
@@ -70,6 +70,12 @@ export function describeAnomaly(anomaly: Anomaly): string {
   return `${what} costs ${usd(anomaly.actual)} ${per} instead of about ${usd(anomaly.expected)}`;
 }
 
+/** Whether an alert leaves something out: every word of one of its exceptions is in what is known about it. */
+const leavesOut = ({ except = [] }: { except?: string[] }, ...known: string[]): boolean => except.some((entry) => entry.split(/\s+/).every((word) => has(known.join(" "), word)));
+/** Unusual spending is left out by its service or its region, or when all that caused it is. */
+const isLeftOut = (condition: Kind<"anomaly">, { service, region, causes }: Anomaly): boolean => leavesOut(condition, service, region) || causes.length > 0 && causes.every((cause) => leavesOut(condition, cause));
+const knownOf = ({ resource: { id, name, kind, service, region, detail }, actor = "" }: ResourceChange): string[] => [name, id, kind, service, detail, region, actor];
+
 type Spend = Kind<"spend">;
 
 const monday = (day: string): string => addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
@@ -114,14 +120,22 @@ function rateFindings({ usdPerHour, service }: Kind<"rate">, { live }: RuleInput
 
 const CAUSES_TOLD = 3;
 
+/** What an alert counts of a cost an hour: not the services it leaves out, and not some changes. */
+function counted(condition: Kind<"spike">, sample: Sample, changes: ResourceChange[]): Sample {
+  const { at, hourly, services } = without(sample, changes), [out, rest] = [true, false].map((wanted) => Object.entries(services).filter(([service]) => leavesOut(condition, service) === wanted));
+  return { at, hourly: hourly - sum(out.map(([, cost]) => cost)), services: Object.fromEntries(rest) };
+}
+
 /** What everything costs an hour went up within the last minutes. What ended in them hides nothing: it counts from the least it was. When it was `told` at one level, it is told again once it is as much above that. */
-function spikeFindings({ usdPerHour, percent, minutes }: Kind<"spike">, { live, lowestSince, names, now }: RuleInput, told: number | undefined): Finding[] {
-  const { rate, changes } = lowestSince(now - minutes * 60_000), more = live.hourly - rate.hourly, isMore = (than: number): boolean => live.hourly - than >= Math.max(usdPerHour, than * percent / 100);
+function spikeFindings(condition: Kind<"spike">, { live, lowestSince, names, now }: RuleInput, told: number | undefined): Finding[] {
+  const { usdPerHour, percent, minutes } = condition, lowest = lowestSince(now - minutes * 60_000), isOut = (change: ResourceChange): boolean => leavesOut(condition, ...knownOf(change)), changes = lowest.changes.filter((change) => !isOut(change));
+  const rate = counted(condition, lowest.rate, []), current = counted(condition, { at: live.at, hourly: live.hourly, services: Object.fromEntries(live.services.map(({ service, hourly }) => [service, hourly])) }, lowest.changes.filter(isOut));
+  const more = current.hourly - rate.hourly, isMore = (than: number): boolean => current.hourly - than >= Math.max(usdPerHour, than * percent / 100);
   if (!isMore(rate.hourly)) return [];
-  const grown = live.services.map(({ service, hourly }) => ({ service, more: hourly - (rate.services[service] ?? 0) })).filter((item) => item.more > 0).sort((left, right) => right.more - left.more);
+  const grown = Object.entries(current.services).map(([service, hourly]) => ({ service, more: hourly - (rate.services[service] ?? 0) })).filter((item) => item.more > 0).sort((left, right) => right.more - left.more);
   const passed = Math.round((now - rate.at) / 60_000), started = changes.map((change) => ({ change, more: addedHourly(change) ?? 0 })).filter((item) => item.more > 0).sort((left, right) => right.more - left.more).slice(0, CAUSES_TOLD);
-  return [{ subject: "spike", hourly: live.hourly, again: told !== undefined && isMore(told), title: `AWS costs jumped to ${usd(live.hourly)} an hour`, text: [
-    `${signed(more)} an hour within ${passed > 1 ? `${passed} minutes` : "a minute"}, which is ${usd(more * 24)} more a day. Before, it was ${usd(rate.hourly)} an hour.`,
+  return [{ subject: "spike", hourly: current.hourly, again: told !== undefined && isMore(told), title: `AWS costs jumped to ${usd(live.hourly)} an hour`, text: [
+    `${signed(more)} an hour within ${passed > 1 ? `${passed} minutes` : "a minute"}, which is ${usd(more * 24)} more a day. ${condition.except ? "What this alert leaves out is not counted in that." : `Before, it was ${usd(rate.hourly)} an hour.`}`,
     `What grew: ${grown.slice(0, CAUSES_TOLD).map((item) => `${item.service} ${signed(item.more)}`).join(", ")}.`,
     ...started.map(({ change: { resource, what, actor, account }, more: added }) => `• ${resource.name} (${resource.detail}) in ${resource.region} ${what}: ${signed(added)} an hour${actor ? `, by ${actor}` : ""}${names[account] ? `, in ${names[account]}` : ""}`),
   ].join("\n") }];
@@ -153,17 +167,19 @@ function changeFinding(change: ResourceChange): Finding {
 }
 
 /** Whether an alert asks for an event: by a part of "iam:CreateUser", and of whoever did it. */
-export const matchesEvent = ({ names, actor }: Pick<Kind<"event">, "names" | "actor">, event: TrailEvent): boolean => names.some((name) => has(`${event.source}:${event.name}`, name)) && has(event.actor, actor);
+export const matchesEvent = ({ names, actor, except }: Omit<Kind<"event">, "kind">, event: TrailEvent): boolean => names.some((name) => has(`${event.source}:${event.name}`, name)) && has(event.actor, actor)
+  && !leavesOut({ except }, `${event.source}:${event.name}`, event.actor, event.region, event.from, ...event.resources);
 const eventFinding = ({ id, at, actor, name, source, region, resources }: TrailEvent): Finding => ({ subject: id, once: true, happenedAt: at, title: `${actor}: ${name}`, text: `${source} in ${region}${resources.length ? `: ${resources.slice(0, 5).join(", ")}` : ""}.` });
 
 const EVENTS_TOLD = 5;
 /** It is told once, and again when it turns out to be worse. */
 const suspicionFinding = ({ id, severity, title, text, last, events, region, from }: Suspicion): Finding => ({ subject: `${id}|${severity}`, once: true, title, happenedAt: events.length ? last : undefined,
   text: [text, ...(events.length > 1 ? events.slice(-EVENTS_TOLD).map((event) => `• ${event.text}`) : []), [region && `In ${region}`, from && `from ${from}`].filter(Boolean).join(", ")].filter(Boolean).join("\n") });
-const isWanted = ({ severity, kinds }: Kind<"suspicion">, item: Suspicion): boolean => SEVERITIES.indexOf(item.severity) >= SEVERITIES.indexOf(severity) && (!kinds.length || kinds.includes(item.kind));
+const isWanted = ({ severity, kinds, except }: Kind<"suspicion">, item: Suspicion): boolean => SEVERITIES.indexOf(item.severity) >= SEVERITIES.indexOf(severity) && (!kinds.length || kinds.includes(item.kind))
+  && !leavesOut({ except }, item.title, item.text, item.actor, item.from, item.region, item.service);
 
-const isStart = ({ text, minUsdPerHour }: Kind<"resource">, change: ResourceChange): boolean => change.what === "started" && (addedHourly(change) ?? Infinity) >= minUsdPerHour
-  && has(`${change.resource.name} ${change.resource.kind} ${change.resource.service} ${change.resource.detail} ${change.resource.region}`, text);
+const isStart = ({ text, minUsdPerHour, except }: Kind<"resource">, change: ResourceChange): boolean => change.what === "started" && (addedHourly(change) ?? Infinity) >= minUsdPerHour
+  && has(`${change.resource.name} ${change.resource.kind} ${change.resource.service} ${change.resource.detail} ${change.resource.region}`, text) && !leavesOut({ except }, ...knownOf(change));
 
 /** What a rule finds now; `open` is the alert that is still open for it. */
 export function findingsOf({ id, condition }: Pick<AlertRule, "id" | "condition">, input: RuleInput, open?: Alert): Finding[] {
@@ -175,7 +191,7 @@ export function findingsOf({ id, condition }: Pick<AlertRule, "id" | "condition"
     case "increase": return increaseFindings(condition, input);
     case "rate": return rateFindings(condition, input, open !== undefined);
     case "spike": return spikeFindings(condition, input, open?.hourly);
-    case "anomaly": return input.anomalies.filter((anomaly) => anomaly.impact >= condition.minUsd).map((anomaly) => within(anomaly, { subject: anomaly.id, title: describeAnomaly(anomaly), text: anomaly.explanation ?? (anomaly.causes.join("\n") || "No single cause stands out.") }));
+    case "anomaly": return input.anomalies.filter((anomaly) => anomaly.impact >= condition.minUsd && !isLeftOut(condition, anomaly)).map((anomaly) => within(anomaly, { subject: anomaly.id, title: describeAnomaly(anomaly), text: anomaly.explanation ?? (anomaly.causes.join("\n") || "No single cause stands out.") }));
     case "suspicion": return input.suspicions.filter((item) => isWanted(condition, item)).map((item) => within(item, suspicionFinding(item)));
     case "resource": return input.changes.filter((change) => isStart(condition, change)).map((change) => within(change, changeFinding(change)));
     case "event": return input.events.filter((event) => matchesEvent(condition, event)).map((event) => within(event, eventFinding(event)));

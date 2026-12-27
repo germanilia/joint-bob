@@ -3,6 +3,7 @@
 import { createTriggerTab, field, input, select, switchRow } from "./automation-trigger.js";
 import { el, nothing, refill, scheduleWords } from "./aws-costs-format.js";
 import { makeButton, makeTwoStepButton } from "./relay-ui.js";
+import { toast } from "./shell.js";
 
 export const localTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -36,24 +37,41 @@ export function listIn(control, most, length) {
   return parts;
 }
 
-/** A box for plain words. The AI puts them into the form below it, which the person then checks. */
-export function wordsBox(ctx, what, testid, placeholder, take) {
-  const words = input("text", { maxLength: 1000, placeholder, dir: "auto" }), status = el("small", { attrs: { role: "status" } });
-  const fill = makeButton("Fill in", testid, async () => {
-    if (words.value.trim().length < 3) { words.focus(); return; }
+/**
+ * A box for plain words. The AI puts them into the form below it, which the person then checks. `more()` is what it gets to
+ * know besides, and throws what is wrong in the form; `take(draft)` fills the form and answers what it says now.
+ */
+export function wordsBox(ctx, { what, testid, label = "In your own words", action = "Fill in", placeholder, more = () => ({}), take }) {
+  const words = input("text", { maxLength: 1000, placeholder, dir: "auto" }), status = el("small", { attrs: { role: "status" } }), fill = makeButton(action, testid, () => read());
+  let reading = Promise.resolve(), taken = "";
+  async function read() {
+    const wanted = words.value.trim();
+    if (wanted.length < 3) { words.focus(); return; }
+    let known;
+    try { known = more(); } catch (error) { status.textContent = error.message; return; }
     fill.disabled = true;
     status.textContent = "The AI is reading it…";
-    const draft = await ctx.ask("draft", { what, words: words.value.trim(), timezone: localTimezone() });
+    const draft = await ctx.ask("draft", { what, words: wanted, timezone: localTimezone(), ...known });
     fill.disabled = false;
-    status.textContent = draft ? "Filled in. Check it before you save." : "";
-    if (draft) take(draft);
-  });
+    if (draft) taken = wanted;
+    status.textContent = draft ? `${take(draft)} Check it before you save.` : "";
+  }
   words.addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;
     event.preventDefault();
     fill.click();
   });
-  return el("div", { className: "aws-words" }, field("In your own words", words, `${testid}-words`), fill, status);
+  return {
+    element: el("div", { className: "aws-words" }, field(label, words, `${testid}-words`), fill, status),
+    /** Whether something is in the box that the form below does not have yet. */
+    isUnread: () => ![taken, ""].includes(words.value.trim()),
+    /** Has the AI read what somebody said elsewhere, one after the other. Without anything said, the person is to write it, below `note`. */
+    say(said, note) {
+      words.focus();
+      status.textContent = note;
+      if (said) reading = reading.then(() => { words.value = said.slice(0, words.maxLength); return read(); });
+    },
+  };
 }
 
 /** When something runs: a sentence, and behind "Change" the app's own schedule editor, which leaves the longest intervals to the server. */
@@ -67,7 +85,7 @@ export function scheduleField(ctx, testid) {
     sentence.textContent = scheduleWords(next);
     editor.fill({ schedule: next, enabled: true, nextRun: Date.now() });
   };
-  const box = el("div", { className: "aws-schedule", hidden: true }, wordsBox(ctx, "schedule", `${testid}-draft`, "Every 10 minutes on workdays, but not at night", (draft) => show(draft.schedule)), editor.element);
+  const box = el("div", { className: "aws-schedule", hidden: true }, wordsBox(ctx, { what: "schedule", testid: `${testid}-draft`, placeholder: "Every 10 minutes on workdays, but not at night", take(draft) { show(draft.schedule); return "Filled in."; } }).element, editor.element);
   function read() {
     if (box.hidden) return schedule;
     const next = editor.read({ trigger: "schedule" }).schedule;
@@ -127,7 +145,7 @@ export function accountsField(ctx, testid, chosen) {
   const { accounts } = ctx.costs().settings, element = checklist("About these AWS accounts (none chosen means all)", `${testid}-account`, accounts.map(({ id, name }) => [id, name]));
   tick(element, chosen);
   element.hidden = accounts.length < 2;
-  return { element, read: () => ticked(element) };
+  return { element, fill: (ids) => tick(element, ids), read: () => ticked(element) };
 }
 
 /** The same items, one of them with changes. */
@@ -137,10 +155,10 @@ const changed = (items, id, changes) => items.map((item) => item.id === id ? { .
  * Things a person set up, each a row with a switch and an editor in place. `adds` are the ways to begin a new one, each
  * `[label, testid, make]`; `describe(item)` answers `{ lines, problem }`, `createEditor(item)` `{ element, read() }` whose
  * `read` throws what is missing, `save(edit)` whether it was saved: `edit` makes the new items from those there are by then,
- * so that no other change is undone. `fewest`: so many have to stay.
+ * so that no other change is undone. `fewest`: so many have to stay. `tools(item)` is what stands beside an item besides Edit.
  */
-export function createEditList({ testid, adds, empty, fewest = 0, describe, createEditor, save }) {
-  let items = [], editing = null, mayChange = false, saving = 0;
+export function createEditList({ testid, adds, empty, fewest = 0, describe, createEditor, save, tools = () => null }) {
+  let items = [], editing = null, editor = null, mayChange = false, saving = 0;
   const list = el("ul", { className: "aws-list", testid }), none = nothing(empty), add = el("div", { className: "aws-actions" }, adds.map(([label, name, make]) => makeButton(label, name, () => open(make()))));
   const open = (item) => {
     editing = item;
@@ -158,7 +176,8 @@ export function createEditList({ testid, adds, empty, fewest = 0, describe, crea
   }
 
   function editorRow(item) {
-    const { element, read } = createEditor(item), problem = el("p", { className: "aws-error", attrs: { role: "alert" } });
+    editor = createEditor(item);
+    const { element, read } = editor, problem = el("p", { className: "aws-error", attrs: { role: "alert" } });
     const keep = makeButton("Save", `${testid}-save`, async () => {
       let changes;
       try { changes = read(); } catch (error) { problem.textContent = error.message; return; }
@@ -184,7 +203,7 @@ export function createEditList({ testid, adds, empty, fewest = 0, describe, crea
       if (!await store((now) => changed(now, item.id, { enabled }))) on.checked = !enabled;
     });
     return el("li", { testid: `${testid}-item` }, el("div", { className: "aws-list-text" }, name, lines.filter(Boolean).map((line) => el("small", {}, line)), problem && el("small", { className: "aws-problem" }, problem)),
-      mayChange && makeButton("Edit", `${testid}-edit`, () => open(items.find(({ id }) => id === item.id))));
+      el("div", { className: "aws-list-tools" }, mayChange && makeButton("Edit", `${testid}-edit`, () => open(items.find(({ id }) => id === item.id))), tools(item)));
   }
 
   function draw() {
@@ -203,7 +222,17 @@ export function createEditList({ testid, adds, empty, fewest = 0, describe, crea
       mayChange = may;
       if (!editing && !saving) draw();
     },
-    /** Opens the editor of one of them, unless another one is open. */
-    edit(id) { if (!editing) open(items.find((item) => item.id === id) ?? null); },
+    /** Opens the editor of one of them, by its id, or of a new one. `hint` is for the editor. One that is open already stays, with what was typed in it. */
+    edit(wanted, hint) {
+      const isNew = typeof wanted !== "string", item = isNew ? wanted : items.find(({ id }) => id === wanted) ?? null;
+      if (editing && (isNew ? isKnown(items, editing) : editing.id !== wanted)) {
+        toast("Save or cancel what you are editing here first.", 8000, "warning");
+        list.querySelector(".aws-editor").focus();
+        return;
+      }
+      if (!item) { toast("It is not there any more.", 8000, "warning"); return; }
+      if (!editing) open(item);
+      if (hint) editor.tell(hint);
+    },
   };
 }

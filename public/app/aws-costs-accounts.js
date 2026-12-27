@@ -1,6 +1,7 @@
 // The AWS accounts on a project's cost board: the choice among everything there is to get in with, several at once, which
 // also sets the costs up, and the list of the accounts that are followed, each with an editor.
 import { dollars } from "./aws-cost-charts.js";
+import { itemTools, named } from "./aws-costs-bob.js";
 import { checklist, createEditList, listIn, needed, partsOf, scheduleField, tick, ticked, wholeTo } from "./aws-costs-fields.js";
 import { accountWords, count, el, everyWords, scheduleWords, SOURCE_NAMES, whyNot } from "./aws-costs-format.js";
 import { stateIcon } from "./aws-costs-panels.js";
@@ -301,7 +302,7 @@ export function createAccounts(ctx) {
       problem: check?.error ? `It could not be read: ${check.error}` : wrong,
     };
   }
-  const list = createEditList({ testid: "aws-followed", adds: [], empty: "", fewest: 1, describe, createEditor: (account) => accountEditor(ctx, account), save: (edit) => ctx.save((settings) => withAccounts(settings, edit(settings.accounts))) });
+  const list = createEditList({ testid: "aws-followed", adds: [], empty: "", fewest: 1, describe, createEditor: (account) => accountEditor(ctx, account), tools: (account) => itemTools(ctx, { title: named("AWS account", account.name), accounts: [account.id], about: () => account }), save: (edit) => ctx.save((settings) => withAccounts(settings, edit(settings.accounts))) });
   const choice = accountChoice(ctx, { label: "Add", async take(put) {
     const saved = await ctx.save(() => ({ accounts: put(ctx.costs()) }));
     if (saved) choose(false);

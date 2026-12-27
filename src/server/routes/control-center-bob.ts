@@ -6,6 +6,7 @@ import { bobDatabase, clearBobMessages, countBobMessages, dismissPendingBobNotif
 import { assertBobModelAllowed, BobModelError, bobModelSettingsSchema, bobSourceModels, bobSourcesCatalog, resolveBobModels, testBobModel, type BobModelRole } from "../../control-center/bob-models.js";
 import { availableUiFlows, deleteLearnedUiFlow } from "../../control-center/bob-ui-flows.js";
 import { GitReviewRunError, bobWorking, handleBobMessage } from "../bob.js";
+import { aboutSchema } from "../bob-about.js";
 import { appStepSchema, nextAppSteps } from "../control-center-app.js";
 import { sendError } from "../http-auth.js";
 import { QuickNoteLaunchError } from "../quick-note-dispatch.js";
@@ -34,6 +35,8 @@ const messageSchema = z.object({
   screen: z.string().trim().min(1).max(300).optional(),
   /** The person is talking with Bob, so he answers in a few spoken sentences. */
   spoken: z.boolean().optional(),
+  /** The item of a page that the message is about. The project it is in is chosen with it. */
+  about: aboutSchema.optional(),
 }).strict();
 
 const settingsSchema = z.object({

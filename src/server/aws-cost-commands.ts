@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { ACCESS_POLICY, testAccess, type AccessResult } from "../aws-costs/access.js";
+import { alertSchema } from "../aws-costs/analysis.js";
 import { INSTANT_POLICY } from "../aws-costs/instant.js";
 import { awsCostSettingsSchema, channelsSchema, defaultAccount, defaultSettings, PERIODS, reportContentSchema, type AwsCostSettings, type Channels } from "../aws-costs/config.js";
 import { baseOf, credentialSourceSchema, machineProfiles, type CredentialSource } from "../aws-costs/credentials.js";
@@ -39,7 +40,8 @@ export const costCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("options"), projectId, timezone: timezoneSchema }).strict(),
   z.object({ action: z.literal("test-access"), projectId, credentials: credentialSourceSchema, /** One of the regions chosen by hand. */ region: regionSchema.nullable(), /** The bill too, which AWS charges for. */ bill: z.boolean() }).strict(),
   z.object({ action: z.literal("test-alert"), projectId, channels: channelsSchema }).strict(),
-  z.object({ action: z.literal("draft"), projectId, what: z.enum(["schedule", "rule"]), words, timezone: timezoneSchema }).strict(),
+  /** `rule`: the alert as it is, for words that say what to change about it, and `issue` what the person is looking at. */
+  z.object({ action: z.literal("draft"), projectId, what: z.enum(["schedule", "rule"]), words, timezone: timezoneSchema, rule: alertSchema.optional(), issue: z.string().trim().min(1).max(2000).optional() }).strict(),
   /** `replaces`: when the settings these are based on were saved, null for a project without any. */
   z.object({ action: z.literal("save"), projectId, settings: awsCostSettingsSchema, replaces: z.number().int().nullable() }).strict(),
   z.object({ action: z.literal("remove"), projectId }).strict(),
@@ -81,6 +83,7 @@ function assertCredentials(credentials: CredentialSource, project: string, calle
   if (!isOffered(source.accountId, project, caller)) throw new AwsCostError(400, "This AWS account in Secrets is not available to this project");
 }
 
+const ntfyServers = () => listNtfyServices().map(({ id, name }) => ({ id, name }));
 const telegramGroups = async ({ admin }: Caller) => admin ? await destinations() as Array<{ teamId: string; chatId: string; bot: string }> : [];
 
 async function assertChannels(all: Channels[], caller: Caller): Promise<void> {
@@ -116,7 +119,7 @@ function assertOwnAccounts(db: DatabaseSync, { accounts }: AwsCostSettings, proj
 /** What the settings page offers to choose from: the access keys in Secrets, with which of them are meant for the project and which are attached to it, and what this machine itself has. */
 async function costOptions(project: string, caller: Caller, timezone: string) {
   const secrets = (await listSecretAccounts()).filter((account) => account.provider === "aws" && !account.websiteOrigin && isOffered(account.id, project, caller)), attached = attachedSecretAccounts(project);
-  return { secrets: secrets.map(({ id, label }) => ({ id, label, ofProject: isSecretAccountMeantForProject(id, project), attached: attached.includes(id) })), machineCredentials: caller.admin, profiles: caller.admin ? await machineProfiles() : [], ntfy: listNtfyServices().map(({ id, name }) => ({ id, name })), telegram: await telegramGroups(caller),
+  return { secrets: secrets.map(({ id, label }) => ({ id, label, ofProject: isSecretAccountMeantForProject(id, project), attached: attached.includes(id) })), machineCredentials: caller.admin, profiles: caller.admin ? await machineProfiles() : [], ntfy: ntfyServers(), telegram: await telegramGroups(caller),
     defaults: defaultSettings(timezone), account: defaultAccount(timezone), policy: ACCESS_POLICY, instantPolicy: INSTANT_POLICY };
 }
 
@@ -185,7 +188,7 @@ export async function runCostCommand(command: CostCommand, caller: Caller): Prom
       await assertChannels([command.channels], caller);
       return deliverCostMessage({ projectId: project.id, ...ownerFrom(caller) }, command.channels, { title: `${project.name}: test`, text: "This is how an alert about AWS costs reaches you.", page: "alerts" });
     case "draft":
-      try { return await draftFromWords(project.id, command.what, command.words, command.timezone); }
+      try { return await draftFromWords(project.id, command, { ntfy: ntfyServers(), telegram: await telegramGroups(caller) }); }
       catch (error) { throw new AwsCostError(502, (error as Error).message); }
     case "save": {
       await assertUsable(command.settings, board && !isAnothers(board, caller) ? board.settings : undefined, project.id, caller);

@@ -126,17 +126,17 @@ const eventsNamed = (names) => [...names.slice(0, EVENTS_NAMED).map(eventWords),
 
 /** What an alert waits for, as a sentence. */
 export function conditionWords(condition) {
-  const of = condition.service ? ` for ${condition.service}` : "";
+  const of = condition.service ? ` for ${condition.service}` : "", not = condition.except ? `, but not for ${new Intl.ListFormat("en").format(condition.except)}` : "";
   switch (condition.kind) {
     case "spend": return `Spending${of} ${{ day: "today", week: "this week", month: "this month" }[condition.period]} reaches ${dollars(condition.usd)}`;
     case "forecast": return `The month is heading for ${condition.usd === null ? `${condition.percentOfBudget}% of the budget` : dollars(condition.usd)} or more`;
     case "rate": return `The cost${of} right now is ${dollars(condition.usdPerHour)} an hour or more`;
-    case "spike": return `The cost right now jumps by ${dollars(condition.usdPerHour)} an hour or more, and by ${condition.percent}% or more, within ${count(condition.minutes, "minute")}`;
+    case "spike": return `The cost right now jumps by ${dollars(condition.usdPerHour)} an hour or more, and by ${condition.percent}% or more, within ${count(condition.minutes, "minute")}${not}`;
     case "increase": return `Yesterday's cost${of} was ${condition.percent}% above the week before, by at least ${dollars(condition.minUsd)}`;
-    case "anomaly": return `Unusual spending of ${dollars(condition.minUsd)} or more`;
-    case "suspicion": return `${{ low: "Anything suspicious", medium: "Something suspicious that is worth a look", high: "Something suspicious that is serious" }[condition.severity]}${condition.kinds.length ? `, of these kinds: ${condition.kinds.map((kind) => SUSPICIONS[kind]).join(", ")}` : ""}`;
-    case "resource": return `Something new runs${condition.text ? ` that matches “${condition.text}”` : ""}${condition.minUsdPerHour ? `, for ${dollars(condition.minUsdPerHour)} an hour or more` : ""}`;
-    case "event": return `One of these is done in AWS${condition.actor ? ` by ${condition.actor}` : ""}: ${eventsNamed(condition.names)}`;
+    case "anomaly": return `Unusual spending of ${dollars(condition.minUsd)} or more${not}`;
+    case "suspicion": return `${{ low: "Anything suspicious", medium: "Something suspicious that is worth a look", high: "Something suspicious that is serious" }[condition.severity]}${condition.kinds.length ? `, of these kinds: ${condition.kinds.map((kind) => SUSPICIONS[kind]).join(", ")}` : ""}${not}`;
+    case "resource": return `Something new runs${condition.text ? ` that matches “${condition.text}”` : ""}${condition.minUsdPerHour ? `, for ${dollars(condition.minUsdPerHour)} an hour or more` : ""}${not}`;
+    case "event": return `One of these is done in AWS${condition.actor ? ` by ${condition.actor}` : ""}${not}: ${eventsNamed(condition.names)}`;
     case "question": return `The AI answers yes to: “${condition.text}”`;
   }
 }
