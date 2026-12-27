@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.421.1 — 2026-12-27
+
+- **"Search my email for the invoices from October" finds them.** Bob Master typed all of that into Outlook's search, which knows words and no dates, and found hardly any. It now searches for the invoices, goes through the results, marks the ones from October and tells you which they are.
+- **What is marked counts.** Say "combine them into one email to …" or "put these into a new folder", and Bob Master takes exactly the entries that are marked and starts at once, also when you marked them yourself. When you name other entries, it first lets go of everything else that is marked, so nothing goes along by mistake.
+- **Quicker in the app you are in.** When a request is about the app you use for your email, your calendar or your tables and that app is in front already, Bob Master starts about two seconds sooner.
+- **Fixes.** Bob Master stopped in the middle of the work when a small window closed by itself right after a button in it was pressed, such as the one for an advanced search. It goes on now. "Quit" goes on to the next unsaved document after your answer about the first one. When such a window closes on the way, you hear what was found or done, and not only that the window closed. News about prices or billing is no longer taken for an invoice.
+
 ## 2.421.0 — 2026-12-27
 
 - **Workspaces are in the left bar.** Each is a heading with its own colour over its projects, and folds. The one you worked in last comes first. **Show more** adds its other projects where they are.
