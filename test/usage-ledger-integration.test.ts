@@ -6,7 +6,7 @@ import test, { beforeEach } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import type { ConversationRecord } from "../src/conversation-records.js";
 import { applyUsageEvent, clearUsageTotalsCache, ensureUsageSchema, latestDifficultyForConversation, saveDifficulty, saveUsageEvent, saveUsageEvents, usageBreakdown, usageCalendarBreakdown, usageSkillBreakdown, usageTurnTiming, usageConversations, usageDatabase, usageInventoryCoverage, usageTotals, upsertUsageInventory } from "../src/usage-ledger.js";
-import { ingestUsageSessions, scheduleUsageIngest, USAGE_REIMPORT_INTERVAL_MS, usageIngestIdle, withFreshUsage } from "../src/usage-ingest.js";
+import { ingestUsageSessions, scheduleUsageIngest, USAGE_REIMPORT_INTERVAL_MS, USAGE_SAVE_BATCH, usageIngestIdle, withFreshUsage } from "../src/usage-ingest.js";
 import { ensureReplicationSchema } from "../src/replication.js";
 import type { ProjectRecord, SessionSummary } from "../src/types.js";
 import type { UsageEvent } from "../src/usage-types.js";
@@ -195,6 +195,27 @@ test("file ingestion imports many sessions, switched segments, subagents, and ap
   await ingestUsageSessions(project, sessions, records);
   assert.equal(usageTotals({ projectIds: [project.id] }).requests, 68);
   assert.ok((db.prepare("SELECT count(*) n FROM usage_ingest_files").get() as { n: number }).n >= 67, "fingerprints survive a restart");
+});
+
+test("a large transcript is saved in batches with the event loop running between them", async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "joint-bob-usage-batches-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const project: ProjectRecord = { id: "batch-project", name: "Batches", path: home, createdAt: now, updatedAt: now };
+  const file = path.join(home, "large.jsonl");
+  const total = USAGE_SAVE_BATCH * 3 + 7;
+  const lines = [JSON.stringify({ type: "session", id: "large", timestamp: now })];
+  for (let index = 0; index < total; index++) lines.push(JSON.stringify({ timestamp: 1735689600000 + index, message: { role: "assistant", responseId: `large-${index}`, provider: "openai-codex", model: "fixture", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: .001 } } } }));
+  await writeFile(file, `${lines.join("\n")}\n`);
+  const saved = () => (db.prepare("SELECT count(*) n FROM model_usage_events WHERE project_id=?").get(project.id) as { n: number }).n;
+  const seen: number[] = [];
+  let running = true;
+  const tick = () => { seen.push(saved()); if (running) setImmediate(tick); };
+  setImmediate(tick);
+  await ingestUsageSessions(project, [{ id: "large", path: file, harnessId: "pi", agentId: "pi", agentLabel: "Pi", title: "large", createdAt: now }], []);
+  running = false;
+  assert.equal(saved(), total, "every event is saved");
+  const partial = new Set(seen.filter((count) => count > 0 && count < total));
+  assert.ok(partial.size >= 3, `the loop ran between batches (saw ${[...partial].join(", ")})`);
 });
 
 test("a listing schedules usage import instead of waiting for it", async (t) => {

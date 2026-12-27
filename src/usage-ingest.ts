@@ -13,6 +13,12 @@ import { saveUsageEvents, saveUsageIngestFingerprint, upsertUsageInventory, usag
  * so a changed file is re-imported at most once per interval.
  */
 export const USAGE_REIMPORT_INTERVAL_MS = 60_000;
+/**
+ * Events saved per transaction. Each save looks up the stored row first, and a transcript of 10,804 events saved in
+ * one go held a swapping Mac's loop for 15 s; the loop runs between batches. Saves are upserts and the fingerprint is
+ * written after the last batch, so an import cut off between batches simply runs again.
+ */
+export const USAGE_SAVE_BATCH = 200;
 const fingerprints = new Map<string, { fingerprint: string; status: string; importedAt?: number }>();
 const inFlight = new Map<string, Promise<string>>();
 let forcedRefreshes = 0;
@@ -72,7 +78,10 @@ async function importSession(project: ProjectRecord, session: SessionSummary, co
       const pricing = usageModelPricing(provider, modelId);
       return pricing?.rates ? { rates: pricing.rates, pricing } : null;
     });
-    saveUsageEvents(events, origin);
+    for (let start = 0; start < events.length; start += USAGE_SAVE_BATCH) {
+      saveUsageEvents(events.slice(start, start + USAGE_SAVE_BATCH), origin);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
     const status = events.some((event) => event.usageStatus === "missing") ? "missing" : "reported";
     fingerprints.set(key, { fingerprint, status, importedAt: Date.now() });
     saveUsageIngestFingerprint(key, fingerprint, status);
