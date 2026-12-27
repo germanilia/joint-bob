@@ -1,4 +1,4 @@
-// A report about a project's AWS costs over a period. Its numbers are kept when it is made, so it stays what it was;
+// A report about a project's costs over a period. Its numbers are kept when it is made, so it stays what it was;
 // report-page.ts draws it when someone opens it.
 import type { DatabaseSync } from "node:sqlite";
 import type { Analysis, AnalysisAnswer } from "./analysis.js";
@@ -18,7 +18,7 @@ export interface ReportInfo { id: string; at: number; name: string; by: "person"
 
 export interface Report extends ReportInfo {
   project: string;
-  /** The number of the AWS account, or what the accounts are called. */
+  /** The number of the AWS account or the id of the organization of OpenAI, or what the accounts are called. */
   account: string | null;
   /** What the accounts are called by the ids they have on the board, when there are several. Reports up to 2.406 have one account. */
   names?: Record<string, string>;

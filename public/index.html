@@ -190,7 +190,7 @@
           <button class="ghost ws-place" id="workspaceInboxButton" type="button" data-place="inbox" aria-pressed="false" title="What needs you, what runs and what waits for review, in every project" data-testid="workspace-inbox-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13h4l1.6 2.5h4.8L16 13h4"/><path d="M4 13 6.4 5.6A2 2 0 0 1 8.3 4.2h7.4a2 2 0 0 1 1.9 1.4L20 13v4.3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span class="ws-place-label">Inbox</span><i class="ws-place-note" id="workspaceInboxNote" data-testid="workspace-inbox-note"></i></button>
           <button class="ghost ws-place" id="workspaceAutomationsButton" type="button" data-place="automations" title="Scheduled runs, webhooks and triggers, in Bob's control center" data-testid="workspace-automations-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg><span class="ws-place-label">Automations</span></button>
           <div class="cp-places" id="controlPanel" data-requires-settings data-testid="control-panel">
-            <button class="ghost ws-place" id="controlPanelButton" type="button" data-place="control-panel" aria-pressed="false" title="Control panel: what your projects run and cost on AWS" data-testid="control-panel-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16h16M8 16v-4M13 16V7M17.5 16v-6"/></svg><span class="ws-place-label">Control panel</span></button>
+            <button class="ghost ws-place" id="controlPanelButton" type="button" data-place="control-panel" aria-pressed="false" title="Control panel: what your projects run and cost" data-testid="control-panel-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16h16M8 16v-4M13 16V7M17.5 16v-6"/></svg><span class="ws-place-label">Control panel</span></button>
           </div>
           <button class="ghost ws-place" id="workspaceMoreButton" type="button" popovertarget="workspaceMoreMenu" aria-haspopup="menu" title="Dashboards, assistants, costs, recent, running, reviews, notes, issues, teams" data-testid="workspace-more-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="2.6"/><circle cx="17" cy="7" r="2.6"/><circle cx="7" cy="17" r="2.6"/><circle cx="17" cy="17" r="2.6"/></svg><span class="ws-place-label">More</span></button>
         </nav>
@@ -972,7 +972,7 @@
       </div>
     </dialog>
 
-    <!-- A project's AWS costs: filled by app/aws-costs.js when it is first opened. -->
+    <!-- A project's Control panel: filled by app/aws-costs.js when it is first opened. -->
     <dialog id="awsCosts" data-testid="aws-costs" aria-labelledby="awsCostsTitle"></dialog>
     <dialog id="usageDialog" data-testid="usage-dialog" aria-labelledby="usageTitle">
       <div class="dialog-card usage-card">
@@ -2023,7 +2023,7 @@
           <div id="awsCostProjects" class="relay-list" data-testid="aws-cost-projects"></div>
           <h3>Follow another project</h3>
           <div id="awsCostProjectStart" class="aws-cost-start"></div>
-          <p class="settings-hint">Its page asks how to read AWS, how often, and what to tell you about. It is also in the left bar under Control panel, and in the project's menu.</p>
+          <p class="settings-hint">Its page asks which accounts to follow, how often to read them, and what to tell you about. It is also in the left bar under Control panel, and in the project's menu.</p>
         </section>
 
         <section class="settings-panel" id="settingsPanel-git" role="tabpanel" aria-labelledby="settingsTab-git" tabindex="0" hidden>

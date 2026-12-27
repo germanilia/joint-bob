@@ -4,7 +4,8 @@
 import { dayLabel, daySpan, dollars, legend, monthChart, rateChart, seriesOf } from "./aws-cost-charts.js";
 import { alertSubject, analysisWords, anomalySubject, itemTools, named, rulesFacts, suspicionSubject } from "./aws-costs-bob.js";
 import { createChart, dailySource } from "./aws-costs-chart.js";
-import { accountName, ago, ahead, anHour, anomalyWords, changeWords, count, counting, createPager, drawn, el, everyWords, HOURS_PER_MONTH, lasting, moment, nothing, periodName, refill, resourceWords, roughly, scheduleWords, sinceWords, SOURCE_NAMES } from "./aws-costs-format.js";
+import { accountName, ago, ahead, anHour, anomalyWords, changeWords, count, counting, createPager, drawn, el, everyWords, HOURS_PER_MONTH, lasting, moment, nothing, periodName, refill, resourceWords, roughly, scheduleWords, SERVICE_NAMES, serviceOf, sinceWords, sourceName, stateIcon, whichAccount } from "./aws-costs-format.js";
+import { killButton } from "./aws-costs-kill.js";
 import { segmented } from "./automation-trigger.js";
 import { makeButton } from "./relay-ui.js";
 
@@ -12,10 +13,7 @@ const CHART_HEIGHT = 230;
 /** The rows of a panel that lists what costs most. */
 const ROWS = 8;
 const HOUR = 3_600_000;
-const GLYPHS = { good: "✓", info: "i", warning: "!", serious: "!", critical: "!" };
 
-/** The sign of a state. The words beside it say the same, so the colour is never the only thing that does. */
-export const stateIcon = (state) => el("i", { className: "aws-state-icon", attrs: { "data-state": state, "aria-hidden": "true" } }, GLYPHS[state]);
 const link = (label, testid, onClick) => makeButton(label, testid, onClick, "aws-link");
 const figure = (name, value, note) => el("div", {}, el("dt", {}, name), el("dd", {}, value, note && el("small", {}, note)));
 
@@ -39,12 +37,19 @@ const billedAmong = (costs) => shownAccounts(costs).filter(({ billed }) => bille
 /** What the amounts are that no bill has. */
 const notBilled = (costs) => ["Calculated from what runs and is used", "Calculated, or not billed yet", "Measured, not billed yet"][billedAmong(costs) ? billedAmong(costs) < shownAccounts(costs).length ? 1 : 2 : 0];
 
-const monthFigures = (costs, { forecast: { spent, estimated, atCurrentRate, lastMonth, nextMonth }, live } = costs) => [
+/** Where the days to come are from. `waits`: a bill is read, but there is no forecast yet. */
+const FORECAST_NOTES = {
+  aws: "The days to come are AWS's own forecast.", week: "The days to come are taken to be like the last week.", mixed: "The days to come are AWS's own forecast where there is one, and like the last week or like now where there is none.",
+  waits: "It is the current rate, because there is no forecast yet.", rate: "It is what everything costs now, until the end of the month.",
+};
+const NEXT_MONTH = { aws: "AWS's forecast", week: "if it is like the last week", mixed: "AWS's forecast, and the last week" };
+
+const monthFigures = (costs, { forecast: { spent, estimated, atCurrentRate, lastMonth, nextMonth, source }, live } = costs) => [
   figure("Spent so far", dollars(spent), estimated >= 0.005 && (estimated > spent - 0.005 ? notBilled(costs).toLowerCase() : `${dollars(estimated)} of it ${notBilled(costs).toLowerCase()}`)),
   live && figure("Right now", anHour(live.hourly), `${dollars(live.hourly * 24)} a day`),
   figure("If it goes on like now", roughly(atCurrentRate), "at the end of the month"),
   lastMonth && figure("Last month", roughly(lastMonth.usd), `${roughly(lastMonth.toSameDay)} by the same day`),
-  nextMonth && figure("Next month", roughly(nextMonth.usd), "AWS's forecast"),
+  nextMonth && figure("Next month", roughly(nextMonth.usd), NEXT_MONTH[source]),
 ].filter(Boolean);
 
 function monthSource({ days, budget }, estimated) {
@@ -66,8 +71,6 @@ function monthSource({ days, budget }, estimated) {
   };
 }
 
-const FORECAST_NOTES = { aws: "The days to come are AWS's own forecast.", waits: "It is the current rate, because AWS has no forecast yet.", rate: "It is what everything costs now, until the end of the month." };
-
 function month(ctx) {
   const total = el("p", { className: "aws-hero", testid: "aws-forecast-total" }), range = el("p", { className: "aws-note" }), budget = el("div", { className: "aws-budget" }), figures = el("dl", { className: "aws-figures" });
   const chart = createChart("How this month adds up", "aws-month-chart");
@@ -78,7 +81,7 @@ function month(ctx) {
       chart.element.hidden = chart.toggle.hidden = figures.hidden = range.hidden = !live;
       if (!live) { total.textContent = "Not read yet"; refill(budget, []); return; }
       total.textContent = roughly(forecast.total);
-      range.textContent = `Forecast for ${name}${forecast.high - forecast.low >= 1 ? `, between ${roughly(forecast.low)} and ${roughly(forecast.high)}` : ""}. ${FORECAST_NOTES[forecast.source === "aws" ? "aws" : billedAmong(costs) ? "waits" : "rate"]}`;
+      range.textContent = `Forecast for ${name}${forecast.high - forecast.low >= 1 ? `, between ${roughly(forecast.low)} and ${roughly(forecast.high)}` : ""}. ${FORECAST_NOTES[forecast.source === "rate" && billedAmong(costs) ? "waits" : forecast.source]}`;
       refill(budget, budgetPart(costs, ctx));
       refill(figures, monthFigures(costs));
       chart.update(monthSource(forecast, notBilled(costs)));
@@ -86,14 +89,15 @@ function month(ctx) {
   };
 }
 
-// ---- the AWS accounts ----
+// ---- the accounts ----
 
 /** How an account is doing: a state for the icon, and its words. */
-function accountState({ enabled, check, working, sources }) {
+function accountState(account) {
+  const { enabled, check, working, sources } = account;
   if (check?.error) return ["critical", "It could not be read ", counting("ago", check.at), `: ${check.error}`];
   if (!enabled) return ["info", check ? `Paused. Read ${ago(check.at)}.` : "Paused."];
   if (!check) return ["info", working ? "Being read for the first time…" : "Not read yet."];
-  const failed = Object.keys(sources).filter((source) => sources[source].error).map((source) => SOURCE_NAMES[source]);
+  const failed = Object.keys(sources).filter((source) => sources[source].error).map((source) => sourceName(account, source));
   return [failed.length ? "warning" : "good", "Read ", counting("ago", check.at), failed.length ? `, without ${failed.join(", ")}.` : "."];
 }
 
@@ -102,12 +106,12 @@ const pace = ({ scanSeconds, schedule }) => scanSeconds === null ? scheduleWords
 
 function watched(ctx) {
   const change = link("Add or change accounts", "aws-change-accounts", () => ctx.open("settings", "accounts"));
-  const rows = el("tbody"), table = el("div", { className: "aws-scroll" }, el("table", { className: "aws-table", testid: "aws-accounts" }, el("thead", {}, el("tr", {}, ["AWS account", "An hour", "This month", "Forecast"].map((head, index) => el("th", { className: index ? "number" : "", scope: "col" }, head)))), rows));
+  const rows = el("tbody"), table = el("div", { className: "aws-scroll" }, el("table", { className: "aws-table", testid: "aws-accounts" }, el("thead", {}, el("tr", {}, ["Account", "An hour", "This month", "Forecast"].map((head, index) => el("th", { className: index ? "number" : "", scope: "col" }, head)))), rows));
   function row(account, settings, picked, several) {
-    const tools = itemTools(ctx, { title: named("AWS account", account.name), accounts: [account.id], about: () => account });
-    const { id, name, awsId, hourly, spent, forecast } = account, [state, ...words] = accountState(account), isOnly = picked.length === 1 && picked[0] === id;
+    const tools = itemTools(ctx, { title: named(`${SERVICE_NAMES[serviceOf(account)]} account`, account.name), accounts: [account.id], about: () => account });
+    const { id, name, hourly, spent, forecast } = account, [state, ...words] = accountState(account), isOnly = picked.length === 1 && picked[0] === id;
     const title = several ? el("button", { type: "button", className: "aws-link", testid: "aws-account-only", title: isOnly ? "Show all accounts" : "Show only this account", onclick: () => ctx.pick(isOnly ? [] : [id]), attrs: { "aria-pressed": String(isOnly) } }, name) : el("strong", {}, name);
-    return el("tr", { className: picked.includes(id) ? "" : "aws-not-shown", testid: "aws-account-row", attrs: { "data-account": id } }, el("td", {}, el("div", { className: "aws-cell-head" }, title, tools), el("small", { className: "aws-account-state" }, stateIcon(state), el("span", {}, words)), el("small", {}, [awsId, pace(settings)].filter(Boolean).join(" · "))),
+    return el("tr", { className: picked.includes(id) ? "" : "aws-not-shown", testid: "aws-account-row", attrs: { "data-account": id } }, el("td", {}, el("div", { className: "aws-cell-head" }, title, tools), el("small", { className: "aws-account-state" }, stateIcon(state), el("span", {}, words)), el("small", {}, [whichAccount(account), pace(settings)].filter(Boolean).join(" · ")), killButton(ctx, id, "aws-link danger")),
       ...[hourly, hourly === null ? null : spent, hourly === null ? null : forecast].map((usd, index) => el("td", { className: "number" }, usd === null ? "" : index === 2 ? roughly(usd) : dollars(usd))));
   }
   return { body: [table, change], actions: [], update({ accounts, picked, settings }) {
@@ -355,7 +359,7 @@ export const alertsFacts = (costs) => ({ raised: costs.alerts.slice(0, 20), aler
 
 /** Every panel a project can put on its page, and what of it Bob gets to know. */
 export const PANELS = {
-  month: { title: "This month", make: month, about: ({ forecast }) => forecast }, watched: { title: "AWS accounts", make: watched, about: ({ accounts }) => accounts },
+  month: { title: "This month", make: month, about: ({ forecast }) => forecast }, watched: { title: "Accounts", make: watched, about: ({ accounts }) => accounts },
   daily: { title: "Cost a day", make: daily, about: ({ services }) => daysOf(services) }, live: { title: "Right now", make: liveRate, about: hourlyOf },
   services: { title: "Services", make: ranked("services", "usage", "services"), about: ({ services }) => namesOf(services) }, regions: { title: "Regions", make: ranked("regions", "region", "regions"), about: ({ regions }) => namesOf(regions) },
   accounts: { title: "Cost by account", make: ranked("byAccount", "account", "accounts"), about: ({ byAccount }) => namesOf(byAccount) },

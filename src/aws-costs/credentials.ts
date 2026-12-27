@@ -1,12 +1,13 @@
-// Where the check of an AWS account takes its credentials from: an access key kept in Secrets, the role of the EC2
-// instance this machine is, a profile of the AWS command line tool (which knows single sign-on, assumed roles and
-// container roles), or an IAM role that one of these may take, in the same account or another one.
+// Where the check of an account takes its credentials from. Of AWS that is an access key kept in Secrets, the role of the
+// EC2 instance this machine is, a profile of the AWS command line tool (which knows single sign-on, assumed roles and
+// container roles), or an IAM role that one of these may take, in the same account or another one. Of OpenAI it is an
+// organization's admin key kept in Secrets.
 import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { awsProfileCredentials } from "../s3-client.js";
-import { awsAccountCredentials } from "../secrets.js";
+import { awsAccountCredentials, openAiAdminKey } from "../secrets.js";
 import { awsClient, type AwsCredentials } from "./aws-client.js";
 import { xmlText } from "./xml.js";
 
@@ -83,6 +84,9 @@ export async function machineProfiles(): Promise<string[]> {
   const named = [...config.matchAll(/^\s*\[\s*(?:profile\s+)?([\w.@+-]+)\s*\]/gm), ...keys.matchAll(/^\s*\[\s*([\w.@+-]+)\s*\]/gm)].map(([, name]) => name);
   return [...new Set(named)].sort((left, right) => left.localeCompare(right));
 }
+
+/** The admin key an organization of OpenAI is read with. The settings take nothing for it but an account in Secrets. */
+export const adminKeyFrom = (source: CredentialSource): string => openAiAdminKey((source as Extract<CredentialSource, { kind: "account" }>).accountId);
 
 export async function credentialsFrom(source: CredentialSource): Promise<AwsCredentials> {
   if (source.kind === "instance-role") return instanceRoleCredentials();

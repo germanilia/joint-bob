@@ -33,11 +33,11 @@ test("an alert about one account is not raised for another, and one about all of
   const rate = (usdPerHour: number) => ({ kind: "rate" as const, usdPerHour, service: "" }), starts = { kind: "resource" as const, text: "", minUsdPerHour: 0.5 };
   await save({ rules: [rule("Shop", rate(1.5), [shop]), rule("Build", rate(1.5), [build]), rule("Both", rate(2.5)), rule("New in Shop", starts, [shop]), rule("New", starts)] });
   for (const id of [shop, build]) await read(MINUTE, { id });
-  assert.deepEqual(["Shop", "Build", "Both"].map((name) => alerts(name).map(({ title }) => title)), [[], ["AWS cost is $2.00 an hour now"], ["AWS cost is $3.00 an hour now"]]);
+  assert.deepEqual(["Shop", "Build", "Both"].map((name) => alerts(name).map(({ title }) => title)), [[], ["Cost is $2.00 an hour now"], ["Cost is $3.00 an hour now"]]);
   for (const each of [fake.account, fake.others[0]]) each.instances.push(machine("trial", "m6i.large"));
   for (const id of [shop, build]) await read(MINUTE, { id });
-  assert.deepEqual(alerts("New in Shop").map(({ account: on, text }) => [on, text.split("\n").at(-1)]), [[shop, "AWS account: Shop"]]);
-  assert.deepEqual(alerts("New").map(({ account: on, text }) => [on, text.split("\n").at(-1)]), [[build, "AWS account: Build"], [shop, "AWS account: Shop"]], "the same thing in two accounts is two things");
+  assert.deepEqual(alerts("New in Shop").map(({ account: on, text }) => [on, text.split("\n").at(-1)]), [[shop, "Account: Shop"]]);
+  assert.deepEqual(alerts("New").map(({ account: on, text }) => [on, text.split("\n").at(-1)]), [[build, "Account: Build"], [shop, "Account: Shop"]], "the same thing in two accounts is two things");
 });
 
 /** What the machine of the first account costs, as billed. */

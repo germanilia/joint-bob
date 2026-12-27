@@ -1,24 +1,21 @@
-// The settings of a project's AWS costs: the accounts that are followed, the budget and what counts as unusual, how a bill is
+// The settings of a project's Control panel: the accounts that are followed, the budget and what counts as unusual, how a bill is
 // counted, and what the AI does. Alerts, reports and the panels are changed where they are shown.
 import { dollars } from "./aws-cost-charts.js";
 import { accountChoice, createAccounts } from "./aws-costs-accounts.js";
 import { headTools } from "./aws-costs-bob.js";
 import { moveHere } from "./aws-costs-move.js";
-import { FROM_ZERO, listIn, MONEY, needed, numberIn, scheduleField, wholeTo } from "./aws-costs-fields.js";
+import { FROM_ZERO, grid, hint, listIn, MONEY, needed, numberIn, scheduleField, wholeTo } from "./aws-costs-fields.js";
 import { count, el } from "./aws-costs-format.js";
 import { card, field, input, select, switchRow, textarea } from "./automation-trigger.js";
 import { makeButton, makeTwoStepButton } from "./relay-ui.js";
 import { toast } from "./shell.js";
 
-const grid = (...children) => el("div", { className: "atab-grid" }, children);
-const hint = (...children) => el("p", { className: "atab-hint" }, children);
-
 /** What sets the costs up: the machine that reads them, where there are several, and the accounts. The rest begins as most people want it, or comes along from the machine that they run on now. */
 export function createStart(ctx) {
-  const from = ctx.from(), { name } = ctx.machine(), machines = select(), runsOn = field("Runs on", machines, "aws-start-machine", "The machine that reads AWS for this project. Choose one that is always on, and it goes on while yours is off. You see the costs and get the alerts here all the same.");
+  const from = ctx.from(), { name } = ctx.machine(), machines = select(), runsOn = field("Runs on", machines, "aws-start-machine", "The machine that reads the costs of this project. Choose one that is always on, and it goes on while yours is off. You see the costs and get the alerts here all the same.");
   const choice = from ? accountChoice(ctx, { label: `Move to ${name}`, from, take: (put) => moveHere(ctx, from, put) }) : accountChoice(ctx, { label: "Start", take: (put) => ctx.save(() => ({ accounts: put() })) });
   const [title, words] = from ? [`Move these costs to ${name}`, `${from.machine().name} reads them now. The accounts with their settings, the alerts and the planned reports move. What was read and told so far is forgotten, and so are the reports that were made.`]
-    : ["Follow this project's AWS costs", "What runs and what it costs right now, what is done in the account, and an alert as soon as something is unusual. Choose the AWS accounts; everything can be changed later."];
+    : ["Follow this project's costs", "What runs and what it costs right now, what is done in the accounts, and an alert as soon as something is unusual. Choose the accounts, of AWS or of OpenAI; more can be added and everything can be changed later."];
   machines.addEventListener("change", () => void ctx.choose(machines.value));
   function update() {
     ctx.fillMachines(machines);
@@ -40,14 +37,14 @@ function limitsCard() {
 function billCard() {
   const basis = select([["unblended", "What each day cost (unblended)"], ["amortized", "Commitments spread over their days (amortized)"]]), credits = switchRow("Count credits and refunds", "Off shows what the usage costs; on shows what is left to pay.", "aws-credits", true), breakdownTags = input("text", { placeholder: "env, team" });
   return {
-    element: card("How a bill is counted", "For the accounts whose bill is read.", grid(field("Costs are", basis, "aws-cost-basis"), field("Also break down by these tags", breakdownTags, "aws-breakdown-tags", "Up to three.")), credits.row),
+    element: card("How a bill is counted", "For the AWS accounts whose bill is read.", grid(field("Costs are", basis, "aws-cost-basis"), field("Also break down by these tags", breakdownTags, "aws-breakdown-tags", "Up to three.")), credits.row),
     fill(settings) { [basis.value, credits.input.checked, breakdownTags.value] = [settings.costBasis, settings.includeCredits, settings.breakdownTags.join(", ")]; },
     read: () => ({ costBasis: basis.value, includeCredits: credits.input.checked, breakdownTags: listIn(breakdownTags, 3, 128) }),
   };
 }
 
 function analysisCard(ctx) {
-  const on = switchRow("Let the AI analyse the costs", "It gets the collected numbers as text and no access to AWS. It is the model of Settings → System AI.", "aws-analysis-on", true), onAnomaly = switchRow("Also when something unusual starts", "At most once an hour.", "aws-analysis-anomaly", true);
+  const on = switchRow("Let the AI analyse the costs", "It gets the collected numbers as text and no access to the accounts. It is the model of Settings → System AI.", "aws-analysis-on", true), onAnomaly = switchRow("Also when something unusual starts", "At most once an hour.", "aws-analysis-anomaly", true);
   const schedule = scheduleField(ctx, "aws-analysis-schedule"), instructions = textarea(3), rest = el("div", { className: "atab-stack" }, schedule.element, onAnomaly.row, field("What it should pay attention to", instructions, "aws-analysis-instructions"));
   Object.assign(instructions, { maxLength: 4000, dir: "auto" });
   instructions.placeholder = "We move to Graviton this quarter. Tell me what still runs on Intel.";
@@ -68,7 +65,7 @@ function analysisCard(ctx) {
 }
 
 export function createCostSettings(ctx) {
-  const limits = limitsCard(), ai = analysisCard(ctx), cards = [limits, billCard(), ai], accounts = createAccounts(ctx), followed = card("AWS accounts", "As many as you want, each with an access key or a role of its own.", accounts.element);
+  const limits = limitsCard(), ai = analysisCard(ctx), cards = [limits, billCard(), ai], accounts = createAccounts(ctx), followed = card("Accounts", "As many as you want, of AWS and of OpenAI, each with an access of its own and, if you want, a kill switch.", accounts.element);
   const enabled = switchRow("Follow these costs", "Off keeps what was read and reads nothing more.", "aws-enabled"), problem = el("p", { className: "aws-error", attrs: { role: "alert" }, testid: "aws-settings-problem" }), save = makeButton("Save", "aws-settings-save", () => store(), "primary");
   const stop = makeTwoStepButton({ label: "Stop and forget everything read", armedLabel: "Forget it all?", testid: "aws-remove", onConfirm: () => ctx.remove() }), paid = hint();
   /** The settings the form was filled from, and what is in it that was not typed since. */

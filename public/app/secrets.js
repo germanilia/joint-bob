@@ -284,11 +284,12 @@ function renderSecretAccounts() {
   secretPager.update();
 }
 
-// Keys Joint Bob itself uses, chosen under Settings → Bob Master: they work without being attached.
+// Keys Joint Bob itself uses, chosen under Settings → Bob Master or on the Control panel: they work without being attached.
 const appProviders = new Set(["openai-realtime", "google-ai"]);
+const isAdminKey = ({ variables }) => variables.some(({ name }) => name === "OPENAI_ADMIN_KEY");
 
 function needsAttaching(account) {
-  return account.attached === false && !appProviders.has(account.provider);
+  return account.attached === false && !appProviders.has(account.provider) && !isAdminKey(account);
 }
 
 /** One row of fixed height: the provider, name and what it exports, where it is shared, and its actions. */

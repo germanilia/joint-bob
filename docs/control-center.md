@@ -47,7 +47,7 @@ When the system finds something wrong with itself it says so in the left column,
 
 **Bob's round button floats on every page.** It opens his chat as a window over the page: drag its head to move it, its corner to resize it; both are kept in this browser. **⤢** gives him the whole page, **–** or Esc closes the window. The window stays while you move around the app, and comes with you into Settings. The line over the message box says what he sees (*Bob sees: Automations*); he is told it with every message, so "this conversation" and "here" mean something to him. On a phone the button opens his chat as a page.
 
-**About one thing on a page.** On a project's Control panel his hat stands beside every alert and everything else. It opens his chat about that one thing: he explains it, starts a conversation that has the AWS keys for it, or opens the alert to be changed ([Asking Bob](aws-costs.md#asking-bob)).
+**About one thing on a page.** On a project's Control panel his hat stands beside every alert and everything else. It opens his chat about that one thing: he explains it, starts a conversation that has the keys for it, or opens the alert to be changed ([Asking Bob](aws-costs.md#asking-bob)).
 
 ## Bob works the app
 

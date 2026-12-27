@@ -4,15 +4,16 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fakeEvents, FakeRefusal, type FakeEvents } from "./fake-aws-events.js";
+import { fakeIam, type FakeUsers } from "./fake-iam.js";
 
 export interface BillLine { service: string; /** The usage type as billed, with its region code. */ usage: string; region: string; usd: number; quantity: number; unit?: string; account?: string; tags?: Record<string, string>; credit?: boolean }
-export interface FakeEvent { id: string; at: number; name: string; source: string; region: string; user?: string; role?: string; /** Root or AWSService, for what no user or role did; "" for what AWS names nobody for. */ identity?: string; from?: string; resources?: string[]; request?: object; response?: object; extra?: object; error?: string }
+export interface FakeEvent { id: string; at: number; name: string; source: string; region: string; user?: string; role?: string; /** Root or AWSService, for what no user or role did; "" for what AWS names nobody for. */ identity?: string; from?: string; resources?: string[]; request?: object; response?: object; extra?: object; error?: string; /** What AWS said when it refused it. */ refusal?: string }
 
-export interface FakeAccount {
+export interface FakeAccount extends FakeUsers {
   id: string;
   arn: string;
-  /** The access keys AWS accepts, each with its session token when it is a temporary one. */
-  keys: Record<string, { token?: string }>;
+  /** The access keys AWS accepts, each with its session token when it is a temporary one, and whose it is if not that of `arn`. */
+  keys: Record<string, { token?: string; arn?: string; /** AWS only says that too much is asked with it. */ busy?: boolean }>;
   /** The role of the instance the code runs on; null for an instance without one. */
   role: { name: string; accessKeyId: string; token: string } | null;
   regions: string[];
@@ -57,7 +58,7 @@ export interface FakeAccount {
 
 export const emptyAccount = (): FakeAccount => ({
   id: "111122223333", arn: "arn:aws:iam::111122223333:user/costs", keys: { AKIATEST: {} }, role: null, regions: ["us-east-1", "eu-central-1"], accountNames: {}, instances: [], volumes: [], addresses: [], natGateways: [], databases: [], searchDomains: [], endpoints: [],
-  loadBalancers: [], kubernetes: [], fargate: [], lightsail: [], cpusInUse: () => 0, bill: () => [], forecast: null, anomalies: [], events: [], metrics: () => 0, series: 1, databaseUse: [], guardDuty: {}, prices: {}, tagged: [], roles: [], models: { "anthropic.claude-sonnet-5-6": 1 }, tokenPrices: [],
+  loadBalancers: [], kubernetes: [], fargate: [], lightsail: [], cpusInUse: () => 0, bill: () => [], forecast: null, anomalies: [], events: [], metrics: () => 0, series: 1, databaseUse: [], guardDuty: {}, prices: {}, tagged: [], roles: [], models: { "anthropic.claude-sonnet-5-6": 1 }, tokenPrices: [], users: [], looseDevices: [], lateLists: 0,
 });
 
 export interface FakeRequest { service: string; region: string; action: string; key: string; body: any }
@@ -177,7 +178,7 @@ const ASKED = new Map(Object.entries<(event: FakeEvent) => string | undefined>({
 
 /** An event as CloudTrail records it. */
 export const recorded = (account: FakeAccount, event: FakeEvent): object => ({
-  eventID: event.id, eventName: event.name, eventTime: new Date(event.at).toISOString().replace(/\.\d+Z$/, "Z"), eventSource: `${event.source}.amazonaws.com`, awsRegion: event.region, errorCode: event.error, sourceIPAddress: event.from ?? "198.51.100.7",
+  eventID: event.id, eventName: event.name, eventTime: new Date(event.at).toISOString().replace(/\.\d+Z$/, "Z"), eventSource: `${event.source}.amazonaws.com`, awsRegion: event.region, errorCode: event.error, errorMessage: event.refusal, sourceIPAddress: event.from ?? "198.51.100.7",
   requestParameters: event.request ?? null, responseElements: event.response ?? null, additionalEventData: event.extra,
   userIdentity: event.role ? { type: "AssumedRole", arn: `arn:aws:sts::${account.id}:assumed-role/${event.role}/${event.user}`, sessionContext: { sessionIssuer: { userName: event.role } } } : event.identity === "" ? { accountId: account.id, invokedBy: event.user } : { type: event.identity ?? "IAMUser", userName: event.user },
 });
@@ -270,7 +271,7 @@ export async function startFakeAws(account: FakeAccount, ...others: FakeAccount[
   };
   const happen = (event: FakeEvent, owner = fake.account): void => { owner.events.push(event); madeIn(owner).deliver(event.region, event.name === "ConsoleLogin" ? "AWS Console Sign In via CloudTrail" : "AWS API Call via CloudTrail", recorded(owner, event)); };
   /** What the credentials changed is an event itself, by the user they belong to. */
-  const byItself = (owner: FakeAccount, source: string, name: string, region: string, request: object): void => { done += 1; happen({ id: `own-${done}`, at: Date.now(), name, source, region, user: owner.arn.split("/").at(-1), request }, owner); };
+  const byItself = (owner: FakeAccount, source: string, name: string, region: string, more: Partial<FakeEvent>): void => { done += 1; happen({ id: `own-${done}`, at: Date.now(), name, source, region, user: owner.arn.split("/").at(-1), ...more }, owner); };
   const fake: FakeAws = { url: "", account, others, requests, refused, closed, made, happen, close: () => new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }) };
   const server = createServer(async (request, response) => {
     if (request.url!.startsWith("/latest/")) { metadata(fake.account, request, response); return; }
@@ -281,30 +282,41 @@ export async function startFakeAws(account: FakeAccount, ...others: FakeAccount[
     const target = request.headers["x-amz-target"] as string | undefined, inS3 = service === "s3", inXml = inS3 || Boolean(request.headers["content-type"]?.includes("form-urlencoded")), form = new URLSearchParams(text);
     const action = target?.split(".").at(-1) ?? (inXml && !inS3 ? form.get("Action")! : request.url!), body = inS3 ? text : inXml ? Object.fromEntries(form) : text ? JSON.parse(text) : null, name = `${service}:${action}`;
     requests.push({ service, region, action, key, body });
-    const everyone = [fake.account, ...fake.others], owner = everyone.find((item) => item.keys[key]) ?? fake.account, known = owner.keys[key];
+    const everyone = [fake.account, ...fake.others], owner = everyone.find((item) => item.keys[key]) ?? fake.account, known = owner.keys[key], arn = known?.arn ?? owner.arn;
     if (!known || (known.token ?? "") !== (request.headers["x-amz-security-token"] ?? "")) { refuse(response, inXml, inXml ? "InvalidClientTokenId" : "UnrecognizedClientException", "The security token included in the request is invalid."); return; }
+    if (known.busy) { refuse(response, inXml, inXml ? "Throttling" : "ThrottlingException", "Rate exceeded", 400); return; }
     const byOrganization = closed.has(region) && !EVERYWHERE.test(name), lookup = `${name} of ${body?.LookupAttributes?.[0].AttributeValue}`;
     if (byOrganization || [name, lookup, `${service}:*`].some((what) => refused.has(what) || refused.has(`${what} in ${region}`))) {
-      refuse(response, inXml, "AccessDeniedException", `User: ${owner.arn} is not authorized to perform: ${name}${byOrganization ? " with an explicit deny in a service control policy" : ""}`);
+      const refusal = `User: ${arn} is not authorized to perform: ${name}${byOrganization ? " with an explicit deny in a service control policy" : ""}${body?.UserName ? ` on resource: user ${body.UserName}` : ""}`;
+      if (service === "iam") byItself(owner, service, action, region, { error: "AccessDenied", refusal });
+      refuse(response, inXml, "AccessDeniedException", refusal);
       return;
     }
     if (name === "ce:GetCostForecast" && !owner.forecast) { refuse(response, false, "DataUnavailableException", "Insufficient amount of historical data to generate forecast."); return; }
     const xml = XML.get(name), json = JSONS.get(name), events = madeIn(owner), making = events.json.get(name);
     try {
       if (inS3) { response.end(events.s3(request.method!, request.url!, text)); return; }
-      if (name === "sts:AssumeRole") { const taken = box("AssumeRoleResponse", takenRole(everyone, owner.arn, form)); response.writeHead(200, { "Content-Type": "text/xml" }).end(taken); return; }
+      if (name === "sts:AssumeRole") { const taken = box("AssumeRoleResponse", takenRole(everyone, arn, form)); response.writeHead(200, { "Content-Type": "text/xml" }).end(taken); return; }
       if (typeof making === "function") {
         const answer = await making(region, body);
-        if (!/^(Describe|Get|Receive|DeleteMessage)/.test(action)) byItself(owner, service, action, region, small(body));
+        if (!/^(Describe|Get|Receive|DeleteMessage)/.test(action)) byItself(owner, service, action, region, { request: small(body) });
         response.end(JSON.stringify(answer));
+        return;
+      }
+      if (service === "iam") {
+        const answer = box(`${action}Response`, fakeIam(owner, action, form));
+        if (!action.startsWith("List")) byItself(owner, service, action, region, { request: small(body) });
+        response.writeHead(200, { "Content-Type": "text/xml" }).end(answer);
         return;
       }
     } catch (error) {
       if (!(error instanceof FakeRefusal)) throw error;
+      // The history has what was refused too, without what was asked for.
+      if (service === "iam") byItself(owner, service, action, region, { error: `${error.code}Exception`, refusal: error.message });
       refuse(response, inXml, error.code, error.message, error.status);
       return;
     }
-    if (typeof xml === "function") { response.writeHead(200, { "Content-Type": "text/xml" }).end(box(`${action}Response`, xml(owner, region, form))); return; }
+    if (typeof xml === "function") { response.writeHead(200, { "Content-Type": "text/xml" }).end(box(`${action}Response`, xml({ ...owner, arn }, region, form))); return; }
     if (typeof json === "function") { response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(json(owner, region, body))); return; }
     if (inXml || target) { refuse(response, inXml, "UnknownOperationException", `The stand-in for AWS has no answer to ${name}.`); return; }
     response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(rest(owner, service, region, request.url!, body)));

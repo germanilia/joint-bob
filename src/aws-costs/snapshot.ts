@@ -40,8 +40,9 @@ export function knownDays(db: DatabaseSync, { id, settings, state }: Known, now:
     return costDays({ rows: [], basis, billedAt: 0, samples, now }, dayOf(samples[0]?.at ?? now));
   }
   const start = later(state.billedBy.usage);
+  // OpenAI's bill has today's use too, and what an hour cost there says nothing about the hours around it.
   return costDays({ rows: readBilledTotals(db, id, "usage", start, addDays(today, 1)), basis, billedAt: state.billedAt, now,
-    samples: readSamples(db, id, dayStart(addDays(settledThrough(state.billedAt), 1)) - DAY_MS, { assumed: true }) }, start);
+    samples: settings.service ? [] : readSamples(db, id, dayStart(addDays(settledThrough(state.billedAt), 1)) - DAY_MS, { assumed: true }) }, start);
 }
 
 export interface AccountSnapshot { monitor: Known; days: CostDay[]; live: LiveRate | null; forecast: MonthForecast }
@@ -50,7 +51,7 @@ export interface Snapshot { now: number; accounts: AccountSnapshot[]; days: Cost
 
 export function accountSnapshot(db: DatabaseSync, monitor: Known, now: number): AccountSnapshot {
   const days = knownDays(db, monitor, now), live = readLive(db, monitor.id);
-  return { monitor, days, live, forecast: monthForecast(days, monitor.state.forecast, live?.hourly ?? 0, null, now) };
+  return { monitor, days, live, forecast: monthForecast(days, monitor.state.forecast, live?.hourly ?? 0, null, now, monitor.settings.service ? "week" : "aws") };
 }
 /** `budget` is what the accounts may cost together in a month. */
 export const joined = (accounts: AccountSnapshot[], budget: number | null, now: number): Snapshot => ({

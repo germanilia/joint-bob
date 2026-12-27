@@ -61,7 +61,7 @@ type Kind<K extends Condition["kind"]> = Extract<Condition, { kind: K }>;
 
 const has = (text: string, part: string): boolean => text.toLowerCase().includes(part.toLowerCase());
 const costOf = (day: CostDay, service: string): number => service ? sum(Object.entries(day.services).filter(([name]) => has(name, service)).map(([, cost]) => cost)) : day.usd;
-const about = (service: string): string => service ? `${service} cost` : "AWS cost";
+const about = (service: string): string => service ? `${service} cost` : "Cost";
 const signed = (value: number): string => `${value < 0 ? "-" : "+"}${usd(Math.abs(value))}`;
 
 export function describeAnomaly(anomaly: Anomaly): string {
@@ -99,7 +99,7 @@ function spendFindings(condition: Spend, { days, before, now }: RuleInput): Find
   const { period, service, usd: limit } = condition, current = FIRST_DAY[period](dayOf(now)), known = spentBy(condition, before), over = `Over your limit of ${usd(limit)} a ${period}.`;
   return [...spentBy(condition, days)].filter(([, spent]) => spent >= limit).flatMap(([first, spent]): Finding[] => {
     const subject = `${period} ${first}`, title = (when: string): string => `${about(service)} ${when}: ${usd(spent)}`, earlier = known.get(first);
-    if (first === current) return [{ subject, title: title(CURRENT[period]), text: `${over} What AWS has not billed yet is measured.` }];
+    if (first === current) return [{ subject, title: title(CURRENT[period]), text: `${over} What is not billed yet is measured.` }];
     return earlier !== undefined && earlier < limit ? [{ subject, once: true, title: title(`${EARLIER[period]} ${dayLabel(first)}`), text: `${over} That came in after the ${period} had ended.` }] : [];
   });
 }
@@ -108,7 +108,7 @@ function forecastFindings(condition: Kind<"forecast">, { forecast }: RuleInput):
   const limit = condition.usd ?? (forecast.budget !== null && condition.percentOfBudget !== null ? forecast.budget * condition.percentOfBudget / 100 : null);
   if (limit === null || forecast.total < limit) return [];
   const against = condition.usd === null ? `${condition.percentOfBudget}% of the ${usd(forecast.budget!)} budget` : usd(limit);
-  return [{ subject: `month ${forecast.month}`, title: `AWS costs this month are heading for ${usd(forecast.total)}`,
+  return [{ subject: `month ${forecast.month}`, title: `Costs this month are heading for ${usd(forecast.total)}`,
     text: `That is over ${against}. Spent so far: ${usd(forecast.spent)}.${forecast.budgetReachedOn ? ` The budget ${forecast.budget! <= forecast.spent ? "ran" : "runs"} out on ${dayLabel(forecast.budgetReachedOn)}.` : ""}` }];
 }
 
@@ -134,7 +134,7 @@ function spikeFindings(condition: Kind<"spike">, { live, lowestSince, names, now
   if (!isMore(rate.hourly)) return [];
   const grown = Object.entries(current.services).map(([service, hourly]) => ({ service, more: hourly - (rate.services[service] ?? 0) })).filter((item) => item.more > 0).sort((left, right) => right.more - left.more);
   const passed = Math.round((now - rate.at) / 60_000), started = changes.map((change) => ({ change, more: addedHourly(change) ?? 0 })).filter((item) => item.more > 0).sort((left, right) => right.more - left.more).slice(0, CAUSES_TOLD);
-  return [{ subject: "spike", hourly: current.hourly, again: told !== undefined && isMore(told), title: `AWS costs jumped to ${usd(live.hourly)} an hour`, text: [
+  return [{ subject: "spike", hourly: current.hourly, again: told !== undefined && isMore(told), title: `Costs jumped to ${usd(live.hourly)} an hour`, text: [
     `${signed(more)} an hour within ${passed > 1 ? `${passed} minutes` : "a minute"}, which is ${usd(more * 24)} more a day. ${condition.except ? "What this alert leaves out is not counted in that." : `Before, it was ${usd(rate.hourly)} an hour.`}`,
     `What grew: ${grown.slice(0, CAUSES_TOLD).map((item) => `${item.service} ${signed(item.more)}`).join(", ")}.`,
     ...started.map(({ change: { resource, what, actor, account }, more: added }) => `• ${resource.name} (${resource.detail}) in ${resource.region} ${what}: ${signed(added)} an hour${actor ? `, by ${actor}` : ""}${names[account] ? `, in ${names[account]}` : ""}`),
@@ -169,12 +169,12 @@ function changeFinding(change: ResourceChange): Finding {
 /** Whether an alert asks for an event: by a part of "iam:CreateUser", and of whoever did it. */
 export const matchesEvent = ({ names, actor, except }: Omit<Kind<"event">, "kind">, event: TrailEvent): boolean => names.some((name) => has(`${event.source}:${event.name}`, name)) && has(event.actor, actor)
   && !leavesOut({ except }, `${event.source}:${event.name}`, event.actor, event.region, event.from, ...event.resources);
-const eventFinding = ({ id, at, actor, name, source, region, resources }: TrailEvent): Finding => ({ subject: id, once: true, happenedAt: at, title: `${actor}: ${name}`, text: `${source} in ${region}${resources.length ? `: ${resources.slice(0, 5).join(", ")}` : ""}.` });
+const eventFinding = ({ id, at, actor, name, source, region, resources }: TrailEvent): Finding => ({ subject: id, once: true, happenedAt: at, title: `${actor}: ${name}`, text: `${source}${region && ` in ${region}`}${resources.length ? `: ${resources.slice(0, 5).join(", ")}` : ""}.` });
 
 const EVENTS_TOLD = 5;
 /** It is told once, and again when it turns out to be worse. */
 const suspicionFinding = ({ id, severity, title, text, last, events, region, from }: Suspicion): Finding => ({ subject: `${id}|${severity}`, once: true, title, happenedAt: events.length ? last : undefined,
-  text: [text, ...(events.length > 1 ? events.slice(-EVENTS_TOLD).map((event) => `• ${event.text}`) : []), [region && `In ${region}`, from && `from ${from}`].filter(Boolean).join(", ")].filter(Boolean).join("\n") });
+  text: [text, ...(events.length > 1 ? events.slice(-EVENTS_TOLD).map((event) => `• ${event.text}`) : []), [region && `In ${region}`, from && `${region ? "from" : "From"} ${from}`].filter(Boolean).join(", ")].filter(Boolean).join("\n") });
 const isWanted = ({ severity, kinds, except }: Kind<"suspicion">, item: Suspicion): boolean => SEVERITIES.indexOf(item.severity) >= SEVERITIES.indexOf(severity) && (!kinds.length || kinds.includes(item.kind))
   && !leavesOut({ except }, item.title, item.text, item.actor, item.from, item.region, item.service);
 
@@ -184,7 +184,7 @@ const isStart = ({ text, minUsdPerHour, except }: Kind<"resource">, change: Reso
 /** What a rule finds now; `open` is the alert that is still open for it. */
 export function findingsOf({ id, condition }: Pick<AlertRule, "id" | "condition">, input: RuleInput, open?: Alert): Finding[] {
   // Things of two accounts can have the same id.
-  const within = ({ account }: { account: string }, finding: Finding): Finding => ({ ...finding, account, subject: `${account}/${finding.subject}`, text: [finding.text, input.names[account] && `AWS account: ${input.names[account]}`].filter(Boolean).join("\n") });
+  const within = ({ account }: { account: string }, finding: Finding): Finding => ({ ...finding, account, subject: `${account}/${finding.subject}`, text: [finding.text, input.names[account] && `Account: ${input.names[account]}`].filter(Boolean).join("\n") });
   switch (condition.kind) {
     case "spend": return spendFindings(condition, input);
     case "forecast": return forecastFindings(condition, input);

@@ -12,6 +12,7 @@ import { readAwsCosts, readChanged, type Place, type Reading } from "../aws-cost
 import { accountSettings, isAbout, type AccountSettings, type AwsCostSettings, type ReportPlan } from "../aws-costs/config.js";
 import type { CostDay } from "../aws-costs/costs.js";
 import { DAY_MS } from "../aws-costs/days.js";
+import { watchOpenAi } from "../aws-costs/openai-watch.js";
 import { knownDays } from "../aws-costs/snapshot.js";
 import { watchList, watchUse } from "../aws-costs/watch.js";
 import { forgetCosts, forgetHistory, getBoard, getMonitor, listBoards, monitorsOf, readLive, removeBoard, saveBoard, saveBoardRun, saveState, type Board, type Monitor, type Owner } from "../aws-costs/store.js";
@@ -67,18 +68,21 @@ async function runCheck(db: DatabaseSync, monitor: Monitor, project: string, bil
   let reading: Reading;
   try { reading = await readAwsCosts(db, monitor, billing, now); }
   catch (error) {
-    if (monitor.state.failing?.since === now) console.warn(`The AWS account ${id} of ${projectId} cannot be read`, error);
+    if (monitor.state.failing?.since === now) console.warn(`The account ${id} of ${projectId} cannot be read`, error);
     await tellFailing(monitor, project, now);
     saveState(db, id, monitor.state);
     return;
   }
   // The costs are shown while the account is looked at, which takes longer.
   const unusual = await tellReading(db, monitor, project, reading, before, now);
-  // The watch reads the event history on its own. The first check, and one that somebody asks for, wait for it.
+  // What was done at OpenAI is read with the check, and told before the bill is looked at, which knows the same new models.
+  const seen = monitor.settings.service ? await watchOpenAi(db, monitor, reading.live, now) : { events: [], suspicions: [] };
+  await tellFound(db, monitor, project, seen);
+  // Of AWS the watch reads the event history on its own. The first check, and one that somebody asks for, wait for it.
   const [suspicions] = await Promise.all([watchUse(db, monitor, reading.regions, now), billing || !monitor.runs.watch ? readHistoryNow(id) : undefined]);
   await tellFound(db, monitor, project, { suspicions });
   if (awaitsFirstAnalysis(db, projectId)) void analyseCosts(projectId, "scheduled");
-  else if (unusual || suspicions.some((item) => item.severity !== "low")) analyseUnusual(db, projectId);
+  else if (unusual || [...seen.suspicions, ...suspicions].some((item) => item.severity !== "low")) analyseUnusual(db, projectId);
 }
 
 /** Looks at what can be different after something was done. */
@@ -89,7 +93,7 @@ async function runLook(db: DatabaseSync, monitor: Monitor, project: string, plac
 
 /** Keeps why a check did not get to its end, for the page. */
 async function checkFailed(id: string, error: Error): Promise<void> {
-  console.error(`The check of the AWS account ${id} failed`, error);
+  console.error(`The check of the account ${id} failed`, error);
   const db = await awsCostDatabase(), monitor = getMonitor(db, id);
   if (monitor) saveState(db, id, { ...monitor.state, check: { at: Date.now(), ms: 0, error: error.message } });
 }

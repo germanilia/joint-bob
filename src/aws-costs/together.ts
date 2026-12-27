@@ -1,4 +1,4 @@
-// Several AWS accounts as one: what they cost a day, what they cost now and where the month is heading, added up.
+// Several accounts as one: what they cost a day, what they cost now and where the month is heading, added up.
 import { reachedOn, type CostDay, type MonthForecast } from "./costs.js";
 import type { LiveRate, PricedResource, ServiceRate } from "./live.js";
 import { sum } from "./numbers.js";
@@ -68,7 +68,7 @@ export function sumForecasts(accounts: MonthForecast[], budget: number | null): 
     points.set(point.day, known ? { day: point.day, usd: known.usd + point.usd, low: known.low + point.low, high: known.high + point.high, kind: known.kind === "billed" ? point.kind : known.kind } : point);
   }
   const days = [...points.values()].sort((left, right) => left.day.localeCompare(right.day)), next = accounts.map((item) => item.nextMonth), last = accounts.map((item) => item.lastMonth);
-  return { month: accounts[0].month, spent: total("spent"), estimated: total("estimated"), total: total("total"), low: total("low"), high: total("high"), atCurrentRate: total("atCurrentRate"), source: accounts.every((item) => item.source === "aws") ? "aws" : "rate",
+  return { month: accounts[0].month, spent: total("spent"), estimated: total("estimated"), total: total("total"), low: total("low"), high: total("high"), atCurrentRate: total("atCurrentRate"), source: accounts.every((item) => item.source === accounts[0].source) ? accounts[0].source : "mixed",
     budget, budgetReachedOn: reachedOn(days, budget), days,
     nextMonth: all(next) ? { usd: sum(next.map(({ usd }) => usd)), low: sum(next.map(({ low }) => low)), high: sum(next.map(({ high }) => high)) } : null,
     lastMonth: all(last) ? { usd: sum(last.map(({ usd }) => usd)), toSameDay: sum(last.map(({ toSameDay }) => toSameDay)) } : null };

@@ -1,4 +1,4 @@
-// The Control panel in the left bar: a link to the page with what the projects run and cost on AWS, and what every
+// The Control panel in the left bar: a link to the page with what the projects run and cost, and what every
 // project whose costs are followed, on this machine or another one, spent this month (beside its name in the bar). The list is read when somebody signs in, when a project
 // starts being followed, when it is read for the first time and when the page is closed.
 import { api } from "./api.js";
@@ -22,7 +22,7 @@ export function amountOf({ projectId, name, error, spent, budget }) {
   amount.className = "ghost bar-project-costs";
   amount.dataset.testid = "bar-project-costs";
   amount.classList.toggle("warn", Boolean(error) || over);
-  amount.title = `Control panel: ${error ? `AWS could not be read: ${error}` : `${dollars(spent)} this month${over ? `, over the budget of ${roughly(budget)}` : ""}`}`;
+  amount.title = `Control panel: ${error ? `it could not be read: ${error}` : `${dollars(spent)} this month${over ? `, over the budget of ${roughly(budget)}` : ""}`}`;
   amount.setAttribute("aria-label", `${name}, ${amount.title}`);
   amount.textContent = roughly(spent);
   amount.addEventListener("click", () => void openProjectCosts(projectId));
@@ -37,7 +37,7 @@ async function load() {
   followed = complete ? projects : [...projects, ...followed.filter(({ projectId }) => !found.has(projectId))];
   announce();
 }
-export const loadControlPanel = () => { if (!state.isRemoteLogin) load().catch((error) => console.warn("The projects with AWS costs could not be read", error)); };
+export const loadControlPanel = () => { if (!state.isRemoteLogin) load().catch((error) => console.warn("The projects whose costs are followed could not be read", error)); };
 
 /** The page read what a project costs. The list is behind when that is the first time, or when somebody else set it up. */
 export function checkRow(id, { accounts }) {
@@ -49,7 +49,7 @@ export function checkRow(id, { accounts }) {
 function openPage() {
   const wanted = [localStorage.getItem(LAST_KEY), followed[0]?.projectId, state.activeProjectId, state.projects[0]?.id].find((id) => state.projects.some((project) => project.id === id));
   if (wanted) void openProjectCosts(wanted);
-  else toast("Add a project first. The Control panel shows what a project runs and costs on AWS.");
+  else toast("Add a project first. The Control panel shows what a project runs and costs.");
 }
 document.querySelector("#controlPanelButton").addEventListener("click", () => {
   // While the app starts, its projects are still being read.
@@ -63,7 +63,7 @@ window.addEventListener("app-signed-in", () => {
   announce();
   loadControlPanel();
 });
-/** Every check of AWS says that something changed. The alerts beside the projects need no more than one reading a minute for it. */
+/** Every check of an account says that something changed. The alerts beside the projects need no more than one reading a minute for it. */
 const CHANGES_MS = 60_000;
 let changes = 0;
 window.addEventListener("aws-costs-changed", ({ detail }) => {

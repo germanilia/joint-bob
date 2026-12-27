@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 import type { Page } from "playwright-core";
-import { arrived, openTab, PHONE, READING, rested, startCostsApp, type CostsApp } from "./aws-costs-app.js";
+import { arrived, coloured, openTab, PHONE, READING, rested, startCostsApp, type CostsApp } from "./aws-costs-app.js";
 import { api } from "../dev-nodes.js";
 import { auditContrast, auditFit, setTheme, THEMES } from "./left-column-audit.js";
 
@@ -213,7 +213,7 @@ test("alerts are put into words or chosen, and one that is raised reaches the op
   await raised.filter({ hasText: /an hour instead of about .* Before that: / }).waitFor(READING);
   await raised.getByRole("button", { name: "Show" }).click();
   await page.getByTestId("aws-alerts").getByText("experiment started: +$60.00 an hour").waitFor();
-  await page.getByTestId("aws-alerts").getByText(/AWS costs jumped to \$6\d\.\d\d an hour/).waitFor();
+  await page.getByTestId("aws-alerts").getByText(/Costs jumped to \$6\d\.\d\d an hour/).waitFor();
   assert.equal(await page.getByTestId("aws-tab-alerts").getAttribute("aria-pressed"), "true");
   // The left bar has it too, and leads to that very alert.
   await tab("overview");
@@ -225,7 +225,7 @@ test("alerts are put into words or chosen, and one that is raised reaches the op
   await listed.waitFor({ state: "detached" });
   // The list is shortened without leaving the page.
   if (!await page.getByTestId("foot-alerts-list").isVisible()) await page.getByTestId("foot-alerts").click();
-  const jumped = page.getByTestId("foot-alerts-list").locator(".bar-alert", { hasText: "AWS costs jumped" });
+  const jumped = page.getByTestId("foot-alerts-list").locator(".bar-alert", { hasText: "Costs jumped" });
   await jumped.getByTestId("bar-alert-close").click();
   await jumped.waitFor({ state: "detached" });
   await page.keyboard.press("Escape");
@@ -343,12 +343,12 @@ test("events to be told of are ticked in a list or named, and one that comes say
   await editor.getByLabel("A bucket is created").check();
   await page.getByTestId("aws-rule-names").fill("states:CreateStateMachine");
   await page.getByTestId("aws-rules-save").click();
-  const rule = page.getByTestId("aws-rules-item").filter({ hasText: "One of these is done in AWS: A role is created; A bucket is created; states:CreateStateMachine." });
+  const rule = page.getByTestId("aws-rules-item").filter({ hasText: "One of these is done: A role is created; A bucket is created; states:CreateStateMachine." });
   await rule.waitFor();
   assert.deepEqual((await app.costsOf()).settings.rules.at(-1).condition, { kind: "event", names: ["iam:CreateRole", "s3:CreateBucket", "states:CreateStateMachine"], actor: "" });
   await rule.getByTestId("aws-rules-edit").click();
   assert.deepEqual([await editor.getByLabel("A role is created").isChecked(), await page.getByTestId("aws-rule-names").inputValue()], [true, "states:CreateStateMachine"]);
-  assert.deepEqual(await editor.locator("details").evaluateAll((groups) => groups.map((group) => (group as HTMLDetailsElement).open)), [true, false, false, true, false, false, false], "a group with something chosen is open");
+  assert.deepEqual(await editor.locator("details").evaluateAll((groups) => groups.map((group) => (group as HTMLDetailsElement).open)), [true, false, false, true, false, false, false, false], "a group with something chosen is open");
   await page.getByTestId("aws-rules-cancel").click();
 });
 
@@ -402,14 +402,12 @@ const VIEWS: Record<string, (on: Page) => Promise<void>> = {
   settings: async (on) => {
     await on.getByTestId("aws-followed-edit").click();
     await on.getByTestId("aws-followed-editor").getByTestId("aws-security-instant").check();
+    await on.getByTestId("aws-kill-on").check();
     await on.getByTestId("aws-followed-add").click();
     // What is in a closed part has no colours to measure.
     for (const part of await on.locator("#awsCosts summary").all()) await part.click();
   },
 };
-
-/** A busy machine takes longer to change its colours than setTheme waits. */
-const coloured = (on: Page) => on.waitForFunction(() => !document.getAnimations().some((animation) => animation instanceof CSSTransition));
 
 test("Bob knows the page and is in reach on it, and another place takes its room", async () => {
   await tab("overview");

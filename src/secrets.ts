@@ -37,7 +37,9 @@ export interface SecretAccount { id: string; label: string; provider: SecretProv
   ownerTwin?: boolean; ownerNodeName?: string; sharedWith?: string[];
   /** Whether any workspace, project or conversation uses it; without one, no agent receives it. */
   attached?: boolean; scopes?: Array<{ scopeType: "workspace" | "project"; scopeId: string }> }
-export interface SecretAccountInput { id?: string; label: string; provider: SecretProvider; replicate?: boolean; variables: Array<{ name: string; kind: SecretKind; value?: string }>; websiteOrigin?: string | null; projectId?: string }
+export interface SecretAccountInput { id?: string; label: string; provider: SecretProvider; replicate?: boolean; variables: Array<{ name: string; kind: SecretKind; value?: string }>; websiteOrigin?: string | null; projectId?: string;
+  /** False for a new account of a project whose conversations are not to have it. */
+  attach?: boolean }
 export interface WebsiteCredentialAccount { id: string; origin: string; variables: Array<{ name: string; kind: SecretKind; value: string }> }
 type StoredVariable = { name: string; kind: SecretKind; value: string };
 type AccountRow = { id: string; label: string; provider: SecretProvider; replicate: number; variables_encrypted: string; website_origin: string | null; project_id: string | null; origin_node_id: string };
@@ -220,6 +222,20 @@ export function awsAccountCredentials(accountId: string): { AWS_ACCESS_KEY_ID: s
   const token = variables.get("AWS_SESSION_TOKEN");
   return { AWS_ACCESS_KEY_ID: accessKey, AWS_SECRET_ACCESS_KEY: secretKey, ...(token ? { AWS_SESSION_TOKEN: token } : {}) };
 }
+
+/** What the admin keys of OpenAI's organizations begin with. The keys that call models do not. */
+export const OPENAI_ADMIN_PREFIX = "sk-admin-";
+const adminKeyIn = (row: AccountRow): string | undefined => row.provider === "openai" ? storedVariables(row).find(({ kind, value }) => kind === "value" && value.startsWith(OPENAI_ADMIN_PREFIX))?.value : undefined;
+
+/** The admin key of an organization of OpenAI in one account, whatever its variable is called. Refuses an account this person may not see. */
+export function openAiAdminKey(accountId: string): string {
+  const key = adminKeyIn(visibleAccountRow(accountId));
+  if (!key) throw new Error(`This account in Secrets has no admin key of OpenAI, which begins with ${OPENAI_ADMIN_PREFIX}`);
+  return key;
+}
+/** The accounts with such a key that the acting person may see. */
+export const openAiAdminAccounts = (): Array<{ id: string; label: string }> => (db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE provider = 'openai' ORDER BY label, id").all() as unknown as AccountRow[])
+  .filter((row) => secretVisible(row) && adminKeyIn(row)).map(({ id, label }) => ({ id, label }));
 
 /** System decisions use an explicit admin-owned account, not a project's agent environment. */
 function systemAccountAllowed(row: AccountRow): boolean {
@@ -550,9 +566,9 @@ function resolved(project: string, conversation?: SecretConversation): ResolvedA
 /** The accounts that are attached to a project or to its workspace. */
 export const attachedSecretAccounts = (project: string): string[] => resolved(project).map(({ row }) => row.id);
 
-/** Whether an account is meant for a project: attached to it or to its workspace, or shared with a whole cluster that has the project too, from here or by another machine. */
+/** Whether an account is meant for a project: its own, attached to it or to its workspace, or shared with a whole cluster that has the project too, from here or by another machine. */
 export function isSecretAccountMeantForProject(accountId: string, project: string): boolean {
-  if (attachedSecretAccounts(project).includes(accountId)) return true;
+  if (attachedSecretAccounts(project).includes(accountId) || db().prepare("SELECT 1 FROM secret_accounts WHERE id = ? AND project_id = ?").get(accountId, canonicalScopeId("project", project))) return true;
   if (!isSecretAccountAllowedForProject(accountId, project) || !hasTable("cluster_v2_secret_grants")) return false;
   return Boolean(db().prepare(`WITH home AS (SELECT cluster_id FROM sharing_resource_shares WHERE kind='project' AND resource_id=?)
     SELECT 1 FROM cluster_v2_secret_grants WHERE account_id=? AND node_id='' AND cluster_id IN (SELECT cluster_id FROM home)
@@ -626,7 +642,7 @@ export async function saveSecretAccount(input: SecretAccountInput): Promise<Secr
   try {
     db().prepare("INSERT INTO secret_accounts (id, label, provider, variables_encrypted, replicate, website_origin, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET label = excluded.label, provider = excluded.provider, variables_encrypted = excluded.variables_encrypted, replicate = excluded.replicate, website_origin = excluded.website_origin, updated_at = excluded.updated_at").run(id, input.label.trim(), input.provider, encryptSecretValue(JSON.stringify(variables)), replicate, websiteOrigin, projectId, now, now);
     // A project-owned account is attached to its project in the same write, so it is never left floating.
-    if (!old && projectId) db().prepare("INSERT INTO secret_assignments (scope_type, scope_id, account_id) VALUES ('project', ?, ?)").run(projectId, id);
+    if (!old && projectId && input.attach !== false) db().prepare("INSERT INTO secret_assignments (scope_type, scope_id, account_id) VALUES ('project', ?, ?)").run(projectId, id);
     if (!old && !projectId) setResourceOwner("secret", id, newResourceOwner(), db());
     db().exec("COMMIT");
   } catch (error) {

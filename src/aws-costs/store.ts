@@ -1,4 +1,4 @@
-// What this machine keeps about the AWS costs it follows: a board for each project, and the AWS accounts on it. A board goes
+// What this machine keeps about the costs it follows: a board for each project, and the accounts of AWS and OpenAI on it. A board goes
 // with the project, or with the person who set it up (account-keys.ts), and everything that was read goes with its account.
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -52,6 +52,10 @@ export interface MonitorState {
   /** Where usage and activity could not be read. It stands until that region is read again. */
   unread: Record<"usage" | "activity", RegionFailure[]>;
   trail: Record<string, TrailPosition>;
+  /** Of an organization of OpenAI: the models its people used so far, as services, and when its keys and its audit log were last read. */
+  models?: string[];
+  keysReadAt?: number;
+  auditReadAt?: number;
   /** Requests this feature paid AWS for in a month. */
   paid: { month: string; costExplorer: number; metrics: number };
 }
@@ -77,11 +81,15 @@ export interface Instant {
   tried?: { at: number; ms: number | null };
 }
 
+/** The last use of an account's kill switch (kill.ts): how many had access, what was taken away, and what is still there and why. One without an end was interrupted, unless it goes on right now. */
+export interface KillRun { at: number; endedAt: number | null; total: number; gone: Array<{ name: string; detail: string }>; left: Array<{ name: string; error: string }>; /** Why it ended early. */ error: string | null }
+
 /** The last runs of what is not a check, for one account. They are kept apart from the state, which a check that runs at the same time writes as a whole. */
 export interface MonitorRuns {
   /** The last reading of what people and programs do. */
   watch?: SourceStatus;
   instant?: Instant;
+  kill?: KillRun;
 }
 /** The same for the board. */
 export interface BoardRuns {
@@ -92,7 +100,7 @@ export interface BoardRuns {
 
 /** Whom the work on a board is done for: the person who saved it last. The other machines it was ever saved from tell their people of alerts too. */
 export interface Owner { ownerAccountId: string | null; nodeIds: string[] }
-/** One AWS account on a board. `id` is what the board calls it; which AWS account that is, only its credentials tell. */
+/** One account on a board. `id` is what the board calls it; which account of AWS or OpenAI that is, only its credentials tell. */
 export interface Monitor extends Owner { id: string; projectId: string; settings: AccountSettings; state: MonitorState; runs: MonitorRuns; /** When the board was saved. */ updatedAt: number }
 export interface Board extends Owner { projectId: string; settings: AwsCostSettings; runs: BoardRuns; createdAt: number; updatedAt: number }
 

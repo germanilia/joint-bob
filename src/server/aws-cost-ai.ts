@@ -25,7 +25,7 @@ async function ask(projectId: string, instructions: string, material: object): P
   const { harnessId, provider, modelId, thinkingLevel } = await currentBackgroundAgent();
   const result = await withSystemAiProfile(harnessId, provider, () => runGitReview({
     projectId, cwd: getSettings().projects.homePath, harnessId: harnessId as HarnessId, provider, modelId, thinkingLevel,
-    selection: { scope: "context", label: "AWS costs" }, question: "", diff: JSON.stringify(material), instructions }));
+    selection: { scope: "context", label: "Costs" }, question: "", diff: JSON.stringify(material), instructions }));
   return { text: result.answer, model: result.modelId };
 }
 

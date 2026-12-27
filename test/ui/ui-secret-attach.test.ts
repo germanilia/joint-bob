@@ -48,4 +48,16 @@ test("a new account asks where agents can use it, and the list marks one that is
   await page.getByTestId("secret-attach-save-button").click();
   await unattached.waitFor();
   assert.deepEqual((await scope()).body.accountIds, []);
+
+  // The Control panel reads an organization of OpenAI with its admin key as it is; nothing invites to give that to agents.
+  await page.getByTestId("secret-account-add-button").click();
+  await page.getByTestId("secret-account-provider-input-search").fill("custom");
+  await page.getByTestId("secret-account-provider-input-option").click();
+  await page.getByTestId("secret-account-label-input").fill("OpenAI organization");
+  await page.getByTestId("secret-variable-name-input").first().fill("OPENAI_ADMIN_KEY");
+  await page.getByTestId("secret-variable-value-input").first().fill("synthetic-only");
+  await page.getByTestId("secret-account-save-button").click();
+  const organization = page.locator(".secret-account-row", { hasText: "OpenAI organization" });
+  await organization.waitFor();
+  assert.deepEqual([await organization.getByTestId("secret-account-unattached").count(), await dialog.count()], [0, 0]);
 });

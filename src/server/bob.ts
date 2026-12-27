@@ -405,7 +405,7 @@ async function answerAbout({ db, session, settings, input, about, attachments, r
   // It works with the keys of an AWS account, so its questions are for the person and not for the responder.
   const decision: BobDecision = { kind: "task", size: "long", projectId: project.id, autoRespond: false, confidence: 1, kindConfidence: 1, team: false, teamConfidence: 1 };
   const done = await runTask({ session, settings, project, message: input.message, attachments: { ...attachments, files: [...aboutFiles(about, said), ...attachments.files] }, recentChat, model: null, decision, via, turn, about: { title, brief: aboutBrief(input.message, about, keys, said), secretAccountIds: keys.map(({ id }) => id) } });
-  const access = !done.started ? "" : keys.length ? ` It has the AWS keys ${keys.map(({ label }) => `“${label}”`).join(" and ")}.` : " It has no AWS key, because none for this can be used on this machine.";
+  const access = !done.started ? "" : keys.length ? ` It has the keys of ${keys.map(({ label }) => `“${label}”`).join(" and ")}.` : " It has no key, because none for this can be used on this machine.";
   const actions: BobAction[] = done.sessionId ? [{ id: "open", label: "Open", style: "primary", data: { open: { projectId: project.id, conversationId: done.sessionId, title: titleOf(title) } } }] : [];
   const reply = appendBobMessage(db, session.accountId, { role: "bob", text: `${done.text}${access}`, via: done.via, actions, ...place });
   if (done.started) notifyBobExchange(turn, reply.text);

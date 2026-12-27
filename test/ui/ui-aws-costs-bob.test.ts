@@ -83,7 +83,7 @@ test("Bob is asked about one item: what the page knows about it, its project and
   assert.deepEqual([data.what_they_look_at.account, data.what_they_look_at.kind], ["Production", "public"]);
   assert.deepEqual([data.alert_behind_it.name, data.alert_behind_it.condition.severity], ["Something suspicious", "medium"], "he knows what the alert waits for");
   assert.match(data.what_they_look_at.at, /^\d{4}-\d\d-\d\d \d?\d:\d\d:\d\d /, "a time is in words, not in milliseconds");
-  assert.deepEqual(data.aws_accounts.map(({ name, get_in }: Record<string, string>) => [name, get_in]), [["Production", `with the AWS key of the secret account ${production}`]]);
+  assert.deepEqual(data.accounts.map(({ name, get_in }: Record<string, string>) => [name, get_in]), [["Production", `with the AWS key of the secret account ${production}`]]);
   assert.equal(data.right_now.hourly, Number(((await app.costsOf()).live.hourly as number).toPrecision(6)), "and how things are besides");
 
   assert.equal((await say("And who is that?")).about?.title, about!.title, "the next message is about it too");

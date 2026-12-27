@@ -25,8 +25,9 @@ export interface TrailRecord {
   username: string;
   /** Root, IAMUser, AssumedRole, IdentityCenterUser, AWSService, … */
   identity: string;
-  /** Why AWS refused it. */
+  /** Why AWS refused it, and what it said about that. */
   error: string | null;
+  refusal: string;
   request: unknown;
   response: unknown;
   extra: unknown;
@@ -56,7 +57,7 @@ const FIRST_READ_MS = 24 * 3_600_000;
 
 interface Listed { EventId: string; EventName: string; EventTime: number; EventSource: string; Username?: string; Resources?: Array<{ ResourceName?: string }> }
 interface LookupPage { NextToken?: string; Events: Array<Listed & { CloudTrailEvent: string }> }
-interface EventDetail { errorCode?: string; sourceIPAddress?: string; userIdentity?: { type?: string; arn?: string; userName?: string; invokedBy?: string; sessionContext?: { sessionIssuer?: { userName?: string } } }; requestParameters?: unknown; responseElements?: unknown; additionalEventData?: unknown }
+interface EventDetail { errorCode?: string; errorMessage?: string; sourceIPAddress?: string; userIdentity?: { type?: string; arn?: string; userName?: string; invokedBy?: string; sessionContext?: { sessionIssuer?: { userName?: string } } }; requestParameters?: unknown; responseElements?: unknown; additionalEventData?: unknown }
 /** An event as EventBridge brings it (instant.ts). */
 export type ArrivedEvent = EventDetail & { eventID: string; eventName: string; eventTime: string; eventSource: string };
 
@@ -78,10 +79,10 @@ function resourcesOf(listed: Listed["Resources"], detail: EventDetail): string[]
 }
 
 function recordOf(event: Listed, detail: EventDetail, region: string): TrailRecord {
-  const { userIdentity, errorCode, requestParameters, responseElements, additionalEventData } = detail;
+  const { userIdentity, errorCode, errorMessage, requestParameters, responseElements, additionalEventData } = detail;
   return {
     event: { id: event.EventId, at: Math.round(event.EventTime * 1000), name: event.EventName, source: event.EventSource.replace(/\.amazonaws\.com$/, ""), region, actor: actorOf(userIdentity, event.Username), from: detail.sourceIPAddress ?? "", resources: resourcesOf(event.Resources, detail) },
-    username: event.Username ?? "", identity: userIdentity?.type ?? "", error: errorCode ?? null, request: requestParameters, response: responseElements, extra: additionalEventData,
+    username: event.Username ?? "", identity: userIdentity?.type ?? "", error: errorCode ?? null, refusal: errorMessage ?? "", request: requestParameters, response: responseElements, extra: additionalEventData,
   };
 }
 

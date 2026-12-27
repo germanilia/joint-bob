@@ -1,6 +1,7 @@
-// One check of an AWS account: reads everything this feature shows and keeps it. The parts are independent, so credentials
+// One check of an account: reads everything this feature shows and keeps it. The parts are independent, so credentials
 // that may not read one of them still get the rest, and the page says what was refused and why. After something was done in
-// the account only the lists it can have changed are read again, which takes a second.
+// an AWS account only the lists it can have changed are read again, which takes a second. What an organization of OpenAI is
+// asked for is another matter (openai.ts), and what is made of the answers is the same.
 import type { DatabaseSync } from "node:sqlite";
 import { mapWithConcurrency } from "../concurrency.js";
 import { isSecretAccountAllowedForProject, isSecretAccountMeantForProject } from "../secrets.js";
@@ -10,13 +11,15 @@ import { continueDaily, dailyAnomalies, fromAws, liveAnomalies, mergeAnomalies, 
 import { readTokenPrices } from "./bedrock.js";
 import { readAwsAnomalies, readAwsForecast, readBilledCosts, type BilledRow, type BillingScope } from "./billing.js";
 import { rowsOf, spentBetween, spentSince } from "./calculated.js";
-import { isAbout, type AccountSettings } from "./config.js";
+import { billEvery, isAbout, SERVICE_NAMES, serviceOf, type AccountSettings, type Service } from "./config.js";
 import { assumedSamples } from "./costs.js";
-import { baseOf, credentialsFrom } from "./credentials.js";
+import { adminKeyFrom, baseOf, credentialsFrom } from "./credentials.js";
 import { addDays, DAY_MS, dayOf, daysBetween, dayStart, firstOfMonth, HOUR_MS, monthOf, monthStart, settledThrough } from "./days.js";
 import { byRegion, COLLECTORS, enabledRegions, everythingIn, readInventory, type Inventory, type InventoryFailure, type Listing, type Meter, type RegionFailure, type Resource } from "./inventory.js";
 import { liveRate, priceResources, resourceChanges, type LiveRate, type PricedResource, type ResourceChange } from "./live.js";
 import { sum } from "./numbers.js";
+import { isMetered, organizationBehind, readOpenAiBill, readOpenAiUsage } from "./openai.js";
+import { openAiClient, type OpenAiClient } from "./openai-client.js";
 import { billedUsage, priceKey, publicPrice, type BilledUsage } from "./prices.js";
 import { matchesEvent } from "./rules.js";
 import { knownDays } from "./snapshot.js";
@@ -34,8 +37,9 @@ const USAGE_MS_PER_METRIC = 3000;
 /** The hourly look at everything else has such a limit too, at a quarter of that price. */
 export const PROBE_MS_PER_METRIC = 12_000;
 
-export interface Check { db: DatabaseSync; id: string; projectId: string; settings: AccountSettings; state: MonitorState; aws: AwsClient; now: number }
-export const checkOf = (db: DatabaseSync, { id, projectId, settings, state }: Monitor, now: number): Check => ({ db, id, projectId, settings, state, aws: awsClient(() => credentialsFrom(settings.credentials)), now });
+/** An account is asked with one of the two clients, depending on its service. */
+export interface Check { db: DatabaseSync; id: string; projectId: string; settings: AccountSettings; state: MonitorState; aws: AwsClient; openAi: OpenAiClient; now: number }
+export const checkOf = (db: DatabaseSync, { id, projectId, settings, state }: Monitor, now: number): Check => ({ db, id, projectId, settings, state, aws: awsClient(() => credentialsFrom(settings.credentials)), openAi: openAiClient(() => adminKeyFrom(settings.credentials)), now });
 
 /** Where something was just done: a service, as CloudTrail calls it, in a region. */
 export interface Place { region: string; source: string }
@@ -141,13 +145,19 @@ async function readBill(check: Check): Promise<void> {
   state.fullReadOn = today;
 }
 
+/** Reads the bill. Answers whether that worked. */
+async function billRead(check: Check, read: () => Promise<void>): Promise<boolean> {
+  const { state } = check;
+  await part(check, "billing", read);
+  if (state.sources.billing!.error) state.billingFailures = (state.billingFailures ?? 0) + 1; else delete state.billingFailures;
+  return !state.billingFailures;
+}
+
 /** The bill, and what is derived from it: AWS's forecast, AWS's anomalies and what a unit of usage cost. */
 async function refreshBilling(check: Check): Promise<Anomaly[]> {
   const { settings, state, aws, now } = check, today = dayOf(now);
-  await part(check, "billing", () => readBill(check));
+  if (!await billRead(check, () => readBill(check))) return [];
   const scope = billingScope(check);
-  if (state.sources.billing?.error) { state.billingFailures = (state.billingFailures ?? 0) + 1; return []; }
-  delete state.billingFailures;
   // Until there is a new forecast, the last one says more than the current rate.
   await part(check, "forecast", async () => {
     countPaid(check, 1);
@@ -294,6 +304,29 @@ async function readLiveRate(check: Check, previous: LiveRate | null): Promise<{ 
 const unreadBefore = ({ settings }: Check, { failures }: Inventory, previous: LiveRate | null): PricedResource[] =>
   settings.bill.enabled ? [] : (previous?.resources ?? []).filter((resource) => failures.some(({ kind, region }) => kind === resource.kind && region === resource.region));
 
+/** What an organization of OpenAI costs now. When it cannot be read how much is used, all of it counts at its usual billed day. */
+async function readOpenAiRate(check: Check): Promise<{ live: LiveRate; regions: string[] }> {
+  const { state, now } = check, { all } = recentUsage(check), usage = await part(check, "usage", () => readOpenAiUsage(check));
+  return { live: liveRate({ at: now, resources: [], regions: [], failures: [], usage: usage ?? [], billed: all.filter((line) => !usage || !isMetered(state, line)), elsewhere: [] }), regions: [] };
+}
+
+/** What a check asks for, by the service: whose account it is, the bill with the anomalies the service itself found in it, and what everything costs now, with the regions that were read for that. */
+const READERS: Record<Service, {
+  identify(check: Check): Promise<{ id: string; arn: string }>;
+  bill(check: Check): Promise<Anomaly[]>;
+  rate(check: Check, previous: LiveRate | null): Promise<{ live: LiveRate; regions: string[] }>;
+}> = {
+  aws: { identify: ({ aws }) => callerIdentity(aws), bill: refreshBilling, rate: readLiveRate },
+  openai: {
+    identify: ({ openAi }) => organizationBehind(openAi), rate: readOpenAiRate,
+    async bill(check) {
+      const { state, now } = check, today = dayOf(now);
+      await billRead(check, () => readOpenAiBill(check, state.billedAt ? rereadFrom(state, today) : monthStart(today, -3)));
+      return [];
+    },
+  },
+};
+
 /** The lists that can be different after something was done at some places. */
 const listsAt = (places: Place[], { regions }: LiveRate): Listing[] => regions.flatMap((region) =>
   COLLECTORS.filter(({ changedBy }) => places.some((place) => place.region === region && changedBy.includes(place.source))).map((collector) => ({ region, collector })));
@@ -372,9 +405,10 @@ async function addUp(check: Check, live: LiveRate, previous: LiveRate | null): P
 }
 
 function findAnomalies(check: Check, live: LiveRate, reported: Anomaly[], billedNow: boolean): { all: Anomaly[]; found: Anomaly[] } {
+  const byPeaks = check.settings.service === "openai";
   const { db, id, settings, state, now } = check, known = readEntries<Anomaly>(db, id, "anomaly", { since: now - 60 * DAY_MS, limit: NO_LIMIT });
   const changes = readEntries<ResourceChange>(db, id, "change", { since: now - 45 * DAY_MS, limit: 5000 }), limits = settings.anomalies, basis = settings.costBasis;
-  const current = liveAnomalies(live, readSamples(db, id, now - 7 * DAY_MS), usualDays(check), known.filter((item) => item.source === "live" && item.to === null), changes, limits);
+  const current = liveAnomalies(live, readSamples(db, id, now - 7 * DAY_MS), byPeaks ? null : usualDays(check), known.filter((item) => item.source === "live" && item.to === null), changes, limits, byPeaks);
   const daily: Anomaly[] = [];
   if (billedNow) {
     const days = knownDays(db, { id, settings, state }, now), read = (dimension: string) => readBilled(db, id, dimension, days[0].day, addDays(dayOf(now), 1));
@@ -386,15 +420,15 @@ function findAnomalies(check: Check, live: LiveRate, reported: Anomaly[], billed
 }
 
 /** An account in Secrets can be taken away from a project after its costs were set up. Where nobody of this machine set them up, it has to be meant for the project. */
-function assertAvailable({ projectId, ownerAccountId, settings: { credentials } }: Monitor): void {
+export function assertAvailable({ projectId, ownerAccountId }: Pick<Monitor, "projectId" | "ownerAccountId">, { service, credentials }: Pick<AccountSettings, "service" | "credentials">): void {
   const source = baseOf(credentials), isAvailable = ownerAccountId === null ? isSecretAccountMeantForProject : isSecretAccountAllowedForProject;
-  if (source.kind === "account" && !isAvailable(source.accountId, projectId)) throw new Error("The AWS account in Secrets is not available to this project any more");
+  if (source.kind === "account" && !isAvailable(source.accountId, projectId)) throw new Error(`The ${SERVICE_NAMES[serviceOf({ service })]} account in Secrets is not available to this project any more`);
 }
 
 /** Who the credentials belong to. Costs of another account must not be mixed into what was kept so far, and those of an account that is on the board already are not counted twice. */
 async function identify(check: Check): Promise<void> {
-  const { db, id, aws } = check, account = await callerIdentity(aws), same = othersOnBoard(check).find((other) => other.state.account?.id === account.id);
-  if (same) throw new Error(`These credentials belong to AWS account ${account.id}, which is on this board already as "${same.settings.name}". So that nothing counts twice, it is not read here.`);
+  const { db, id, settings } = check, account = await READERS[serviceOf(settings)].identify(check), same = othersOnBoard(check).find((other) => other.state.account?.id === account.id);
+  if (same) throw new Error(`These credentials belong to ${settings.service ? `the organization ${account.arn}` : `AWS account ${account.id}`}, which is on this board already as "${same.settings.name}". So that nothing counts twice, it is not read here.`);
   if (check.state.account && check.state.account.id !== account.id) {
     forgetHistory(db, id, check.now);
     check.state = getMonitor(db, id)!.state;
@@ -406,9 +440,9 @@ async function identify(check: Check): Promise<void> {
 
 /** Whether the bill is read again. Each request to Cost Explorer costs money, so one that fails is asked again after an hour, then after two, four and more. */
 function billingDue(check: Check): boolean {
-  const { state, settings: { bill }, now } = check;
-  if (state.billingFailures) return now - state.sources.billing!.at >= Math.min(2 ** (state.billingFailures - 1), bill.hours) * HOUR_MS;
-  return !state.billedAt || now - state.billedAt >= bill.hours * HOUR_MS || countedElsewhere(check).join() !== (state.billedWithout ?? []).join();
+  const { state, settings, now } = check, every = billEvery(settings);
+  if (state.billingFailures) return now - state.sources.billing!.at >= Math.min(2 ** (state.billingFailures - 1) * HOUR_MS, every);
+  return !state.billedAt || now - state.billedAt >= every || countedElsewhere(check).join() !== (state.billedWithout ?? []).join();
 }
 
 /** A check that somebody asks for looks at every region, also those that were found closed, and at every service. */
@@ -421,22 +455,23 @@ function lookEverywhere({ state, now }: Check): void {
 /** Compares a reading with the one before it, and keeps what it shows. */
 async function keepReading(check: Check, live: LiveRate, previous: LiveRate | null, regions: string[], reported: Anomaly[], billedNow: boolean): Promise<Reading> {
   const { db, id, settings } = check, changes = previous ? resourceChanges(previous, live) : [];
-  const events = await readActivity(check, regions, changes, live, previous);
-  if (settings.bill.enabled) fillGap(check, live, previous); else await addUp(check, live, previous);
+  // Of OpenAI everything that was spent is on the bill, and what was done is read beside the check (openai-watch.ts).
+  const events = settings.service ? [] : await readActivity(check, regions, changes, live, previous);
+  if (!settings.service) { if (settings.bill.enabled) fillGap(check, live, previous); else await addUp(check, live, previous); }
   saveLive(db, id, live);
   const { all, found } = findAnomalies(check, live, reported, billedNow);
   return { live, changes, events, anomalies: all, found, regions };
 }
 
-/** Reads the account once. Throws when nothing can be read at all: no credentials, or AWS refuses them. */
+/** Reads the account once. Throws when nothing can be read at all: no credentials, or they are refused. */
 export async function readAwsCosts(db: DatabaseSync, monitor: Monitor, billing: boolean, now: number): Promise<Reading> {
-  const check = checkOf(db, monitor, now), { id, settings } = check;
+  const check = checkOf(db, monitor, now), { id, settings } = check, reader = READERS[serviceOf(settings)];
   try {
-    assertAvailable(monitor);
+    assertAvailable(monitor, monitor.settings);
     await identify(check);
     if (billing) lookEverywhere(check);
-    const billedNow = settings.bill.enabled && (billing || billingDue(check)), reported = billedNow ? await refreshBilling(check) : [];
-    const previous = readLive(db, id), { live, regions } = await readLiveRate(check, previous), reading = await keepReading(check, live, previous, regions, reported, billedNow && !check.state.sources.billing!.error);
+    const billedNow = settings.bill.enabled && (billing || billingDue(check)), reported = billedNow ? await reader.bill(check) : [];
+    const previous = readLive(db, id), { live, regions } = await reader.rate(check, previous), reading = await keepReading(check, live, previous, regions, reported, billedNow && !check.state.sources.billing!.error);
     tidyHistory(db, monitor, now);
     check.state.check = { at: now, ms: Date.now() - now, error: null };
     delete check.state.failing;

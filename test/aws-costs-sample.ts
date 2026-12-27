@@ -6,6 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { DAY_MS, dayOf, dayStart, HOUR_MS } from "../src/aws-costs/days.js";
 import { putEntry, readLive, saveSample } from "../src/aws-costs/store.js";
 import { emptyAccount, type BillLine, type FakeAccount, type FakeEvent } from "./fake-aws.js";
+import { emptyOrganization, type FakeCost, type FakeKey, type FakeOrganization } from "./fake-openai.js";
 
 export const EC2 = "Amazon Elastic Compute Cloud - Compute", BEDROCK = "Claude Sonnet 5.6 (Amazon Bedrock Edition)", GLUE = "AWS Glue";
 const EC2_OTHER = "EC2 - Other", RDS = "Amazon Relational Database Service", VPC = "Amazon Virtual Private Cloud", ELB = "Amazon Elastic Load Balancing", EKS = "Amazon Elastic Container Service for Kubernetes",
@@ -144,6 +145,31 @@ export function buildAccount(now = Date.now()): FakeAccount {
     regions: [US, HOME], accountNames: { "777788889999": "Build" }, instances: ["a", "b"].map((zone) => ({ region: HOME, id: `i-0b1a2c3d4e5f6070${zone}`, name: `build-${zone}`, type: "c7g.xlarge" })), volumes: [{ region: HOME, id: "vol-0cache", type: "gp3", size: 300, name: "build-cache", instance: "i-0b1a2c3d4e5f6070a" }],
     bill: (day) => { const ago = (dayStart(today) - dayStart(day)) / DAY_MS; return ago <= 0 || ago > 125 ? [] : lines(ago > 1 ? 1 : 0.4); }, prices: { "EUC1-BoxUsage:c7g.xlarge": 0.1661, "EUC1-EBS:VolumeUsage.gp3": 0.0952 },
   };
+}
+
+/** What each kind of token of the models costs, and how many of it an average weekday has. */
+const MODELS: Record<string, Array<[token: string, usdPerMillion: number, millions: number]>> = {
+  "gpt-6.3-astra-2026-09-01": [["input", 2, 14], ["input_cached", 0.2, 6], ["output", 10, 1.6]], "gpt-6.3-mini-2026-08-12": [["input", 0.25, 40], ["output", 1, 5]], "text-embedding-4-small": [["input", 0.02, 30]],
+};
+/** The admin key that Joint Bob has of the organization below. */
+export const OPENAI_KEY = "sk-admin-joint-bob-0123456789";
+
+/** An organization of OpenAI, for boards that have more than AWS: three models and web searches, in two projects, with keys of people and of programs. */
+export function sampleOrganization(now = Date.now()): FakeOrganization {
+  const key = (id: string, name: string, owner: string, more: Partial<FakeKey> = {}): FakeKey => ({ id: `key_${id}`, name, owner, value: `sk-proj-${id}-${id}4711`, createdAt: now - 90 * DAY_MS, ...more });
+  const bill = (day: string): FakeCost[] => {
+    const at = dayStart(day), part = Math.min(1, Math.max(0, (now - at) / DAY_MS)) * WEEK[new Date(at).getUTCDay()];
+    if (!part || now - at > 125 * DAY_MS) return [];
+    return [...Object.entries(MODELS).flatMap(([model, kinds]) => kinds.map(([token, price, millions]): FakeCost => ({ project: model.includes("mini") ? "proj_search" : "proj_checkout", usd: millions * price * part, item: `${model}, ${token}_tokens`, model, token, quantity: millions * 1000 * part, unit: "1000_tokens" }))),
+      { project: "proj_search", usd: 9 * part, item: "web search", quantity: 900 * part, unit: "num_requests" }];
+  };
+  const use = (at: number): Record<string, Record<string, number>> => Object.fromEntries(Object.entries(MODELS).map(([model, kinds]) => {
+    const { input, input_cached: cached = 0, output } = Object.fromEntries(kinds.map(([token, , millions]) => [token, millions * 1e6 / 1440 * pace(at)])) as Record<string, number>;
+    return [model, { input_tokens: input + cached, input_cached_tokens: cached, ...(output ? { output_tokens: output } : {}) }];
+  }));
+  return { ...emptyOrganization(), bill, use, adminKeys: [key("own", "Joint Bob", "Alex", { value: OPENAI_KEY }), key("dana", "Dana's scripts", "Dana", { value: "sk-admin-dana-9876543210" })], projects: [
+    { id: "proj_checkout", name: "Checkout assistant", keys: [key("checkout", "Production", "checkout-api"), key("noam", "Noam's laptop", "noam@example.test")] }, { id: "proj_search", name: "Search", keys: [key("search", "Search in production", "search-api")] },
+  ] };
 }
 
 /** A week of readings of one account of a board before the first real one, at the level that one found, and what changed in that week. */

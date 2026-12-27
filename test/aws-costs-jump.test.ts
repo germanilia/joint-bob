@@ -14,7 +14,7 @@ test("a jump is told seconds after the first reading, with its cause, again only
   fake.account.instances.push(machine("experiment", "p5.48xlarge"));
   await read(10 * SECOND);
   const [{ title, text, deliveries }, ...more] = alerts(JUMP);
-  assert.deepEqual([title, more, deliveries], ["AWS costs jumped to $61.00 an hour", [], [{ channel: "inApp", status: "sent" }]]);
+  assert.deepEqual([title, more, deliveries], ["Costs jumped to $61.00 an hour", [], [{ channel: "inApp", status: "sent" }]]);
   assert.deepEqual(text.split("\n"), ["+$60.00 an hour within a minute, which is $1,440.00 more a day. Before, it was $1.00 an hour.", `What grew: ${EC2} +$60.00.`, "• experiment (p5.48xlarge, Linux/UNIX) in eu-central-1 started: +$60.00 an hour"]);
   fake.account.instances.push(machine("trial", "g6.2xlarge"));
   await read(MINUTE);
@@ -22,7 +22,7 @@ test("a jump is told seconds after the first reading, with its cause, again only
   fake.account.instances.push(machine("experiment-2", "p5.48xlarge"));
   await read(MINUTE);
   const worse = alerts(JUMP);
-  assert.deepEqual(worse.map((alert) => [alert.title, (alert.sentAt - NOW) / SECOND, alert.resolvedAt]), [["AWS costs jumped to $124.00 an hour", 130, null]]);
+  assert.deepEqual(worse.map((alert) => [alert.title, (alert.sentAt - NOW) / SECOND, alert.resolvedAt]), [["Costs jumped to $124.00 an hour", 130, null]]);
   assert.match(worse[0].text, /^\+\$123\.00 an hour within 2 minutes, .* Before, it was \$1\.00 an hour\./);
   await read(16 * MINUTE);
   assert.deepEqual(alerts(JUMP).map((alert) => alert.resolvedAt !== null), [true]);
@@ -53,14 +53,14 @@ test("what ended just before hides no jump: it counts from the least that everyt
     assert.deepEqual(alerts(JUMP), [], "less is no jump");
     fake.account.instances.push(experiment);
     await read(MINUTE, { bill });
-    assert.deepEqual(alerts(JUMP).map(({ title, text }) => [title, text.split("\n")[0]]), [["AWS costs jumped to $61.00 an hour", "+$60.00 an hour within a minute, which is $1,440.00 more a day. Before, it was $1.00 an hour."]], `with${bill ? "" : "out"} the bill`);
+    assert.deepEqual(alerts(JUMP).map(({ title, text }) => [title, text.split("\n")[0]]), [["Costs jumped to $61.00 an hour", "+$60.00 an hour within a minute, which is $1,440.00 more a day. Before, it was $1.00 an hour."]], `with${bill ? "" : "out"} the bill`);
   }
   const { fake, read, alerts, ids: [, build] } = await startBoard(NOW, [account({ instances: [web, runner], prices }), account({ id: "222233334444", instances: [web], prices })], { rules: [jumps()] });
   fake.account.instances = [web];
   await read(MINUTE);
   fake.others[0].instances.push(experiment);
   await read(MINUTE, { id: build });
-  assert.deepEqual(alerts(JUMP).map(({ title, text }) => [title, text.split("\n").at(-1)]), [["AWS costs jumped to $62.00 an hour", "• experiment (p5.48xlarge, Linux/UNIX) in eu-central-1 started: +$60.00 an hour, in Build"]]);
+  assert.deepEqual(alerts(JUMP).map(({ title, text }) => [title, text.split("\n").at(-1)]), [["Costs jumped to $62.00 an hour", "• experiment (p5.48xlarge, Linux/UNIX) in eu-central-1 started: +$60.00 an hour, in Build"]]);
 });
 
 test("each reading of the last hour is kept, and of those before it the last one of each minute", async () => {

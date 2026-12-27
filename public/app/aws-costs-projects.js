@@ -1,4 +1,4 @@
-// Settings → AWS costs: the projects whose costs this machine follows, and the way to follow another one. Everything about a
+// Settings → Control panel: the projects whose costs this machine follows, and the way to follow another one. Everything about a
 // project's costs is on its own page.
 import { api } from "./api.js";
 import { dollars } from "./aws-cost-charts.js";
@@ -21,15 +21,15 @@ function open(projectId, tab) {
 }
 
 const spending = ({ spent, forecast, budget }) => `${dollars(spent)} this month, heading for ${roughly(forecast)}${budget === null ? "" : ` with a budget of ${roughly(budget)}`}`;
-/** Which AWS account it is, or how many there are; nothing before the first reading. */
-const accountWords = ({ account, accounts }) => account !== null ? `Account ${account}` : accounts > 1 ? `${accounts} AWS accounts` : "";
+/** Which account it is, or how many there are; nothing before the first reading. */
+const accountWords = ({ account, accounts }) => account !== null ? `Account ${account}` : accounts > 1 ? `${accounts} accounts` : "";
 const reading = ({ enabled, checkedAt }) => `${enabled ? "" : "Paused. "}${checkedAt === null ? "Not read yet" : `Read ${ago(checkedAt)}`}`;
 
 function projectRow(project) {
   const row = makeNode("div", "relay-row"), main = makeNode("div", "relay-row-main"), buttons = makeNode("div", "relay-row-actions");
   row.dataset.testid = "aws-cost-project-row";
   main.append(makeNode("strong", "relay-row-name", project.name), makeNode("p", "relay-row-meta", project.checkedAt === null || !accountWords(project) ? reading(project) : `${spending(project)}. ${accountWords(project)}. ${reading(project)}.`));
-  if (project.error) main.append(makeNode("p", "relay-row-meta aws-problem", `AWS could not be read: ${project.error}`));
+  if (project.error) main.append(makeNode("p", "relay-row-meta aws-problem", `It could not be read: ${project.error}`));
   buttons.append(makeButton("Open", "aws-cost-project-open", () => open(project.projectId)));
   row.append(main, buttons);
   return row;
@@ -37,7 +37,7 @@ function projectRow(project) {
 
 export async function loadCostProjects() {
   const { projects } = await api("/api/aws-costs/projects"), followed = new Set(projects.map(({ projectId }) => projectId));
-  list.replaceChildren(...projects.length ? projects.map(projectRow) : [makeNode("p", "relay-empty", "No project's AWS costs are followed on this machine yet.")]);
+  list.replaceChildren(...projects.length ? projects.map(projectRow) : [makeNode("p", "relay-empty", "No project's costs are followed on this machine yet.")]);
   picker.setOptions(state.projects.filter(({ id }) => !followed.has(id)).map(({ id, name }) => ({ value: id, label: name })));
   picker.setValue("");
   start.disabled = true;

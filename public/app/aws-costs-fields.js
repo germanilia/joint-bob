@@ -7,6 +7,16 @@ import { toast } from "./shell.js";
 
 export const localTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+// ---- the pieces of a form ----
+
+export const hint = (...children) => el("p", { className: "atab-hint" }, children);
+export const grid = (...children) => el("div", { className: "atab-grid" }, children);
+export const actions = (...children) => el("div", { className: "aws-actions" }, children);
+/** One part of an editor, with a heading. */
+export const part = (heading, ...children) => el("fieldset", { className: "aws-fieldset" }, el("legend", {}, heading), children);
+/** One field that needs less than the whole width. */
+export const short = (one) => el("div", { className: "aws-short" }, one);
+
 // ---- what a field takes: the same as the server (src/aws-costs/config.ts), which does not know what the page calls it ----
 
 export const MONEY = { min: 0.01, max: 1_000_000_000, step: "any" }, FROM_ZERO = { min: 0, max: 1_000_000, step: "any" };
@@ -140,9 +150,9 @@ export const checklist = (legend, testid, choices) => el("fieldset", { className
 export const ticked = (control) => boxesIn(control).filter((box) => box.checked).map((box) => box.value);
 export const tick = (control, values) => { for (const box of boxesIn(control)) box.checked = values.includes(box.value); };
 
-/** Which AWS accounts of the board something is about. With one account there is nothing to choose. */
+/** Which accounts of the board something is about. With one account there is nothing to choose. */
 export function accountsField(ctx, testid, chosen) {
-  const { accounts } = ctx.costs().settings, element = checklist("About these AWS accounts (none chosen means all)", `${testid}-account`, accounts.map(({ id, name }) => [id, name]));
+  const { accounts } = ctx.costs().settings, element = checklist("About these accounts (none chosen means all)", `${testid}-account`, accounts.map(({ id, name }) => [id, name]));
   tick(element, chosen);
   element.hidden = accounts.length < 2;
   return { element, fill: (ids) => tick(element, ids), read: () => ticked(element) };
@@ -154,8 +164,8 @@ const changed = (items, id, changes) => items.map((item) => item.id === id ? { .
 /**
  * Things a person set up, each a row with a switch and an editor in place. `adds` are the ways to begin a new one, each
  * `[label, testid, make]`; `describe(item)` answers `{ lines, problem }`, `createEditor(item)` `{ element, read() }` whose
- * `read` throws what is missing, `save(edit)` whether it was saved: `edit` makes the new items from those there are by then,
- * so that no other change is undone. `fewest`: so many have to stay. `tools(item)` is what stands beside an item besides Edit.
+ * `read` throws what is missing, and may take a while, `save(edit)` whether it was saved: `edit` makes the new items from
+ * those there are by then, so that no other change is undone. `fewest`: so many have to stay. `tools(item)` is what stands beside an item besides Edit.
  */
 export function createEditList({ testid, adds, empty, fewest = 0, describe, createEditor, save, tools = () => null }) {
   let items = [], editing = null, editor = null, mayChange = false, saving = 0;
@@ -179,12 +189,12 @@ export function createEditList({ testid, adds, empty, fewest = 0, describe, crea
     editor = createEditor(item);
     const { element, read } = editor, problem = el("p", { className: "aws-error", attrs: { role: "alert" } });
     const keep = makeButton("Save", `${testid}-save`, async () => {
-      let changes;
-      try { changes = read(); } catch (error) { problem.textContent = error.message; return; }
+      let changes = null;
       problem.textContent = "";
       keep.disabled = true;
+      try { changes = await read(); } catch (error) { problem.textContent = error.message; }
       // It can have been deleted elsewhere while it was edited here.
-      if (await store((now) => isKnown(now, item) ? changed(now, item.id, changes) : [...now, { ...item, ...changes }])) open(null);
+      if (changes && await store((now) => isKnown(now, item) ? changed(now, item.id, changes) : [...now, { ...item, ...changes }])) open(null);
       keep.disabled = false;
     }, "primary compact");
     const remove = isKnown(items, item) && items.length > fewest && makeTwoStepButton({ label: "Delete", armedLabel: "Delete it?", testid: `${testid}-delete`, onConfirm: async () => { if (await store((now) => now.filter(({ id }) => id !== item.id))) open(null); } });
