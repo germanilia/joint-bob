@@ -6,6 +6,12 @@ export interface BobConversationLink {
   title: string;
 }
 
+export interface BobStartConversationRequest {
+  projectId: string;
+  projectName: string;
+  brief: string;
+}
+
 /** Only server-supplied, accessible conversations can become navigation actions. */
 export function bobConversationLinks(answer: string, conversations: BobConversationLink[]): { text: string; actions: BobAction[] } {
   const actions: BobAction[] = [];
@@ -21,4 +27,25 @@ export function bobConversationLinks(answer: string, conversations: BobConversat
     return conversation.title;
   });
   return { text: text.trim(), actions };
+}
+
+/** Extracts at most one [[start-conversation(:PROJECT)?]]brief[[/start-conversation]] block for an accessible project. */
+export function extractBobStartRequest(
+  answer: string,
+  projects: Array<{ id: string; name: string }>,
+  defaultProject?: { id: string; name: string },
+): { text: string; startRequest: BobStartConversationRequest | null } {
+  let startRequest: BobStartConversationRequest | null = null;
+  const text = answer.replace(/\[\[start-conversation(?::([^\]]*))?\]\]([\s\S]*?)\[\[\/start-conversation\]\]/gi, (_, rawTarget: string | undefined, rawBrief: string) => {
+    const brief = rawBrief.trim();
+    if (!startRequest && brief) {
+      const target = rawTarget?.trim();
+      const matched = target
+        ? projects.find((p) => p.id === target || p.name.toLowerCase() === target.toLowerCase())
+        : defaultProject && projects.find((p) => p.id === defaultProject.id);
+      if (matched) startRequest = { projectId: matched.id, projectName: matched.name, brief };
+    }
+    return "";
+  }).replace(/\n{3,}/g, "\n\n").trim();
+  return { text, startRequest };
 }

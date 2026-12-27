@@ -9,6 +9,7 @@ import type { Express } from "express";
 import type { AuthSession } from "../src/auth.js";
 import { masterSettingsSchema, saveMasterSettings } from "../src/bob-master/core.js";
 import { assertBobModelAllowed, BobModelError, bobModelSettingsSchema, isStaleModelMessage, resolveBobModels, targetFromClusterAssignment } from "../src/control-center/bob-models.js";
+import { extractBobStartRequest } from "../src/control-center/bob-conversation-links.js";
 import type { HarnessSession } from "../src/harnesses/runtime.js";
 import { runOrderedPool } from "../src/server/ordered-pool.js";
 import { appendBobMessage, clearBobMessages, countBobMessages, dismissPendingBobNotifications, ensureBobSchema, listBobMessages, onBobAccountChanged, readBobModelSettings, writeBobModelSettings, writeBobSettings } from "../src/control-center/bob-store.js";
@@ -222,6 +223,46 @@ test("dismissPendingBobNotifications resolves pending notifications while protec
   } finally {
     db.close();
   }
+});
+
+test("extractBobStartRequest parses accessible project start requests and strips tags cleanly", () => {
+  const projects = [
+    { id: "IOfATtRL0L", name: "Joint Bob" },
+    { id: "Mt8wA3IX3Q", name: "Contigos" },
+  ];
+  const explicit = extractBobStartRequest(
+    "Found the cause at src/browser-runtime.ts:893.\n\n[[start-conversation:IOfATtRL0L]]Remove the origin check in completeLogin and update tests.[[/start-conversation]]",
+    projects,
+    projects[1],
+  );
+  assert.equal(explicit.text, "Found the cause at src/browser-runtime.ts:893.");
+  assert.deepEqual(explicit.startRequest, {
+    projectId: "IOfATtRL0L",
+    projectName: "Joint Bob",
+    brief: "Remove the origin check in completeLogin and update tests.",
+  });
+
+  const byDefault = extractBobStartRequest(
+    "On it.\n[[start-conversation]]Fix the build.[[/start-conversation]]",
+    projects,
+    projects[0],
+  );
+  assert.equal(byDefault.startRequest?.projectId, "IOfATtRL0L");
+  assert.equal(byDefault.text, "On it.");
+
+  const byName = extractBobStartRequest(
+    "Starting.\n[[start-conversation:Contigos]]Check AWS costs.[[/start-conversation]]",
+    projects,
+  );
+  assert.equal(byName.startRequest?.projectId, "Mt8wA3IX3Q");
+
+  const unknown = extractBobStartRequest(
+    "Hmm.\n[[start-conversation:secret-project]]Do something.[[/start-conversation]]",
+    projects,
+    projects[0],
+  );
+  assert.equal(unknown.startRequest, null);
+  assert.equal(unknown.text, "Hmm.");
 });
 
 async function listen(app: Express) {

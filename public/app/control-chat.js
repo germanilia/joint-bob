@@ -576,7 +576,7 @@ const YES = /^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|confirm|please do|כן
 const NO = /^(?:no|nope|cancel|never ?mind|don'?t|don'?t do it|leave it|stop|לא|עזוב)(?:[\s,]+(?:thanks|thank you|bob))*[\s.!]*$/i;
 const UNDO = /^(?:please\s+)?(?:undo|undo (?:that|it|this)|take (?:that|it) back|put it back|revert (?:that|it)|בטל)(?:[\s,]+please)?[\s.!]*$/i;
 /** The buttons a plain "yes" presses: the ones that wait for the person to agree to one thing. */
-const AGREE = new Set(["organize.run", "operate.run", "team.run", "automations.create", "automations.change", "automations.delete"]);
+const AGREE = new Set(["organize.run", "operate.run", "team.run", "automations.create", "automations.change", "automations.delete", "bob.start-task.0"]);
 const UNDOABLE = new Set(["organize.undo", "operate.undo", "display.undo", "app.undo"]);
 
 /**
