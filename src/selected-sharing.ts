@@ -18,7 +18,7 @@ export function ensureSelectedSharingSchema(db: DatabaseSync): void {
 /** Whose selection this is. Each person on the node shares only what they own; without one
     (the node itself) the selection covers everything the node owns. */
 export interface SharingScope { accountId: string }
-const dedicated = (db: DatabaseSync, id: string) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_team_projects'").get() && db.prepare('SELECT 1 FROM assistant_team_projects WHERE project_id=?').get(id));
+export const dedicated = (db: DatabaseSync, id: string) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_team_projects'").get() && db.prepare('SELECT 1 FROM assistant_team_projects WHERE project_id=?').get(id));
 const owns = (db: DatabaseSync, kind: "project" | "workspace", id: string, scope?: SharingScope) => !(kind === 'project' && dedicated(db, id)) && (!scope || resourceOwner(kind, id, db) === scope.accountId);
 
 export function clusterSharingView(db: DatabaseSync, local: string, clusterId: string, scope?: SharingScope) {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.422.2 — 2026-12-27
+
+- **Sharing a cluster no longer fails on a twin's assistant team project.** Saving sharing on one twin passed on the other twin's assistant team project with the rest of its projects, and the other twin refused the whole save with "Twin selection must contain only the owner's projects and workspaces". The twin now skips its own assistant team projects, which their team shares, and saves the rest.
+
 ## 2.422.1 — 2026-12-27
 
 - **No long freeze while usage is counted.** Counting the cost of a long conversation saved all of its requests at once. On a Mac short of memory, a conversation with about 10,800 requests stopped the app for 15 seconds. They are saved 200 at a time now, and the app keeps answering in between.

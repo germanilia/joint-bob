@@ -3,7 +3,7 @@ import { z } from "zod";
 import { isTrustedTwin } from "../cluster-sharing-policy.js";
 import { ResourceSharingError } from "../cluster-sharing.js";
 import { adminAccountId } from "../ownership.js";
-import { clusterSharingView, updateClusterSelection, type SharingScope } from "../selected-sharing.js";
+import { clusterSharingView, dedicated, updateClusterSelection, type SharingScope } from "../selected-sharing.js";
 import { replicationPeers, signedPeerPost } from "./replication-v2.js";
 
 const ids = z.array(z.string().min(1).max(300)).max(10000);
@@ -36,7 +36,9 @@ export async function forwardTwinSelection(db: DatabaseSync, local: string, clus
 
 export function receiveTwinSelection(db: DatabaseSync, local: string, sender: string, input: unknown): void {
   if (!isTrustedTwin(db, local, sender)) throw new ResourceSharingError("Only a trusted twin may change this selection", 403);
-  const payload = twinSelectionSchema.parse(input);
+  const parsed = twinSelectionSchema.parse(input);
+  // The twin cannot see that a project here belongs to an assistant team; the team shares it, so skip it.
+  const payload = { ...parsed, projectIds: parsed.projectIds.filter(id => !dedicated(db, id)) };
   if (!db.prepare("SELECT 1 FROM sharing_memberships WHERE cluster_id=? AND node_id=?").get(payload.clusterId, sender)) {
     throw new ResourceSharingError("Twin is not a cluster member", 403);
   }

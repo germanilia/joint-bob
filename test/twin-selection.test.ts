@@ -103,13 +103,23 @@ test("receiveTwinSelection ignores stale, deleted, or dedicated project IDs in p
     const view = clusterSharingView(db, OWNER, CLUSTER);
     assert.deepEqual(view.projectIds, ["live-proj", "untouched-proj"]);
 
-    // Selecting an unowned or dedicated project in projectIds still fails with 403.
+    // A dedicated team project selected by the twin (which cannot know it is dedicated) is skipped.
+    receiveTwinSelection(db, OWNER, TWIN, {
+      clusterId: CLUSTER,
+      projectIds: ["live-proj", "team-proj"],
+      workspaceIds: [],
+      projectScopeIds: ["live-proj", "team-proj"],
+      workspaceScopeIds: ["personal"],
+    });
+    assert.deepEqual(clusterSharingView(db, OWNER, CLUSTER).projectIds, ["live-proj", "untouched-proj"]);
+
+    // Selecting a project this node does not own still fails with 403.
     assert.throws(
       () => receiveTwinSelection(db, OWNER, TWIN, {
         clusterId: CLUSTER,
-        projectIds: ["team-proj"],
+        projectIds: ["deleted-on-owner"],
         workspaceIds: [],
-        projectScopeIds: ["live-proj", "team-proj"],
+        projectScopeIds: ["live-proj", "deleted-on-owner"],
         workspaceScopeIds: ["personal"],
       }),
       (error: unknown) => error instanceof ResourceSharingError && error.statusCode === 403,
