@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.423.0 — 2026-12-27
+
+- When you report a bug, ask for a change, or ask Bob to start a conversation, Bob now creates and starts the coding conversation in the background (with an optional **Open** button) instead of asking you to copy a prompt into a new conversation, keeping you on your current page.
+
 ## 2.422.2 — 2026-12-27
 
 - **Sharing a cluster no longer fails on a twin's assistant team project.** Saving sharing on one twin passed on the other twin's assistant team project with the rest of its projects, and the other twin refused the whole save with "Twin selection must contain only the owner's projects and workspaces". The twin now skips its own assistant team projects, which their team shares, and saves the rest.
