@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.424.0 — 2026-12-27
+
+- **Everything on the Control panel has its date and time, and can be dismissed.** That goes for alerts, anomalies, changes, what the AI found, its answers, and notices. What you dismiss is gone on all your devices, **Undo** brings it back, and the AI does not bring it up again unless something new happened. The Activity tab keeps everything.
+- **All alerts are at the end of the left bar:** what the Control panel raised in any project, what the teams wait for, and what the system found wrong. A row with their number stays in view and leads to them. Each has its date and time, opens what it is about, and can be dismissed on that device.
+- **A secret that was attached or deleted on one of your machines is so on the others too.** Before, a deleted entry could stay on the other machine, and an attachment made there did not arrive. A new secret now asks where agents can use it, and one that is attached to nothing says so.
+- Names, marks and menus in the left bar line up.
+- **Fixed:** choosing something in the left bar that opens the Control panel no longer closes it first.
+
 ## 2.423.0 — 2026-12-27
 
 - When you report a bug, ask for a change, or ask Bob to start a conversation, Bob now creates and starts the coding conversation in the background (with an optional **Open** button) instead of asking you to copy a prompt into a new conversation, keeping you on your current page.
