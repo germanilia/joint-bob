@@ -685,6 +685,14 @@ export function siteHome(name: string): string | undefined {
   }
 }
 
+// The name of a website Bob knows, by its address: "etsy.com" is Etsy. Several can share an address, such as Google and its maps, and then it is the
+// one the address is called after.
+export function siteOf(address: string): string | undefined {
+  const host = address.replace(/^www\./, ""), topics = library().filter(topic => topic.sites.includes(host));
+  const topic = topics.length === 1 ? topics[0] : topics.find(({ app }) => lower(app) === host.split(".")[0]);
+  return topic && lower(topic.app);
+}
+
 // The website in front by the names people use for it, and how its tab is closed: "close YouTube" is about that tab alone.
 export function pageInFront(context: FlowContext) {
   const names = library().filter(topic => topic.sites.length && placeOf(topic, context).site).flatMap(namesOf);
@@ -692,10 +700,11 @@ export function pageInFront(context: FlowContext) {
   return close && { names, close: close.steps };
 }
 
-// The search of a website whose topic has one: its name, and the page that shows the results for some words.
+// The search of a website whose topic has one: its name, and the page that shows the results for some words. Where the search is work in the page,
+// as in Trello, there is no such page.
 export function siteSearch(name: string, context: FlowContext, request: string) {
   const topics = library().filter(topic => topic.sites.length && namesOf(topic).includes(name));
-  const [topic] = topics, flow = topics.length === 1 ? topic.flows.find(flow => flow.id === "search") : undefined;
+  const [topic] = topics, flow = topics.length === 1 ? topic.flows.find(({ id, steps: [first] }) => id === "search" && "page" in first && first.page.includes("{{")) : undefined;
   return flow && { app: topic.app, page(input: string) {
     const step = build(topic, flow, { input }, placeOf(topic, context), context, request)?.steps[0];
     return step?.kind === "browser" ? step.target : undefined;

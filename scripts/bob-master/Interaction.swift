@@ -1994,12 +1994,23 @@ extension Desktop {
                     : turnPage(in: element, down: decision.kind == "scrollDown") ? .success : .failure)
             }
             guard var command = AppControl.commands[decision.kind] else { throw MasterError("Invalid app action.") }
+            if decision.kind == "press", page, try clickSuggestion(element) { break }
             if decision.kind == "press", !page, !offered(by: element).contains(command) { command = AppControl.open }
             // An app that takes long over a press, such as one that opens a window, answers late or with an error
             // and still carries it out. What its window shows afterwards decides.
             return try await send(command, to: element)
         }
         return Answer(.success)
+    }
+
+    // Clicks an entry of the list a page opens under a field, such as "London" for "Lon", as a person does. A press through Accessibility takes the
+    // keyboard out of the field first, and many pages close the list then and take nothing. False where this is no such entry or a click cannot reach it.
+    private func clickSuggestion(_ entry: AXUIElement) throws -> Bool {
+        guard try attribute(entry, kAXRoleAttribute) as? String == "AXStaticText", let place = frame(entry), let window = try attribute(entry, kAXWindowAttribute),
+              let field = try attribute(AXUIElementCreateApplication(processID(entry)), kAXFocusedUIElementAttribute),
+              let role = try attribute(field as! AXUIElement, kAXRoleAttribute) as? String, ["AXComboBox", "AXTextField", "AXSearchField"].contains(role) else { return false }
+        do { try sendInput("click", window: window as! AXUIElement, element: entry, visual: VisualLabel(text: "", frame: place)) } catch is MasterError { return false }
+        return true
     }
 
     // The closest part around a control that `fits`.
@@ -2336,6 +2347,8 @@ extension Desktop {
         var looksSame = false
         // A full address needs nobody to choose from.
         let name = decision.people == true ? decision.value.flatMap { $0.contains("@") ? nil : $0 } : nil
+        // A page's field with a list, such as one for a city, takes only an entry of it. The page asks its server for them: that takes up to a second.
+        let words = name ?? (page && decision.kind == "set" && control.role == "AXComboBox" ? decision.value : nil)
         // A menu the app has open shows its chosen entry marked for a moment, then closes, and only then does the app
         // act: a sheet that asks to confirm comes up after that. Bob looks once more after the menu has closed.
         let fromOpenMenu = !page && snapshot.menu == nil && control.role == "AXMenuItem" && decision.kind == "press"
@@ -2373,8 +2386,8 @@ extension Desktop {
                     changed = Sight.difference(Sight.whole(shot), Sight.whole(now)) > Sight.noise
                     looksSame = !changed
                 }
-                // Who a name can mean comes up a moment after it was typed.
-                if let name, delay < 600, next.offers(name, since: current).isEmpty { continue }
+                // Who a name can mean, or what a page offers for the words, comes up a moment after it was typed.
+                if let words, delay < (name == nil ? 900 : 600), next.offers(words, since: current).isEmpty { continue }
                 // Read before the next page is there, the press looks as if it had done nothing, and Bob would press again.
                 let onItsWay = next.blank && !current.blank || index >= snapshot.own && (current.isLeft(in: next) || current.opensTab(in: next))
                 if onItsWay, delay != waits.last { continue }

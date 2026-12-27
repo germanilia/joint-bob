@@ -3,7 +3,7 @@ import { memoryModel, preferenceRules, preferredApp, recall, type Preference } f
 import { z } from "zod";
 import { cleanTopic, rankTopics } from "../control-center/memory-store.js";
 import { save, settingsDatabase, value } from "../settings-store.js";
-import { appAliases, appRoutines, calendarCommands, calendarOf, chord, linkSchemes, matchFlow, namedApps, namedWebsites, otherSite, pageInFront, placedFlow, searchSite, siteHome, siteSearch, type FlowContext, type FlowMatch } from "./app-flows.js";
+import { appAliases, appRoutines, calendarCommands, calendarOf, chord, linkSchemes, matchFlow, namedApps, namedWebsites, otherSite, pageInFront, placedFlow, searchSite, siteHome, siteOf, siteSearch, type FlowContext, type FlowMatch } from "./app-flows.js";
 import { browsers, drive, leansOn, looksUp, mediaPrefix, menuCommandFor, saidValues, searchedSite, searchPage, standardRoutines, type AskJev, type Drive } from "./driver.js";
 import { doingQuestion, folders, goesOnQuestion, heldQuestion, hereQuestion, linksQuestion, needsPageQuestion, nextWordsQuestion, panes, settingsPageQuestion, settingsWorkQuestion, theirPanes, timeQuestion, unfinishedQuestions, thresholds, wholeQuestion, windowValues, type App, type JevQuestion, type Routine } from "./driver-questions.js";
 import { GOOGLE_REALTIME_MODELS } from "./google-realtime.js";
@@ -446,6 +446,13 @@ function browserStep(target: string, name?: string): BrowserStep {
 // A search that names no place to search in.
 const plainSearch = /^(?:search for|look for) /i;
 
+// A search by its wording: the place it names before or after the words, if it names one, and the words.
+const searching = /^(?:search (?:(?:in|on) )?(you ?tube|google|the web|there) for|google|search for|look for|find) (.+?)(?:,? (?:in|on) (you ?tube|google|the web|there))?$/i;
+// Words that end in the address of a website, as in "search for lamps on etsy.com", are for Jev to read: a lesson "on node.js" ends the same way.
+const endsInAddress = / (?:on|in|at|from) (?:[a-z\d-]+\.)+[a-z]{2,}(?:\/\S*)?$/i;
+// "Go to Etsy and search for lamps" means the search of Etsy. The rules know those of Google and YouTube only.
+const searchedHere = (page: BrowserStep) => page.target === "default" || /^https:\/\/(?:www\.)?(?:youtube\.com\/|google\.com\/(?:search\?|$))/.test(page.target);
+
 // `fresh` says that the request opens or names a browser first: its search does not go on with the page before it.
 function searchAction(action: string, browser: string | undefined, prior?: BrowserStep, fresh = false): BrowserStep | undefined {
   const previous = prior && URL.parse(prior.target);
@@ -459,10 +466,10 @@ function searchAction(action: string, browser: string | undefined, prior?: Brows
     .replace(/^(search for|find|look for) (?:videos?|results?|links?|articles?) (?:in|on) (you ?tube|google|the web) (?:that are )?(?:about|related to|on) /i, "search $2 for ")
     .replace(/^(search(?: (?:you ?tube|google))? for|look for|find) (?:results?|links?|articles?) (?:that are )?(?:about|related to) /i, "$1 ");
   const changeSite = /^(?:(?:in|on|use) )?(you ?tube|google)$/i.exec(phrase);
-  const search = /^(?:search (?:(?:in|on) )?(you ?tube|google|the web|there) for|google|search for|look for|find) (.+?)(?:,? (?:in|on) (you ?tube|google|the web|there))?$/i.exec(phrase);
+  const search = searching.exec(phrase);
   if (!search && !changeSite) return;
   const site = changeSite?.[1] ?? search?.[3] ?? search?.[1] ?? (/^google /i.test(phrase) ? "google" : "");
-  if (!site && /^find /i.test(phrase)) return;
+  if (!site && (/^find /i.test(phrase) || endsInAddress.test(phrase))) return;
   const query = search?.[2];
   const words = !query || /^(?:it|that|the same thing)$/i.test(query) ? oldQuery : query;
   if (!words || (/^there$/i.test(site) && !previous)) return;
@@ -739,6 +746,9 @@ function directSteps(text: string, prior?: BrowserStep, apps: DesktopApps = [], 
   if (parts.length > 16) return;
   const steps: Step[] = [];
   for (const part of parts) {
+    // A search after an app, a folder, the mail or a website is one in that place.
+    const last = steps.at(-1);
+    if (last && plainSearch.test(part) && (last.kind === "browser" ? !searchedHere(last) : ["open", "folder", "inbox"].includes(last.kind))) return;
     const step = directAction(part, prior, apps, mailApp);
     const known = !step && parts.length > 1 ? standing?.(part) : undefined;
     if (known) {
@@ -2347,8 +2357,9 @@ export async function resolveMasterRequest(
   const named = asked && !samePlace ? await reading(asked) : undefined;
   if (named) return builtFlow(named);
   if (navigation) return via("A place in Joint Bob", navigation);
-  // The user can name a website's home even while the browser is on a different page of that site.
-  const home = /\b(?:open|go (?:back )?to|navigate to|visit) (?:the )?(?:(?:home(?: ?page)?|website) (?:of|for) (?:the )?)?([^,;.!?]+?)(?:'s)?(?: home(?: ?page)?)?(?:[, ]+(?:and|then) (.+))?$/i.exec(text);
+  // The user can name a website's home even while the browser is on a different page of that site. "Open Chrome and go to …" first says where it opens.
+  const begins = text.replace(launchBrowser, "");
+  const home = /\b(?:open(?: up)?|launch|load|show me|switch to|go (?:back )?to|navigate to|visit|bring up|pull up|take me to) (?:the )?(?:(?:home(?: ?page)?|website) (?:of|for) (?:the )?)?((?:[^,;.!?]|\.(?=\w))+?)(?:'s)?(?: home(?: ?page)?)?(?:[, ]+(?:and|then) (.+))?$/i.exec(begins);
   // The rules may read the whole request as one search page: "go to YouTube and search for dogs".
   const pageAsked = steps?.length === 1 && steps[0].kind === "browser" ? steps[0].target : undefined;
   // An address in the request itself is a page to open, whatever words follow its "?".
@@ -2435,13 +2446,17 @@ export async function resolveMasterRequest(
       if (collected) return collected;
     }
   }
-  if (home?.[2] && !term && mac?.browser && places.permits(mac.browser) && !/\b(?:not|don['’]?t|never)\s+$/i.test(text.slice(0, home.index))) {
-    const name = normalize(home[1].replace(endsInBrowser, "")), site = namedSites.get(name) ?? siteHome(name);
+  // "Go to Etsy and search Google for …" names another place for its search.
+  const inPlaceOf = home?.[2] && searching.exec(home[2].replace(/^then /i, "")), searchesElsewhere = inPlaceOf && /^(?:you|google|the web)/i.test(inPlaceOf[1] ?? inPlaceOf[3] ?? "");
+  if (home?.[2] && !term && !searchesElsewhere && mac?.browser && places.permits(mac.browser) && !/\b(?:not|don['’]?t|never)\s+$/i.test(begins.slice(0, home.index))) {
+    const place = home[1].replace(endsInBrowser, ""), name = siteOf(normalize(place)) ?? normalize(place), site = webAddress(place) ?? siteHome(name);
     const works = /^(?:then )?(?:search|look|find|filter|compare|check|play|listen to|put on)\b/i.test(home[2]);
     const shows = /^(?:then )?(?:show|see|watch|get|give|tell|read|list)\b/i.test(home[2]);
     if (site && (works || shows)) {
       // Whether Bob can go straight to a search is Jev's to say.
       if (mac.rules) return {};
+      // "… and search for" still has to say what for.
+      if (/^(?:then )?(?:search|look|find)(?: (?:for|up|at|the|an?|some|me))*$/i.test(home[2])) return via("Open the named site", { steps: [browserStep(site, places.browser)] });
       const goal = priorRequest && /\b(?:it|those|them|that|again)\b/i.test(home[2]) && priorRequest.length + text.length < 5900
         ? priorRequest + "\nThe person then said: " + text : text;
       const work = { kind: "operate" as const, target: mac.browser, goal };

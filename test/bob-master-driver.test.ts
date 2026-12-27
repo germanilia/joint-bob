@@ -1644,6 +1644,53 @@ test("a search that opens its browser or its website first goes straight to the 
     [{ kind: "browser", target: "https://www.amazon.com/" }, { kind: "operate", target: chrome.id, goal: text }]);
 });
 
+test("a search said right after a website is made there and not on the web", async () => {
+  const chrome = { id: "com.google.Chrome", name: "Google Chrome", active: true, browser: true }, notes = { id: "com.apple.Notes", name: "Notes", active: false };
+  const ask = async (text: string, turn: Parameters<typeof jev>[0], more: object = {}) => (await resolveMasterRequest(text, settings, [], { ...noModel, jev: jev(turn) },
+    undefined, undefined, [chrome, notes], undefined, undefined, undefined, [], undefined, undefined, { front: chrome.name, browser: chrome.id, ...more })).steps;
+  const shop = "https://boats.example/", search = { fits: 0.9, "value.query": "paper boats" };
+  const page = (target: string, browser?: string) => ({ kind: "browser", target, ...(browser ? { browser } : {}) });
+  // Bob knows no search page of this website, so it opens and Bob works there: named by its address, after the browser, or both.
+  for (const [text, read, browser] of [
+    ["Go to boats.example and search for paper boats"],
+    ["Visit boats.example and find cheap paper boats"],
+    ["Open boats.example in Chrome and look for paper boats", undefined, "chrome"],
+    ["Could you launch the Chrome browser and visit boats.example and look for paper boats", "launch the Chrome browser and visit boats.example and look for paper boats", "chrome"],
+    ["Take me to boats.example and search for paper boats"],
+  ] as [string, string?, string?][]) {
+    assert.deepEqual(await ask(text, { fits: 0.1 }), [page(shop, browser), { kind: "operate", target: chrome.id, goal: read ?? text }], text);
+  }
+  // The address of a website Bob knows is that website, which can have a search page of its own.
+  const etsy = "https://www.etsy.com/search?q=paper+boats";
+  assert.deepEqual(await ask("Go to etsy.com and search for paper boats", search), [page(etsy)]);
+  assert.deepEqual(await ask("Open Chrome and go to Etsy and search for paper boats", search), [page(etsy, "chrome")]);
+  for (const verb of ["Launch", "Bring up", "Show me", "Take me to"]) assert.deepEqual(await ask(`${verb} Etsy and search for paper boats`, search), [page(etsy)], verb);
+  assert.deepEqual(await ask("Go to Trello and search for paper boats", search), [page("https://trello.com/"), { kind: "operate", target: chrome.id, goal: "Go to Trello and search for paper boats" }]);
+  assert.deepEqual(await ask("Go to youtube.com and search for paper boats", search), [page("https://www.youtube.com/results?search_query=paper+boats")]);
+  assert.deepEqual(await ask("Go to google.com and search for paper boats", search), [page("https://www.google.com/search?q=paper+boats")]);
+  // A search that names its own place goes there.
+  for (const place of ["Google", "the web"]) {
+    assert.deepEqual(await ask(`Go to boats.example and search ${place} for paper boats`, { fits: 0.1 }), [page(shop), page("https://www.google.com/search?q=paper+boats")], place);
+  }
+  // What comes after it is a job of its own.
+  assert.deepEqual(await ask("Go to boats.example and search for paper boats and then open Notes", { fits: 0.1 }),
+    [page(shop), { kind: "operate", target: chrome.id, goal: "Go to boats.example and search for paper boats" }, { kind: "open", target: "Notes" }]);
+  assert.deepEqual(await ask("Go to Etsy and search for paper boats and open Notes", search), [page(etsy), { kind: "open", target: "Notes" }]);
+  // The same after an app, a folder and the mail. After a change of the volume it is one of the web.
+  for (const text of ["Bring up Notes and look for paper boats", "Show me my downloads folder and look for paper boats", "Check my email and search for paper boats"]) {
+    await assert.rejects(ask(text, { fits: 0.1 }), /the planning model was asked/, text);
+  }
+  assert.deepEqual((await ask("Turn the volume up and search for paper boats", { fits: 0.1 }))!.at(-1), page("https://www.google.com/search?q=paper+boats"));
+  // While the person speaks the rules start no search of the web for it, and none for words that end in an address.
+  assert.equal(await ask("Open Chrome and go to boats.example and search for paper boats", { fits: 0.1 }, { rules: true }), undefined);
+  await assert.rejects(ask("Search for paper boats on boats.example", { fits: 0.1 }), /the planning model was asked/);
+  // The work begins once the person has said what to look for. The website opens before that.
+  for (const [text, target, browser] of [["Go to boats.example and search", shop], ["Open Chrome and go to boats.example and look for", shop, "chrome"], ["Go to Etsy and search for the", "https://www.etsy.com/"]] as [string, string, string?][]) {
+    assert.equal(await ask(text, { fits: 0.1 }, { rules: true }), undefined, text);
+    for (const more of [{ ahead: true }, {}]) assert.deepEqual(await ask(text, { fits: 0.1 }, more), [page(target, browser)], text);
+  }
+});
+
 test("an unfinished command can only bring forward an unambiguous allowed destination", async () => {
   const edit = { name: "TextEdit", id: "com.apple.TextEdit", active: false };
   const apps = [...desktop, edit];

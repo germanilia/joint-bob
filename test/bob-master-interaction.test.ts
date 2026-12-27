@@ -2175,6 +2175,9 @@ test("a control the planner names counts more than the number it gives for it", 
     assert.deepEqual(await decideInteraction(settings, chat, async () => press(label, index)), { kind: "press", index: meant }, label);
   }
   await stuck(decideInteraction(settings, chat, async () => press("Add", 3)), /found no way to do that here/, "Two controls go by “Add”.");
+  // "Click" is a press of a control that offers one, also in a row of actions.
+  const click = { ...press("Room 201", 0), kind: "click" };
+  assert.deepEqual(await decideInteraction(settings, rooms, async () => ({ ...click, then: [{ ...press("Room 204", 1), kind: "click" }] })), { kind: "press", index: 0, then: [{ kind: "press", index: 1 }] });
   // A name that no control offering the action goes by is asked again, and ends a row of actions.
   const prompts: string[] = [];
   assert.deepEqual(await decideInteraction(settings, rooms, async (_config, prompt) => { prompts.push(prompt); return prompts.length === 1 ? press("Room 207", 1) : press("Room 204", 1); }),

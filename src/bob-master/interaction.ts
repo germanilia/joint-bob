@@ -1108,11 +1108,13 @@ const sliding = /^(?:in|de)crement$/;
 const slides = ({ actions, state, more = "" }: Omit<Interaction["controls"][number], "role" | "label">) => actions.includes("increment") && !!state && !Number.isNaN(Number(state)) && /^-?[\d.]+ to -?[\d.]+$/.test(more);
 function slid(answer: unknown, controls: Interaction["controls"]): unknown {
   if (!answer || typeof answer !== "object") return answer;
-  const { kind, index = -1, label, value, then } = answer as { kind?: string; index?: number; label?: string; value?: unknown; then?: unknown };
+  const { kind: said, index = -1, label, value, then } = answer as { kind?: string; index?: number; label?: string; value?: unknown; then?: unknown };
   const rest = Array.isArray(then) ? { then: then.map(next => slid(next, controls)) } : {};
+  // It calls a press a click now and then. Refused twice for that, it ended a request in the middle of a website.
+  const kind = said === "click" && controls[aimed({ kind: "press", index, label }, controls) ?? -1]?.actions.includes("press") ? "press" : said;
   const control = kind === "set" ? controls[aimed({ kind: "increment", index, label }, controls) ?? -1] : undefined;
   const number = control && slides(control) ? /-?\d+(?:\.\d+)?/.exec(String(value))?.[0] : undefined;
-  return { ...answer, ...rest, ...(number ? { kind: Number(number) < Number(control!.state) ? "decrement" : "increment", value: number } : {}) };
+  return { ...answer, ...(kind === said ? {} : { kind }), ...rest, ...(number ? { kind: Number(number) < Number(control!.state) ? "decrement" : "increment", value: number } : {}) };
 }
 
 // A command of the app's own by the name the planning model gives it.

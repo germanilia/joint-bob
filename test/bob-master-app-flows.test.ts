@@ -500,6 +500,8 @@ test("a website opens on its own start page, and its search is a page for the wo
   const etsy = siteSearch("etsy", place, "open etsy and show me blue vases");
   assert.deepEqual([etsy?.app, etsy?.page("blue vases")], ["Etsy", "https://www.etsy.com/search?q=blue+vases"]);
   assert.equal(siteSearch("notes", place, "open notes and show me blue vases"), undefined);
+  // Bob searches Trello in its page: its topic knows no address for the results.
+  assert.equal(siteSearch("trello", place, "open trello and search for blue vases"), undefined);
 });
 
 test("the websites a request names are known in the order it names them", () => {

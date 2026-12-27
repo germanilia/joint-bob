@@ -296,3 +296,9 @@ Evidence: 67 of 69 made-up cases and 9 of 9 real ones were right at 0.22 on 2026
 The field for the name of a new folder, or for a new name of a file, can belong to the app and not to its window, so it is looked for by the keyboard focus (`nameField` in `scripts/bob-master/Interaction.swift`). It goes by the name it holds, and without Return the old name stays. So Return always follows the new name there, and an action that follows on a field is meant for that field, whatever it is called by then (`FollowUp.now`). Such a field comes up to two seconds after the command: the way waits for it once. A step counts as done only when all of its actions were carried out. Do not move files with the shell while a name is open in Finder: it shows an error box.
 
 Evidence: measured in Finder on 2026-12-26 with 154 made-up files. Four tries ended with the right files in a folder called "New Folder With Items", because the field was not listed, then Return was left out, then Return was looked for under the old name · Added 2026-12-26
+
+## r-bmList
+
+A page's field for a place, a product or a name often takes only an entry of the list that opens under it. After entering words in such a field (`AXComboBox`) Bob Master waits for the entries, about a second and a half at most (`words` in `Interaction.swift`), and an entry gets a real click (`clickSuggestion`). A press through Accessibility takes the keyboard out of the field first, and many pages then close the list and take nothing, while the press looks as if it had worked.
+
+Evidence: on 2026-12-27 a flight search in Chrome left its destination empty in three live runs, twice because the entry was pressed or the list not waited for, and Bob Master kept pressing Search. With both changes the results were there after 34 seconds. In the same runs the planning model said "click" for a press in 2 of 10 replays, which Bob Master refused: `slid` in `interaction.ts` reads it as a press · Added 2026-12-27
