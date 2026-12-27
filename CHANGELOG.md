@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.426.0 — 2026-12-27
+
+- **Bob Master learns an app when you ask for it.** Say **Learn this app** or **Learn Keynote**, or choose the app in **Settings → Bob Master → What Bob has learned** and press **Learn**. Bob goes through the app's panels, tabs, menus and settings, remembers what each of them holds, and closes them again. This takes up to two minutes and works in apps Bob Master has never seen.
+- **It knows where things are.** When a request needs something that is out of view, Bob Master goes straight to its panel or tab. It used to open one after the other until it came up. Six everyday jobs in an app made for the test took 18 seconds after learning and 34 before, and one more of them got done. Bob Master also keeps where things are while it works for you, in apps and on websites.
+- **Learning changes nothing of yours.** In an app with documents Bob Master works in a new, empty one of its own and throws it away afterwards. It types nothing, and it presses nothing that sends, deletes, prints, saves or buys. A click anywhere stops it, and so does **Stop**: it closes what it opened and ends.
+- **See and remove it.** **What Bob has learned** also lists where the controls of an app are, one line for each panel, tab or menu.
+
 ## 2.425.1 — 2026-12-27
 
 - **"Go to etsy.com and search for …" stays on that website.** When you gave a website's address, began with "open Chrome and …" or said "take me to …", Bob Master opened the website and then put a Google search in its place. It now searches on the website you named. Where it knows the website's own search, as on Amazon or Wikipedia, the results open at once. On any other website it works in the page. "Search Google for …" still goes to Google. On Trello, Notion, Dropbox and Instagram only the front page opened, and the search was left out: it is made there now.
