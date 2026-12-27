@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.425.0 — 2026-12-27
+
+- **OpenAI on the Control panel.** **Add accounts** offers OpenAI beside AWS. Paste an admin key of your organization or choose one from Secrets. The board shows what OpenAI billed by model, by kind of token and by project, today included, what it costs right now, and where the month is heading. It stands beside your AWS accounts, all together or each alone. Alerts, reports, the AI and Bob cover it too: costs that jump, new keys and admin keys, people and rights that are added, protection that is switched off, failed sign-ins, and a model nobody used before. Reading all this costs nothing at OpenAI.
+- **A kill switch for each account.** Set it up in the account's settings: for AWS it deletes all IAM users, for OpenAI it revokes all API keys, and you name who stays. **Kill switch…** beside the account shows who would go and who stays before anything happens, and works only after you type the account's name. It locks everybody out first and deletes after that, shows how far it is, and says what is left and why. Everyone who gets the account's alerts hears how it ended. Only a person can use it: no alert, no schedule and not Bob. Roles, people who sign in through IAM Identity Center and the root user are not IAM users, so they stay.
+- Alerts about the whole board say “Costs jumped to…”, since it can hold more than AWS now.
+- An OpenAI admin key in Secrets is not marked as “Not attached”: the Control panel uses it as it is, and no agent needs it.
+
 ## 2.424.1 — 2026-12-27
 
 - **Done works wherever sign-in ends.** After you signed in to a website for the agent, Done could refuse with “Return to the sign-in website” because the site had sent you on to another address, as Salesforce does after its sign-in. Done now hands the browser back to the agent from whatever page is open, as long as no sign-in form or check is left on it and the page has finished loading.
