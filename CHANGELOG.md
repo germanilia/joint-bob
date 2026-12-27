@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.422.1 — 2026-12-27
+
+- **No long freeze while usage is counted.** Counting the cost of a long conversation saved all of its requests at once. On a Mac short of memory, a conversation with about 10,800 requests stopped the app for 15 seconds. They are saved 200 at a time now, and the app keeps answering in between.
+
 ## 2.422.0 — 2026-12-27
 
 - **Ask Bob about anything on the Control panel.** Bob's hat stands beside every alert, anomaly, event, resource, account, service and report, and in the heading of every panel. It opens his chat about that one thing, in its project. He knows what the page knows about it, and the page makes room for his window. Ask what it means and he explains it. Say “fix it”, “look into this” or “close that port”, and he starts a conversation in the project that has the AWS keys of that account, looks first, and changes only what you asked for. After his advice, “yes, do it” is enough.
