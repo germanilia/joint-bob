@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.425.1 — 2026-12-27
+
+- **"Go to etsy.com and search for …" stays on that website.** When you gave a website's address, began with "open Chrome and …" or said "take me to …", Bob Master opened the website and then put a Google search in its place. It now searches on the website you named. Where it knows the website's own search, as on Amazon or Wikipedia, the results open at once. On any other website it works in the page. "Search Google for …" still goes to Google. On Trello, Notion, Dropbox and Instagram only the front page opened, and the search was left out: it is made there now.
+- **The same after an app, a folder or your email.** "Show me Notes and look for …" and "open my downloads folder and search for …" search there now, and not on Google.
+- **Fields with a list of their own.** A field for a city or an airport often takes only an entry of the list that opens under it. Bob Master now waits for that list and clicks the entry, as you would. Before, a flight search stayed without its destination, and Bob pressed Search again and again.
+- **Fewer dead ends on websites.** When the model called a press a click, Bob asked it again and gave up after the third time. It does the press now, which also saves a second or two each time.
+
 ## 2.425.0 — 2026-12-27
 
 - **OpenAI on the Control panel.** **Add accounts** offers OpenAI beside AWS. Paste an admin key of your organization or choose one from Secrets. The board shows what OpenAI billed by model, by kind of token and by project, today included, what it costs right now, and where the month is heading. It stands beside your AWS accounts, all together or each alone. Alerts, reports, the AI and Bob cover it too: costs that jump, new keys and admin keys, people and rights that are added, protection that is switched off, failed sign-ins, and a model nobody used before. Reading all this costs nothing at OpenAI.
