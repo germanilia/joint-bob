@@ -142,8 +142,11 @@ async function run(result) {
 
 /** Opens Bob's chat with these words in its box, ready to send. */
 export function openBobChat(text) {
-  // On a computer his window floats over the page; on a phone his chat is a page.
-  if (!document.body.classList.contains("bob-desk")) setMobileView("control");
+  // On a computer his window floats over the page; on a phone his chat is a page, which an open dialog would cover.
+  if (!document.body.classList.contains("bob-desk")) {
+    for (const dialog of document.querySelectorAll("dialog:modal")) dialog.close();
+    setMobileView("control");
+  }
   window.dispatchEvent(new CustomEvent("bob-chat-wanted"));
   const input = document.querySelector("#controlChatInput");
   input.value = text;

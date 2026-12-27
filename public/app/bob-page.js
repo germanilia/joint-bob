@@ -128,7 +128,8 @@ function openChat(open) {
   if (chatOpen === open) return;
   chatOpen = open;
   applyFolds();
-  if (open && !isControlCenterOpen()) window.dispatchEvent(new CustomEvent("bob-chat-opened"));
+  // In the control center he stays with the board's project; a project's Control panel lies over it.
+  if (open && (!isControlCenterOpen() || body.classList.contains("aws-costs-page"))) window.dispatchEvent(new CustomEvent("bob-chat-opened"));
 }
 chatFold.addEventListener("click", () => openChat(false));
 elements.controlChat.addEventListener("keydown", (event) => {
@@ -156,7 +157,11 @@ chatFold.before(wholePage);
 // Bob's button floats too: it is the app's one way to him, on every page and on the phone.
 const fab = elements.openControlCenterButton;
 fab.addEventListener("click", (event) => {
-  if (!body.classList.contains("bob-desk")) return;
+  if (!body.classList.contains("bob-desk")) {
+    // On a phone it opens his page, which an open dialog would cover.
+    for (const dialog of BOB_DIALOGS) dialog.close();
+    return;
+  }
   event.stopImmediatePropagation();
   openChat(true);
   elements.controlChatInput.focus();
@@ -425,8 +430,8 @@ fab.addEventListener("click", () => {
 let onHisPage = false;
 let openBefore = false;
 function syncBobChatPage() {
-  // Costs opens over his page, so there he is a window like on every other page.
-  const on = !body.classList.contains("focus-ui") && !body.classList.contains("costs-page") && body.classList.contains("view-control") && !body.classList.contains("team-context-active") && currentControlView() === "live";
+  // Costs and a project's Control panel open over his page, so there he is a window like on every other page.
+  const on = !body.classList.contains("focus-ui") && !body.matches(".costs-page, .aws-costs-page") && body.classList.contains("view-control") && !body.classList.contains("team-context-active") && currentControlView() === "live";
   body.classList.toggle("bob-chat-page", on);
   // The control center may pass through his page on its way to another view: the window comes back as it was.
   if (on && !onHisPage) { openBefore = chatOpen; chatOpen = true; }
@@ -440,3 +445,4 @@ window.addEventListener("control-center-activated", syncBobChatPage);
 window.addEventListener("app-view-changed", syncBobChatPage);
 window.addEventListener("team-context-changed", syncBobChatPage);
 window.addEventListener("workspace-places-changed", syncBobChatPage);
+window.addEventListener("aws-costs-page", syncBobChatPage);

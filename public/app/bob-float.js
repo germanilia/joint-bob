@@ -30,13 +30,24 @@ export function initFloatingChat({ chat }) {
     const rect = chat.getBoundingClientRect();
     return { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
   };
-  const saveBox = () => localStorage.setItem(BOX_KEY, JSON.stringify(currentBox()));
+  /** The room the window takes while it keeps to the right side of the screen. A page can leave it free, as the Control panel does. */
+  function tellRoom() {
+    const room = floating() && chat.offsetLeft > innerWidth * 0.6 ? `${innerWidth - chat.offsetLeft}px` : "0px";
+    if (body.style.getPropertyValue("--bob-room") === room) return;
+    window.dispatchEvent(new CustomEvent("bob-room-changes"));
+    body.style.setProperty("--bob-room", room);
+  }
+  function saveBox() {
+    localStorage.setItem(BOX_KEY, JSON.stringify(currentBox()));
+    tellRoom();
+  }
 
   /** Opening: where it was left, else at the bottom right, over his button; closing clears the window's own sizes. */
   function sync() {
     if (!floating()) {
       placed = false;
       for (const property of ["width", "height", "left", "top"]) chat.style.removeProperty(property);
+      tellRoom();
       return;
     }
     if (placed) return;
@@ -44,6 +55,7 @@ export function initFloatingChat({ chat }) {
     const saved = parse(localStorage.getItem(BOX_KEY));
     const h = saved?.h ?? DEFAULT_BOX.h;
     setBox({ x: saved?.x ?? innerWidth - DEFAULT_BOX.w - 24, y: saved?.y ?? innerHeight - h - 24, w: saved?.w ?? DEFAULT_BOX.w, h });
+    tellRoom();
   }
 
   chat.querySelector(".control-chat-head").addEventListener("pointerdown", (event) => {
@@ -70,6 +82,10 @@ export function initFloatingChat({ chat }) {
     resizing = setTimeout(() => { if (floating()) saveBox(); }, 300);
   }).observe(chat);
 
-  window.addEventListener("resize", () => { if (floating() && placed) setBox(currentBox()); });
+  window.addEventListener("resize", () => {
+    if (!floating() || !placed) return;
+    setBox(currentBox());
+    tellRoom();
+  });
   return { sync };
 }

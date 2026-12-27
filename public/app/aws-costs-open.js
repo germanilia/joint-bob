@@ -2,13 +2,13 @@
 import { toast } from "./shell.js";
 import { state } from "./state.js";
 
-/** Opens the page, on a view when one is asked for. It is loaded when it is first wanted. */
-export async function openProjectCosts(projectId, tab = null) {
+/** Opens the page, on a view and at a place in it when they are asked for. It is loaded when it is first wanted. */
+export async function openProjectCosts(projectId, tab = null, place = null) {
   try {
     const project = state.projects.find(({ id }) => id === projectId);
     if (!project) throw new Error("This project is not on this machine");
     const { openAwsCosts } = await import("./aws-costs.js");
-    await openAwsCosts(project, tab);
+    await openAwsCosts(project, tab, place);
   } catch (error) { toast.error(error.message); }
 }
 

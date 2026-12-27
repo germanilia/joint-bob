@@ -17,11 +17,12 @@ import { harnessFromMessage } from "../control-center/harness-override.js";
 import { listHarnesses } from "../harnesses.js";
 import { listDiscoveredHarnesses } from "../harnesses/registry.js";
 import { bobWantsAutoRespond } from "../control-center/auto-respond.js";
-import { chooseConversation, decideForBob, needsAgentDecision, type BobDecision, type BobProjectOption } from "../control-center/decisions.js";
+import { chooseConversation, decideForBob, needsAgentDecision, type AskChoices, type BobDecision, type BobProjectOption } from "../control-center/decisions.js";
 import { handleBobMoveRequest } from "../control-center/moves-bob.js";
 import { getClusterNode } from "../cluster.js";
 import { storedSecretEnvironment } from "../secrets.js";
 import type { ProjectRecord } from "../types.js";
+import { aboutBrief, aboutFacts, aboutFiles, aboutInstructions, aboutMessage, saidAbout, SURE_ABOUT, usableKeys, wishAbout, type BobAbout } from "./bob-about.js";
 import { loadBoard } from "./control-center-board.js";
 import { saveBobAttachments, startBobConversation, titleOf, type BobAttachments } from "./control-center-start.js";
 import { promptTextWithAttachments } from "./chat.js";
@@ -99,11 +100,14 @@ function viaText(reason: string | null, decision: BobDecision | null, projectNam
   return reason === "low-confidence" ? `Decision model ${sure} is under the threshold, so Bob's agent decided` : `Decision model ${sure}${where} · ${decision.kind} · ${decision.size}`;
 }
 
+/** What Bob's agent is told about the item of a page that a message is about (bob-about.ts). */
+interface AboutText { facts: string; instructions: string }
+
 /**
  * Bob's own agent answers from what is running and each project's recent work; with a project in view it can also read that
  * project's files. What the person attached is saved in the project and named in the question, with read-only tools to open it.
  */
-export async function answerWithAgent(args: { message: string; attachments: BobAttachments; recentChat: string[]; project: ProjectRecord | undefined; projectChosen: boolean; projects: ProjectRecord[]; options: BobProjectOption[]; settings: BobSettings; session: AuthSession; turn: BobTurn }): Promise<{ text: string; via: string[]; actions: BobAction[] }> {
+export async function answerWithAgent(args: { message: string; attachments: BobAttachments; recentChat: string[]; project: ProjectRecord | undefined; projectChosen: boolean; projects: ProjectRecord[]; options: BobProjectOption[]; settings: BobSettings; session: AuthSession; turn: BobTurn; about?: AboutText }): Promise<{ text: string; via: string[]; actions: BobAction[] }> {
   const [{ cards }, db] = await Promise.all([loadBoard(args.session), bobDatabase()]);
   if (!args.project) return { text: "There are no projects yet, so there is nothing for me to look at.", via: [], actions: [] };
   const [contributed, liveStatus, machines, local] = await Promise.all([
@@ -141,9 +145,9 @@ export async function answerWithAgent(args: { message: string; attachments: BobA
     projectId: project.id,
     cwd: project.path,
     question: args.message,
-    material: bobMaterial({ message, recentChat: args.recentChat, context: fullContext, contributed: contributed.text }),
+    material: bobMaterial({ message, recentChat: args.recentChat, context: fullContext, contributed: args.about ? `${args.about.facts}\n\n${contributed.text}` : contributed.text }),
     images: args.attachments.images.map(({ mimeType, data }) => ({ type: "image" as const, mimeType, data })),
-    instructions: `${BOB_INSTRUCTIONS}\nWhen you identify a conversation for the user to open, include its exact [[conversation:N]] token from the accessible conversation list below in your reply. The app turns it into a clickable conversation card. Do not say cards are unavailable. Never invent tokens. If several conversations fit, offer their tokens and let the user choose. Offer at most 12 choices. Listing a conversation does not start or resume it.`,
+    instructions: `${BOB_INSTRUCTIONS}\n${args.about ? `${args.about.instructions}\n` : ""}When you identify a conversation for the user to open, include its exact [[conversation:N]] token from the accessible conversation list below in your reply. The app turns it into a clickable conversation card. Do not say cards are unavailable. Never invent tokens. If several conversations fit, offer their tokens and let the user choose. Offer at most 12 choices. Listing a conversation does not start or resume it.`,
     readOnlyTools: true,
   });
   return { ...bobConversationLinks(answer, conversations), via: contributed.via };
@@ -162,6 +166,8 @@ export function jointBobSource(projects: ProjectRecord[]): ProjectRecord | undef
 interface TaskRun {
   session: AuthSession; settings: BobSettings; project: ProjectRecord; message: string; attachments: BobAttachments; recentChat: string[];
   model: Awaited<ReturnType<typeof bobDecisionModel>>; decision: BobDecision; via: string; turn: BobTurn;
+  /** What a conversation about an item of a page is called and told, and the keys it gets. */
+  about?: { title: string; brief: string; secretAccountIds: string[] };
 }
 
 /**
@@ -181,9 +187,9 @@ async function runTask(task: TaskRun): Promise<{ text: string; via: string; star
   if (continued && "text" in continued) return { text: continued.text, via: task.via, started: true, sessionId: null };
   const skipped = continued && "skipped" in continued ? ` ${continued.skipped}` : "";
   // What Bob knows about how the person works goes into the brief, the way they would write it themselves.
-  const known = await collectBobContext(task.turn);
-  const brief = known.text ? `${message}\n\n---\nNotes about how I work, kept by my assistant:\n${known.text}` : message;
-  const started = await startBobConversation({ session, settings, project, title: titleOf(message), brief, harnessId, autoRespond: bobWantsAutoRespond(settings, task.decision), attachments: task.attachments });
+  const known = await collectBobContext(task.turn), asked = task.about?.brief ?? message;
+  const brief = known.text ? `${asked}\n\n---\nNotes about how I work, kept by my assistant:\n${known.text}` : asked;
+  const started = await startBobConversation({ session, settings, project, title: titleOf(task.about?.title ?? message), brief, harnessId, autoRespond: bobWantsAutoRespond(settings, task.decision), attachments: task.attachments, secretAccountIds: task.about?.secretAccountIds });
   return {
     text: `Started in ${project.name}. It is on the board now; I'll show what it is doing there.${started.autoRespondNote}${skipped}`,
     via: [task.via, ...known.via].join(" · "), started: true, sessionId: started.sessionId,
@@ -249,7 +255,7 @@ export async function handleBobMessage(session: AuthSession, input: BobMessageIn
   }
 }
 
-type BobMessageInput = { message: string; projectId?: string; answerOnly?: boolean; images?: BobAttachments["images"]; files?: BobAttachments["files"]; appearance?: AppearanceContext; screen?: string; spoken?: boolean };
+type BobMessageInput = { message: string; projectId?: string; answerOnly?: boolean; images?: BobAttachments["images"]; files?: BobAttachments["files"]; appearance?: AppearanceContext; screen?: string; spoken?: boolean; about?: BobAbout };
 
 /** Messages Bob is answering right now, so a page opened or reloaded meanwhile can still say he is working on them. */
 interface BobWork { id: string; text: string; startedAt: number }
@@ -258,11 +264,15 @@ export function bobWorking(accountId: string): BobWork[] {
   return [...(workingByAccount.get(accountId)?.values() ?? [])];
 }
 
+const namesOf = ({ images, files }: BobAttachments): string[] => [...images, ...files].map((attachment) => attachment.name);
+/** A message as the chat shows it, with the names of what came with it. */
+const withAttached = (message: string, attachments: BobAttachments): string => namesOf(attachments).length ? `${message}\n\nAttached: ${namesOf(attachments).join(", ")}` : message;
+
 async function answerBobMessage(session: AuthSession, input: BobMessageInput): Promise<BobReply> {
   const db = await bobDatabase();
   // Attachments reach the agent that reads the message: Bob's when he answers, or the conversation he starts or continues.
   const attachments: BobAttachments = { images: input.images ?? [], files: input.files ?? [] };
-  const attachedNames = [...attachments.images, ...attachments.files].map((attachment) => attachment.name);
+  const attachedNames = namesOf(attachments);
   // Talking to Bob, from the chat or from Telegram, is also how he learns who to tell about things that happen later.
   rememberBobAccount(db, actingAccountFromSession(session));
   const settings = readBobSettings(db, session.accountId);
@@ -282,6 +292,7 @@ async function answerBobMessage(session: AuthSession, input: BobMessageInput): P
     : model
       ? (state: string, questions: Record<string, import("../classifiers/typesafe.js").SystemOneQuestion>) => askSystemOneChoices(model.target, state, questions, model.apiKey)
       : null;
+  if (input.about && chosen) return answerAbout({ db, session, settings, input, about: input.about, attachments, recentChat: recent, projects, project: chosen, ask: askDecision });
   const decisionBudget = hasConfiguredDecision ? 3_500 : (model?.target.stateCharacters ?? 3_500);
   // "Move my running jobs to the homeserver" is about machines, not a project or a task: it never reaches the decision below.
   const moves = input.answerOnly ? null : await handleBobMoveRequest({ session, message: input.message, recentChat: aware, settings, projects, model });
@@ -296,8 +307,7 @@ async function answerBobMessage(session: AuthSession, input: BobMessageInput): P
   }
   const sure = needsAgentDecision(decision, settings.threshold) ? null : decision;
   const project = chosen ?? projects.find((candidate) => candidate.id === sure?.projectId);
-  const shown = attachedNames.length ? `${input.message}\n\nAttached: ${attachedNames.join(", ")}` : input.message;
-  const user = appendBobMessage(db, session.accountId, { role: "user", text: shown, projectId: project?.id ?? null, projectName: project?.name ?? null });
+  const user = appendBobMessage(db, session.accountId, { role: "user", text: withAttached(input.message, attachments), projectId: project?.id ?? null, projectName: project?.name ?? null });
 
   // Decision model picks a matching built-in or learned Joint Bob UI flow first when the user is on screen.
   if (!input.answerOnly && input.screen && !attachedNames.length) {
@@ -358,14 +368,54 @@ async function answerBobMessage(session: AuthSession, input: BobMessageInput): P
   }
 
   const reason = !askDecision ? "no-decision-model" : !decision ? "no-answer" : sure ? sure.kind : "low-confidence";
+  return answerInWords({ db, session, settings, input, attachments, recentChat: recent, projects, project, options, turn, user, via: viaText(reason, decision, project?.name ?? null) });
+}
+
+interface AboutRun {
+  db: DatabaseSync; session: AuthSession; settings: BobSettings; input: BobMessageInput; about: BobAbout; attachments: BobAttachments; recentChat: string[];
+  projects: ProjectRecord[]; project: ProjectRecord; ask: AskChoices | null;
+}
+
+/** A message about an item of a page (bob-about.ts): Bob explains the item, starts a conversation that works on it, or has the page open what tells about it, with what should be different. */
+async function answerAbout({ db, session, settings, input, about, attachments, recentChat, projects, project, ask }: AboutRun): Promise<BobReply> {
+  const message = aboutMessage(about, input.message), place = { projectId: project.id, projectName: project.name }, options = await projectOptions(projects, session);
+  const turn: BobTurn = { session, message, recentChat, project: { id: project.id, name: project.name }, options, settings };
+  const user = appendBobMessage(db, session.accountId, { role: "user", text: withAttached(message, attachments), ...place });
+  const wanted = ask && !input.answerOnly ? await wishAbout(ask, about, input.message, recentChat) : null, percent = wanted && Math.round(wanted.confidence * 100);
+  const wish = wanted && wanted.confidence >= SURE_ABOUT ? wanted.wish : null;
+  const via = !wanted ? viaText(ask ? "no-answer" : "no-decision-model", null, null) : wish ? `Decision model ${percent}% · ${project.name} · ${wish}` : `Decision model ${percent}% is not sure enough, so Bob's agent answered`;
+  if (wish === "tune") {
+    const reply = appendBobMessage(db, session.accountId, { role: "bob", text: `I opened ${about.tune} with your words in it. Check it and save it.`, via, ...place });
+    notifyBobExchange(turn, reply.text);
+    return { action: "answer", user, reply, projectId: project.id, screen: { tune: input.message } };
+  }
+  if (wish !== "work") return answerInWords({ db, session, settings, input, attachments, recentChat, projects, project, options, turn, user, via, about: { facts: aboutFacts(about), instructions: aboutInstructions(about, ask !== null) } });
+  const keys = await usableKeys(about, project.id), said = saidAbout(about, recentChat), title = `${input.message.split("\n")[0].slice(0, 40)}: ${about.title}`;
+  // It works with the keys of an AWS account, so its questions are for the person and not for the responder.
+  const decision: BobDecision = { kind: "task", size: "long", projectId: project.id, autoRespond: false, confidence: 1, kindConfidence: 1, team: false, teamConfidence: 1 };
+  const done = await runTask({ session, settings, project, message: input.message, attachments: { ...attachments, files: [...aboutFiles(about, said), ...attachments.files] }, recentChat, model: null, decision, via, turn, about: { title, brief: aboutBrief(input.message, about, keys, said), secretAccountIds: keys.map(({ id }) => id) } });
+  const access = !done.started ? "" : keys.length ? ` It has the AWS keys ${keys.map(({ label }) => `“${label}”`).join(" and ")}.` : " It has no AWS key, because none for this can be used on this machine.";
+  const actions: BobAction[] = done.sessionId ? [{ id: "open", label: "Open", style: "primary", data: { open: { projectId: project.id, conversationId: done.sessionId, title: titleOf(title) } } }] : [];
+  const reply = appendBobMessage(db, session.accountId, { role: "bob", text: `${done.text}${access}`, via: done.via, actions, ...place });
+  if (done.started) notifyBobExchange(turn, reply.text);
+  return { action: done.started ? "started" : "answer", user, reply, projectId: project.id, sessionId: done.sessionId };
+}
+
+interface WordsRun {
+  db: DatabaseSync; session: AuthSession; settings: BobSettings; input: BobMessageInput; attachments: BobAttachments; recentChat: string[]; projects: ProjectRecord[]; project: ProjectRecord | undefined;
+  options: BobProjectOption[]; turn: BobTurn; user: BobMessage; /** Who decided that he answers. */ via: string; about?: AboutText;
+}
+
+/** Bob's agent answers. When its model is missing or fails, the chat says so. */
+async function answerInWords({ db, session, settings, input, attachments, recentChat, projects, project, options, turn, user, via: decidedBy, about }: WordsRun): Promise<BobReply> {
   const answerProject = project ?? projects[0];
   const notes = [
-    ...(input.screen ? [`On my screen now: ${input.screen}. "This" and "here" mean that.`] : []),
+    ...(input.screen && !about ? [`On my screen now: ${input.screen}. "This" and "here" mean that.`] : []),
     ...(input.spoken ? ["I am talking with you by voice: answer in one to three short sentences, as you would say them, with no lists, code or headings."] : []),
   ];
   try {
-    const answered = await answerWithAgent({ message: notes.length ? `${input.message}\n\n(${notes.join(" ")})` : input.message, attachments, recentChat: recent, project: answerProject, projectChosen: Boolean(project), projects, options, settings, session, turn });
-    const via = [viaText(reason, decision, project?.name ?? null), ...answered.via].join(" · ");
+    const answered = await answerWithAgent({ message: notes.length ? `${input.message}\n\n(${notes.join(" ")})` : input.message, attachments, recentChat, project: answerProject, projectChosen: Boolean(project), projects, options, settings, session, turn, about });
+    const via = [decidedBy, ...answered.via].join(" · ");
     const reply = appendBobMessage(db, session.accountId, { role: "bob", text: answered.text || "I have nothing to add.", actions: answered.actions, via, projectId: project?.id ?? null, projectName: project?.name ?? null });
     notifyBobExchange(turn, reply.text);
     return { action: "answer", user, reply, projectId: project?.id ?? null };

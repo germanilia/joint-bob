@@ -216,6 +216,18 @@ test("the AI answers questions and puts words into the form of a schedule or an 
   assert.deepEqual([failed.status, failed.body.error], [502, "The model is not available"]);
 });
 
+test("words change an alert as it is now, and what it leaves out is saved with it", async () => {
+  const { id, ...rule } = settings.rules.find(({ condition }: any) => condition.kind === "suspicion"), draft = (more: object) => ask({ action: "draft", what: "rule", rule, timezone: TIMEZONE, ...more });
+  const { body: changed } = await draft({ words: "not for the bastion", issue: "The bastion was used at night" });
+  assert.deepEqual(changed, { ...rule, condition: { ...rule.condition, except: ["bastion"] } }, "everything else stays as it was");
+  assert.equal((await draft({ words: "not for this", issue: "please fail" })).status, 502, "the AI is told what “this” is");
+  const saveAs = (condition: object) => save({ rules: settings.rules.map((item: any) => item.id === id ? { ...item, condition } : item) });
+  assert.equal((await saveAs(changed.condition)).status, 200);
+  assert.deepEqual((await board()).settings.rules.find((item: any) => item.id === id), { id, ...changed });
+  assert.equal((await saveAs({ ...rule.condition, except: ["a"] })).status, 400, "one letter would leave out nearly everything");
+  assert.equal((await save()).status, 200);
+});
+
 test("a report is made, opens as a page that runs nothing, downloads as a table and can be deleted", async () => {
   const content = { name: "Costs of the team", accounts: [], period: "last-7-days", sections: ["summary", "forecast", "trend", "services", "regions", "accounts", "anomalies", "changes", "resources", "idle", "alerts"] };
   await done({ action: "create-report", content });

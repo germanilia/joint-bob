@@ -5,6 +5,7 @@ import { select } from "./automation-trigger.js";
 import { createActivity } from "./aws-costs-activity.js";
 import { createAlerts } from "./aws-costs-alerts.js";
 import { createAnomalies } from "./aws-costs-anomalies.js";
+import { itemTools } from "./aws-costs-bob.js";
 import { createBreakdown } from "./aws-costs-breakdown.js";
 import { localTimezone } from "./aws-costs-fields.js";
 import { count, counting, countOn, drawn, el, nameAccounts, nothing, PERIODS, refill, roughly, SOURCE_NAMES, whyNot } from "./aws-costs-format.js";
@@ -206,21 +207,21 @@ function statusWords(costs) {
   return ["Read ", counting("ago", Math.max(...read)), settings.enabled && next.length ? "." : ". Paused.", ...(settings.enabled && next.length ? working.check ? [" Reading again…"] : [" Next ", counting("soon", Math.min(...next)), "."] : [])];
 }
 
-const notice = (state, words, ...rest) => el("div", { className: "aws-notice", attrs: { "data-state": state } }, stateIcon(state), el("div", {}, words, ...rest));
+const notice = (state, words, tools) => el("div", { className: "aws-notice", attrs: { "data-state": state } }, stateIcon(state), el("div", {}, words), tools);
 
 /** What is wrong with the reading of one account. `whose` begins the sentence when there are several. */
-function accountNotice({ id, check: last, sources, enabled }, whose, canChange) {
-  const failed = Object.entries(sources).filter(([, source]) => source.error);
-  if (last?.error) return [notice("critical", `${whose}AWS could not be read: ${last.error} `, canChange && makeButton("Change the access", "aws-fix-access", () => void show("settings", id), "aws-link"))];
-  if (failed.length) return [notice("warning", el("details", {}, el("summary", { testid: "aws-not-read" }, `${whose}${count(failed.length, "part")} could not be read; everything else is here`), el("ul", {}, failed.map(([source, { error }]) => el("li", {}, el("b", {}, SOURCE_NAMES[source]), `: ${error}`)))))];
+function accountNotice(ctx, account, whose) {
+  const { id, name, check: last, sources, enabled } = account, failed = Object.entries(sources).filter(([, source]) => source.error), tools = (title) => itemTools(ctx, { title, accounts: [id], about: () => account });
+  if (last?.error) return [notice("critical", [`${whose}AWS could not be read: ${last.error} `, ctx.canChange() && makeButton("Change the access", "aws-fix-access", () => void show("settings", id), "aws-link")], tools(`why the AWS account “${name}” could not be read`))];
+  if (failed.length) return [notice("warning", el("details", {}, el("summary", { testid: "aws-not-read" }, `${whose}${count(failed.length, "part")} could not be read; everything else is here`), el("ul", {}, failed.map(([source, { error }]) => el("li", {}, el("b", {}, SOURCE_NAMES[source]), `: ${error}`)))), tools(`what could not be read of the AWS account “${name}”`))];
   return last || !enabled ? [] : [notice("info", `${whose}The first reading looks everywhere, so it takes up to a minute.`)];
 }
 
 function noticesOf({ problem, costs, canChange, ctx }) {
   const list = problem ? [notice("critical", `The costs could not be read: ${problem}`)] : [];
   if (!costs) return list;
-  if (!costs.settings.enabled) list.push(notice("info", "These costs are paused: nothing new is read. ", canChange && makeButton("Go on", "aws-resume", () => void ctx.save(() => ({ enabled: true })), "aws-link")));
-  return [...list, ...shownAccounts(costs).flatMap((account) => accountNotice(account, costs.accounts.length > 1 ? `${account.name}: ` : "", canChange))];
+  if (!costs.settings.enabled) list.push(notice("info", ["These costs are paused: nothing new is read. ", canChange && makeButton("Go on", "aws-resume", () => void ctx.save(() => ({ enabled: true })), "aws-link")]));
+  return [...list, ...shownAccounts(costs).flatMap((account) => accountNotice(ctx, account, costs.accounts.length > 1 ? `${account.name}: ` : ""))];
 }
 
 /** Which of several accounts the page is about: all of them, or those that are pressed. */
@@ -267,7 +268,7 @@ function blank() {
 }
 
 function draw() {
-  const { costs, canChange, project, problem, tab } = view, setUp = costs !== null, next = !setUp ? "start" : tab === "settings" && !canChange ? "overview" : tab;
+  const { costs, canChange, problem, tab } = view, setUp = costs !== null, next = !setUp ? "start" : tab === "settings" && !canChange ? "overview" : tab;
   drawMachines(!setUp && canChange);
   if (setUp) nameAccounts(costs.accounts);
   status.replaceChildren(...(setUp ? statusWords(costs) : []));
@@ -304,7 +305,7 @@ async function show(id, wanted = null) {
   drawFilter(mine, id);
   toolbar.hidden = !tab.usesPeriod && !tab.tools.length;
   periods.hidden = !tab.usesPeriod;
-  tools.replaceChildren(...tab.tools);
+  tools.replaceChildren(...tab.tools.flat().filter(Boolean));
   if (content.firstElementChild !== tab.element) {
     content.replaceChildren(tab.element);
     content.parentElement.scrollTop = 0;
@@ -361,12 +362,11 @@ function choose(id) {
 }
 machines.addEventListener("change", () => void choose(machines.value));
 
-/** Opens a project's AWS costs, on a view when one is asked for. */
-export async function openAwsCosts(project, tab = null) {
+/** Opens a project's AWS costs, on a view and at a place in it when they are asked for. */
+export async function openAwsCosts(project, tab = null, place = null) {
   const before = view, kept = views.get(project.id), known = kept?.person === state.accountId;
   view = known ? Object.assign(kept, { project, shown: null }) : viewOf(project, [], null, "overview");
   if (tab && tabs.has(tab)) view.tab = tab;
-  window.dispatchEvent(new CustomEvent("bob-project-context", { detail: { projectId: project.id } }));
   showPage();
   window.dispatchEvent(new CustomEvent("aws-costs-page", { detail: project.id }));
   title.textContent = project.name;
@@ -377,9 +377,13 @@ export async function openAwsCosts(project, tab = null) {
   if (known) {
     draw();
     await refresh(view);
-    return;
-  }
-  const mine = view;
+  } else await openFirst(view);
+  // Meanwhile another project can have been opened, and these costs can be gone.
+  if (place && view.project === project && view.costs) await show(tab, place);
+}
+
+/** Finds the machine that a project's costs are on. */
+async function openFirst(mine) {
   runsOn.hidden = true;
   try { await readMachines(mine); } catch (error) { if (mine === view) { view = null; dialog.close(); } throw error; }
   if (mine !== view) return;

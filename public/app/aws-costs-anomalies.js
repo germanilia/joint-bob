@@ -1,5 +1,6 @@
 // Everything unusual about a project's AWS account: costs and use that are not what they were, and what looks suspicious in
 // what people and programs did there, the latest first.
+import { headTools } from "./aws-costs-bob.js";
 import { accountWords, count, createPager, el, moment, nothing, refill } from "./aws-costs-format.js";
 import { allFound, anomalyItem, suspicionItem } from "./aws-costs-panels.js";
 import { segmented } from "./automation-trigger.js";
@@ -10,9 +11,9 @@ const ABOUT_USE = new Set(["new", "gpu", "usage"]);
 const isAbout = { all: () => true, cost: ({ anomaly, suspicion }) => Boolean(anomaly) || ABOUT_USE.has(suspicion.kind), security: ({ suspicion }) => Boolean(suspicion) && !ABOUT_USE.has(suspicion.kind) };
 
 /** Why it is told, what the AI makes of it, and what happened. */
-function inFull(suspicion) {
+function inFull(ctx, suspicion) {
   const { text, explanation, events, count: all } = suspicion;
-  return suspicionItem(suspicion, [text, explanation && `The AI: ${explanation}`, events.length > 0 && el("details", { className: "aws-happened" }, el("summary", {}, all > events.length ? `The last ${events.length} of ${all} events` : count(all, "event")),
+  return suspicionItem(ctx, suspicion, [text, explanation && `The AI: ${explanation}`, events.length > 0 && el("details", { className: "aws-happened" }, el("summary", {}, all > events.length ? `The last ${events.length} of ${all} events` : count(all, "event")),
     el("ul", {}, events.map((event) => el("li", {}, el("time", {}, moment(event.at)), " ", el("span", { dir: "auto" }, event.text)))))]);
 }
 
@@ -36,11 +37,13 @@ const looked = () => el("details", { className: "aws-looked" }, el("summary", { 
 export function createAnomalies(ctx) {
   const list = el("ul", { className: "aws-events", testid: "aws-found" }), none = nothing(""), off = el("p", { className: "aws-note", testid: "aws-security-off" }), late = el("p", { className: "aws-note", testid: "aws-security-delay" });
   const toSettings = (account) => ctx.open("settings", account);
-  const pager = createPager(20, "aws-found-pager", (items) => refill(list, items.map(({ anomaly, suspicion }) => anomaly ? anomalyItem(anomaly) : inFull(suspicion))));
+  const pager = createPager(20, "aws-found-pager", (items) => refill(list, items.map(({ anomaly, suspicion }) => anomaly ? anomalyItem(ctx, anomaly) : inFull(ctx, suspicion))));
   const only = segmented("aws-found-only", [["all", "Everything"], ["cost", "Costs and use"], ["security", "Security"]], () => { pager.first(); update(); });
 
+  const found = () => allFound(ctx.costs()).filter(isAbout[only.value()]), bob = headTools(ctx, { title: "the list of anomalies", accounts: [], about: () => found().slice(0, 20) });
+
   function update() {
-    const costs = ctx.costs(), items = allFound(costs).filter(isAbout[only.value()]), { watched, off: ignored } = lookedAt(costs), several = costs.accounts.length > 1;
+    const costs = ctx.costs(), items = found(), { watched, off: ignored } = lookedAt(costs), several = costs.accounts.length > 1;
     refill(off, ignored.length ? [`The look for suspicious activity is switched off${several ? ` for ${accountWords(ignored.map(({ id }) => id))}` : ""}. `, ctx.canChange() ? makeButton("Switch it on in Settings", "aws-security-settings", () => toSettings(ignored[0].id), "aws-link") : ""] : []);
     off.hidden = !ignored.length;
     refill(late, watched.length ? delay(costs, watched, ctx.canChange() && toSettings) : []);
@@ -49,5 +52,5 @@ export function createAnomalies(ctx) {
     none.hidden = items.length > 0;
     pager.update(items);
   }
-  return { element: el("div", { className: "aws-view" }, el("section", { className: "aws-panel full" }, off, late, list, none, pager.element, looked())), tools: [only.element], show() {}, update };
+  return { element: el("div", { className: "aws-view" }, el("section", { className: "aws-panel full" }, off, late, list, none, pager.element, looked())), tools: [only.element, bob], show() {}, update };
 }

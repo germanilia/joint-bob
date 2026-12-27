@@ -21,10 +21,17 @@ function analysis({ month, anomalies, suspicions, now_usd_per_hour: live }, inst
   };
 }
 
+/** The alert in the instructions, changed by words such as "not for the ci-runner", "from 5 dollars" and "switch it off". */
+function changed(instructions, words) {
+  const rule = JSON.parse(/The alert as it is now: (.*)$/m.exec(instructions)[1]), out = /not for (?:the )?([\w-]+)/i.exec(words)?.[1], least = Number(/from (\d+) dollars/i.exec(words)?.[1]), amount = { spike: "usdPerHour", anomaly: "minUsd", resource: "minUsdPerHour", spend: "usd" }[rule.condition.kind];
+  return { ...rule, enabled: rule.enabled && !/switch it off/i.test(words), condition: { ...rule.condition, ...(out ? { except: [...rule.condition.except ?? [], out] } : {}), ...(least && amount ? { [amount]: least } : {}) } };
+}
+
 export default async function agent({ instructions, material }) {
   if (`${instructions}${material.words ?? ""}`.includes("please fail")) throw new Error("The model is not available");
   if (instructions.includes("take your time")) await new Promise((resolve) => setTimeout(resolve, 700));
   if (instructions.includes("exact form of a schedule")) return `Sure:\n\`\`\`json\n${JSON.stringify({ schedule: { frequency: "minutely", intervalMinutes: 10, hour: 0, minute: 0, weekday: 0, timezone: "Asia/Jerusalem", days: [0, 1, 2, 3, 4], quietStart: "22:00", quietEnd: "07:00" } })}\n\`\`\``;
+  if (instructions.startsWith("Change a cost alert")) return JSON.stringify(changed(instructions, material.words));
   if (instructions.includes("exact form of a cost alert")) return JSON.stringify({ name: "EC2 over $50 a day", condition: { kind: "spend", period: "day", usd: 50, service: "Elastic Compute Cloud" }, repeatHours: null });
   if (instructions.startsWith("Answer a question")) return `The month is heading for ${usd(material.month.total)}.\n\nMost of what runs now is ${material.now_usd_per_hour?.services[0]?.service ?? "nothing"}.`;
   return JSON.stringify(analysis(material, instructions));

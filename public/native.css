@@ -82,7 +82,7 @@ dialog::backdrop { background: rgb(0 0 0 / 32%); backdrop-filter: none; }
   body:not(.focus-ui) .ws-place, body.bob-desk .ws-more-places > #controlTabs .control-tab { gap: 10px; height: 32px; min-height: 32px; padding: 0 9px; border-radius: 8px; }
   .ws-place > svg, body.bob-desk #controlTabs .bob-tab-icon { width: 16px; height: 16px; color: var(--muted); }
   .ws-place:hover:not(:disabled), body.bob-desk .ws-more-places > #controlTabs .control-tab:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
-  .ws-place.on, body.bob-desk.view-control:not(.costs-page) .ws-more-places > #controlTabs .control-tab.active { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--text); }
+  .ws-place.on, body.bob-desk.view-control:not(.costs-page, .aws-costs-page) .ws-more-places > #controlTabs .control-tab.active { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--text); }
   body.bob-desk #controlTabs .control-tab.active .bob-tab-icon, .ws-place.on > svg { stroke: currentColor; color: var(--text); }
   .ws-place-note, .ws-place-note.needs { color: var(--muted); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
   body.bob-desk #controlTabs .control-tab-badge { padding: 0; background: none; color: var(--muted); font-size: 12px; font-weight: 500; }
@@ -175,7 +175,7 @@ dialog::backdrop { background: rgb(0 0 0 / 32%); backdrop-filter: none; }
 @media (min-width: 701px) {
   body.bob-desk.view-control:not(.bob-chat-page, .team-context-active) #controlCenterPanel > .panel-bar { display: none; }
   body.bob-desk:not(.focus-ui) #controlTabs .control-tab-second { display: none; }
-  body.bob-desk.view-control:not(.costs-page) .ws-more-places > #controlTabs .control-tab.holds-current { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--text); }
+  body.bob-desk.view-control:not(.costs-page, .aws-costs-page) .ws-more-places > #controlTabs .control-tab.holds-current { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--text); }
   .dashboard-places-head:not([hidden]) { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 14px 10px; }
   .dashboard-places-head h1 { margin: 0; font: 700 26px/1.2 var(--sans); letter-spacing: -0.022em; }
   .dashboard-switch { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--field); }
@@ -587,6 +587,15 @@ body:is(.booting, .bob-floating, .bob-chat-page) button.bob-fab.bob-fab, body:ha
 body:not(.focus-ui, .bob-floating) .messages-wrap:not(.activity-open) .jump-to-bottom { right: 92px; }
 .bob-sees { margin: 0; padding: 0 6px; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .bob-sees[hidden] { display: none; }
+/* What on a page the message is about. */
+.bob-about { display: flex; grid-column: 1 / -1; align-items: center; gap: 4px; min-width: 0; padding: 3px 3px 3px 11px; border-radius: 10px; background: var(--field); font-size: 13px; }
+.bob-about[hidden] { display: none; }
+.bob-about button { height: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; box-shadow: none; color: var(--text); font-weight: 500; }
+.bob-about button:first-child { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.bob-about button:first-child:hover { text-decoration: underline; }
+.bob-about button:last-child { flex: none; width: 28px; min-width: 28px; color: var(--muted); font-size: 12px; }
+.bob-about button:last-child:hover { color: var(--text); }
+@media (max-width: 1023px) { .bob-about button { height: 44px; } .bob-about button:last-child { width: 44px; } }
 #controlChat .bob-whole-page { display: none; }
 body:not(.focus-ui) #controlChatMessages:empty::before { content: "Ask about what is on your screen, or give Bob something to do."; margin: auto; max-width: 260px; color: var(--muted); font-size: 14px; line-height: 1.5; text-align: center; }
 @media (min-width: 1024px) {
@@ -682,7 +691,8 @@ body:not(.focus-ui) #controlChatMessages:empty::before { content: "Ask about wha
 body:is(.view-chat, .view-projects, .view-sessions, .control-popup, .teams-view):not(.ws-home, .focus-ui) { --bob-fab-bottom: 176px; }
 body.focus-ui { --bob-fab-bottom: calc(var(--ph-tabs-h) + 16px); }
 body.focus-ui button.bob-fab.bob-fab { right: 16px; }
-body.focus-ui:is(.view-chat, .view-control:not(.control-phone-view)) button.bob-fab.bob-fab { display: none; }
+/* On his page and in a conversation it would be in the way. A project's Control panel lies over both. */
+body.focus-ui:is(.view-chat, .view-control:not(.control-phone-view)) button.bob-fab.bob-fab:not(#awsCosts > *) { display: none; }
 
 /* ---------- Bob works the page, and talks ---------- */
 .bob-touch { outline: 3px solid var(--accent) !important; outline-offset: 3px; transition: outline-color .3s; }
@@ -873,7 +883,7 @@ body.focus-ui #conversationSearchCreateButton { display: none; }
   /* A page opened from More is marked on More. */
   .ws-places #workspaceMoreButton[aria-expanded="true"],
   body.costs-page .ws-places #workspaceMoreButton,
-  body.bob-desk.view-control:not(.bob-chat-page):not(:has(#workspaceAutomationsButton.on)) .ws-places #workspaceMoreButton { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+  body.bob-desk.view-control:not(.bob-chat-page, .aws-costs-page):not(:has(#workspaceAutomationsButton.on)) .ws-places #workspaceMoreButton { background: color-mix(in srgb, var(--ink) 10%, transparent); }
   .ws-more-places { display: grid; gap: 2px; margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
   .ws-more-places .ws-place-label, .ws-more-places .ws-place-note { display: block; }
   body:not(.focus-ui) .ws-more-places .ws-place, body.bob-desk .ws-more-places > #controlTabs .control-tab,

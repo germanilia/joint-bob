@@ -62,13 +62,13 @@ export function titleOf(message: string): string {
  * Bob, with auto respond turned on when asked. Delegated, the agent is told Bob drives it, and Bob's responder drives it to a
  * verified end (see bobDelegationConfig). The note to add to Bob's reply says what happened with auto respond.
  */
-export async function startBobConversation(args: { session: AuthSession; settings: BobSettings; project: ProjectRecord; title: string; brief: string; harnessId: string; autoRespond: boolean; delegated?: boolean; attachments?: BobAttachments }): Promise<{ sessionId: string | null; autoRespondNote: string }> {
+export async function startBobConversation(args: { session: AuthSession; settings: BobSettings; project: ProjectRecord; title: string; brief: string; harnessId: string; autoRespond: boolean; delegated?: boolean; attachments?: BobAttachments; secretAccountIds?: string[] }): Promise<{ sessionId: string | null; autoRespondNote: string }> {
   // Images go with the note, as a pasted image goes with a message; files wait in the project, where the note runs, and the brief names them.
   const images = (args.attachments?.images ?? []).map(({ name, mimeType, data }) => ({ kind: "image" as const, name, mimeType, data }));
   const files = args.attachments?.files.length ? await saveBobAttachments(args.project, { images: [], files: args.attachments.files }) : [];
   const asked = args.delegated ? delegatedBrief(args.brief) : args.brief;
   const brief = files.length ? promptTextWithAttachments(asked, [], files) : asked;
-  const note = createQuickNote({ projectId: args.project.id, title: args.title, content: brief, harnessId: args.harnessId, images });
+  const note = createQuickNote({ projectId: args.project.id, title: args.title, content: brief, harnessId: args.harnessId, images, secretAccountIds: args.secretAccountIds });
   const started = await launchQuickNote(note.id);
   if (started.sessionId) await recordBobStart(args.project.id, started.sessionId, args.session.accountId);
   const autoRespondNote = started.sessionId && (args.autoRespond || args.delegated || args.settings.systemControl)

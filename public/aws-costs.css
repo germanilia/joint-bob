@@ -15,7 +15,7 @@
   }
   /* There is no message box under it, so Bob's button sits in the corner, whatever view is behind. */
   body.aws-costs-page.aws-costs-page:not(.focus-ui) { --bob-fab-bottom: 24px; }
-  .aws-costs-page .aws-card { padding-top: 44px; }
+  .aws-costs-page .aws-card { padding-top: 44px; padding-right: var(--bob-room, 0px); }
   .aws-costs-page .aws-card > .usage-heading { padding-inline: var(--aws-in); border-bottom: 0; }
   .aws-costs-page .aws-project .searchable-select-trigger { padding-right: 32px; font: 650 32px/1.15 var(--sans); letter-spacing: -0.028em; }
   .aws-costs-page .aws-body { padding-inline: var(--aws-in); }
@@ -33,10 +33,11 @@
 .aws-runs-on { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .aws-runs-on select { min-width: 0; text-overflow: ellipsis; }
 .aws-card .usage-head-actions select { width: auto; max-width: 220px; min-height: 30px; padding-block: 3px; font-size: 12.5px; }
-.aws-body { container: aws / inline-size; overflow-y: auto; padding: 14px 18px 22px; overscroll-behavior: contain; }
+/* What stays in its place when Bob's window takes room is decided by the page (app/aws-costs-bob.js), not by the browser as well. */
+.aws-body { --aws-under: 22px; container: aws / inline-size; overflow-anchor: none; overflow-y: auto; padding: 14px 18px var(--aws-under); overscroll-behavior: contain; }
 /* The last line can be scrolled clear of Bob's button, which on a phone is in this page and not over a tab bar. */
 #awsCosts { --bob-fab-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
-.aws-body:not(:has(.aws-save)) { padding-bottom: 96px; }
+.aws-body:not(:has(.aws-save)) { --aws-under: 96px; }
 /* Buttons on the page's own surface need their outline. */
 .aws-body .ghost { border-color: var(--line-strong); }
 .aws-notices { display: grid; gap: 8px; }
@@ -46,7 +47,8 @@
 .aws-notice summary { cursor: pointer; }
 .aws-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .aws-toolbar > select { width: auto; min-height: 36px; padding-block: 5px; font-size: 13px; }
-.aws-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+.aws-tools { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+.aws-tools > :last-child { margin-left: auto; }
 /* Which of several AWS accounts the page is about. */
 .aws-filter { display: flex; flex-wrap: wrap; gap: 6px; }
 .aws-chip { min-height: 32px; max-width: 100%; overflow: hidden; padding: 4px 13px; border: 1px solid var(--line-strong); border-radius: 999px; background: none; color: var(--muted); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
@@ -178,6 +180,21 @@
 .aws-panel .aws-day { margin: 14px 0 6px; font: 600 13px var(--sans); }
 .aws-panel .aws-day:first-child { margin-top: 0; }
 
+/* ---------- Bob's button and the pencil, beside everything ---------- */
+.aws-item-tools, .aws-list-tools { display: flex; flex: none; align-self: flex-start; align-items: center; gap: 6px; }
+.aws-item-tools { margin: -3px 0 -3px auto; }
+.aws-icon-button { display: grid; flex: none; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--muted); box-shadow: none; }
+.aws-icon-button:hover { border-color: var(--line-strong); background: var(--field); color: var(--text); }
+.aws-icon-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.aws-icon-button img { width: 19px; height: 19px; }
+.aws-panel-tools { align-items: center; }
+.aws-ask-bob { display: inline-flex; align-items: center; gap: 6px; }
+.aws-ask-bob img { width: 16px; height: 16px; }
+.aws-notice > .aws-item-tools { align-self: center; }
+.aws-list-tools > .aws-item-tools { align-self: center; margin-block: 0; }
+.aws-cell-head { display: flex; align-items: flex-start; gap: 8px; }
+.aws-breakdown :is(.aws-cell-head, .aws-item-tools) { align-items: center; align-self: center; }
+
 /* ---------- the AI ---------- */
 .aws-analysis { display: grid; gap: 8px; font-size: 13.5px; line-height: 1.55; }
 .aws-panel .aws-headline { font: 600 16px/1.35 var(--sans); }
@@ -204,6 +221,8 @@
 .aws-settings:has(.aws-editor) > .aws-save { display: none; }
 .aws-list > .aws-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 6px 0; padding: 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-ctl); outline: 0; }
 .aws-list > .aws-editor + li { border-top: 0; }
+/* Words can change a long form in one go, so its Save is always in sight. */
+.aws-editor > .aws-actions { position: sticky; bottom: calc(-1 * var(--aws-under)); z-index: 1; margin: 0 -14px -14px; padding: 10px 14px 14px; border-radius: 0 0 var(--radius-ctl) var(--radius-ctl); background: var(--surface); }
 .aws-reports > li { flex-direction: column; gap: 9px; }
 .aws-error { margin: 0; color: var(--danger); font-size: 13px; }
 .aws-error:empty { display: none; }
@@ -275,12 +294,12 @@ ul.aws-error { display: grid; gap: 4px; padding: 0; list-style: none; overflow-w
   .aws-card .usage-head-actions select { max-width: 132px; }
   /* The machine's name needs the room more. */
   .aws-card .aws-runs-on:not([hidden]) + select { max-width: 88px; }
-  .aws-body { padding: 12px 12px calc(20px + env(safe-area-inset-bottom)); }
+  .aws-body { --aws-under: calc(20px + env(safe-area-inset-bottom)); padding: 12px 12px var(--aws-under); }
   .aws-panel { padding: 13px 14px 15px; }
   .aws-panel .aws-hero { font-size: 48px; }
   .aws-list > .aws-editor { padding: 12px; }
   /* Save ends before Bob's button. */
-  .aws-save { bottom: calc(-20px - env(safe-area-inset-bottom)); margin: 0 -12px calc(-20px - env(safe-area-inset-bottom)); padding: 10px 84px calc(10px + env(safe-area-inset-bottom)) 12px; }
+  .aws-save { bottom: calc(-1 * var(--aws-under)); margin: 0 -12px calc(-20px - env(safe-area-inset-bottom)); padding: 10px 84px calc(10px + env(safe-area-inset-bottom)) 12px; }
   .aws-save .primary { flex: 1; }
   /* The phone's floor, as in phone.css: text of at least 13 px and controls of at least 44 px; fields have 16 px, or the
      phone zooms in when one is tapped. */
@@ -288,6 +307,13 @@ ul.aws-error { display: grid; gap: 4px; padding: 0; list-style: none; overflow-w
   #awsCosts :is(select, textarea, input:not([type="checkbox"], [type="radio"])) { font-size: 16px; }
   #awsCosts :is(button, .aws-button, .aws-sections label, summary, select, input:not([type="checkbox"], [type="radio"])) { min-height: 44px; }
   .aws-pager .compact { min-width: 44px; }
+  /* Two of them stand one over the other, so that the item keeps its width. */
+  .aws-icon-button { width: 44px; height: 44px; }
+  .aws-item-tools { flex-direction: column; margin-block: -4px; }
+  .aws-table .aws-icon-button { border-color: transparent; }
+  /* Beside a choice there is room for the hat alone. */
+  .aws-tools > .atab-seg + .aws-ask-bob { min-width: 44px; justify-content: center; }
+  .aws-tools > .atab-seg + .aws-ask-bob span { display: none; }
   .aws-sections { gap: 0 14px; }
   /* A switch stays small; its touch area is 44 px. */
   #awsCosts .atab-switch::before { content: ""; position: absolute; inset: -12px -5px; }

@@ -7,6 +7,7 @@ import { mapWithConcurrency } from "../concurrency.js";
 import { HOURS_PER_MONTH, lineKey, type BilledUsage } from "./prices.js";
 import { COLLECTORS, type InventoryFailure, type Meter, type Resource } from "./inventory.js";
 import { sum } from "./numbers.js";
+import type { Sample } from "./store.js";
 import { followedByUsage, type MeteredUsage } from "./usage.js";
 
 export interface PricedResource {
@@ -95,6 +96,17 @@ export interface ResourceChange {
 
 /** What a change adds an hour; null while a price is missing. */
 export const addedHourly = ({ before, after }: ResourceChange): number | null => before === null || after === null ? null : after - before;
+
+/** What everything would have cost an hour at a reading without some changes. */
+export function without({ at, hourly, services }: Sample, changes: ResourceChange[]): Sample {
+  const less = { at, hourly, services: { ...services } };
+  for (const change of changes) {
+    const { service } = change.resource, more = addedHourly(change) ?? 0;
+    less.hourly -= more;
+    less.services[service] = (less.services[service] ?? 0) - more;
+  }
+  return less;
+}
 
 const readIn = (rate: LiveRate, resource: PricedResource): boolean =>
   rate.regions.includes(resource.region) && !rate.failures.some((failure) => failure.kind === resource.kind && failure.region === resource.region);
