@@ -50,7 +50,7 @@ class PacedSocket {
 /** A buffer in pieces that fit one frame. */
 function* pieces(data: Buffer): Generator<Buffer> { for (let at = 0; at < data.length; at += CHUNK_BYTES) yield data.subarray(at, at + CHUNK_BYTES); }
 const MAX_TRANSFER_BYTES = 1024 * 1024 * 1024;
-const SKIPPED_DIRECTORIES = new Set(["node_modules", ".venv", "__pycache__", ".joint-bob-worktree", ".git"]);
+const SKIPPED_DIRECTORIES = new Set(["node_modules", ".venv", "__pycache__", ".joint-bob-worktree", ".joint-bob-baseline", ".git"]);
 
 interface Frame { t: string; n?: number; [key: string]: unknown }
 interface Pending<T = void> { resolve: (value: T) => void; reject: (error: Error) => void }

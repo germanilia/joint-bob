@@ -148,6 +148,8 @@ test("files go to the executor and only the changes come back, never outside the
     const local = path.join(root, "local"), remote = path.join(root, "remote");
     mkdirSync(path.join(local, "src"), { recursive: true });
     mkdirSync(path.join(local, "node_modules/dep"), { recursive: true });
+    mkdirSync(path.join(local, ".joint-bob-baseline"));
+    writeFileSync(path.join(local, ".joint-bob-baseline", "snapshot"), "skipped");
     writeFileSync(path.join(local, "src/a.txt"), "alpha");
     writeFileSync(path.join(local, "empty"), "");
     writeFileSync(path.join(local, "node_modules/dep/index.js"), "skipped");
@@ -156,6 +158,7 @@ test("files go to the executor and only the changes come back, never outside the
     assert.equal(readFileSync(path.join(remote, "src/a.txt"), "utf8"), "alpha");
     assert.equal(existsSync(path.join(remote, "empty")), true);
     assert.equal(existsSync(path.join(remote, "node_modules")), false);
+    assert.equal(existsSync(path.join(remote, ".joint-bob-baseline")), false);
     await new Promise((resolve) => setTimeout(resolve, 20));
     const child = link.spawn(process.execPath, ["-e", "require('fs').writeFileSync('b.txt','beta'); require('fs').appendFileSync('src/a.txt','!')"], { cwd: remote, prepare: noPrepare() });
     assert.equal((await collect(child)).code, 0);
