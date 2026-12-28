@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.426.2 — 2026-12-28
+
+- **Bob auto takes security questions more seriously.** Questions that need logs, audit or cloud records, such as whether there was suspicious access, what someone did or how something leaked, are now treated as troubleshooting and go to a stronger model. Before, short questions of this kind were often answered by the quickest model.
+
 ## 2.426.1 — 2026-12-27
 
 - Skip the worktree baseline when uploading files to AgentCore.

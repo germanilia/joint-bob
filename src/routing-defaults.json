@@ -114,7 +114,7 @@
   "categories": [
     {
       "level": "1",
-      "description": "Answering or explaining with nothing broken: questions about the app, the project, a decision, a status, where something is, or what was done or is left; also short follow-ups asking for a path, a link, a summary or next steps. Nothing is changed. If the person reports or suspects that something did not work, is missing, looks wrong, or asks whether something happened (traffic, an alert, a connection), it is troubleshooting, level 8.",
+      "description": "Answering or explaining with nothing broken: questions about the app, the project, a decision, a status, where something is, or what was done or is left; also short follow-ups asking for a path, a link, a summary or next steps. Nothing is changed. If the person reports or suspects that something did not work, is missing, looks wrong, or asks whether something happened (traffic, an alert, a connection, a sign-in, a break-in) or what someone did, it is troubleshooting, level 8.",
       "minimumScore": 70
     },
     {
@@ -134,7 +134,7 @@
     },
     {
       "level": "8",
-      "description": "Troubleshooting: something does not work, looks wrong, or behaves unexpectedly (often with a screenshot or a pasted output): investigate, find the cause and fix it.",
+      "description": "Troubleshooting: something does not work, looks wrong, or behaves unexpectedly (often with a screenshot or a pasted output): investigate, find the cause and fix it. Also security and incident questions that need logs, audit or cloud records: who did what, suspicious access, what leaked and how.",
       "minimumScore": 80
     },
     {
