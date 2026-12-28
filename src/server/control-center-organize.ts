@@ -26,7 +26,7 @@ import { findHarnessSession } from "./harness-sessions.js";
 import { broadcastToAllClients } from "./realtime.js";
 import { fileAttachmentSchema, imageAttachmentSchema, sessionDeleteSchema } from "./schemas.js";
 import { sharedProjectSessions } from "./sessions-helpers.js";
-import { delegatedBrief, startBobConversation, titleOf, type BobAttachments } from "./control-center-start.js";
+import { delegatedBrief, projectPoolLaunch, startBobConversation, titleOf, type BobAttachments } from "./control-center-start.js";
 import { persistTaskAttachments, taskAttachmentFile } from "./chat.js";
 import { bobSessionFor } from "./control-center-session.js";
 import { sendError } from "./http-auth.js";
@@ -39,7 +39,6 @@ import { hubTeams } from "./team-hub.js";
 import { listDiscoveredHarnesses } from "../harnesses/registry.js";
 import { listSecretAccounts } from "../secrets.js";
 import { runGitReview } from "./git-review-run.js";
-import { iconHarnessId } from "./label-icon.js";
 import { ASSISTANTS_PROJECT, createAssistantWithSetup, renameAssistantAsActor } from "./control-center-assistant-create.js";
 import { listPersonalAssistants } from "../personal-assistants.js";
 import { agentFor } from "../background-agent.js";
@@ -735,7 +734,8 @@ async function run(session: AuthSession, settings: BobSettings, operation: Opera
       const project = await getProject(operation.projectId);
       if (!project) throw new Error("That project is no longer here");
       const kept = operation.attachments ?? [];
-      const started = await startBobConversation({ session, settings, project, title: titleOf(operation.message), brief: operation.message, harnessId: settings.harnessId || iconHarnessId(), autoRespond: settings.autoRespond === "always", delegated: operation.delegated, attachments: await readKept(kept) });
+      const launch = settings.harnessId ? { harnessId: settings.harnessId } : await projectPoolLaunch(session.accountId, project);
+      const started = await startBobConversation({ session, settings, project, title: titleOf(operation.message), brief: operation.message, harnessId: launch.harnessId, routingScope: launch.routingScope, autoRespond: settings.autoRespond === "always", delegated: operation.delegated, attachments: await readKept(kept) });
       await dropKept(kept);
       return { text: `Started in ${project.name}. It is on the board now.${started.autoRespondNote}`, project: { id: project.id, name: project.name } };
     }

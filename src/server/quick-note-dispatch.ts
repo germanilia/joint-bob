@@ -10,7 +10,7 @@ import { getClusterNode } from "../cluster.js";
 import { getRuntimePeer, runtimeFetch, runtimeSocketHeaders } from "./runtime-peers.js";
 import { ensureConversationRecord, getConversationRecord } from "../conversation-records.js";
 import { ensureSessionTitle } from "../names.js";
-import { cancelQueuedPrompt, listQueuedPrompts, queuedSettingsSchema, type QueuedSettings } from "../prompt-queue.js";
+import { cancelQueuedPrompt, listQueuedPrompts, queuedSettingsSchema, type QueuedSettings, type RoutingScope } from "../prompt-queue.js";
 import {
   claimQuickNoteForLaunch,
   disableQuickNoteQueue,
@@ -171,7 +171,7 @@ function queueSettingsFor(note: QuickNote, status: { model?: { provider?: string
   return settings;
 }
 
-async function launchPromptOverSocket(note: QuickNote, sessionId: string, target: LaunchTarget): Promise<LaunchSocket> {
+async function launchPromptOverSocket(note: QuickNote, sessionId: string, target: LaunchTarget, routingScope?: RoutingScope): Promise<LaunchSocket> {
   const actor = actingAccount();
   if (!actor) throw new QuickNoteLaunchError(403, "Quick note launch account is unavailable");
   const author = actor.username ? actor : listLocalUsers().find(user => user.accountId === actor.accountId);
@@ -183,6 +183,7 @@ async function launchPromptOverSocket(note: QuickNote, sessionId: string, target
     sessionPath: `draft:${note.harnessId}:${sessionId}`,
     nodeSession: "1",
     author: encodeAuthor({ accountId: actor.accountId, username: author.username, email: author.email ?? null, homeNodeId: actor.homeNodeId }),
+    ...(routingScope ? { routingScope } : {}),
     ...(note.secretAccountIds.length ? { secretAccountIds: note.secretAccountIds.join(",") } : {}),
   })) url.searchParams.set(key, value);
 
@@ -277,17 +278,17 @@ async function launchPromptOverSocket(note: QuickNote, sessionId: string, target
 }
 
 /** Manual start: one click, one launch, no queue gating. */
-export async function launchQuickNote(noteId: string): Promise<QuickNote> {
+export async function launchQuickNote(noteId: string, options?: { routingScope?: RoutingScope }): Promise<QuickNote> {
   const existing = getQuickNote(noteId);
   if (!existing) throw new QuickNoteLaunchError(404, "Quick note not found");
   if (existing.status === "starting") throw new QuickNoteLaunchError(409, "The quick note is already starting");
   if (existing.dispatchedAt || existing.status === "started" || existing.status === "completed") throw new QuickNoteLaunchError(409, "The quick note has already been started");
-  const note = await claimAndDispatch(existing, ["pending", "failed"]);
+  const note = await claimAndDispatch(existing, ["pending", "failed"], options?.routingScope);
   if (!note) throw new QuickNoteLaunchError(409, "The quick note is already starting");
   return note;
 }
 
-async function claimAndDispatch(existing: QuickNote, from: QuickNote["status"][]): Promise<QuickNote | undefined> {
+async function claimAndDispatch(existing: QuickNote, from: QuickNote["status"][], routingScope?: RoutingScope): Promise<QuickNote | undefined> {
   const sessionId = randomUUID();
   const launchRequestId = randomUUID();
   // The session id is durable before anything is dispatched, so a crash always
@@ -305,7 +306,7 @@ async function claimAndDispatch(existing: QuickNote, from: QuickNote["status"][]
       throw new QuickNoteLaunchError(400, `Reasoning level is not supported: ${note.thinkingLevel}`);
     }
     const target = await resolveLaunchTarget(note, sessionId);
-    const socket = await runAsAccount(owner, () => launchPromptOverSocket(note, sessionId, target));
+    const socket = await runAsAccount(owner, () => launchPromptOverSocket(note, sessionId, target, routingScope));
     await socket.accepted;
     markQuickNoteStarted(note.id);
     // The slot stays reserved until the prompt (and any background work it

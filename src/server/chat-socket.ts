@@ -272,7 +272,8 @@ async function handleBrowserConnection(socket: WebSocket, request: IncomingMessa
   }
   const rawSessionPathFromUrl = url.searchParams.get("sessionPath");
   const routingScope = url.searchParams.get("routingScope");
-  if (routingScope !== null && ((routingScope !== "all" && routingScope !== "harness") || !isNewSessionPath(rawSessionPathFromUrl))) {
+  const canInitRoutingScope = isNewSessionPath(rawSessionPathFromUrl) || Boolean(rawSessionPathFromUrl && parseConversationDraftPath(rawSessionPathFromUrl));
+  if (routingScope !== null && ((routingScope !== "all" && routingScope !== "harness") || !canInitRoutingScope)) {
     socket.close(1008, "Invalid new conversation routing scope");
     return;
   }

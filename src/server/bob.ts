@@ -24,7 +24,7 @@ import { storedSecretEnvironment } from "../secrets.js";
 import type { ProjectRecord } from "../types.js";
 import { aboutBrief, aboutFacts, aboutFiles, aboutInstructions, aboutMessage, saidAbout, SURE_ABOUT, usableKeys, wishAbout, type BobAbout } from "./bob-about.js";
 import { loadBoard } from "./control-center-board.js";
-import { saveBobAttachments, startBobConversation, titleOf, type BobAttachments } from "./control-center-start.js";
+import { projectPoolLaunch, saveBobAttachments, startBobConversation, titleOf, type BobAttachments } from "./control-center-start.js";
 import { promptTextWithAttachments } from "./chat.js";
 import { handleBobAutomation } from "./control-center-automation-chat.js";
 import { handleBobOrganize, type ScreenWork } from "./control-center-organize.js";
@@ -32,7 +32,6 @@ import { bobTeamHints } from "./team-follows.js";
 import { askDisplayAgent, type AppearanceContext, type AppearanceSettings } from "./control-center-display.js";
 import { bobDashboardRequest } from "./control-center-dashboard-request.js";
 import { GitReviewRunError, runGitReview } from "./git-review-run.js";
-import { iconHarnessId } from "./label-icon.js";
 import { agentFor } from "../background-agent.js";
 import { assertProjectEditable, projectsWithSharedNames } from "./projects.js";
 import { isLeased } from "../control-center/leases.js";
@@ -192,14 +191,14 @@ async function runTask(task: TaskRun): Promise<{ text: string; via: string; star
   if (named && !listDiscoveredHarnesses().some((adapter) => adapter.id === named && adapter.runtime)) {
     return { text: `I cannot run ${named} on this machine, so I did not start anything. Say which agent to use, or leave it to me.`, via: task.via, started: false, sessionId: null, title };
   }
-  const harnessId = named ?? (settings.harnessId || iconHarnessId());
+  const { harnessId, routingScope } = named ? { harnessId: named } : settings.harnessId ? { harnessId: settings.harnessId } : await projectPoolLaunch(session.accountId, project);
   const continued = task.model ? await continueExisting({ session, settings, project, message, attachments: task.attachments, recentChat: task.recentChat, model: task.model }) : null;
   if (continued && "text" in continued) return { text: continued.text, via: task.via, started: true, sessionId: null, title };
   const skipped = continued && "skipped" in continued ? ` ${continued.skipped}` : "";
   // What Bob knows about how the person works goes into the brief, the way they would write it themselves.
   const known = await collectBobContext(task.turn), asked = task.about?.brief ?? message;
   const brief = known.text ? `${asked}\n\n---\nNotes about how I work, kept by my assistant:\n${known.text}` : asked;
-  const started = await startBobConversation({ session, settings, project, title, brief, harnessId, autoRespond: bobWantsAutoRespond(settings, task.decision), attachments: task.attachments, secretAccountIds: task.about?.secretAccountIds });
+  const started = await startBobConversation({ session, settings, project, title, brief, harnessId, routingScope, autoRespond: bobWantsAutoRespond(settings, task.decision), attachments: task.attachments, secretAccountIds: task.about?.secretAccountIds });
   return {
     text: `Started in ${project.name}. Running in the background; it is on the board now.${started.autoRespondNote}${skipped}`,
     via: [task.via, ...known.via].join(" · "), started: true, sessionId: started.sessionId, title,
