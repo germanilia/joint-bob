@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.426.11 — 2026-12-28
+
+- **Automations**: downloading an automation's effective settings when its saved pool is gone from this machine, for example because the pool was deleted, now tells you to choose another pool. It used to fail with a server error and send an error report.
+
 ## 2.426.10 — 2026-12-28
 
 - **Routing configurations**: a configuration saved while Opus 5.5 or Sonnet 5.5 was current can be saved again. Those releases are retired, and a level still set to one now saves as its family ("opus", "sonnet"), which runs the newest release, as saved defaults and pools already do. Before, every save of that configuration, even a new name, failed with "claude-opus-5-5 is not allowed for automatic routing".

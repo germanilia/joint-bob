@@ -862,10 +862,14 @@ app.get("/api/automations/:id/effective-settings", handle(async (request,respons
   const engine=settings?.harnessId ?? (target.kind==="assistant" ? assistant?.engine : target.engine) ?? defaultAutomationEngine();
   const {resolveSubscriptionPool}=await import("../harness-chat.js");
   const project=await getProject(target.projectId);
+  const poolId=job.providerPoolId??settings?.providerPoolId;
+  if(job.executionMode!=="command" && poolId && job.creatorAccountId && !listSubscriptionPools(job.creatorAccountId).some(pool=>pool.id===poolId)) {
+    throw new WebhookError(409,"The automation's pool is no longer one of its creator's pools on this machine; choose another pool");
+  }
   const pool=job.executionMode==="command"? undefined:await resolveSubscriptionPool({
     engine,provider:job.model?.provider??settings?.provider??engine,projectId:target.projectId,workspaceId:project?.type??"",
     conversationId:target.kind==="conversation"?target.sessionId:"",accountId:job.creatorAccountId??undefined,
-    usage:"automation",fixedProfile:Boolean(job.providerProfileId),poolId:job.providerPoolId??settings?.providerPoolId,
+    usage:"automation",fixedProfile:Boolean(job.providerProfileId),poolId,
     preferredModels:job.preferredModels??settings?.preferredModels
   });
   response.attachment("effective-settings.json").json({id,name:job.name,engine,model:job.model??settings?.modelId,

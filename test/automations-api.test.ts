@@ -126,6 +126,13 @@ test("one automation is created, run, switched between a schedule and a webhook,
     assert.equal(hidden.status, 200);
     assert.ok(hidden.body.automations.some(item => item.id === id && item.hideFromHistory === false));
 
+    // A saved pool the creator no longer has (deleted since) is the person's to change, not a server error.
+    const poolDb = openNodeDatabase(path.join(node.dataDir, "node.db"));
+    try { poolDb.prepare("UPDATE webhooks SET provider_pool_id=? WHERE id=?").run(randomUUID(), hook.body.automation.id); } finally { poolDb.close(); }
+    const effective = await api<{ error: string }>(node, session, "GET", `/automations/${hook.body.automation.id}/effective-settings`);
+    assert.equal(effective.status, 409, JSON.stringify(effective.body));
+    assert.match(effective.body.error, /choose another pool/);
+
     // Deleting removes it from the list. (The scheduled one may be running, which holds back its deletion.)
     const doomed = hook.body.automation.id;
     const deleted = await fetch(`${node.url}/api/automations/${doomed}`, { method: "DELETE", headers: { Cookie: session.cookie, "x-csrf-token": session.csrfToken } });
