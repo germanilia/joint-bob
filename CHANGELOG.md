@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.426.8 — 2026-12-28
+
+- **Control panel**: when the machine that reads a project's costs is restarting or away, a change you ask for there, such as "Read everything now" or saving the settings, now only shows a warning that the machine did not answer. It used to send an error report too.
+
 ## 2.426.7 — 2026-12-28
 
 - **Editing an automation's queued prompt no longer blocks the conversation.** When you rewrite a prompt that an automation queued, it now runs as your own message without the automation's automatic replies. Before, it kept the automation's auto-reply settings without the automation's owner, failed with "Scheduled auto responder creator is missing" every time it was tried, and held up the queue.

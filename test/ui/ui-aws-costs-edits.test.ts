@@ -334,4 +334,16 @@ test("a part of the page that the machine did not answer is a warning, and no fa
   stop();
 });
 
+test("a change the machine did not answer is a warning, and no fault is reported", async () => {
+  const reports: string[] = [];
+  await page.route("**/api/client-errors", async (route) => { reports.push(route.request().postData() ?? ""); await route.fulfill({ json: {} }); });
+  const stop = await answer({ action: "check" }, refuse);
+  await open(first, "overview");
+  await at("aws-check").click();
+  await page.locator(".toast-warning", { hasText: "It is off" }).waitFor();
+  await rested(page);
+  assert.deepEqual([await page.locator(".toast-error", { hasText: "It is off" }).count(), await unread().count(), reports.filter((report) => report.includes("It is off"))], [0, 0, []], "nothing is reported");
+  stop();
+});
+
 test("no page had an error", () => { assert.deepEqual(app.errors, []); });
