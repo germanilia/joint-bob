@@ -73,7 +73,8 @@ export class RemoteRun {
 
   secretAccounts() {
     const { projectId, conversation } = this.secretCapability!;
-    return accountsForAgent(projectId, conversation).filter(account => conversation.accountIds!.includes(account.id));
+    // A microVM has no browser, so a website sign-in is not offered to it.
+    return accountsForAgent(projectId, conversation).filter(account => !account.websiteOrigin && conversation.accountIds!.includes(account.id));
   }
 
   async selectSecretAccount(accountId: string) {

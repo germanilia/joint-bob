@@ -1002,11 +1002,13 @@ export function agentEnvironment(projectId: string, conversation?: SecretConvers
   return { ...values, JOINT_BOB_SECRET_ENV_NAMES: JSON.stringify(Object.keys(values)), JOINT_BOB_SECRET_ENV_REVISION: revision };
 }
 
-/** Only attached accounts can be selected. Return metadata, never credential values. */
+/** Only attached accounts can be selected. Return metadata, never credential values.
+    A website account is named too, with its origin: it signs in through login-fill, never through run. */
 export function accountsForAgent(project: string, conversation: SecretConversation) {
-  return resolved(project, conversation).filter(({ row }) => !row.website_origin).map(({ row, scope }) => ({
+  return resolved(project, conversation).map(({ row, scope }) => ({
     id: row.id, label: row.label, provider: row.provider, scope,
     variables: storedVariables(row).map(({ name }) => name),
+    ...(row.website_origin ? { websiteOrigin: row.website_origin } : {}),
   }));
 }
 
@@ -1015,8 +1017,9 @@ export function accountsForAgent(project: string, conversation: SecretConversati
 export function accountEnvironmentForAgent(project: string, conversation: SecretConversation, accountId: string): { values: NodeJS.ProcessEnv; removeNames: string[] } {
   const accounts = resolved(project, conversation);
   const account = accounts.find(({ row }) => row.id === accountId);
-  if (!account || account.row.website_origin) throw new Error("Secret account is not available to this conversation");
+  if (!account) throw new Error("Secret account is not available to this conversation");
   const { row } = account;
+  if (row.website_origin) throw new Error(`"${row.label}" is a website sign-in for ${row.website_origin}, not a command environment. Sign in with node "$JOINT_BOB_BROWSER_CLI" login-fill SELECTOR <selector> ${row.id} VARIABLE.`);
   const removeNames = new Set(accounts.filter((entry) => entry.row.provider === row.provider && !entry.row.website_origin)
     .flatMap((entry) => storedVariables(entry.row).map(({ name }) => name)));
   const values: NodeJS.ProcessEnv = {};
@@ -1081,7 +1084,7 @@ export function agentCredentialContext(project: string, conversation?: SecretCon
   const ordinary = accounts.filter(({ row }) => !row.website_origin);
   const effectiveRows = new Map(accounts.filter(({ row }) => row.website_origin).map((account) => [account.row.id, account]));
   const lines = ["## Available secret accounts", "This is the current account list for this message, replacing any earlier list."];
-  if (ordinary.length) lines.push("Accounts with unique variables are exported automatically. When accounts in the same scope reuse names, none of those accounts is exported by default. Run node \"$JOINT_BOB_SECRET_CLI\" run ACCOUNT_ID -- COMMAND ARGS to run one command with that account's variables; never print, expand or inspect secret values. The command runs with the chosen account only, without changing other shell commands. Website accounts use login-fill instead.");
+  if (ordinary.length) lines.push("Accounts with unique variables are exported automatically. When accounts in the same scope reuse names, none of those accounts is exported by default. Run node \"$JOINT_BOB_SECRET_CLI\" run ACCOUNT_ID -- COMMAND ARGS to run one command with that account's variables; never print, expand or inspect secret values. The command runs with the chosen account only, without changing other shell commands. Website accounts are in that list too, with their origin: sign in to those with login-fill, never with run.");
   for (const { row, scope } of ordinary) {
     if (row.provider === "github") {
       lines.push(`- github ${JSON.stringify(row.label)} (${scope}), account ${row.id}: ${githubAccountContext(rowGithubAccount(row))}. The gh CLI, the GitHub API and git read these automatically.`);

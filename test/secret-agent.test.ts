@@ -55,6 +55,39 @@ test("a scheduled health check can open initialized settings while another proce
   } finally { db.exec("ROLLBACK"); }
 });
 
+// 2026-12-27: "vplans", a website login, was attached to a conversation. The list omitted it and run refused it as
+// "not available", so the agent reported four times that the credentials were not attached.
+test("the list names an attached website account with its origin, and run on it says to sign in with login-fill", async () => {
+  const site = await secrets.saveSecretAccount({ label: "VPlans", provider: "website", websiteOrigin: "https://app.vplans.example", variables: [
+    { name: "LOGIN_USERNAME", kind: "value", value: "synthetic-site-user" },
+    { name: "LOGIN_PASSWORD", kind: "value", value: "synthetic-site-password" },
+  ] });
+  await secrets.setScopeSecretAccounts("conversation", "pi:site", [site.id]);
+  const { JOINT_BOB_SECRET_TOKEN: token, JOINT_BOB_SECRET_CLI: cli } = agent.secretAgentEnvironment("project-a", "pi", "site");
+  assert.deepEqual(agent.secretAgentAccounts(token).find((account) => account.id === site.id),
+    { id: site.id, label: "VPlans", provider: "website", scope: "conversation", variables: ["LOGIN_USERNAME", "LOGIN_PASSWORD"], websiteOrigin: "https://app.vplans.example" });
+  assert.throws(() => agent.secretAgentAccountEnvironment(token, site.id), /login-fill SELECTOR <selector> [0-9a-f-]{36} VARIABLE/);
+  const env = { HOME: root, PI_WEB_DATA_DIR: root, JOINT_BOB_SECRET_TOKEN: token };
+  const accounts = spawnSync(process.execPath, [cli, "list"], { env, encoding: "utf8" });
+  assert.equal(accounts.status, 0, accounts.stderr);
+  assert.match(accounts.stdout, /"VPlans"/);
+  assert.match(accounts.stdout, /https:\/\/app\.vplans\.example/);
+  const denied = spawnSync(process.execPath, [cli, "run", site.id, "--", process.execPath, "-e", "process.stdout.write('ran')"], { env, encoding: "utf8" });
+  assert.equal(denied.status, 1);
+  assert.doesNotMatch(denied.stdout, /ran/);
+  assert.match(denied.stderr, /login-fill SELECTOR <selector> [0-9a-f-]{36} VARIABLE/);
+  assert.doesNotMatch(accounts.stdout + denied.stderr + denied.stdout, /synthetic-/);
+});
+
+test("a remote run is not offered a website account: it has no browser to sign in with", async () => {
+  const { RemoteRun } = await import("../src/agentcore/runs.js");
+  const site = await secrets.saveSecretAccount({ label: "VPlans", provider: "website", websiteOrigin: "https://app.vplans.example", variables: [{ name: "LOGIN_USERNAME", kind: "value", value: "synthetic-site-user" }] });
+  const token = await secrets.saveSecretAccount({ label: "Project token", provider: "custom", variables: [{ name: "PROJECT_TOKEN", kind: "value", value: "synthetic-project-token" }] });
+  const remote = new RemoteRun({} as never, "/tmp/work");
+  remote.allowSecrets("project-a", [site.id, token.id]);
+  assert.deepEqual(remote.secretAccounts().map((account) => account.id), [token.id]);
+});
+
 test("selects only attached accounts for one command without exposing values in metadata", async () => {
   try {
     const one = await secrets.saveSecretAccount({ label: "Dev AWS", provider: "aws", variables: [
