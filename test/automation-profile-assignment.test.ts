@@ -44,6 +44,10 @@ test("queue edits and merges cannot turn another author's profile into an execut
     assert.equal(editQueuedPrompt(key, automated.id, "mine", "mine", "mine", undefined, automated.revision, author(alice)), true);
     const adopted = listQueuedPrompts(key).find((prompt) => prompt.id === automated.id)!;
     assert.deepEqual([adopted.author?.accountId, adopted.automationProfile], [alice, undefined], "rewritten words run as their editor, not on the automation");
+    const autoRespond = { providerProfileId: randomUUID(), providerPoolId: null, harnessId: "pi", provider: "openai-codex", modelId: "gpt-6.2-sol", thinkingLevel: "high", instructions: "Keep going.", stopInstructions: "Stop when done.", maxResponses: 5 };
+    const scheduled = enqueuePrompt(key, "run", "run", { ...metadata, author: author(alice), automationProfile: { accountId: alice, profileId: null, nodeId: randomUUID() }, scheduledAutoRespond: autoRespond });
+    assert.equal(editQueuedPrompt(key, scheduled.id, "mine", "mine", "mine", undefined, scheduled.revision, author(alice)), true);
+    assert.equal(listQueuedPrompts(key).find((prompt) => prompt.id === scheduled.id)!.scheduledAutoRespond, undefined, "the automation's auto-reply leaves with its creator");
   } finally { clearQueuedPrompts(key); }
 });
 

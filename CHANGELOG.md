@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.426.7 — 2026-12-28
+
+- **Editing an automation's queued prompt no longer blocks the conversation.** When you rewrite a prompt that an automation queued, it now runs as your own message without the automation's automatic replies. Before, it kept the automation's auto-reply settings without the automation's owner, failed with "Scheduled auto responder creator is missing" every time it was tried, and held up the queue.
+
 ## 2.426.6 — 2026-12-28
 
 - One of Joint Bob's own tests, about a node that comes back and asks its peers what changed, failed on a clean test database: the file sync take-over step reads a projects table that the test never created. The test creates that table before its engine starts now, as a real node has it.

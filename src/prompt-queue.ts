@@ -377,7 +377,10 @@ export function editQueuedPrompt(queueKey: string, id: string, promptText: strin
     const row = db.prepare("SELECT * FROM queued_prompts WHERE queue_key = ? AND id = ?").get(key, id) as unknown as Row | undefined;
     if (!row || expectedRevision !== undefined && row.revision !== expectedRevision) return false;
     const existing = promptSchema.parse(JSON.parse(row.prompt));
-    const owner = adopt ? { author: adopt, automationProfile: undefined, bypassGuardian: undefined } : {};
+    // The automation's auto-reply leaves with its owner: it runs on the creator's profile, which the edited prompt no longer has.
+    // fix: "Prompt queue failed … Scheduled auto responder creator is missing" (homeserver 2.393.0, 2026-12-28).
+    const autoRespond = existing.scheduledAutoRespond?.completionCheck ? existing.scheduledAutoRespond : undefined;
+    const owner = adopt ? { author: adopt, automationProfile: undefined, bypassGuardian: undefined, scheduledAutoRespond: autoRespond } : {};
     const prompt = promptSchema.parse({ ...existing, ...owner, ...attachments, dispatchState: "pending", promptText, displayText, messageText, settings: settings === undefined ? existing.settings : settings, revision: row.revision + 1 });
     const updated = { ...row, prompt: JSON.stringify(prompt), revision: prompt.revision, origin_node_id: origin(db) };
     insert(db, updated);
