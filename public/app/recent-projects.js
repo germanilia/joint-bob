@@ -4,7 +4,7 @@
 import { amountOf, followedProjects } from "./control-panel.js";
 import { menuIcon } from "./icons.js";
 import { groupedProjects, openWorkspaceMenu, WORKSPACE_HUES } from "./project-list.js";
-import { conversationRow, lineMenu } from "./recents-bar.js";
+import { conversationRow, hideDoneConversations, lineMenu, setHideDoneConversations, sidebarConversationVisible } from "./recents-bar.js";
 import { openRowMenu } from "./row-menu.js";
 import { isProjectPinned, sortPinnedFirst } from "./session-rows.js";
 import { state } from "./state.js";
@@ -31,7 +31,7 @@ function listedProjects(query) {
   opened = unfolded ?? recent.slice(0, OPEN_AT_FIRST).map(({ id }) => id);
   if (view.byName) recent.sort((a, b) => a.name.localeCompare(b.name));
   return recent.map((project) => {
-    let conversations = own.get(project.id) ?? [];
+    let conversations = (own.get(project.id) ?? []).filter(({ column }) => sidebarConversationVisible(column));
     if (view.activeOnly) conversations = conversations.filter((card) => ACTIVE.includes(card.column));
     const waiting = conversations.filter((card) => card.column === "needs-you").length;
     const named = project.name.toLowerCase().includes(query), found = query ? conversations.filter((card) => card.title?.toLowerCase().includes(query)) : [];
@@ -156,6 +156,13 @@ function openViewMenu(anchor, redraw) {
     entry("Newest first", "newest", !view.byName, { byName: false }),
     entry("By name", "name", view.byName, { byName: true }),
     entry("Only waiting or running", "active", view.activeOnly, { activeOnly: !view.activeOnly }),
+    {
+      label: "Hide done conversations",
+      icon: hideDoneConversations ? "check" : "none",
+      pressed: hideDoneConversations,
+      testid: "bar-view-hide-done",
+      onSelect: () => { setHideDoneConversations(!hideDoneConversations); redraw(); },
+    },
   ]);
 }
 
@@ -164,7 +171,7 @@ function heading(actions, redraw) {
   head.className = "sidebar-recents-head";
   words.textContent = view.activeOnly ? "Projects · waiting or running" : "Projects";
   const choose = button("bar-view", "", "What the list shows", "bar-view", () => openViewMenu(choose, redraw));
-  choose.classList.toggle("on", view.activeOnly);
+  choose.classList.toggle("on", view.activeOnly || hideDoneConversations);
   choose.setAttribute("aria-label", choose.title);
   choose.setAttribute("aria-haspopup", "true");
   choose.replaceChildren(menuIcon("sliders"));
@@ -176,7 +183,7 @@ let drawn = "";
 function render(actions, redraw) {
   const query = find.value.trim().toLowerCase(), items = groups(listedProjects(query));
   bar.classList.toggle("finding", Boolean(query));
-  const signature = JSON.stringify([query, view, folded, [...added], followed, state.projects?.length, state.activeProjectId, state.activeSessionId, state.activeSessionPath, items.map((group) =>
+  const signature = JSON.stringify([query, view, hideDoneConversations, folded, [...added], followed, state.projects?.length, state.activeProjectId, state.activeSessionId, state.activeSessionPath, items.map((group) =>
     [group.id, group.label, group.items.map(({ project, open, waiting, conversations }) => [project.id, project.name, open, waiting, conversations.length, open && conversations.slice(0, CONVERSATIONS + (added.get(project.id) ?? 0)).map((card) => [card.conversationId, card.title, card.column, card.updatedAt])])])]);
   if (signature === drawn) return;
   drawn = signature;

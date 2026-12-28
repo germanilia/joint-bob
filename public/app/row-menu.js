@@ -19,6 +19,7 @@ export function openRowMenu(anchor, items, anchorSelector = null) {
     label.textContent = item.label;
     entry.append(menuIcon(item.icon), label);
     entry.disabled = Boolean(item.disabled);
+    if (item.pressed !== undefined) entry.setAttribute("aria-pressed", String(item.pressed));
     if (item.title) entry.title = item.title;
     entry.dataset.testid = item.testid;
     entry.addEventListener("click", () => {
