@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.426.12 — 2026-12-28
+
+- Conversations Bob creates now launch with the harness and Full Auto routing scope matching the subscription pool assigned to that project (mandatory cluster pool, project, workspace, or default pool) just like a user-opened conversation, fixing "Routing skipped: no candidate available" when Pi has no sign-in for the project.
+
 ## 2.426.11 — 2026-12-28
 
 - **Automations**: downloading an automation's effective settings when its saved pool is gone from this machine, for example because the pool was deleted, now tells you to choose another pool. It used to fail with a server error and send an error report.
