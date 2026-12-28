@@ -29,6 +29,7 @@ import { deliverCostMessage } from "./aws-cost-delivery.js";
 import { previewKill, useKill } from "./aws-cost-kill.js";
 import { AwsCostError } from "./aws-cost-link.js";
 import { deleteReport, makeAskedReport, readReport, reportInWork } from "./aws-cost-reports.js";
+import { tryAlert } from "./aws-cost-try.js";
 import { costActivity, costBoard, costBreakdown, costStatus } from "./aws-cost-view.js";
 import { setUpInstant } from "./aws-cost-watch.js";
 import { checkAwsCosts, checkForViewer, removeAwsCosts, saveAwsCosts } from "./aws-costs.js";
@@ -52,6 +53,8 @@ export const costCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("test-alert"), projectId, channels: channelsSchema }).strict(),
   /** `rule`: the alert as it is, for words that say what to change about it, and `issue` what the person is looking at. */
   z.object({ action: z.literal("draft"), projectId, what: z.enum(["schedule", "rule"]), words, timezone: timezoneSchema, rule: alertSchema.optional(), issue: z.string().trim().min(1).max(2000).optional() }).strict(),
+  /** `rule`: an alert that is there, as it would be after a change. */
+  z.object({ action: z.literal("try-alert"), projectId, id, rule: alertSchema }).strict(),
   /** `replaces`: when the settings these are based on were saved, null for a project without any. */
   z.object({ action: z.literal("save"), projectId, settings: awsCostSettingsSchema, replaces: z.number().int().nullable() }).strict(),
   z.object({ action: z.literal("remove"), projectId }).strict(),
@@ -177,6 +180,7 @@ async function onBoard(command: CostCommand, db: DatabaseSync, board: Board, pro
       if (!report) throw new AwsCostError(404, "This report was deleted");
       return report;
     }
+    case "try-alert": return tryAlert(db, board, command.id, command.rule);
     case "remove": return { ok: true, left: await removeAwsCosts(project.id) };
     case "set-up-instant": putInOrder(db, board, command.account); break;
     case "kill-preview": return previewKill(db, board, command.account);

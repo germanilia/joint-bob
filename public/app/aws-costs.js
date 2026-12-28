@@ -34,7 +34,7 @@ const TOLD = [403, 404, 503];
 /** A change the machine refuses for a reason the person can act on, or a machine that did not answer: the page warns, and it is no fault to report. */
 const REFUSED = [409, 503];
 /** What changes nothing on the page. Whatever else is asked is followed by reading the costs again. That an access does not work is no fault of the app either. */
-const TRIES = new Set(["draft", "test-access", "save-key", "test-alert", "kill-preview"]), NOT_WORKING = [400, 403, 409, 503];
+const TRIES = new Set(["draft", "try-alert", "test-access", "save-key", "test-alert", "kill-preview"]), NOT_WORKING = [400, 403, 409, 503];
 const WATCH_MS = 60_000;
 /** Without an open project or conversation, and with another machine's costs, nothing tells the page that something happened, so it asks more often. */
 const UNTOLD_MS = 10_000;

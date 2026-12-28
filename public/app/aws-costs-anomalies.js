@@ -1,8 +1,9 @@
 // Everything unusual about a project's accounts: costs and use that are not what they were, and what looks suspicious in
 // what people and programs did there, the latest first.
 import { headTools } from "./aws-costs-bob.js";
-import { accountWords, count, createPager, el, moment, nothing, refill, serviceOf } from "./aws-costs-format.js";
+import { accountWords, count, el, moment, nothing, refill, serviceOf } from "./aws-costs-format.js";
 import { allFound, anomalyItem, suspicionItem } from "./aws-costs-panels.js";
+import { createEvents } from "./aws-costs-tune.js";
 import { segmented } from "./automation-trigger.js";
 import { makeButton } from "./relay-ui.js";
 
@@ -36,10 +37,10 @@ const looked = () => el("details", { className: "aws-looked" }, el("summary", { 
   el("p", {}, "Of an organization of OpenAI: API keys that are new, and models that nobody used in the 30 days before. While it keeps an audit log, also new people and rights, protection that is switched off, and failed sign-ins. What is asked of the models, and from where, OpenAI does not tell."));
 
 export function createAnomalies(ctx) {
-  const list = el("ul", { className: "aws-events", testid: "aws-found" }), none = nothing(""), off = el("p", { className: "aws-note", testid: "aws-security-off" }), late = el("p", { className: "aws-note", testid: "aws-security-delay" });
+  const none = nothing(""), off = el("p", { className: "aws-note", testid: "aws-security-off" }), late = el("p", { className: "aws-note", testid: "aws-security-delay" });
   const toSettings = (account) => ctx.open("settings", account);
-  const pager = createPager(20, "aws-found-pager", (items) => refill(list, items.map(({ anomaly, suspicion }) => anomaly ? anomalyItem(ctx, anomaly) : inFull(ctx, suspicion))));
-  const only = segmented("aws-found-only", [["all", "Everything"], ["cost", "Costs and use"], ["security", "Security"]], () => { pager.first(); update(); });
+  const events = createEvents(ctx, { testid: "aws-found", size: 20, draw: (here, { anomaly, suspicion }) => anomaly ? anomalyItem(here, anomaly) : inFull(here, suspicion) });
+  const only = segmented("aws-found-only", [["all", "Everything"], ["cost", "Costs and use"], ["security", "Security"]], () => { events.first(); update(); });
 
   const found = () => allFound(ctx.costs()).filter(isAbout[only.value()]), bob = headTools(ctx, { title: "the list of anomalies", accounts: [], about: () => found().slice(0, 20) });
 
@@ -51,7 +52,7 @@ export function createAnomalies(ctx) {
     late.hidden = !watched.length || !costs.settings.enabled;
     none.textContent = costs.accounts.some(({ id, check }) => check && costs.picked.includes(id)) ? "Nothing unusual was found." : "Not read yet.";
     none.hidden = items.length > 0;
-    pager.update(items);
+    events.update(items);
   }
-  return { element: el("div", { className: "aws-view" }, el("section", { className: "aws-panel full" }, off, late, list, none, pager.element, looked())), tools: [only.element, bob], show() {}, update };
+  return { element: el("div", { className: "aws-view" }, el("section", { className: "aws-panel full" }, off, late, events.list, none, events.pager, looked())), tools: [only.element, bob], show() {}, update };
 }

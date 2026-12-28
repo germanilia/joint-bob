@@ -93,6 +93,11 @@ test("an organization is changed in place: only what OpenAI has is asked, its ac
   await openTab(page, "settings");
   await edit();
   assert.deepEqual(await Promise.all(["aws-often", "aws-bill", "aws-usage-minutes", "aws-security-instant", "aws-region-mode", "aws-tag-key", "aws-role-arn"].map((id) => editor.getByTestId(id).isVisible())), [true, ...Array(6).fill(false)]);
+  const access = at("aws-credentials"), whoGetsIt = editor.getByText("Kept in Secrets on Dev node A. No conversation gets it unless you ask Bob about this account.", { exact: true });
+  assert.equal(await whoGetsIt.isVisible(), false, "a key that was in Secrets before can be attached to conversations");
+  await access.selectOption({ label: "A new admin key…" });
+  await whoGetsIt.waitFor();
+  await access.selectOption({ label: "OpenAI admin key (admin key in Secrets)" });
   await at("aws-test-access").click();
   await at("aws-access").getByText("The organization Shop (org-shop)").waitFor();
   assert.deepEqual(await at("aws-access").locator("li span").allInnerTexts(), ["The bill", "What the models are used for right now", "The API keys", "The audit log"]);
@@ -209,6 +214,7 @@ test("the forms for OpenAI fit and can be read on a phone and a desktop", async 
     await at("aws-kill-on", on).check();
     await at("aws-kill-credentials", on).selectOption({ label: "A new admin key…" });
     await at("aws-kill-key", on).waitFor();
+    await at("aws-followed-editor", on).getByText("Kept in Secrets on Dev node A. No conversation gets it.", { exact: true }).waitFor();
     await at("aws-followed-add", on).click();
     await at("aws-choice-service-openai", on).click();
   }
@@ -227,13 +233,15 @@ test("the forms for OpenAI fit and can be read on a phone and a desktop", async 
 test("a machine with an earlier version is offered what it knows, and nothing it would refuse", async () => {
   const { as, own, person } = await app.member("bea"), older = await app.enter("/", undefined, person), sent: any[] = [];
   await app.save({}, { projectId: own, key: await app.saveKey(as, "The shop's key"), as });
-  /** Answers as that version did, and keeps what it is asked to save. */
+  const jump = { id: "live|Amazon EC2|1", source: "live", service: "Amazon EC2", region: "", from: Date.now() - 900_000, to: Date.now() - 60_000, actual: 2.62, expected: 0.78, per: "hour", impact: 44.16, first: false, causes: [] };
+  /** Answers as that version did, and keeps what it is asked to save. Of a jump it said what it would cost in a day. */
   await older.route("**/api/aws-costs?*", async (route: Route) => {
     const body = route.request().postDataJSON();
     if (body?.action === "save") sent.push(...body.settings.accounts);
     const response = await route.fetch(), answer = await response.json();
     for (const name of ["openAiKeys", "openAiAccount", "killPolicy"]) delete answer[name];
     for (const account of answer.costs?.accounts ?? []) for (const name of ["service", "title", "kill"]) delete account[name];
+    answer.costs?.anomalies?.push({ ...jump, account: answer.costs.accounts[0].id });
     await route.fulfill({ response, json: answer });
   });
   await older.goto(`${app.node.url}/?projectId=${own}&awsCosts=settings`);
@@ -247,6 +255,8 @@ test("a machine with an earlier version is offered what it knows, and nothing it
   await at("aws-followed-save", older).click();
   await listed("The shop", older).waitFor();
   assert.deepEqual(sent.map((account) => [account.name, "service" in account, "kill" in account]), [["The shop", false, false]]);
+  await openTab(older, "anomalies");
+  await at("aws-found", older).getByText("$44.16 more a day").waitFor(READING);
   await older.context().close();
 });
 

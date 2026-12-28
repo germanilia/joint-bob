@@ -89,8 +89,10 @@ test("costs that run away are told, as they are for AWS", async () => {
   assert.match(jump.title, /^Costs jumped to \$\d\.\d\d an hour$/, "after ten minutes, of which an hour has six");
   assert.match(jump.text, new RegExp(`What grew: ${ASTRA} \\+\\$\\d\\.\\d\\d\\.`));
   await made.read(HOUR);
+  assert.deepEqual(made.alerts("Unusual"), [], "it has not cost $5 more than usual yet");
+  await made.read(10 * MINUTE);
   const [unusual, ...others] = made.alerts("Unusual");
-  assert.match(unusual.title, new RegExp(`^${ASTRA} costs \\$24\\.1\\d an hour instead of about \\$0\\.37$`));
+  assert.match(unusual.title, new RegExp(`^${ASTRA} costs \\$24\\.\\d\\d an hour instead of about \\$0\\.37, \\$\\d\\.\\d\\d more so far$`));
   assert.deepEqual(others, []);
 });
 

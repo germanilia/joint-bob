@@ -181,21 +181,41 @@ const isWanted = ({ severity, kinds, except }: Kind<"suspicion">, item: Suspicio
 const isStart = ({ text, minUsdPerHour, except }: Kind<"resource">, change: ResourceChange): boolean => change.what === "started" && (addedHourly(change) ?? Infinity) >= minUsdPerHour
   && has(`${change.resource.name} ${change.resource.kind} ${change.resource.service} ${change.resource.detail} ${change.resource.region}`, text) && !leavesOut({ except }, ...knownOf(change));
 
+/** The things in the accounts that an alert can be about, one by one. */
+export type Things = Pick<RuleInput, "anomalies" | "suspicions" | "changes" | "events" | "names">;
+
+/** What an alert finds among them. One that waits for something else finds nothing. */
+function foundAmong(condition: Condition, { anomalies, suspicions, changes, events, names }: Things): Finding[] {
+  // Things of two accounts can have the same id.
+  const within = ({ account }: { account: string }, finding: Finding): Finding => ({ ...finding, account, subject: `${account}/${finding.subject}`, text: [finding.text, names[account] && `Account: ${names[account]}`].filter(Boolean).join("\n") });
+  switch (condition.kind) {
+    case "anomaly": return anomalies.filter((anomaly) => anomaly.impact >= condition.minUsd && !isLeftOut(condition, anomaly)).map((anomaly) => within(anomaly, { subject: anomaly.id, title: `${describeAnomaly(anomaly)}, ${usd(anomaly.impact)}${anomaly.first ? "" : " more"} so far`, text: anomaly.explanation ?? (anomaly.causes.join("\n") || "No single cause stands out.") }));
+    case "suspicion": return suspicions.filter((item) => isWanted(condition, item)).map((item) => within(item, suspicionFinding(item)));
+    case "resource": return changes.filter((change) => isStart(condition, change)).map((change) => within(change, changeFinding(change)));
+    case "event": return events.filter((event) => matchesEvent(condition, event)).map((event) => within(event, eventFinding(event)));
+    default: return [];
+  }
+}
+
+/** Whether an alert would tell of the thing that a raised one told of; null when that is not among them any more. What looked suspicious is as bad as it was then. */
+export function tellsOf({ condition }: Pick<AlertRule, "condition">, { subject }: Pick<Alert, "subject">, things: Things): boolean | null {
+  const isIt = ({ account, id }: { account: string; id: string }): boolean => `${account}/${id}` === subject;
+  const suspicions = SEVERITIES.flatMap((severity) => things.suspicions.filter(({ account, id }) => isIt({ account, id: `${id}|${severity}` })).map((item) => ({ ...item, severity })));
+  const it = { names: things.names, anomalies: things.anomalies.filter(isIt), changes: things.changes.filter(isIt), events: things.events.filter(isIt), suspicions };
+  if (!it.anomalies.length && !it.changes.length && !it.events.length && !suspicions.length) return null;
+  return foundAmong(condition, it).length > 0;
+}
+
 /** What a rule finds now; `open` is the alert that is still open for it. */
 export function findingsOf({ id, condition }: Pick<AlertRule, "id" | "condition">, input: RuleInput, open?: Alert): Finding[] {
-  // Things of two accounts can have the same id.
-  const within = ({ account }: { account: string }, finding: Finding): Finding => ({ ...finding, account, subject: `${account}/${finding.subject}`, text: [finding.text, input.names[account] && `Account: ${input.names[account]}`].filter(Boolean).join("\n") });
   switch (condition.kind) {
     case "spend": return spendFindings(condition, input);
     case "forecast": return forecastFindings(condition, input);
     case "increase": return increaseFindings(condition, input);
     case "rate": return rateFindings(condition, input, open !== undefined);
     case "spike": return spikeFindings(condition, input, open?.hourly);
-    case "anomaly": return input.anomalies.filter((anomaly) => anomaly.impact >= condition.minUsd && !isLeftOut(condition, anomaly)).map((anomaly) => within(anomaly, { subject: anomaly.id, title: describeAnomaly(anomaly), text: anomaly.explanation ?? (anomaly.causes.join("\n") || "No single cause stands out.") }));
-    case "suspicion": return input.suspicions.filter((item) => isWanted(condition, item)).map((item) => within(item, suspicionFinding(item)));
-    case "resource": return input.changes.filter((change) => isStart(condition, change)).map((change) => within(change, changeFinding(change)));
-    case "event": return input.events.filter((event) => matchesEvent(condition, event)).map((event) => within(event, eventFinding(event)));
     case "question": return input.answers[id]?.met ? [{ subject: "question", title: condition.text, text: input.answers[id].reason }] : [];
+    default: return foundAmong(condition, input);
   }
 }
 

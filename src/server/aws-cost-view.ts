@@ -68,6 +68,8 @@ function accountView(monitor: Monitor, { live, forecast }: AccountSnapshot, canC
   };
 }
 
+/** The most alerts on the page. */
+export const ALERTS_SHOWN = 200;
 /** For how long what looked suspicious stays on the page, and how many of its events. */
 const SUSPICION_DAYS = 30, EVENTS_SHOWN = 20;
 
@@ -101,7 +103,7 @@ export function costBoard(db: DatabaseSync, board: Board, { accounts, period }: 
     forecast: known.forecast, live: known.live && liveView(known.live), samples: points(sumSamples(shown.map(({ id }) => readSamples(db, id, now - 7 * DAY_MS)))),
     anomalies: ofAll(picked, (id) => currentAnomalies(db, id, now)).filter((item) => isShown("anomaly", item)), suspicions: ofAll(picked, (id) => recentSuspicions(db, id, now, SUSPICION_DAYS)).filter((item) => isShown("suspicion", item, item.last)).map((item) => ({ ...item, count: item.events.length, events: item.events.slice(-EVENTS_SHOWN) })),
     changes: ofAll(picked, (id) => readEntries<ResourceChange>(db, id, "change", { since: now - 7 * DAY_MS, limit: 200 })).filter((item) => isShown("change", item)).sort((left, right) => right.at - left.at).slice(0, 20),
-    alerts: readEntries<Alert>(db, projectId, "alert", { limit: 200 }).filter(inPicked).filter((alert) => isShown("alert", alert, alert.sentAt)).map((alert) => canChange ? alert : { ...alert, deliveries: [] }), analyses: readEntries<Analysis | Answer>(db, projectId, "analysis", { limit: 30 }).flatMap((item) => shownOf(item, isShown) ?? []), dismissedNotices: dismissedNotices(db, projectId), reports: readEntries<ReportInfo>(db, projectId, "report"),
+    alerts: readEntries<Alert>(db, projectId, "alert", { limit: ALERTS_SHOWN }).filter(inPicked).filter((alert) => isShown("alert", alert, alert.sentAt)).map((alert) => canChange ? alert : { ...alert, deliveries: [] }), analyses: readEntries<Analysis | Answer>(db, projectId, "analysis", { limit: 30 }).flatMap((item) => shownOf(item, isShown) ?? []), dismissedNotices: dismissedNotices(db, projectId), reports: readEntries<ReportInfo>(db, projectId, "report"),
   };
 }
 

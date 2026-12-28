@@ -7,7 +7,7 @@ import { mapWithConcurrency } from "../concurrency.js";
 import { isSecretAccountAllowedForProject, isSecretAccountMeantForProject } from "../secrets.js";
 import { callerIdentity } from "./access.js";
 import { awsClient, type AwsClient } from "./aws-client.js";
-import { continueDaily, dailyAnomalies, fromAws, liveAnomalies, mergeAnomalies, newRegions, type Anomaly } from "./anomalies.js";
+import { continueDaily, dailyAnomalies, fromAws, LIVE_WEEK_MS, liveAnomalies, mergeAnomalies, newRegions, type Anomaly } from "./anomalies.js";
 import { readTokenPrices } from "./bedrock.js";
 import { readAwsAnomalies, readAwsForecast, readBilledCosts, type BilledRow, type BillingScope } from "./billing.js";
 import { rowsOf, spentBetween, spentSince } from "./calculated.js";
@@ -408,7 +408,7 @@ function findAnomalies(check: Check, live: LiveRate, reported: Anomaly[], billed
   const byPeaks = check.settings.service === "openai";
   const { db, id, settings, state, now } = check, known = readEntries<Anomaly>(db, id, "anomaly", { since: now - 60 * DAY_MS, limit: NO_LIMIT });
   const changes = readEntries<ResourceChange>(db, id, "change", { since: now - 45 * DAY_MS, limit: 5000 }), limits = settings.anomalies, basis = settings.costBasis;
-  const current = liveAnomalies(live, readSamples(db, id, now - 7 * DAY_MS), byPeaks ? null : usualDays(check), known.filter((item) => item.source === "live" && item.to === null), changes, limits, byPeaks);
+  const current = liveAnomalies(live, readSamples(db, id, now - LIVE_WEEK_MS), byPeaks ? null : usualDays(check), known.filter((item) => item.source === "live" && item.to === null), changes, limits, byPeaks);
   const daily: Anomaly[] = [];
   if (billedNow) {
     const days = knownDays(db, { id, settings, state }, now), read = (dimension: string) => readBilled(db, id, dimension, days[0].day, addDays(dayOf(now), 1));

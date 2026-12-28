@@ -24,7 +24,7 @@ AWS does not bill in real time: what somebody starts now is in Cost Explorer som
 
 The first scan also fills the month so far as well as it can be told: from when everything was started that runs now, and from what CloudWatch counted. Machines and containers that have ended by then are in it too, because AWS counts the vCPUs in use for its quotas; their types are those that were started last. In a real account where hundreds of short-lived machines come and go this came to $708, and the bill to $723. What else was deleted before the first scan, such as a load balancer, a NAT gateway or a database, is not known. Hours in which nothing was read, because the machine was off, count at what was known to run then. Amounts are US dollars and days are UTC days, as on the AWS bill.
 
-The first scan takes about half a minute, and each one after it 5 to 10 seconds. Unusual spending against the last week needs two scans that agree, and the second one follows a minute after the first; a jump and everything somebody does are told at once.
+The first scan takes about half a minute, and each one after it 5 to 10 seconds. Unusual spending against the last week is told once it has really cost that much more than usual, so machines that run for some minutes are not; a jump and everything somebody does are told at once.
 
 ### Within seconds
 
@@ -180,7 +180,7 @@ An alert waits for one of these:
 | The cost right now is high | $5 an hour |
 | The cost right now jumps | By $1 an hour and 20% within 15 minutes |
 | A day costs more than the week before it | 50% and at least $10 more |
-| Spending is unusual | At least $5 more than usual |
+| Spending is unusual | Once it has cost $5 more than usual |
 | Something looks suspicious | Everything, what is worth a look, or only what is serious; of every kind or of some |
 | Something new runs | Anything matching `g5`, from $1 an hour or at a price that is not known |
 | Someone does something | A role is created, a machine is started, a secret is read, an API key of OpenAI is made, by anyone or by somebody you name |
@@ -192,7 +192,11 @@ A jump is counted from the lowest cost within its minutes, so what ends meanwhil
 
 **But not for** leaves out what you expect: parts of the names of people, resources, services or regions, or an address, with commas between them, such as `github-runner`. A jump, unusual spending, something suspicious, something new and what somebody does can have it. A jump is then counted without what is left out. The alert does not tell you of those any more; the page still shows them.
 
-**To change an alert**, press the pencil beside anything it told you about, or **Edit** in the Alerts tab. Say what should change in your own words, such as “not for the CI runners, and only from 2 dollars an hour”, and press **Change it**. The form then shows the alert as it would be, with a sentence that sums it up. Nothing is saved until you press **Save**. “This” in your words is the thing whose pencil you pressed. Without an alert for such a thing, the pencil begins a new one. You can also tell Bob, see [Asking Bob](#asking-bob).
+**To change an alert**, press the pencil beside anything it told you about. A box opens right below, with what the alert says now. Say what should change in your own words, such as “not for the CI runners, and only from 2 dollars an hour”, and press **Try it**. The box then says what the alert would be, and the list around it shows which of the alerts it raised would still have come and which would not. Say more if that is not what you want: it adds to what you said before. Nothing is saved until you press **Save**, and what was already told stays in the list. “This” in your words is the thing whose pencil you pressed. Without an alert for such a thing, the pencil begins a new one.
+
+A try checks the raised alerts again as the changed alert would, with what is kept of what they told about: a jump or a high cost on every reading while it went on, and spending on what it came to in the end. Where too little of that is kept, it says that an alert cannot be tried. That is so for the forecast of an earlier day and for what the AI answered. If the machine that reads the costs has version 2.430 or an earlier one, it is so for a jump and for what the accounts cost together too.
+
+**All its settings** in that box, and **Edit** in the Alerts tab, open the form with everything the alert has. There you can change it by hand, or say what should change and press **Change it**. You can also tell Bob, see [Asking Bob](#asking-bob).
 
 Each alert goes to the channels you choose for it, and **Send a test** tries them:
 
@@ -270,7 +274,7 @@ Another service to follow needs what `openai.ts` answers, its name in `config.ts
 
 A new kind of resource is one more collector in `src/aws-costs/inventory.ts`, with the usage types it accounts for on the bill and the permissions it needs. A service measured by its use is one more driver in `src/aws-costs/usage.ts`. What looks suspicious starts in `src/aws-costs/watch.ts`; a rare thing worth a word is one more line in `src/aws-costs/deeds.ts`.
 
-`public/app/aws-costs-bob.js` says for each kind of item what Bob is told about it and which alert is behind it. It hands that to `public/app/bob-subject.js`, which any page can use to have Bob asked about one thing. `src/server/bob-about.ts` finds out what the person wants with it.
+`public/app/aws-costs-bob.js` says for each kind of item what Bob is told about it and which alert is behind it. It hands that to `public/app/bob-subject.js`, which any page can use to have Bob asked about one thing. `src/server/bob-about.ts` finds out what the person wants with it. The box of the pencil is `public/app/aws-costs-tune.js`, and `src/server/aws-cost-try.ts` tries what is said there with the rules themselves (`src/aws-costs/rules.ts`), so a try and an alert cannot disagree.
 
 `src/server/aws-cost-watch.ts` decides when the event history is read, waits at the queues, and has every event judged and told as soon as it comes. `src/aws-costs/instant.ts` makes, tries and removes what that needs in AWS. A check does not read the event history where the watch does, because CloudTrail answers only twice a second in a region.
 

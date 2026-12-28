@@ -146,7 +146,7 @@ export function conditionWords(condition) {
     case "rate": return `The cost${of} right now is ${dollars(condition.usdPerHour)} an hour or more`;
     case "spike": return `The cost right now jumps by ${dollars(condition.usdPerHour)} an hour or more, and by ${condition.percent}% or more, within ${count(condition.minutes, "minute")}${not}`;
     case "increase": return `Yesterday's cost${of} was ${condition.percent}% above the week before, by at least ${dollars(condition.minUsd)}`;
-    case "anomaly": return `Unusual spending of ${dollars(condition.minUsd)} or more${not}`;
+    case "anomaly": return `Unusual spending, once it has cost ${dollars(condition.minUsd)} more than usual${not}`;
     case "suspicion": return `${{ low: "Anything suspicious", medium: "Something suspicious that is worth a look", high: "Something suspicious that is serious" }[condition.severity]}${condition.kinds.length ? `, of these kinds: ${condition.kinds.map((kind) => SUSPICIONS[kind]).join(", ")}` : ""}${not}`;
     case "resource": return `Something new runs${condition.text ? ` that matches “${condition.text}”` : ""}${condition.minUsdPerHour ? `, for ${dollars(condition.minUsdPerHour)} an hour or more` : ""}${not}`;
     case "event": return `One of these is done${condition.actor ? ` by ${condition.actor}` : ""}${not}: ${eventsNamed(condition.names)}`;
@@ -156,6 +156,11 @@ export function conditionWords(condition) {
 
 /** The channels an alert or a report uses, in a few words. */
 export const channelWords = ({ inApp, push, ntfy, telegram }) => new Intl.ListFormat("en").format([inApp && "in Joint Bob", push && "by push", ntfy && `by ntfy (${ntfy.topic})`, telegram && "in Telegram"].filter(Boolean)) || "nowhere";
+
+/** What an alert waits for, and where and whom it tells: a sentence each. */
+export const ruleLines = ({ condition, accounts = [], channels, repeatHours }) => [`${conditionWords(condition)}.`, accounts.length > 0 && `Only in ${accountWords(accounts)}.`, channels && `Tells you ${channelWords(channels)}${repeatHours ? `, again every ${repeatHours}\u00a0h` : ""}.`].filter(Boolean);
+/** The same as one text, for where no switch shows whether the alert is on. */
+export const ruleWords = (rule) => [...ruleLines(rule), ...(rule.enabled === false ? ["It is switched off."] : [])].join(" ");
 
 /** The same words as the alerts (src/aws-costs/rules.ts describeAnomaly). */
 export function anomalyWords({ service, region, per, first, actual, expected }) {
@@ -168,17 +173,26 @@ export function anomalyWords({ service, region, per, first, actual, expected }) 
 /** What a part of the page was last filled with. */
 const filled = new WeakMap();
 
+/** Puts nodes into a box in place of what is there. One that stays is not moved, so whoever types in it can go on. */
+function place(box, nodes) {
+  const at = nodes.findIndex((node) => node.parentNode === box), stays = nodes[at];
+  if (!stays) { box.replaceChildren(...nodes); return; }
+  for (const child of [...box.childNodes]) if (child !== stays) child.remove();
+  stays.before(...nodes.slice(0, at));
+  stays.after(...nodes.slice(at + 1));
+}
+
 /**
  * Fills part of the page again. Nothing is touched when it would say the same, so what is open, selected or asked once more
- * stays. Otherwise the focus stays on the control in the same place.
+ * stays. Otherwise the focus stays where it is, or goes to the control in the same place.
  */
 export function refill(box, nodes) {
   const next = nodes.map((node) => typeof node === "string" ? node : node.outerHTML).join("");
   if (box.hasChildNodes() && filled.get(box) === next) return;
   const controls = () => [...box.querySelectorAll("a, button, input, summary")], at = controls().indexOf(document.activeElement);
-  box.replaceChildren(...nodes);
+  place(box, nodes);
   filled.set(box, next);
-  if (at >= 0) controls()[at]?.focus({ preventScroll: true });
+  if (at >= 0 && !box.contains(document.activeElement)) controls()[at]?.focus({ preventScroll: true });
 }
 
 /** A line for an empty list. */
@@ -201,5 +215,15 @@ export function createPager(size, testid, draw) {
     place.textContent = `${page * size + 1}–${Math.min(items.length, (page + 1) * size)} of ${items.length}`;
     draw(items.slice(page * size, (page + 1) * size));
   }
-  return { element, update(list) { items = list; show(); }, first() { page = 0; }, to(index) { page = Math.floor(index / size); show(); } };
+  const turnTo = (index) => { page = Math.floor(index / size); };
+  return {
+    element, again: show,
+    /** `keep` is the item of the list that stays in sight, when there is one. */
+    update(list, keep = -1) {
+      items = list;
+      if (keep >= 0) turnTo(keep);
+      show();
+    },
+    first() { page = 0; }, to(index) { turnTo(index); show(); },
+  };
 }

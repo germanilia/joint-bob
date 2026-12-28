@@ -201,16 +201,19 @@ test("alerts are put into words or chosen, and one that is raised reaches the op
   await rule("Something new runs that matches “p5”");
   await tab("overview");
   assert.match(await text("aws-live-rate"), /^\$\d\.\d\d an hour$/);
+  // Five dollars would take such a machine five minutes, and a cent takes it a second.
+  const { rules } = (await app.costsOf()).settings;
+  await app.save({ anomalies: { minUsdPerDay: 0.01, minPercent: 1000 }, rules: rules.map((item: any) => item.condition.kind === "anomaly" ? { ...item, condition: { kind: "anomaly", minUsd: 0.01 } } : item) });
   app.fake.account.instances.push({ region: "eu-central-1", id: "i-0big", type: "p5.48xlarge", name: "experiment" });
   app.fake.account.prices["EUC1-BoxUsage:p5.48xlarge"] = 60;
   await app.ask({ action: "check", accounts: [] });
   const raised = page.locator(".toast", { hasText: "an hour" });
   await raised.waitFor(READING);
   await page.getByTestId("aws-live-rate").filter({ hasText: /^\$6\d\.\d\d an hour$/ }).waitFor();
-  // Spending is unusual when the next reading says so too. That is told in the same notice, which stays until somebody takes it away.
+  // Spending is unusual once it has really cost that much more. That is told in the same notice, which stays until somebody takes it away.
   await page.locator('[data-testid="aws-check"]:enabled').waitFor(READING);
   await app.ask({ action: "check", accounts: [] });
-  await raised.filter({ hasText: /an hour instead of about .* Before that: / }).waitFor(READING);
+  await raised.filter({ hasText: /an hour instead of about .* more so far.* Before that: / }).waitFor(READING);
   await raised.getByRole("button", { name: "Show" }).click();
   await page.getByTestId("aws-alerts").getByText("experiment started: +$60.00 an hour").waitFor();
   await page.getByTestId("aws-alerts").getByText(/Costs jumped to \$6\d\.\d\d an hour/).waitFor();

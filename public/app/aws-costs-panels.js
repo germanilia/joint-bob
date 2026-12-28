@@ -6,6 +6,7 @@ import { alertSubject, analysisWords, anomalySubject, itemTools, named, rulesFac
 import { createChart, dailySource } from "./aws-costs-chart.js";
 import { accountName, ago, ahead, anHour, anomalyWords, changeWords, count, counting, createPager, drawn, el, everyWords, HOURS_PER_MONTH, lasting, moment, nothing, periodName, refill, resourceWords, roughly, scheduleWords, SERVICE_NAMES, serviceOf, sinceWords, sourceName, stateIcon, whichAccount } from "./aws-costs-format.js";
 import { killButton } from "./aws-costs-kill.js";
+import { createEvents } from "./aws-costs-tune.js";
 import { segmented } from "./automation-trigger.js";
 import { makeButton } from "./relay-ui.js";
 
@@ -244,9 +245,10 @@ const written = (tag, text, properties = {}) => el(tag, { dir: "auto", ...proper
 export const eventItem = (state, title, facts, text, tools, extra = []) => el("li", { className: "aws-event" }, stateIcon(state), el("div", {}, written("strong", title), el("small", {}, facts.filter(Boolean).join(" · ")), text && written("p", text), ...extra), tools);
 
 const CONFIRMED = { daily: "The bill confirmed it.", aws: "AWS found it too." };
+/** A machine with an earlier version says of a jump, whose id begins with “live”, what it would cost in a day. */
 export function anomalyItem(ctx, anomaly) {
-  const { account, from, to, impact, per, causes, explanation, confirmed } = anomaly, going = to === null, when = per === "day" ? daySpan(from, to) : going ? `since ${moment(from)}` : `${moment(from)} to ${moment(to)}`;
-  return eventItem(going ? "serious" : "info", anomalyWords(anomaly), [going ? `going on ${when}` : when, `${dollars(impact)} more ${per === "hour" ? "a day" : "than usual"}`, anomaly.service && anomaly.region, accountName(account)],
+  const { id, account, from, to, impact, per, causes, explanation, confirmed } = anomaly, going = to === null, when = per === "day" ? daySpan(from, to) : going ? `since ${moment(from)}` : `${moment(from)} to ${moment(to)}`;
+  return eventItem(going ? "serious" : "info", anomalyWords(anomaly), [going ? `going on ${when}` : when, `${dollars(impact)} more ${id.startsWith("live|") ? "a day" : "than usual"}`, anomaly.service && anomaly.region, accountName(account)],
     [explanation ?? causes.join("; "), confirmed && CONFIRMED[confirmed.by]].filter(Boolean).join(" "), itemTools(ctx, anomalySubject(ctx.costs(), anomaly)));
 }
 
@@ -280,14 +282,14 @@ export function alertItem(ctx, alert, extra) {
 /** A list of things that happened, a few at a time. */
 function happened(testid, pick, draw, empty, more) {
   return (ctx) => {
-    const list = el("ul", { className: "aws-events", testid }), none = nothing(empty), pager = createPager(5, `${testid}-pager`, (items) => refill(list, items.map((item) => draw(ctx, item))));
+    const none = nothing(empty), events = createEvents(ctx, { testid, size: 5, draw });
     return {
-      body: [list, none, pager.element, more && link(more.label, `${testid}-more`, () => ctx.open(more.tab))].filter(Boolean), actions: [],
+      body: [events.list, none, events.pager, more && link(more.label, `${testid}-more`, () => ctx.open(more.tab))].filter(Boolean), actions: [],
       update(costs) {
         const items = pick(costs);
         none.textContent = costs.live ? empty : "Not read yet.";
         none.hidden = items.length > 0;
-        pager.update(items);
+        events.update(items);
       },
     };
   };

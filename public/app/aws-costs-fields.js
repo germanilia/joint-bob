@@ -73,6 +73,7 @@ export function wordsBox(ctx, { what, testid, label = "In your own words", actio
   });
   return {
     element: el("div", { className: "aws-words" }, field(label, words, `${testid}-words`), fill, status),
+    focus: () => words.focus(),
     /** Whether something is in the box that the form below does not have yet. */
     isUnread: () => ![taken, ""].includes(words.value.trim()),
     /** Has the AI read what somebody said elsewhere, one after the other. Without anything said, the person is to write it, below `note`. */
@@ -158,6 +159,9 @@ export function accountsField(ctx, testid, chosen) {
   return { element, fill: (ids) => tick(element, ids), read: () => ticked(element) };
 }
 
+/** All that is filled in, chosen and pressed in an editor. */
+const contentOf = (editor) => JSON.stringify([...editor.querySelectorAll("input, select, textarea, button")].map(({ value, checked, ariaPressed }) => [value, checked, ariaPressed]));
+
 /** The same items, one of them with changes. */
 const changed = (items, id, changes) => items.map((item) => item.id === id ? { ...item, ...changes } : item);
 
@@ -168,10 +172,11 @@ const changed = (items, id, changes) => items.map((item) => item.id === id ? { .
  * those there are by then, so that no other change is undone. `fewest`: so many have to stay. `tools(item)` is what stands beside an item besides Edit.
  */
 export function createEditList({ testid, adds, empty, fewest = 0, describe, createEditor, save, tools = () => null }) {
-  let items = [], editing = null, editor = null, mayChange = false, saving = 0;
+  let items = [], editing = null, editor = null, isTouched = null, form = null, mayChange = false, saving = 0;
   const list = el("ul", { className: "aws-list", testid }), none = nothing(empty), add = el("div", { className: "aws-actions" }, adds.map(([label, name, make]) => makeButton(label, name, () => open(make()))));
   const open = (item) => {
     editing = item;
+    form = item && editorRow(item);
     draw();
     (list.querySelector(".aws-editor") ?? add.querySelector("button"))?.focus();
   };
@@ -181,13 +186,14 @@ export function createEditList({ testid, adds, empty, fewest = 0, describe, crea
     saving += 1;
     const saved = await save(edit);
     saving -= 1;
-    if (!saving && !editing) draw();
+    if (!saving) draw();
     return saved;
   }
 
   function editorRow(item) {
     editor = createEditor(item);
-    const { element, read } = editor, problem = el("p", { className: "aws-error", attrs: { role: "alert" } });
+    const { element, read } = editor, atFirst = contentOf(element), problem = el("p", { className: "aws-error", attrs: { role: "alert" } });
+    isTouched = () => contentOf(element) !== atFirst;
     const keep = makeButton("Save", `${testid}-save`, async () => {
       let changes = null;
       problem.textContent = "";
@@ -220,28 +226,28 @@ export function createEditList({ testid, adds, empty, fewest = 0, describe, crea
     // Whoever opens another view does not wait for a save. This one is drawn when it is opened again, from what there is then.
     if (!list.isConnected) return;
     const shown = editing && !isKnown(items, editing) ? [...items, editing] : items;
-    refill(list, shown.map((item) => item.id === editing?.id ? editorRow(editing) : row(item)));
+    refill(list, shown.map((item) => item.id === editing?.id ? form : row(item)));
     none.hidden = shown.length > 0;
     add.hidden = !mayChange || editing !== null;
   }
   return {
     element: el("div", { className: "aws-edit-list atab" }, list, none, add),
-    /** What was saved, here or elsewhere. An open editor is left alone. */
+    /** What was saved, here or elsewhere. An open editor stays as it is among the others. */
     update(next, may) {
       items = next;
       mayChange = may;
-      if (!editing && !saving) draw();
+      if (!saving) draw();
     },
-    /** Opens the editor of one of them, by its id, or of a new one. `hint` is for the editor. One that is open already stays, with what was typed in it. */
+    /** Opens the editor of one of them, by its id, or of a new one. `hint` is for the editor. One that is open already stays, with what was typed in it; one in which nothing was changed makes room for another. */
     edit(wanted, hint) {
-      const isNew = typeof wanted !== "string", item = isNew ? wanted : items.find(({ id }) => id === wanted) ?? null;
-      if (editing && (isNew ? isKnown(items, editing) : editing.id !== wanted)) {
+      const isNew = typeof wanted !== "string", item = isNew ? wanted : items.find(({ id }) => id === wanted) ?? null, isOther = editing !== null && (isNew ? isKnown(items, editing) : editing.id !== wanted);
+      if (isOther && isTouched()) {
         toast("Save or cancel what you are editing here first.", 8000, "warning");
         list.querySelector(".aws-editor").focus();
         return;
       }
       if (!item) { toast("It is not there any more.", 8000, "warning"); return; }
-      if (!editing) open(item);
+      if (!editing || isOther) open(item);
       if (hint) editor.tell(hint);
     },
   };

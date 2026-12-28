@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Analysis } from "./analysis.js";
+import { costAbove, type Anomaly } from "./anomalies.js";
 import type { BilledRow, ForecastDay } from "./billing.js";
 import { accountSettings, type AccountSettings, type AlertRule, type AwsCostSettings, type Followed, type ReportPlan } from "./config.js";
 import { DAY_MS, HOUR_MS } from "./days.js";
@@ -150,6 +151,7 @@ export function ensureAwsCostSchema(db: DatabaseSync): void {
   // Up to 2.415 it was not kept from which machines a board was saved.
   if (!db.prepare("SELECT 1 FROM pragma_table_info('aws_cost_boards') WHERE name='node_ids'").get()) db.exec("ALTER TABLE aws_cost_boards ADD COLUMN node_ids TEXT NOT NULL DEFAULT '[]'");
   moveFirstMonitors(db);
+  together(db, () => recountJumps(db));
 }
 
 /** Runs all of it or nothing. */
@@ -180,6 +182,19 @@ function moveFirstMonitors(db: DatabaseSync): void {
     }
     for (const table of ["aws_cost_entries", "aws_cost_samples", "aws_cost_daily", "aws_cost_monitors"]) db.exec(`DROP TABLE ${table}`);
   });
+}
+
+/** Up to 2.430 a jump of the cost an hour was unusual for what it would have cost in a day, and was kept with that. One that has really cost the limit stays, with what it cost and under a name as jumps have it now, and its alerts stay with it. The others were nothing unusual. */
+function recountJumps(db: DatabaseSync): void {
+  for (const { projectId, settings: { accounts, anomalies: { minUsdPerDay } } } of listBoards(db)) for (const { id: account } of accounts) {
+    for (const jump of readEntries<Anomaly>(db, account, "anomaly", { limit: NO_LIMIT }).filter(({ id }) => id.startsWith("live|"))) {
+      const until = jump.to ?? Date.now(), impact = costAbove(readSamples(db, account, jump.from, { until }), jump.service, jump.expected, jump.from, until), id = jump.id.replace("live", "jump");
+      deleteEntry(db, account, "anomaly", jump.id);
+      if (impact < minUsdPerDay) continue;
+      putEntry(db, account, "anomaly", id, jump.from, { ...jump, id, impact });
+      db.prepare("UPDATE aws_cost_board_entries SET data=json_set(data, '$.subject', ?) WHERE owner_id=? AND kind='alert' AND json_extract(data, '$.subject')=?").run(`${account}/${id}`, projectId, `${account}/${jump.id}`);
+    }
+  }
 }
 
 // ---- boards and the accounts on them ----
@@ -281,13 +296,14 @@ export function saveSample(db: DatabaseSync, id: string, { at, hourly, services 
 
 /** What an account cost an hour at a time: by the last reading until then, or by the first one after it. */
 export function rateAt(db: DatabaseSync, id: string, at: number): Sample {
-  const row = db.prepare("SELECT at, hourly, services FROM aws_cost_rates WHERE account_id=? AND assumed=0 ORDER BY at<=? DESC, abs(at-?) LIMIT 1").get(id, at, at) as { at: number; hourly: number; services: string };
+  const nearest = (side: string) => db.prepare(`SELECT at, hourly, services FROM aws_cost_rates WHERE account_id=? AND assumed=0 AND ${side} LIMIT 1`).get(id, at) as { at: number; hourly: number; services: string } | undefined;
+  const row = (nearest("at<=? ORDER BY at DESC") ?? nearest("at>? ORDER BY at"))!;
   return { at: row.at, hourly: row.hourly, services: JSON.parse(row.services) as Record<string, number> };
 }
 
 /** What was measured, and with `assumed` also what stands in for the hours nobody read. */
-export function readSamples(db: DatabaseSync, id: string, from: number, { assumed = false } = {}): Sample[] {
-  return (db.prepare("SELECT at, hourly, services FROM aws_cost_rates WHERE account_id=? AND at>=? AND assumed<=? ORDER BY at").all(id, from, Number(assumed)) as Array<{ at: number; hourly: number; services: string }>)
+export function readSamples(db: DatabaseSync, id: string, from: number, { assumed = false, until = NO_LIMIT } = {}): Sample[] {
+  return (db.prepare("SELECT at, hourly, services FROM aws_cost_rates WHERE account_id=? AND at>=? AND at<=? AND assumed<=? ORDER BY at").all(id, from, until, Number(assumed)) as Array<{ at: number; hourly: number; services: string }>)
     .map((row) => ({ at: row.at, hourly: row.hourly, services: JSON.parse(row.services) as Record<string, number> }));
 }
 

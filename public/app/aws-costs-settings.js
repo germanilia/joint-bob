@@ -28,7 +28,7 @@ export function createStart(ctx) {
 function limitsCard() {
   const budget = input("number", { ...MONEY, placeholder: "none" }), usd = input("number", FROM_ZERO), percent = input("number", wholeTo(10_000));
   return {
-    element: card("Budget and unusual spending", "The budget is for all accounts together. Unusual is a day, or a rate right now, that is this much above what the last weeks were, by both limits.", grid(field("Monthly budget (USD)", budget, "aws-budget", "Empty means none."), field("Unusual from this much more a day (USD)", usd, "aws-unusual-usd"), field("And this percent more", percent, "aws-unusual-percent"))),
+    element: card("Budget and unusual spending", "The budget is for all accounts together. Unusual is what costs this much more than in the last weeks, by both limits: a day, or a rate right now once it has really cost that much more.", grid(field("Monthly budget (USD)", budget, "aws-budget", "Empty means none."), field("Unusual from this much more a day (USD)", usd, "aws-unusual-usd"), field("And this percent more", percent, "aws-unusual-percent"))),
     fill({ monthlyBudgetUsd, anomalies }) { [budget.value, usd.value, percent.value] = [monthlyBudgetUsd ?? "", anomalies.minUsdPerDay, anomalies.minPercent]; },
     read: () => ({ monthlyBudgetUsd: numberIn(budget), anomalies: { minUsdPerDay: needed(usd), minPercent: needed(percent) } }),
   };

@@ -38,7 +38,7 @@ export function killPart(ctx, account) {
   // A machine with an earlier version has none, and refuses settings with one.
   if (!options.killPolicy) return { element: el("fieldset", { className: "aws-fieldset" }, el("legend", {}, "Kill switch"), hint(`${ctx.machine().name} runs an older Joint Bob, which has none yet. Update it to set one up here.`)), read: () => undefined };
   const on = switchRow(title, `For an emergency, such as a key that leaked. The account gets a button that first shows what would go. Nothing is ${done} before you type the account's name, and no alert ever does it.`, "aws-kill-on", true), keep = Object.assign(textarea(2), { value: (kill?.keep ?? []).join("\n"), placeholder: example, dir: "auto" });
-  const { fields, read } = accessFields(ctx, service, { now: kill?.credentials ?? null, same: "What the account is read with", testid: "aws-kill", keyName: () => `${account.name} kill switch key` });
+  const { fields, read } = accessFields(ctx, service, { now: kill?.credentials ?? null, same: "What the account is read with", testid: "aws-kill", keyName: () => `${account.name} kill switch key`, keyReach: "No conversation gets it." });
   const rest = el("div", { className: "atab-stack" }, grid(fields), needs(options), field(label, keep, "aws-kill-keep", words)), sync = () => { rest.hidden = !on.input.checked; };
   on.input.checked = Boolean(kill);
   on.input.addEventListener("change", sync);
