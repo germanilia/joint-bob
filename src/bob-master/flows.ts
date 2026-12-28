@@ -241,8 +241,8 @@ function template(request: string, say: string, run: Steps, described: Described
   // drafts" is the same row every time, a message in a list is not. From there the work is decided in the window.
   const listed = (action: Action) => !action.named && !action.kind.startsWith("scroll") && !commands.includes(action.role)
     && !stands(action.label.split(" → ").at(-1)!, say);
-  // A control that was found by a value the last time, and whose value this run does not name, is not kept either.
-  const fixed = (action: Action) => action.irreversible === true || (action.value !== undefined && own(action.value)) || unseen(action) || listed(action)
+  // A control that was found by a value the last time, and whose value this run does not name, is not kept either. Nor is a window that was open just then.
+  const fixed = (action: Action) => action.irreversible === true || action.kind === "raise" || (action.value !== undefined && own(action.value)) || unseen(action) || listed(action)
     || byDetail(action) || result(action) || (action.named === true && !/^\{\{\^?[a-z]+\}\}$/.test(action.label));
   const cut = general.map((marked): Step => {
     if (marked.kind !== "operate" || !marked.route) return marked;
@@ -345,6 +345,9 @@ export async function learnFlow(request: string, steps: Steps, settings: MasterS
   const values = Object.fromEntries(Object.entries(described).filter(([, value]) => !ofLinks(value)));
   const general = template(request, say, run, values);
   if (typeof general === "string") return { notLearned: general };
+  // The next request finds its entry of a list by its words. A flow that does nothing but press it took that request a second more, to ask the planning model which words those are.
+  const ways = general.steps.flatMap(step => step.kind === "operate" ? step.route ?? [] : []);
+  if (general.steps.length === 1 && ways.length === 1 && ways[0]!.role === "AXRow" && ways[0]!.named) return {};
   if (Object.values(described).some(value => say.toLowerCase().includes(value.said.toLowerCase()))) return { notLearned: "The name of the flow holds words of the request." };
   const flow = workflowSchema.safeParse({ name: say, slots: general.slots, steps: general.steps });
   if (!flow.success) return { notLearned: "The flow is not one Bob can keep: " + flow.error.issues[0].message };

@@ -30,6 +30,8 @@ import UniformTypeIdentifiers
     var looking: (browser: String, site: String)?
     // The text they were dictating as they began.
     var writing: MasterRequest.Writing?
+    // How the command before these words scrolled, when it did.
+    var scrolled: Step?
     // The commands in the menus of the app in front, once the quick look has read them.
     var menu: (app: String?, commands: [String])?
 
@@ -287,8 +289,12 @@ struct StoppedWork {
         init(_ step: Step, _ work: EarlyWork?) { (self.step, self.work) = (step, work) }
     }
     private var pens: [Pen] = []
+    // The slow scrolling that goes on while the person reads, and what listens for their hands.
+    private var rolling: (task: Task<Void, Never>, hands: Any?)?
     // The last command Bob carried out was about the drawing, so "make it bigger" is as well.
     private var drewLast = false
+    // The last command scrolled this way, so "a bit more" does as well, also once the work it was said beside has ended.
+    private var scrolled: Step?
     var onConfig: ((MasterConfig) -> Void)?
 
     init(bridge: MasterBridge, bobURL: URL, microphone: VoiceSource = Microphone(), drawing: Drawing? = nil, dictation: Dictation? = nil) {
@@ -380,11 +386,14 @@ struct StoppedWork {
     func send(planned: Planned? = nil) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if turn != nil, typing, !text.isEmpty { typedMeanwhile(text); return }
-        guard !text.isEmpty, turn == nil else { return }
+        guard !text.isEmpty, turn == nil, !answersRolling(text) else { return }
+        stopRolling()
         guide.hide()
         guard text.count <= 4_000 else { status = "Use 4,000 characters or fewer."; return }
         // What Bob started while these words were said belongs to this request alone, and so does work they stopped.
         let work = early, stopped = carried
+        work.scrolled = work.scrolled ?? scrolled
+        scrolled = nil
         work.asking?.cancel()
         early = EarlyWork()
         carried = nil
@@ -443,7 +452,7 @@ struct StoppedWork {
                 readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook),
                 navigate: navigateJointBob, draw: { self.draw($0, for: work) }, handoff: beside ? { _ in try Task.checkCancellation(); return false } : checkpoint, takeovers: { self.takeovers }, ownTab: ownTab, dictation: dictation, pageAccess: pageAccess,
                 sight: config?.sight == true ? Sight(mark: ring.show) : nil, pictures: config?.pictures == true,
-                lookThrough: { through in NSApp.windows.filter { $0 is VoiceOverlayWindow }.forEach { $0.ignoresMouseEvents = through } }, guide: guide)
+                rolls: roll, lookThrough: { through in NSApp.windows.filter { $0 is VoiceOverlayWindow }.forEach { $0.ignoresMouseEvents = through } }, guide: guide)
     }
 
     private func draw(_ step: Step, for work: EarlyWork?) -> String {
@@ -498,6 +507,40 @@ struct StoppedWork {
         guard let pen = pens.last, pen.work === work, target == nil || pen.step.target == target else { return }
         pen.task?.cancel()
         if let before = pen.before { drawing.restore(before) }
+    }
+
+    // Bob scrolls on slowly while the person reads. Their next request ends it, and so do their hands.
+    private func roll(_ on: @escaping @MainActor () async throws -> String) {
+        stopRolling()
+        let hands = !(NSApp.delegate is MasterApp) ? nil : NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown]) { [weak self] event in
+            if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) { self?.stopRolling() }
+        }
+        rolling = (Task {
+            let end: String
+            do { end = try await on() } catch { end = error.localizedDescription }
+            guard !Task.isCancelled else { return }
+            stopRolling()
+            if turn == nil { status = end }
+        }, hands)
+    }
+
+    private func stopRolling() {
+        rolling?.task.cancel()
+        if let hands = rolling?.hands { NSEvent.removeMonitor(hands) }
+        rolling = nil
+    }
+
+    // Whether these words are only about the slow scrolling: they end it, or have it go on.
+    private func answersRolling(_ text: String) -> Bool {
+        guard rolling != nil else { return false }
+        if VoiceCommand.ends(text) {
+            flow.note("heard", "You said stop, so Bob scrolls no further", detail: text)
+            stopRolling()
+            status = "Stopped"
+        } else if VoiceCommand.answer(text) == nil { return false }
+        draft = ""
+        if !conversation { stopVoice() }
+        return true
     }
 
     private func stopDrawing() {
@@ -816,6 +859,7 @@ struct StoppedWork {
             }
             if let reply = response.reply { lines.append(reply) }
             var steps = response.steps ?? []
+            if let last = steps.last, last.kind == "scroll" { scrolled = last }
             // Collected links belong to the work that produced them and to a request that asks for them. Any other goes
             // without them, and Bob still has them for the one after it.
             let going = response.continuing == true || response.request != nil || response.reuseLinks == true ? openWork : nil
@@ -846,11 +890,13 @@ struct StoppedWork {
             var pageBrowser: String?
             // Work inside one app, told what Bob did before it and what follows. Each decision shows in the flow view.
             var editor = response.editor
-            func workInside(_ task: Step, following previous: Step? = nil, then rest: [Step], after failure: String? = nil) async throws -> (String, Step) {
-                let before = (privateOutput ? [] : carriedOn + work.lines + lines) + (failure.map { [$0] } ?? [])
+            func workInside(_ task: Step, following previous: Step? = nil, then rest: [Step], after failure: String? = nil, came: GoesOnIn? = nil) async throws -> (String, Step) {
+                let before = (privateOutput ? [] : carriedOn + work.lines + lines) + (failure.map { [$0] } ?? []) + (came.map { [$0.told] } ?? [])
+                var desktop = desktop
+                desktop.cameFrom = came?.from ?? (going?.target == task.target ? going?.from : nil)
                 restarts = false
                 // Kept while the work runs, so that words which stop it can carry it on.
-                working = StoppedWork(request: asked, app: task.target, did: before, remaining: rest)
+                working = StoppedWork(request: asked, app: task.target, did: before + (came == nil ? [] : inside), remaining: rest)
                 let start = editor?.target == task.target ? editor : nil
                 if start != nil { editor = nil }
                 workedIn = task.target
@@ -873,9 +919,13 @@ struct StoppedWork {
                                                          self.pageLinksAt = Step.Browser.supports(task.target) ? self.pageInFront(task.target) : nil
                                                      },
                                                      previousTest: response.request == nil ? nil : lastTest, tested: { tested = $0 },
-                                                     going: going, keep: { self.openWork = $0 },
+                                                     going: came == nil ? going : nil, came: came, keep: { self.openWork = $0 },
                                                      decided: { self.flow.note("route", "Decided: " + $0, detail: $1, since: $2) },
-                                                     did: { self.working?.did.append($0); inside.append($0) }, worked: { worked += $0 }) { status = $0 }
+                                                     did: { self.working?.did.append($0); inside.append($0) }, worked: { worked += $0 }) { self.status = $0 }
+                } catch let on as GoesOnIn {
+                    flow.note("route", "The work goes on in \(Desktop.running(on.app)?.localizedName ?? on.app)", detail: on.told)
+                    let there = Step(kind: "operate", target: on.app, control: nil, value: nil, ifMissing: nil, goal: task.goal)
+                    return (try await workInside(there, then: rest, came: on).0, on.learned)
                 } catch let failed as MasterError {
                     guard let app, app.isTerminated else { throw failed }
                     return (try Self.closed(app.localizedName ?? task.target, goal: task.goal ?? asked), task)
@@ -1079,12 +1129,12 @@ struct StoppedWork {
             }
             if let last = steps.last {
                 lastRun = last.kind == "learn" || last.kind == "exportLinks" && steps.first?.kind != "browser" ? [] : steps
-                lastApp = ["operate", "guide", "menu", "keys", "type", "link", "scroll", "calendar", "dictate"].contains(last.kind) ? last.target : workedIn
+                lastApp = ["menu", "keys", "type", "link", "scroll", "calendar", "dictate"].contains(last.kind) ? last.target : workedIn
                 drewLast = last.draws
             }
             if let task = steps.last(where: { $0.kind == "operate" }) {
                 // What Bob did in the app and how it ended, so that the next words can lean on it.
-                recall(asked, (["Worked in \(task.target)."] + inside + (privateOutput ? [] : [result])).joined(separator: "\n"))
+                recall(asked, (["Worked in \(workedIn ?? task.target)."] + inside + (privateOutput ? [] : [result])).joined(separator: "\n"))
             } else if !steps.contains(where: { $0.kind == "inbox" || $0.kind == "readWindow" || ($0.kind == "bob" && $0.target == "navigate") || ($0.kind == "browser" && $0.goal != nil) }) {
                 recall(asked, result)
             }
@@ -1267,6 +1317,7 @@ struct StoppedWork {
     // Words that carry the request on leave what Bob started for it running: the request runs again with that done.
     private func interrupt(carryingOn: Bool = false) {
         guide.hide()
+        stopRolling()
         bridge.discardPrepared()
         early.asking?.cancel()
         if !carryingOn {
@@ -1312,6 +1363,7 @@ struct StoppedWork {
         stopDrawing()
         drawing.erase()
         drewLast = false
+        scrolled = nil
         dictation.forget()
         conversation = false
         // The first words of the next call are a new request.
@@ -1997,9 +2049,12 @@ struct StoppedWork {
         // A drawing that has only begun has no part to name yet.
         request.drawn = drawing.parts.isEmpty && !pens.isEmpty ? ["drawing"] : drawing.parts.map(\.name)
         request.drewLast = drewLast
+        // As it was when these words began, and so is what they write on.
+        work.scrolled = work.scrolled ?? scrolled
+        request.scrolled = work.scrolled
         request.weekStart = Calendar.current.firstWeekday
         request.goes = true
-        // As it was when these words began: what they brought already is no part of it.
+        // What they brought already is no part of it.
         work.writing = work.writing ?? dictation.going(on: desktop(config), in: NSWorkspace.shared.menuBarOwningApplication?.bundleIdentifier)
         request.writing = work.writing
         request.linked = linked.flatMap { $0.absoluteString.count > 1_000 ? nil : $0 }
@@ -2209,7 +2264,7 @@ struct StoppedWork {
     private func ignorable(_ text: String) -> Bool {
         guard let last = history.last, last.role == "assistant" else { return VoiceCommand.asksNothing(text) }
         let failed = last.text.hasPrefix("Stopped:") || last.text.contains("\nStopped:")
-        return VoiceCommand.asksNothing(text, asked: last.text.contains("?"), retry: failed)
+        return VoiceCommand.asksNothing(text, asked: last.text.contains("?"), retry: failed || scrolled != nil)
     }
 
     // Words that are complete while Bob is busy with another request.
@@ -2307,6 +2362,7 @@ struct StoppedWork {
             if await work.did(step) { continue }
             let began = Date()
             status = step.progress
+            if step.kind == "scroll" { stopRolling() }
             do {
                 let line = try await desktop.execute(step, after: Desktop.before(index, in: steps), approve: { _ in false })
                 flow.note("step", step.progress, detail: line, since: began)
@@ -2317,7 +2373,7 @@ struct StoppedWork {
                 next = Step.next(after: index, in: steps) ?? steps.count
             }
         }
-        if let last = steps.last { drewLast = last.draws }
+        if let last = steps.last { (drewLast, scrolled) = (last.draws, last.kind == "scroll" ? last : nil) }
         // The words after a drawing lean on it, also while other work goes on.
         if steps.last?.draws == true { recall(text, "Drawing it on the screen.") }
         return (lines, failures)
@@ -2333,10 +2389,10 @@ struct StoppedWork {
         }
         carried = stopped
         draft = stopped.request
-        let saying = early
+        let saying = early, last = scrolled
         early = EarlyWork()
         send()
-        early = saying
+        (early, scrolled) = (saying, last)
         if !heard.text.isEmpty { draft = heard.text }
     }
 
@@ -2374,6 +2430,7 @@ struct StoppedWork {
             if goesOn { resume(stopped) }
             return
         }
+        if turn == nil, answersRolling(text) { return }
         // An open line picks up a stray "hey" or "um". It asks for nothing.
         if conversation && ignorable(text) {
             flow.note("heard", "Ignored, these words ask for nothing", detail: text, failed: true)
@@ -4664,6 +4721,10 @@ struct StoppedWork {
         precondition(MasterModel.nameToRemember("Remember that as Study time.") == "Study time")
         precondition(MasterModel.nameToRemember("Open Notes") == nil)
         precondition(VoiceCommand("Stop!") == .interrupt)
+        for text in ["Stop", "Uh, stop.", "Stop scrolling, please", "Okay, stop right there", "That’s enough", "Hold on a second", "Pause", "No", "Wait", "Never mind", "No more, thanks", "No scrolling", "No, don’t do that"] {
+            precondition(VoiceCommand.ends(text), text)
+        }
+        for text in ["Stop, go back up", "Pause the music", "Stop the timer", "Hold the meeting at nine", "Faster", "Open Notes", "Don’t stop", "Please do not stop", "No, keep going"] { precondition(!VoiceCommand.ends(text), text) }
         let asks = "TextEdit asks: Do you want to keep this document? Delete, Cancel, Save"
         precondition(VoiceCommand.offered("Cancel", in: "Paint Shed asks: Would you like to save first?") && !VoiceCommand.offered("Cancel", in: "Would you like to save first?"))
         precondition(VoiceCommand.offered("Cancel.", in: asks) && !VoiceCommand.offered("Stop", in: asks) && !VoiceCommand.offered("Cancel", in: "Which one should I cancel?"))
@@ -4822,7 +4883,7 @@ struct StoppedWork {
         // "Once that's done," leads into the next instruction, so it stays out of the words Bob starts on.
         precondition(TurnText.cuts("Open Safari. Once that's done, go to GitHub")
                      == [.init(said: "Open Safari", next: "Once that's done, go to GitHub")], "A lead-in was taken for the end of an instruction")
-        precondition(VoiceCommand.asksNothing("Do it") && !VoiceCommand.asksNothing("Do it.", retry: true))
+        precondition(VoiceCommand.asksNothing("Do it") && !VoiceCommand.asksNothing("Do it.", retry: true) && VoiceCommand.asksNothing("Keep going") && !VoiceCommand.asksNothing("Keep going", retry: true))
         precondition(VoiceCommand.asksNothing("Yes.", retry: true) && VoiceCommand.asksNothing("No", retry: true))
         precondition(VoiceCommand.asksNothing("Hey.") && VoiceCommand.asksNothing("Um, Bob") && !VoiceCommand.asksNothing("Hey, open Excel"))
         // A yes, a no or a thank-you asks for something only after Bob asked.

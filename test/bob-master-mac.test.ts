@@ -18,7 +18,7 @@ type Snapshot = {
   goal: string;
   site?: string;
   controls: { index: number; role?: string; label: string; actions: string[]; state?: string; more?: string; named?: string[] }[];
-  completed: { kind: string; label?: string; changed?: boolean; newLabel?: string; problem?: string; offered?: string[] }[];
+  completed: { kind: string; label?: string; changed?: boolean; newLabel?: string; problem?: string; offered?: string[]; appeared?: string[]; gone?: string[] }[];
   before?: string[];
   menus?: string[];
 };
@@ -87,6 +87,9 @@ function judged({ state, questions }: { state: string; questions: Record<string,
 }
 
 // Only the model is scripted. It must find each target in the latest real AX snapshot.
+// Whether the letter that was opened has come up as a whole.
+const pierLetter = (controls: Snapshot["controls"]) => controls.some(c => c.label === "The pier is done");
+
 function choose({ goal, site, controls, completed, before, menus }: Snapshot) {
   const named = (kind: string, label: string) => ({ kind, label, index: controls.find(c => c.label === label && c.actions.includes(kind))?.index ?? -1 });
   if (goal.includes("from the menus")) {
@@ -142,6 +145,19 @@ function choose({ goal, site, controls, completed, before, menus }: Snapshot) {
     assert.equal(completed[0].closedWindow, "Find parcels");
     return { kind: "done", reply: "Verified" };
   }
+  if (goal.includes("the letter about the pier")) {
+    if (!completed.length) return named("press", "Letter about the pier");
+    if (!pierLetter(controls)) return { kind: "blocked", reply: "The letter is empty" };
+    assert.deepEqual([completed[0]!.appeared, completed[0]!.gone], [["The pier is done", "Letter about the pier, open"], ["Letter about the pier", "Find letters"]]);
+    return { kind: "done", reply: "Verified" };
+  }
+  if (goal.includes("open the gate")) return completed.length ? { kind: "blocked", reply: "The work went on" } : named("press", "Open the gate");
+  if (goal.includes("open the harbour plan")) {
+    if (!completed.length) return named("press", "Harbour plan");
+    assert.deepEqual(completed.map(({ label, changed }) => [label, changed]), [["Harbour plan", true]]);
+    assert.match(before?.[0] ?? "", /“Harbour plan” there brought up/);
+    return { kind: "done", reply: "Verified" };
+  }
   if (goal.includes("the parcel form")) {
     if (completed.length) return { kind: "done", reply: "Verified" };
     // Each part goes by the text beside or above it, and the button by its tooltip. The one that asks for a password stays out.
@@ -176,6 +192,13 @@ function choose({ goal, site, controls, completed, before, menus }: Snapshot) {
     const files = controls.filter(c => c.role === "AXRow");
     assert.deepEqual(files.map(c => [c.label, c.actions]), [["Anchor list", ["press"]], ["Crew names", ["press"]]]);
     return named("press", "Anchor list");
+  }
+  if (goal.includes("the attached file")) {
+    const [plan, photo] = ["Harbour plan.docx, 30 KB", "Crew photo.png, 2 MB"], files = controls.filter(c => c.role === "AXRow"), marked = files.find(c => c.label === plan)!.state === "selected";
+    if (goal.includes("mark") ? marked : controls.some(c => c.label === "Opened " + photo)) return { kind: "done", reply: "Verified" };
+    assert.deepEqual(files.map(c => [c.label, c.actions]), [[plan, marked ? ["press"] : ["press", "select"]], [photo, ["press", "select"]]]);
+    assert(controls.some(c => c.role === "AXStaticText" && c.label === "Attached files"), "The heading is no entry");
+    return goal.includes("mark") ? named("select", plan) : named("press", photo);
   }
   if (goal.includes("what the list says")) return completed.length ? { kind: "done", reply: "Verified" } : { kind: "collect" };
   if (goal.includes("the folder Sent") || goal.includes("the message from Dana")) {
@@ -462,7 +485,7 @@ async function checkWorkbooks(stdout: string) {
 // What the window test goes through, in groups that run side by side. In the last one Bob learns an app, which takes a decision model and a folder of its own for what he learns.
 const groups = [
   ["copies", "stream", "form", "flows", "commands", "row", "names", "list", "several", "ways", "clock", "sliders", "week"],
-  ["keys", "people", "calendar", "painted", "dictation", "editor", "press", "busy", "field", "sections", "settings", "page", "browser"],
+  ["keys", "people", "calendar", "painted", "dictation", "editor", "press", "busy", "field", "after", "sections", "settings", "page", "browser"],
   ["tour"],
 ];
 // How many actions were done at each question to the model. Four actions take one decision and a look at the result. A control that changed takes one more.
@@ -470,14 +493,15 @@ const decisions: Record<string, Record<string, number[]>> = {
   row: { "the guest list as written": [0, 4], "the guest list as changed": [0, 2, 4], "the guest list as interrupted": [0, 1, 3] },
   ways: { "pick a colour": [0, 1, 2] },
   several: { "pack the marked parcels": [0, 1, 0, 1] },
-  commands: { "a star from the menus": [0, 1], "a square from the menus": [0, 1] },
+  commands: { "a star from the menus": [0, 1, 0, 1], "a square from the menus": [0, 1] },
   list: { "the note Harbour plans": [0, 1], "the file Crew names": [0, 1], "the file Anchor list": [0, 1], "the shopping notes": [0, 2], "the folder Sent": [0, 1], "the message from Dana": [0, 1],
     "what the list says": [0, 1, 0, 1], "sort the stones": [0, 1], "mark Stone 250": [0, 1, 2], "take care of the stones": [0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1], "Keel in the sidebar": [0, 1],
-    "Oars in the sidebar": [0, 1, 2, 3] },
+    "Oars in the sidebar": [0, 1, 2, 3], "mark the attached file": [0, 1], "open the attached file": [0, 1] },
   flows: { "look into the menu Shapes": [0, 1, 2] },
   clock: { "stop the clock": [0, 1] },
   sliders: { "leave after ten": [0, 2] },
   week: { "accept the Sail repair": [0, 1, 2] },
+  after: { "the letter about the pier": [0, 1, 1], "open the gate": [0], "open the harbour plan": [0, 1] },
   tour: { "in two columns": [0, 1, 2] },
 };
 
@@ -560,6 +584,7 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
       calls.push(snapshot);
       // A model takes its time, and a count in the window goes on.
       if (snapshot.goal.includes("while ships come in")) await delay(60);
+      if (snapshot.goal.includes("the letter about the pier") && snapshot.completed.length && !pierLetter(snapshot.controls)) await delay(3_000);
       res.end(JSON.stringify({ message: { content: JSON.stringify(choose(snapshot)) } }));
     });
     server.listen(0, "127.0.0.1");
@@ -579,7 +604,7 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         <key>CFBundleIdentifier</key><string>org.fixture.workflow-${process.pid}</string>
         <key>CFBundlePackageType</key><string>APPL</string>
         </dict></plist>`);
-      const files = ["Desktop", "BrowserTab", "BrowserPage", "LinkWorkbook", "Bridge", "Learning", "Interaction", "Tour", "Visual", "Moves", "Sight", "Drawing", "Dictation", "MacActions", "MacControls", "MacSettings", "Voice"];
+      const files = ["Desktop", "Scroll", "BrowserTab", "BrowserPage", "LinkWorkbook", "Bridge", "Learning", "Interaction", "Tour", "Visual", "Moves", "Sight", "Drawing", "Dictation", "MacActions", "MacControls", "MacSettings", "Voice"];
       await promisify(execFile)("xcrun", ["swiftc", "-swift-version", "5", "-parse-as-library", "-o", binary,
         ...files.map(f => "scripts/bob-master/" + f + ".swift"), "test/bob-master-mac.swift", ...(onScreen ? [] : ["test/bob-master-mac-in-process.swift", "-D", "IN_PROCESS"])]);
       // A group takes about eighty seconds, and longer on a Mac that is doing other work. Only one window at a time can have the keyboard.

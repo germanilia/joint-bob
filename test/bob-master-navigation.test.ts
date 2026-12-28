@@ -305,6 +305,60 @@ test("every plan names the rule that read the request, for the flow view", async
     ['Read as "Voice"', "An answer to Bob's question", "A place in Joint Bob"]);
 });
 
+type Scrolled = Extract<NonNullable<Awaited<ReturnType<typeof resolveMasterRequest>>["steps"]>[number], { kind: "scroll" }>;
+test("a scroll goes a page, a bit or slowly, the next words carry it on, and nothing else has a say in it", async () => {
+  // The name of an app can hold signs of its own.
+  const apps = [{ name: "Letters", id: "com.example.letters", active: true }, { name: "Post & Mail (new)", id: "com.example.post", active: false }, { name: "Home", id: "com.example.home", active: false }];
+  const model = { plan: async () => ({ reply: "asked the model" }), rank: noModels.rank };
+  // The Mac app tells how the command before scrolled, if it did.
+  const after = async (...said: string[]) => {
+    let scrolled: Scrolled | undefined, answer: string | undefined;
+    for (const text of said) {
+      const result = await resolveMasterRequest(text, settings, [], model, undefined, undefined, apps, undefined, undefined, undefined, [], undefined, undefined, { scrolled });
+      const step = result.steps?.[0];
+      scrolled = step?.kind === "scroll" ? step : undefined;
+      answer = scrolled ? [scrolled.target.split(".").at(-1), scrolled.value, scrolled.by, scrolled.limit, scrolled.control].filter(Boolean).join(" ") : result.reply ?? step?.kind;
+    }
+    return answer;
+  };
+  const says: [string, ...string[]][] = [
+    ["letters down", "Scroll down", "I am only telling you to scroll the page", "Damn it, scroll down", "What the hell, scroll down", "The report is on screen. Scroll it down.", "It's open. Scroll down"],
+    ["letters up", "Stop. Scroll up"],
+    ["letters down bit", "Scroll down a bit", "scroll a little further down", "No, please scroll a little down", "scroll down a few lines", "[laughs] scroll down a bit", "laugh ]Scroll down a bit"],
+    ["letters down steady", "Scroll it down gently so that I can follow it", "I'd like you to slowly scroll down while I read along", "keep scrolling", "Scroll down while I read"],
+    ["letters down steady 2", "scroll down very slowly"], ["letters up steady", "keep scrolling up"], ["letters bottom", "Go to the end of the document"], ["letters down list", "scroll the list down"], ["letters top list", "Go to the top of my inbox", "scroll to the top of the list"],
+    ["post down", "Scroll down in Post & Mail (new)", "In Post & Mail (new), scroll down", "scroll the Post & Mail (new) window down", "I have a list open in Post & Mail (new). Scroll down",
+      "The Post & Mail (new) window is open, scroll down", "The list in Post & Mail (new) is open. Scroll down", "I have Post & Mail (new) open. Scroll down"],
+    // Where to scroll to, and what is to be done as well, takes a look at the window.
+    ["asked the model", "No more", "no scrolling", "No further", "scroll down faster", "Scroll down to the chapter about boats", "scroll down so that I can see the table", "Scroll down and open the link", "a bit more", "faster", "scroll down the home page"],
+    // Whatever else was said stays part of the request.
+    ["asked the model", "That is fine, send it and scroll to the top", "The title is wrong. Change it to Boats and scroll down.", "The report is open in Letters, save it and scroll down"],
+  ];
+  for (const [meant, ...texts] of says) for (const text of texts) assert.equal(await after(text), meant, text);
+  const goesOn: [string, ...string[]][] = [
+    ["letters down bit", "Scroll down a bit", "A bit more", "A bit more", "a bit more"], ["letters down bit", "Scroll down", "a bit more"], ["letters down bit", "Scroll down slowly", "a bit more"], ["letters up bit", "Scroll down slowly", "up a bit"], ["letters up bit", "scroll up a bit", "more"], ["letters up", "Scroll down", "back up"],
+    ["letters down steady", "Scroll down", "Slowly, so I can read"], ["letters down steady 4", "Scroll down slowly", "faster"], ["letters down steady", "scroll down slowly", "faster", "slower"], ["letters down steady 1", "scroll down slowly", "slower", "slower", "slower"],
+    ["letters up steady", "Scroll up", "keep scrolling"], ["letters bottom", "Scroll to the bottom", "again"], ["asked the model", "Open Letters", "a bit more"],
+    ["letters down bit", "The report is on screen. Scroll it down a bit.", "more"], ["letters down bit", "Scroll down", "go down a bit"], ["asked the model", "Turn the volume up", "go down a bit"],
+    ["letters up", "Scroll down slowly", "Stop, go back up"], ["letters up bit", "Scroll down slowly", "Stop. Up a bit"], ["asked the model", "Scroll down slowly", "No more"],
+    ["letters down steady 4", "Scroll down slowly", "Scroll down faster"], ["letters down steady 2", "Scroll down slowly", "Can you make it slower?"], ["letters down steady 5", "Scroll down slowly", "a lot faster"],
+    ["letters up steady", "Scroll down", "go back up slowly"], ["letters up bit", "Scroll up", "scroll a bit more"], ["letters up", "Scroll up", "go on"], ["asked the model", "Scroll down", "Scroll down in Post & Mail (new)", "Open Letters", "again"],
+    ["letters down", "Scroll down", "more", "more", "more", "more", "more"], ["asked the model", "Scroll down in Post & Mail (new)", "more"],
+  ];
+  for (const [meant, ...said] of goesOn) assert.equal(await after(...said), meant, said.join(" / "));
+  // "Stop" asks for nothing more once other words follow it, and a question keeps its first words.
+  const heard: string[] = [], listens = { plan: async (_config: unknown, prompt: string) => { heard.push(prompt); return { reply: "Hello." }; }, rank: noModels.rank };
+  for (const [said, kept] of [["Stop. Open the letter from Dana", "Open the letter from Dana"], ["Stop, don't send it", "Stop, don't send it"], ["What the hell did Dana write?", "What the hell did Dana write"]] as const) {
+    await resolveMasterRequest(said, settings, [], listens, undefined, undefined, apps);
+    assert.ok(heard.at(-1)!.includes(JSON.stringify(kept)), said);
+  }
+  // Work that was stopped waits while the page moves.
+  const stopped = await resolveMasterRequest("Scroll down a bit", settings, [{ role: "user", text: "Write a letter to Robin" }], model, undefined, undefined, apps, undefined, undefined, undefined, [], undefined, undefined,
+    { unfinished: { request: "Write a letter to Robin", app: "com.example.letters" } });
+  assert.deepEqual(stopped.steps, [{ kind: "scroll", target: "com.example.letters", value: "down", by: "bit" }]);
+  assert.equal(stopped.aside, true);
+});
+
 test("scrolling and a command the person names from the menus of the app in front run without a model", async () => {
   const apps = [{ name: "Safari", id: "com.apple.Safari", active: true, browser: true },
     { name: "Notes", id: "com.apple.Notes", active: false, browser: false }];
@@ -314,18 +368,14 @@ test("scrolling and a command the person names from the menus of the app in fron
     "View → Show Downloads", "View → Reload Page", "View → Reload Page From Origin", "View → Zoom In", "View → Enter Full Screen",
     "History → Back", "Window → Zoom", "Window → Show Next Tab", "Window → Go To Next Tab Group"];
   const model = { plan: async () => ({ reply: "asked the model" }), rank: noModels.rank };
-  type Said = { role: "user" | "assistant"; text: string };
-  async function ask(text: string, history: Said[] = [], listed = true) {
+  async function ask(text: string, scrolled?: Scrolled, listed = true) {
     const names: string[] = [];
-    const result = await resolveMasterRequest(text, settings, history, model, undefined, undefined, apps, undefined, undefined, undefined, [],
-      name => names.push(name), listed ? menu : undefined);
+    const result = await resolveMasterRequest(text, settings, [], model, undefined, undefined, apps, undefined, undefined, undefined, [],
+      name => names.push(name), listed ? menu : undefined, scrolled && { scrolled });
     return { ...result, rule: names.at(-1) };
   }
   const scroll = (value: string, limit?: number, target = "com.apple.Safari") => [{ kind: "scroll", target, value, ...(limit ? { limit } : {}) }];
-  for (const text of ["Scroll down.", "scroll down a little", "Scroll down a bit more", "Page down", "Can you scroll down please?", "scroll",
-    "Scroll down in Safari"]) {
-    assert.deepEqual((await ask(text)).steps, scroll("down"), text);
-  }
+  for (const text of ["Scroll down.", "Page down", "Can you scroll down please?", "scroll", "Scroll down in Safari"]) assert.deepEqual((await ask(text)).steps, scroll("down"), text);
   assert.deepEqual((await ask("Scroll back up")).steps, scroll("up"));
   assert.deepEqual((await ask("page down twice")).steps, scroll("down", 2));
   assert.deepEqual((await ask("Scroll up three pages")).steps, scroll("up", 3));
@@ -335,9 +385,8 @@ test("scrolling and a command the person names from the menus of the app in fron
   assert.deepEqual((await ask("Scroll down in Notes")).steps, scroll("down", undefined, "com.apple.Notes"));
   assert.equal((await ask("Scroll down")).rule, "Scrolling in Safari");
   // Words that carry on the scrolling before them.
-  const scrolled: Said[] = [{ role: "user", text: "Scroll up." }, { role: "assistant", text: "Pressed Page Up in Safari." }];
-  for (const text of ["More.", "a little more", "Again", "keep going"]) assert.deepEqual((await ask(text, scrolled)).steps, scroll("up"), text);
-  assert.equal((await ask("Again", [{ role: "user", text: "Open Safari" }, { role: "assistant", text: "Opened Safari." }])).reply, "asked the model");
+  for (const text of ["More.", "Again", "keep going"]) assert.deepEqual((await ask(text, { kind: "scroll", target: "com.apple.Safari", value: "up" })).steps, scroll("up"), text);
+  assert.equal((await ask("Again")).reply, "asked the model");
   // Scrolling to a place on the page takes reading the page.
   assert.equal((await ask("Scroll down to the comments section")).reply, "asked the model");
 
@@ -370,7 +419,7 @@ test("scrolling and a command the person names from the menus of the app in fron
   // "Settings" with an app in front is that app's own. With no app in front Bob asks which.
   assert.deepEqual((await ask("Open settings")).steps?.map(step => step.kind), ["menu"]);
   assert.match((await resolveMasterRequest("Open settings", settings, [], model)).reply!, /^Which settings\?/);
-  assert.equal((await ask("Quit", [], false)).reply, "asked the model");
+  assert.equal((await ask("Quit", undefined, false)).reply, "asked the model");
   // A model cannot issue either action itself.
   for (const step of [choose("File → Print…")[0], scroll("down")[0]]) {
     await assert.rejects(resolveMasterRequest("Do the thing", settings, [], { ...noModels, plan: async () => ({ steps: [step] }) }), /supported action/);

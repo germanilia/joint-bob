@@ -143,6 +143,8 @@ enum InProcess {
         case kAXMaxValueAttribute: return (true, part.accessibilityMaxValue())
         case kAXChildrenAttribute: return (true, part.accessibilityChildren() ?? [])
         case kAXSelectedRowsAttribute: return (true, part.accessibilitySelectedRows())
+        case kAXSelectedChildrenAttribute: return (true, part.accessibilitySelectedChildren())
+        case kAXIndexAttribute: return (true, part.accessibilityIndex())
         case kAXPlaceholderValueAttribute: return (true, part.accessibilityPlaceholderValue())
         case kAXIdentifierAttribute: return (true, part.accessibilityIdentifier())
         case kAXParentAttribute: return (true, part.accessibilityParent())
@@ -184,6 +186,7 @@ enum InProcess {
         switch name {
         case kAXFocusedAttribute: own.setAccessibilityFocused(true)
         case kAXValueAttribute: own.setAccessibilityValue(value)
+        case kAXSelectedChildrenAttribute: own.setAccessibilitySelectedChildren(given as? [Any])
         case kAXSelectedTextAttribute: own.setAccessibilitySelectedText(value as? String)
         case kAXSelectedTextRangeAttribute where own is NSTextView: (own as! NSTextView).setSelectedRange((given as! NSValue).rangeValue)
         default: return .attributeUnsupported
@@ -226,6 +229,10 @@ enum InProcess {
 
     @MainActor static func perform(_ element: AXUIElement, _ name: String) -> AXError {
         guard let part = part(element), part !== NSApp, !gone(part) else { return .invalidUIElement }
+        if name == kAXRaiseAction, let window = part as? NSWindow {
+            fixtureWindow = window
+            return .success
+        }
         guard isOwn(part), let own = part as? NSView else {
             part.perform(Selector(("accessibilityPerformAction:")), with: name)
             return .success

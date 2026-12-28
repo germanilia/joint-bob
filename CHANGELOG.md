@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.427.0 — 2026-12-28
+
+- **Bob Master scrolls everywhere.** "Scroll down", "Scroll down a bit" and "Go to the end of the document" now work in Word, Excel, web pages, lists and editors, wherever the keyboard is, in well under a second. "Scroll down slowly so I can read" goes on by itself until you say "stop", and "faster" or "slower" changes its pace. You can say it while Bob is busy with something else. Word used to jump back to the top, because Bob went by what Word says about its own scroll bar.
+- **Bob goes on where the work leads.** When a file, an attachment or a link that Bob opens comes up in another app, Bob goes on there. It used to stay in the first window, see no change there and do the same again.
+- **Bob opens attached files.** "Open the attached Word file" works in Outlook, in about a second. Outlook shows the files of an email in a kind of list whose entries offer nothing to press, so Bob left them out. Lists of this kind in other apps, such as the pages beside a document in Preview, work as well.
+- **An email you ask for opens faster, and Bob stops there.** Jev now picks the entry of a list that you mean, in mail, notes, chats and files. Bob used to start a search for an email that was in view, and could open others after the right one.
+- **Bob knows what an app's other windows hold.** With an email open in a window of its own, "Close the search bar" and "Search for the invoice" now go to the main window, where the search is. Bob knew the other windows by their titles only, looked for the search in the email and gave up.
+- **Word and Excel are quicker to work in.** Bob needed up to a second to read a Word window and now needs about a quarter of that. It no longer asks for the marks of the ruler, nor for thousands of empty cells in Excel.
+- **Bob looks again while the model thinks.** An email shows its head first and its text a moment later. Bob no longer judges a window by its first look.
+- A menu that is still open no longer keeps Bob from choosing a menu command. An app that is still starting is waited for. A question right after other work is answered from the window. A swear word or a noted laugh before a command no longer sends the command to the planning model.
+
 ## 2.426.13 — 2026-12-28
 
 - **Links to a project**: opening a link to a project this machine does not have now says "That project is not available on this machine" and the app starts normally. Before, it showed "Project not found", sent an error report and stopped starting halfway, so Alerts was missing from the left bar and the project list was not kept up to date.

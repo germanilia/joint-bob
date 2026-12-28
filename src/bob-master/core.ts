@@ -67,6 +67,11 @@ export const desktopTaskSchema = z.strictObject({
   // All they want is a search, and a flow typed it. What is left is to make the app look everywhere they mean.
   everywhere: z.literal(true).optional(),
 });
+// `by`: only a bit of what the window shows, or slowly and on and on, for reading. `limit` is the number of pages, or for reading the pace: 3 where nothing was
+// said of it. `control`: a list in the window, and not what the window is about.
+export const scrollSchema = z.strictObject({ kind: z.literal("scroll"), target: bundleId, value: z.enum(["down", "up", "top", "bottom"]), limit: z.int().min(1).max(5).optional(),
+  by: z.enum(["bit", "steady"]).optional(), control: z.literal("list").optional() });
+
 const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("open"), target: appName }),
   z.strictObject({ kind: z.literal("inbox"), target: z.enum(["outlook", "mail"]), unread: z.boolean() }),
@@ -114,7 +119,7 @@ const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("link"), target: bundleId,
     value: z.string().max(1000).regex(new RegExp("^(?:" + linkSchemes.join("|") + "):[^\\s\\p{Cc}]*$", "u")) }),
   z.strictObject({ kind: z.literal("media"), target: z.literal("playback"), value: z.enum(["play", "pause", "toggle", "next", "previous"]) }),
-  z.strictObject({ kind: z.literal("scroll"), target: bundleId, value: z.enum(["down", "up", "top", "bottom"]), limit: z.int().min(1).max(5).optional() }),
+  scrollSchema,
   // What every Mac offers, whichever app is open. The window is the one of the app in front.
   // `title` is what the person calls a window to close or to put away: one that has no such name stays.
   z.strictObject({ kind: z.literal("window"), target: z.literal("front"), value: z.enum(windowValues), title: label.optional() }),
@@ -358,7 +363,8 @@ const namedSites = new Map([
   ["linkedin", "https://www.linkedin.com/"], ["chatgpt", "https://chatgpt.com/"],
 ]);
 
-const request = "(?:(?:can|could|would|will) you|you (?:need to|have to|should)|i (?:want|need|would like)(?: you)? to|i['’]d like(?: you)? to|let['’]s|go ahead and)";
+const request = "(?:(?:can|could|would|will) you|you (?:need to|have to|should)|i (?:(?:just|simply|only) )?(?:want|need|would like)(?: you)? to|i['’]d like(?: you)? to"
+  + "|i(?:['’]m| am) (?:(?:just|simply|only) )?(?:asking|telling) you to|let['’]s|go ahead and)";
 // Words that begin an instruction or a question. A sentence that starts another way carries on the one before it.
 const instructionStart = /^(?:open|launch|start|run|go|navigate|visit|take|bring|pull|switch|show|list|display|view|see|look|check|find|search|google|get|give|tell|read|summarize|compare|put|export|save|copy|paste|write|type|enter|click|press|select|choose|scroll|close|quit|hide|minimi[sz]e|maximi[sz]e|stop|pause|play|create|make|add|remove|delete|send|reply|move|rename|set|turn|use|draw|sketch|outline|circle|erase|compose|draft|what|which|who|where|when|how|why|is|are|do|does|did)\b/i;
 // "And from there, compose a new email" points at what is in front. "From here, take me to …" tells a map where the way begins.
@@ -366,7 +372,10 @@ const fromThere = /^(?:from|in|on|over) (?:there|here),? (?=(?:open|launch|start
 
 // What people say about the request before, on their way to the next one.
 const pleased = "(?:yeah|yep|great|perfect|nice|cool|good|right|al ?right|all right|fine|awesome|excellent|good job|well done|thanks|thank you)(?: (?:bob|very much|so much|a lot))?|wait|sorry|hold on";
-const onlyPleased = new RegExp("^(?:" + pleased + ")$", "i");
+// What they call out before it.
+const calledOut = "ah+|aha|ugh+|argh+|oops|whoops|(?:oh )?my god|(?:jesus|christ|god|what the (?:hell|fuck))(?=,|$)|for (?:god|christ|fuck)['’]?s sake|(?:god ?)?damn(?: it)?|dammit|crap|shit|bloody hell"
+  + "|fuck(?:ing hell| me| it| this| that| off| you)?";
+const onlyPleased = new RegExp("^(?:" + pleased + "|" + calledOut + ")$", "i"), callsOut = new RegExp("^(?:" + calledOut + ")[, ]+", "i");
 // "Archive it. No, show me …": the instruction takes the place of what was said before it. Which words "search for
 // cats. No, dogs" and "… on Monday. No, make it Tuesday" take back is for a model to say.
 const takenBack = ". No, ", leansBack = /\b(?:it|its|that|this|these|those|them|him|her|there|ones?|instead|rather)\b/i;
@@ -377,7 +386,8 @@ function instruction(clause: string): string {
   let text = clause.trim();
   for (let before = ""; before !== text;) {
     before = text;
-    text = text.replace(/^(?:and then|and|then|also|but|so|now|ok(?:ay)?|well|no|oh+|actually|instead|i said|um+|uh+m?|erm+|hm+)[, ]+/i, "")
+    text = text.replace(/^(?:and then|and|then|also|but|so|now|ok(?:ay)?|well|no(?! (?:more|further|longer|need|scrolling)\b)|oh+|actually|instead|i said|um+|uh+m?|erm+|hm+)[, ]+/i, "")
+      .replace(callsOut, "").replace(new RegExp("^(?:just|simply) (?=" + instructionStart.source.slice(1) + ")", "i"), "")
       // "Yeah, that one" is an answer, and "yeah, open Notes" is a request.
       .replace(new RegExp("^(?:" + pleased + "), (?=" + request + "[, ]|" + instructionStart.source.slice(1) + ")", "i"), "")
       // "Bob Master settings" is a place, not a call to Bob.
@@ -405,12 +415,15 @@ const inPlaceFirst = new RegExp("^((?:in|on|inside|using|with|from) (?:[^,.;]{2,
 const thanked = /(?:[\s]*[.,!?]+\s*(?:thanks|thank you)|\s+thanks|\s+thank you(?=,? (?:bob|very|so|a lot)))(?:,? (?:bob|very much|so much|a lot|again|in advance))*[\s.,!]*$/i;
 const givesText = /\b(?:write|type|say|says|saying|tell|send|reply|respond|answer|add|append|draft|dictate|compose|post|comment|translate|put|enter|note|reminder)\b|^(?:e-?mail|message|mail|text)\b/i;
 
+// "Stop. Go back up": Bob stops for every new request, so the word asks for nothing more.
+const stopsFirst = new RegExp("^stop(?: it| that| there| scrolling)?[,.!]+ (?!stop\\b)(?=" + request + "[, ]|please |(?:and |now |then )*(?:back )?(?:up|down)\\b|" + instructionStart.source.slice(1) + ")", "i");
+
 function spokenCommand(text: string): string {
   let command = "";
   // Dictation can end a request on the word that was to join the next one: "houses in Thailand .And".
   // It also writes "the first ten" as "the 1st 10", and can miss the first word: "to YouTube and search for …".
-  // "And uh go to …" holds a sound that asks for nothing.
-  const whole = text.replace(/^[\s.,;!?]+/, "").replace(/(?<=\s)(?:um+|uh+m?|erm+|hm+)(?:[,.…]+|(?=\s|$))\s*/g, "").replace(/\b(and|then), /gi, "$1 ").trim().replace(/[\s.,;]+(?:and|or|but)[.!?]*$/i, "").replace(/\b1st (?=\d)/gi, "first ").replace(/^to (?=\S)/i, "go to ");
+  // "And uh go to …" holds a sound that asks for nothing, and it notes a laugh as "[laugh]" or "laugh ]".
+  const whole = text.replace(/\[?\s*\b(?:laugh(?:s|ing|ter)?|cough(?:s|ing)?|sigh(?:s|ing)?|music|noise|silence|inaudible)\s*\]\s*/gi, " ").replace(/^[\s.,;!?]+/, "").replace(/(?<=\s)(?:um+|uh+m?|erm+|hm+)(?:[,.…]+|(?=\s|$))\s*/g, "").replace(/\b(and|then), /gi, "$1 ").trim().replace(/[\s.,;]+(?:and|or|but)[.!?]*$/i, "").replace(/\b1st (?=\d)/gi, "first ").replace(/^to (?=\S)/i, "go to ").replace(stopsFirst, "");
   const asked = whole.replace(thanked, ""), sentences = (givesText.test(whole) || onlyPleased.test(asked) || /^(?:ok(?:ay)?|yes|no|nope)$/i.test(asked) ? whole : asked)
     .replace(/\s+/g, " ").split(/(?<=[.!?]) /);
   for (const sentence of sentences) {
@@ -1202,28 +1215,80 @@ async function interpretExport(text: string, target: string, config: MasterSetti
   return exportPlan(text, target, [page], limit, text.replace(query, ""));
 }
 
-const pageCount = "(?:a|\\d|" + smallNumbers.slice(1, 6).join("|") + ")";
-const scrollAmount = new RegExp("^(?:(?:by|for) )?(?:(a lot|far|way|a few (?:pages|screens|times))|(twice)|(" + pageCount + ") (?:pages?|screens?|times?)"
-  + "|(?:just )?(?:a )?(?:little|bit|tiny bit|little bit)(?: (?:more|further))?|slightly|some|more|some more|further|again|once(?: more)?|one more time)$");
-const scrollMore = /^(?:(?:(?:a )?(?:little|bit|little bit) )?(?:more|further)|again|once more|one more time|keep (?:going|scrolling)|continue|some more)$/;
+type ScrollStep = z.infer<typeof scrollSchema>;
+type Scroll = Omit<ScrollStep, "kind" | "target">;
 
-// "Scroll down", "page up twice", "go to the bottom of the page": which way and how many pages.
-function scrollRequest(command: string): { value: "down" | "up" | "top" | "bottom"; limit?: number } | undefined {
-  const edge = /^(?:scroll|go|jump|move|take me)(?: (?:back|right|straight|all the way))* (?:(?:up|down) )?to the (?:very )?(top|start|beginning|bottom|end)(?: of (?:the|this|that) \p{L}+)?$/u.exec(command)?.[1];
-  if (edge) return { value: /^(?:top|start|beginning)$/.test(edge) ? "top" : "bottom" };
-  const whole = /^scroll all the way (up|down)$/.exec(command)?.[1];
+// What a request to scroll is made of besides numbers and the name of the app. Any other word says where to, and that takes a look at the window.
+const scrollWords = new Set(("scroll scrolling page pages screen screens down up downwards upwards back again once twice time times more further just please and a an the this "
+  + "that my it of by for in on through another half few lot far way bit little tiny slightly some lines slow slowly gently steadily continuously automatically auto keep start "
+  + "continue very really document doc window text file article e-mail email message letter paper pdf site website sheet spreadsheet presentation content list inbox").split(" "));
+const scrolls = new RegExp("^(?:(?:please|just|keep|start|continue|auto|slowly|gently|very|really) )*(?:scroll(?:ing)?\\b|page (?:back )?(?:down|up)\\b)");
+const forReading = /,? (?:so (?:that )?i can|while i(?:['’]m| am)?|for me to|and let me) (?:(?:read|reading|follow)(?: (?:it|this|that|everything|(?:the|this|that) \p{L}+))?|see it)(?: along| too)?$/u;
+
+// "Scroll down", "page up twice", "go to the bottom of the page", "scroll it down slowly so I can read": which way, how far and how fast. `app`: what the app is called.
+// `last`: the scroll before it, which "scroll a bit more" goes on with.
+function scrollRequest(command: string, app: string[], last?: Scroll): Scroll | undefined {
+  const said = app.reduce((text, name) => text.replace(" " + name + " ", " "), command);
+  const edge = /^(?:scroll|go|jump|move|take me|back)(?: (?:back|right|straight|down|up|all the way))* to the (?:very )?(top|start|beginning|bottom|end)(?: of (?:the|this|that|my) (\p{L}+))?$/u.exec(said);
+  if (edge) return { value: /^(?:top|start|beginning)$/.test(edge[1]!) ? "top" : "bottom", ...(edge[2] === "list" || edge[2] === "inbox" ? { control: "list" } : {}) };
+  const whole = /^scroll all the way (up|down)$/.exec(said)?.[1];
   if (whole) return { value: whole === "up" ? "top" : "bottom" };
-  if (command === "scroll") return { value: "down" };
-  const move = /^(?:scroll|page)(?: (?:the|this|that) \p{L}+)?(?: back)? (up|down)(?: (.+))?$/u.exec(command);
-  if (!move) return;
-  const value = move[1] as "up" | "down";
-  if (!move[2]) return { value };
-  const amount = scrollAmount.exec(move[2]);
-  if (!amount) return;
-  if (amount[1]) return { value, limit: 3 };
-  if (amount[2]) return { value, limit: 2 };
-  const pages = amount[3] === undefined || amount[3] === "a" ? 1 : /\d/.test(amount[3]) ? Number(amount[3]) : smallNumbers.indexOf(amount[3]);
-  return pages > 1 ? { value, limit: Math.min(pages, 5) } : { value };
+  const words = said.replace(forReading, "").split(/[ ,]+/), count = words.map(word => /^\d$/.test(word) ? Number(word) : smallNumbers.indexOf(word)).find(n => n > 0);
+  if (!scrolls.test(said) || !words.every(word => scrollWords.has(word) || /^\d$/.test(word) || smallNumbers.includes(word))) return;
+  const has = (...some: string[]) => some.some(word => words.includes(word));
+  const goesOn = last?.value === "up" && has("more", "further", "again", "keep", "continue", "another");
+  const value = has("up", "upwards") || (has("back") || goesOn) && !has("down", "downwards") ? "up" as const : "down" as const, control = has("list", "inbox") ? { control: "list" as const } : {};
+  if (words.length < said.split(/[ ,]+/).length || has("slow", "slowly", "gently", "steadily", "continuously", "automatically", "auto", "keep", "start", "continue")) {
+    return { value, by: "steady", ...(has("very", "really") ? { limit: 2 } : {}), ...control };
+  }
+  if (has("bit", "little", "tiny", "slightly", "some", "half", "lines")) return { value, by: "bit", ...control };
+  const pages = has("lot", "far", "way", "few") ? 3 : has("twice") ? 2 : Math.min(count ?? 1, 5);
+  return { value, ...(pages > 1 ? { limit: pages } : {}), ...control };
+}
+
+const scrollMore = /^(?:and )?(?:(?:(?:just )?(?:an? |some )?(?:(?:little|tiny) bit|little|bit) )?(?:more|further)|some more|again|once more|one more(?: time)?|(?:and )?another one|keep going|go on|carry on|continue)(?: please)?$/;
+// These lean on the scroll before them. After "turn the volume up", "go down a bit" is about the volume.
+const scrollTurned = /^(?:(?:and|now|no|just|please) )*(?:go )?(?:(?:an? )?(?:little |tiny )?(?:bit|little) )?(?:(?:back|further) )?(down|up)(?: again)?(?: (?:(?:an? )?(?:little |tiny )?(?:bit|little)|some))?(?: more| further)?(?: please)?$/;
+const scrollPace = /^(?:(?:please|no|now|go|make|scroll|scrolling|back|down|up|an?|bit|little|lot|much|even|that['’]?s|it['’]?s|is|it|this|way) )*(?:(slower|slow down|too fast|not so fast|slowly)|(faster|speed up|too slow))(?: an? (?:bit|little|lot))?(?: please)?$/;
+
+// The scroll these words ask for, also where they only carry on the one before them: "a bit more", "back up", "slower".
+function scrollAsked(words: string, app: string[], last?: Scroll): Scroll | undefined {
+  const own = scrollRequest(words, app, last);
+  if (own || !last) return own;
+  const plain = words.replace(forReading, ""), paced = scrollPace.exec(plain), turned = scrollTurned.exec(words);
+  if (!paced && !turned && !scrollMore.test(words)) return;
+  const { by, limit, ...way } = last, bit = /\b(?:bit|little)\b/.test(words) ? { by: "bit" as const } : undefined;
+  if (turned) return { ...way, value: turned[1] as "down" | "up", ...(bit ?? (by === "bit" ? { by } : {})) };
+  const toEdge = last.value === "top" || last.value === "bottom";
+  if (!paced) return bit && !toEdge ? { ...way, ...bit } : last;
+  const turn = /\b(down|up)\b/.exec(plain.replace(/slow down|speed up/, ""))?.[1] as "down" | "up" | undefined;
+  if (toEdge && !turn || paced[2] && by !== "steady") return;
+  // "Slowly" after a page at a time starts at the usual pace.
+  const steps = /\b(?:lot|much|way)\b/.test(plain) ? 2 : 1, pace = by !== "steady" ? 3 : Math.min(5, Math.max(1, (limit ?? 3) + (paced[2] ? steps : -steps)));
+  return { ...way, ...(turn ? { value: turn } : {}), by: "steady", ...(pace === 3 ? {} : { limit: pace }) };
+}
+
+// "The report is on screen. Scroll it down": the first sentence asks for nothing, and it can name the app.
+const isShown = new RegExp("^((?:the|this|that|my|it)\\b[^.!?,]*?(?: is| are|['’]s)|there(?: is| are|['’]s) [^.!?,]*?|i have [^.!?,]*?) (?:(?:already|now|still) )?(?:open(?:ed)?|on (?:(?:the|my) )?screen"
+  + "|in front(?: of (?:me|you))?|visible)(?: in ([^,.]+?))?(?:,? and|,) ((?:(?:slowly|gently|now|please) )*scroll\\b.*)$", "i");
+const inPattern = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const withoutShown = (text: string, apps: DesktopApps) => text.replace(isShown, (_, thing: string, place: string | undefined, rest: string) => {
+  // "The report in Word is open", "I have Word open".
+  const app = place ?? apps.find(app => called(app).some(name => new RegExp("\\b(?:in|have) " + inPattern(name) + "(?: is| are|['’]s)?$", "iu").test(thing)))?.name;
+  return rest + (app ? " in " + app : "");
+});
+
+// Scrolling is over at once and changes nothing, so no work that was stopped or goes on has a say in it. It is meant for the app that is named, or else for the one in front.
+// `last`: how the person's last command scrolled.
+function scrollStep(text: string, last: ScrollStep | undefined, apps: DesktopApps, permits: (id: string) => boolean): Step | undefined {
+  // "The home page" and "the news page" are no windows of the apps Home and News.
+  const command = normalize(text), holds = "(?:document|doc|file|window|sheet|spreadsheet|presentation)\\b";
+  const owns = apps.filter(app => called(app).some(name => new RegExp("\\b(?:the|my|this|that|an?) " + inPattern(name) + " " + holds, "u").test(command)));
+  const plain = withoutShown(text, apps), target = owns.length === 1 ? owns[0]!.id : desktopTarget(plain, apps), place = apps.find(app => target ? app.id === target : app.active);
+  if (!place || !permits(place.id)) return;
+  const names = called(place), { kind: _, target: app, ...before } = last ?? {};
+  const scroll = scrollAsked(normalize(appInstruction(plain, place.name, names)), names, app === place.id ? before as Scroll : undefined);
+  return scroll && { kind: "scroll", target: place.id, ...scroll };
 }
 
 const menuWords = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -1397,6 +1462,8 @@ export interface MacState {
   writing?: { field?: string; text?: string; ended?: boolean };
   // What Bob has drawn on the screen. A Mac app that cannot draw says nothing of it.
   drawn?: Drawn;
+  // How the person's last command scrolled, when it did: "a bit more" goes on with that.
+  scrolled?: ScrollStep;
   // The first day of the week on this Mac, 1 for Sunday. A Mac app that cannot turn a calendar to a day says nothing of it.
   weekStart?: number;
   // The Mac app goes by itself to a control behind others (`rooms.ts`).
@@ -1923,6 +1990,9 @@ export async function resolveMasterRequest(
   if (calendar) return via("A part of the calendar, by the wording", calendar);
   const windows = windowsIn(request);
   if (windows && !windows.rest) return via("Windows, by the wording", { ...(windows.steps.some(closes) ? {} : { aside: true }), steps: windows.steps });
+  // "Go on" is for the work that was stopped, where there is some.
+  const scroll = scrollStep(text, mac?.unfinished && carriesOn.test(text) ? undefined : mac?.scrolled, apps, places.permits);
+  if (scroll) return via("Scrolling in " + apps.find(app => app.id === scroll.target)!.name, { aside: true, steps: [scroll] });
   if (windows) {
     for (const step of windows.steps) onStep?.(step);
     route?.("Windows, by the wording");
@@ -2255,9 +2325,7 @@ export async function resolveMasterRequest(
     }
     if (steps.length === 1) return via("Local inbox reader", { steps });
   }
-  // "Continue" after "scroll down" scrolls on, and is no command for the music.
-  const scrolling = scrollMore.test(normalize(text)) && priorRequest !== undefined && scrollRequest(normalize(spokenCommand(priorRequest))) !== undefined;
-  const asked = scrolling ? undefined : matchFlow(text, places);
+  const asked = matchFlow(text, places);
   // "Set a higher resolution and then open my calendar": what the rules can read at the end, with nothing in front, is a job of its own. The rest is
   // planned without it, and no model leaves either out.
   const parted = mac && !steps && !navigation && (!asked || asked.said) ? lastJob(text) : undefined;
@@ -2536,13 +2604,9 @@ export async function resolveMasterRequest(
     return { steps: [{ kind: "exportLinks", target, goal: text }] };
   }
   if (target && /^read (?:the )?visible text (?:in|on) /i.test(text)) return via("The text in a window", { steps: [{ kind: "readWindow", target }] });
-  // Scrolling and the app's own menu commands need no model: they act on the app in front, or on the one the request names.
+  // The app's own menu commands need no model: they act on the app in front, or on the one the request names.
   const place = desktopApps.find(app => app.id === (target ?? front?.id));
   const inPlace = place ? normalize(appInstruction(text, place.name, called(place))) : "";
-  const lastAsked = [...history].reverse().find(message => message.role === "user");
-  const scroll = place && (scrollRequest(inPlace)
-    ?? (scrollMore.test(inPlace) && lastAsked ? scrollRequest(normalize(appInstruction(spokenCommand(lastAsked.text), place.name))) : undefined));
-  if (scroll) return via("Scrolling in " + place.name, { steps: [{ kind: "scroll", target: place.id, ...scroll }] });
   const item = menu && place && place.id === front?.id ? menuCommand(inPlace, menu, place.name) : undefined;
   if (item) return via("A command in the menus of " + place!.name, { steps: [{ kind: "menu", target: place!.id, control: item }] });
   // Opening one app or website after another is not work inside the first.

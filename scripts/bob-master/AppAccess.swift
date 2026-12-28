@@ -16,8 +16,11 @@ extension Desktop {
         return app
     }
 
+    // Whether an app was started a moment ago, by Bob or by another app that hands it a document. Word needs seconds until that is there.
+    nonisolated static func starting(_ app: NSRunningApplication) -> Bool { !app.isFinishedLaunching || app.launchDate.map { -$0.timeIntervalSinceNow < 20 } == true }
+
     func openForTask(_ id: String) async throws {
-        let started = Self.running(id) == nil
+        let started = Self.running(id).map(Self.starting) ?? true
         let app = try await front(id)
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.15)
@@ -38,6 +41,37 @@ extension Desktop {
         }
         if busy { throw AppUnreadable() }
         throw MasterError("Open a window in \(app.localizedName ?? id) and try again.")
+    }
+
+    // The app that Bob's last action brought up: a file opens in Word, a link in the browser. It was started since, or it is in front now, and no hand clicked, typed or swiped to
+    // another desktop meanwhile. Nor is it what a step of its own opens beside the work.
+    func cameUp(over target: String) -> NSRunningApplication? {
+        guard Self.stepping == 0, let sent = Self.sent, case let ago = -sent.at.timeIntervalSinceNow, ago < 30 else { return nil }
+        let swipe = CGEventType(rawValue: 30)!
+        let since = { (state: CGEventSourceStateID, types: [CGEventType]) in types.contains { CGEventSource.secondsSinceLastEventType(state, eventType: $0) <= ago } }
+        guard !since(.hidSystemState, [.leftMouseDown, .keyDown, .flagsChanged, swipe]) else { return nil }
+        let others = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && $0.bundleIdentifier != target && $0.processIdentifier != getpid() && !sent.starting.contains($0.processIdentifier)
+        }
+        if let started = others.first(where: { $0.launchDate.map { $0 > sent.at } == true }) { return started }
+        guard let front = others.first(where: \.isActive), let own = Self.running(target), !own.isHidden,
+              sent.brought(front.processIdentifier, over: own.processIdentifier, among: Sent.windows(), keys: since(.combinedSessionState, [.keyDown, .flagsChanged, swipe])) else { return nil }
+        return front
+    }
+
+    // The same once it is in front, which takes an app that was started some seconds. One that stays behind was not brought up for the person.
+    func cameForward(over target: String, progress: (String) -> Void) async throws -> NSRunningApplication? {
+        guard let app = cameUp(over: target) else { return nil }
+        progress("\(app.localizedName ?? "Another app") is opening…")
+        var quiet = 0
+        for _ in 0..<400 where quiet < 40 && !app.isTerminated {
+            if app.isActive { return app }
+            if app.isFinishedLaunching { quiet += 1 }
+            try await checkpoint()
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        Self.sent?.starting.insert(app.processIdentifier)
+        return nil
     }
 
     func window(for bundleID: String) throws -> AXUIElement {

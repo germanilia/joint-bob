@@ -215,6 +215,8 @@ struct MasterRequest: Encodable {
     // What Bob has drawn on the screen, by the names of its parts, and whether the last command was about it.
     var drawn: [String]? = nil
     var drewLast: Bool? = nil
+    // How the last command scrolled, when it did.
+    var scrolled: Step? = nil
     // Where the words the person dictates go on: the field the last ones went into, and the end of its text. `ended`: the person has said all of them.
     struct Writing: Encodable { var field, text: String?, ended: Bool? }
     var writing: Writing? = nil

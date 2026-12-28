@@ -223,6 +223,11 @@ test("only what is right for another request is kept, and every word of it is ch
   // run, and no model is asked.
   const receipts = { ...named, label: "Receipts" };
   assert.deepEqual(await learnFlow("open the Receipts folder", operate("open the Receipts folder", receipts, press("Open")), settings, unasked), {});
+  // The words of the next request find their entry by themselves, so a flow that only presses it is not kept.
+  assert.deepEqual(await learn({ say: "Open a folder by its name", values: { folder: { said: "Receipts", ask: "Which folder is it?" } } }, "bring up Receipts", operate("bring up Receipts", receipts)), {});
+  // A window that was open just then is no way for the next request, whoever it was named after.
+  const tides = "open the letter about the tides", letter = { kind: "raise", role: "AXWindow", label: "Another window → Re: the tides", irreversible: false };
+  assert.match((await learn({ say: "Open a letter by its topic", values: { topic: { said: "the tides", ask: "What is it about?" } } }, tides, operate(tides, letter, press("Print")))).notLearned!, /None of the way/);
   // Worked out anew with no value named for it, a control that was found by a value ends the route.
   assert.match((await learn({ say: "Open a folder and rename it" }, "open Receipts and rename it", operate("open Receipts and rename it", receipts, press("Rename")))).notLearned!, /None of the way/);
   // A press that a detail of the request decided is right for this request only. The route ends before a press the

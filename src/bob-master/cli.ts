@@ -10,7 +10,7 @@ import { z } from "zod";
 import { resolveDataDirectory } from "../data-directory.js";
 import { configureNetworkDefaults } from "../network-defaults.js";
 import { decideInteraction, interactionSchema, plannerKey } from "./interaction.js";
-import { beginsInstruction, besideWork, bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, ownApps, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings, speechDestination } from "./core.js";
+import { beginsInstruction, besideWork, bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, ownApps, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings, scrollSchema, speechDestination } from "./core.js";
 import { dictatedFields, dictation } from "./dictation.js";
 import { goneOn, locate } from "./driver.js";
 import { drawSchema } from "./drawing.js";
@@ -52,6 +52,8 @@ const inputSchema = z.discriminatedUnion("op", [
     linked: z.url({ protocol: /^https?$/ }).max(1000).optional(),
     // The parts drawn on the screen, by name, and whether the last request was about them.
     drawn: z.array(z.string().min(1).max(80)).max(400).optional(), drewLast: z.boolean().optional(),
+    // How the person's last command scrolled, when it did.
+    scrolled: scrollSchema.optional(),
     // From a Mac app that writes down what the person dictates: the field the last words went into, the end of its text, and whether the person has said all of them.
     writing: z.strictObject({ field: z.enum(dictatedFields).optional(), text: z.string().max(400).optional(), ended: z.boolean().optional() }).optional(),
     // The first day of the week, 1 for Sunday, from a Mac app that can turn a calendar to a day.
@@ -227,7 +229,7 @@ async function handleRequest(sent: unknown, frame: (data: object) => void, outer
     catch (error) { route.push((error as Error).message); }
     const { apps, open, have, systemApps, named } = ownApps(input, preferences);
     const known = [...(apps ?? []), ...(open ?? [])];
-    const mac = { preferences, unfinished: input.unfinished, heldLinks: input.heldLinks, front: input.front, named, systemApps, open, browser: input.browser, site: input.site, have, bobPage: input.bobPage, linked: input.linked, writing: input.rest === undefined ? input.writing : undefined, weekStart: input.weekStart, goes: input.goes, drawn: input.drawn && { parts: input.drawn, last: input.drewLast === true }, ahead: input.probe && input.ahead, early: !input.probe && input.ahead, rules: input.probe && !input.ahead };
+    const mac = { preferences, unfinished: input.unfinished, heldLinks: input.heldLinks, front: input.front, named, systemApps, open, browser: input.browser, site: input.site, have, bobPage: input.bobPage, linked: input.linked, writing: input.rest === undefined ? input.writing : undefined, weekStart: input.weekStart, goes: input.goes, drawn: input.drawn && { parts: input.drawn, last: input.drewLast === true }, scrolled: input.scrolled, ahead: input.probe && input.ahead, early: !input.probe && input.ahead, rules: input.probe && !input.ahead };
     // A line to the planning model takes half a second to open, and until it is asked something it costs nothing.
     if (serveMode && input.probe) await warmLine("plan");
     // A probe asks while the person may still be speaking. The built-in rules answer it, and Jev when the probe is one

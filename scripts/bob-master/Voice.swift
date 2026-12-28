@@ -341,7 +341,7 @@ enum VoiceCommand {
         }
     }
 
-    private static let fillers = ["um", "uh", "hmm", "mm", "oh", "ah", "well", "so", "bob", "hey", "hi"]
+    private static let fillers = ["um", "uh", "hmm", "mm", "oh", "ah", "aah", "ugh", "oops", "well", "so", "bob", "hey", "hi", "damn", "dammit", "shit", "crap", "fuck"]
 
     // One of the answers that stand after a question: "… whether to keep it? Delete, Cancel, Save". The buttons of a window that is only a picture
     // are not read out with the question of its app.
@@ -354,9 +354,20 @@ enum VoiceCommand {
     // Only sounds a person makes before speaking, a stray noise heard as one, or a yes, no or thanks when Bob asked nothing.
     static func asksNothing(_ text: String, asked: Bool = false, retry: Bool = false) -> Bool {
         let words = text.lowercased().split { !$0.isLetter }.map(String.init).filter { !fillers.contains($0) }
-        // A retry after a failed task is a new request. A bare yes never authorizes another attempt.
-        if retry && ["do it", "please do", "go ahead", "go on", "continue", "proceed"].contains(words.joined(separator: " ")) { return false }
+        // A retry after a failed task is a new request, and so is more of the scrolling. A bare yes never authorizes another attempt.
+        if retry && ["do it", "please do", "go ahead", "go on", "keep going", "carry on", "continue", "proceed"].contains(words.joined(separator: " ")) { return false }
         return words.isEmpty || (!asked && (answer(text) != nil || words.allSatisfy { ["thanks", "thank", "you", "please"].contains($0) }))
+    }
+
+    // What people say to end the slow scrolling, and nothing more than that: "stop, go back up" and "pause the music" are requests of their own, and "don't stop" is no end.
+    static func ends(_ text: String) -> Bool {
+        let said = text.lowercased().replacingOccurrences(of: "’", with: "'")
+        guard said.range(of: "\\b(?:don't|do not) (?:stop|pause|wait)\\b", options: .regularExpression) == nil else { return false }
+        let words = Set(said.split { !$0.isLetter && $0 != "'" }.map(String.init)).subtracting(fillers)
+        let stops = ["stop", "enough", "pause", "hold", "halt", "freeze", "wait", "cancel", "never", "no", "nope", "nah", "don't", "not"]
+        let small = ["scrolling", "more", "further", "the", "it", "that", "that's", "is", "there", "here", "right", "now", "just", "please", "ok", "okay", "on", "a", "second", "moment", "for",
+                     "do", "mind", "thanks", "thank", "you"]
+        return !words.isDisjoint(with: stops) && words.subtracting(stops).isSubset(of: small)
     }
 
     // A spoken answer to a confirmation or a paused task: true to go on, false to refuse.

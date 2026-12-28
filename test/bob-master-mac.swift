@@ -10,6 +10,8 @@ import ApplicationServices
 @MainActor var unheld = 0
 // What happens in the app while Bob takes the next picture of its window.
 @MainActor var whilePictured: (() -> Void)?
+// Whether an action brought up another app.
+@MainActor var broughtUp = false
 
 // A part of an app whose handler fails. Who asked it gets an error.
 func refuse(_ reason: String) {
@@ -31,8 +33,13 @@ extension Desktop {
         _ = try window(for: id)
     }
 
+    // Other apps that start on this Mac meanwhile are none of the test's business. The test itself stands for an app that an action brings up.
+    nonisolated static func starting(_ app: NSRunningApplication) -> Bool { false }
+    func cameUp(over target: String) -> NSRunningApplication? { broughtUp && target == Fixture.target ? .current : nil }
+    func cameForward(over target: String, progress: (String) -> Void) async throws -> NSRunningApplication? { cameUp(over: target) }
+
     func window(for id: String) throws -> AXUIElement {
-        guard [Fixture.target, Step.Browser.chrome.bundleID].contains(id), permits(id) else { throw MasterError("Unexpected app") }
+        guard [Fixture.target, Step.Browser.chrome.bundleID, Bundle.main.bundleIdentifier].contains(id), permits(id) else { throw MasterError("Unexpected app") }
         let app = AXUIElementCreateApplication(getpid())
         guard let focused = try attribute(app, kAXFocusedWindowAttribute) else { throw MasterError("No fixture window") }
         return focused as! AXUIElement
@@ -74,6 +81,12 @@ extension Desktop {
         precondition(pid == getpid())
         if event.type == .flagsChanged && event.flags.isEmpty { unheld += 1 }
         guard let window = shownWindow, var made = NSEvent(cgEvent: event) else { return }
+        // The wheel turns over the view at its place.
+        if made.type == .scrollWheel {
+            let place = window.convertPoint(fromScreen: NSPoint(x: event.location.x, y: NSScreen.screens[0].frame.height - event.location.y))
+            window.contentView!.hitTest(place)?.enclosingScrollView?.scrollWheel(with: made)
+            return
+        }
         if [.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged].contains(made.type) {
             let clicks = made.type == .mouseMoved ? 0 : made.clickCount, place = window.convertPoint(fromScreen: NSPoint(x: event.location.x, y: NSScreen.screens[0].frame.height - event.location.y))
             made = NSEvent.mouseEvent(with: made.type, location: place, modifierFlags: made.modifierFlags, timestamp: ProcessInfo.processInfo.systemUptime,
@@ -372,6 +385,29 @@ final class OneByOne: NSTableView {
     override func accessibilitySetValue(_ value: Any?, forAttribute attribute: NSAccessibility.Attribute) {
         if attribute != .selectedRows { super.accessibilitySetValue(value, forAttribute: attribute) }
     }
+}
+
+// A part of a collection, as AppKit builds the files attached to an email: the collection, a section in it, and in that a heading, the entries and a foot. No part says what
+// can be done with it, and what is marked is known to the collection alone.
+final class Shelf: NSView {
+    private let kind: NSAccessibility.Role, second: String?, name: String?, place: Int
+    private(set) var marked: [Any] = []
+    var clicked: ((Int) -> Void)?
+    init(_ frame: NSRect, _ kind: NSAccessibility.Role = .group, _ second: String? = nil, name: String? = nil, place: Int = 0, holding parts: [NSView] = []) {
+        (self.kind, self.second, self.name, self.place) = (kind, second, name, place)
+        super.init(frame: frame)
+        parts.forEach(addSubview)
+    }
+    required init?(coder: NSCoder) { nil }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { kind }
+    override func accessibilitySubrole() -> NSAccessibility.Subrole? { second.map { .init(rawValue: $0) } }
+    override func accessibilityLabel() -> String? { name }
+    override func accessibilityIndex() -> Int { place }
+    override func accessibilityChildren() -> [Any]? { subviews }
+    override func accessibilitySelectedChildren() -> [Any]? { marked }
+    override func setAccessibilitySelectedChildren(_ accessibilitySelectedChildren: [Any]?) { marked = accessibilitySelectedChildren ?? [] }
+    override func mouseDown(with event: NSEvent) { if let clicked { clicked(event.clickCount) } else { super.mouseDown(with: event) } }
 }
 
 // A cell that says what its row is and opens it when it is pressed, as for a message in Outlook.
@@ -968,6 +1004,18 @@ final class Meeting: NSView {
     @objc func addParcel() { parcel.stringValue = street.stringValue + ", " + town.stringValue + (gift.state == .on ? ", wrapped" : "") }
 
     func verifyNames() async throws {
+        // The stops on a ruler are nothing to work with.
+        final class Ruler: NSView {
+            override func isAccessibilityElement() -> Bool { true }
+            override func accessibilityRole() -> NSAccessibility.Role? { .ruler }
+            override func accessibilityChildren() -> [Any]? { subviews }
+        }
+        let ruler = Ruler(frame: NSRect(x: 330, y: 200, width: 150, height: 20))
+        ruler.addSubview(NSButton(title: "Tab stop", target: nil, action: nil))
+        window.contentView!.addSubview(ruler)
+        let listed = try await desktop.observe(Self.target).controls.map(\.label)
+        precondition(listed.contains(submit.title) && !listed.contains { $0.contains("Tab stop") }, "Listed with a ruler: \(listed)")
+        ruler.removeFromSuperview()
         let size = NSPopUpButton(frame: .zero, pullsDown: false), add = NSButton(title: "", target: self, action: #selector(addParcel))
         add.toolTip = "Add parcel"
         size.addItems(withTitles: ["Small", "Large"])
@@ -1059,7 +1107,31 @@ final class Meeting: NSView {
         for view in [search, found] { window.contentView!.addSubview(view) }
         _ = try await run("In \(appName), show only the shopping notes")
         precondition(found.stringValue == "Found Shop", "The search ended with \(found.stringValue)")
-        for view in [shown, search, found] { view.removeFromSuperview() }
+        for view in [search, found] { view.removeFromSuperview() }
+        try await verifyCollection(shown)
+        shown.removeFromSuperview()
+    }
+
+    // An entry of a collection offers no action at all: it is marked through the collection, and two clicks open it.
+    func verifyCollection(_ shown: NSTextField) async throws {
+        var clicks: [Int] = []
+        let files = ["Harbour plan.docx, 30 KB", "Crew photo.png, 2 MB"].enumerated().map { at, name in
+            let file = Shelf(NSRect(x: 0, y: 25 * at, width: 150, height: 22), place: at + 1, holding: [Shelf(NSRect(x: 0, y: 0, width: 150, height: 22), name: name)])
+            file.clicked = { clicks.append($0); if $0 == 2 { shown.stringValue = "Opened " + name } }
+            return file
+        }
+        let heading = Shelf(NSRect(x: 0, y: 50, width: 150, height: 20), holding: [NSTextField(labelWithString: "Attached files")]), foot = Shelf(.zero, place: 3)
+        let section = Shelf(NSRect(x: 0, y: 0, width: 150, height: 70), .list, "AXSectionList", holding: [heading] + files + [foot])
+        let shelf = Shelf(NSRect(x: 330, y: 60, width: 150, height: 70), .group, "AXCollectionList", name: "2 Attachments", holding: [section])
+        window.contentView!.addSubview(shelf)
+        let seen = try await desktop.observe(Self.target)
+        fixtureRows = seen.controls.indices.filter { seen.controls[$0].role == "AXRow" }.map { seen.elements[$0] }
+        _ = try await run("In \(appName), mark the attached file Harbour plan")
+        precondition(shelf.marked.count == 1 && shelf.marked.first as? NSView === files[0] && clicks.isEmpty, "Marked \(shelf.marked), clicks \(clicks)")
+        _ = try await run("In \(appName), open the attached file Crew photo")
+        precondition(shown.stringValue == "Opened Crew photo.png, 2 MB" && clicks == [1, 2], "The attached file ended with \(shown.stringValue), clicks \(clicks)")
+        fixtureRows = []
+        shelf.removeFromSuperview()
     }
 
     // Only the rows in view are listed: the rest of the window needs the room, and Bob scrolls for the others. A figure
@@ -1321,27 +1393,58 @@ final class Meeting: NSView {
         news.removeFromSuperview()
     }
 
-    // The spoken command goes one page, also in a pane whose first part is a single line, and knows where it ends.
+    // The spoken command goes one page or a bit and knows where it ends: by its bar in a pane that holds one piece, by the wheel in one that lists its lines.
     func verifyScroll() async throws {
-        final class Lines: NSView { override var isFlipped: Bool { true } }
-        let pane = NSScrollView(frame: NSRect(x: 330, y: 40, width: 150, height: 90)), lines = Lines(frame: NSRect(x: 0, y: 0, width: 130, height: 2000))
-        for index in 0..<100 {
-            let line = NSTextField(labelWithString: "Line \(index)")
-            line.frame = NSRect(x: 0, y: index * 20, width: 120, height: 18)
-            lines.addSubview(line)
+        final class Lines: NSView {
+            var whole = false
+            override var isFlipped: Bool { true }
+            override func isAccessibilityElement() -> Bool { whole }
+            override func accessibilityRole() -> NSAccessibility.Role? { .group }
         }
-        pane.hasVerticalScroller = true
-        pane.documentView = lines
-        window.contentView!.addSubview(pane)
-        let end = lines.frame.height - pane.contentView.bounds.height
-        for (way, pages, stands) in [("down", 1, 60...120), ("down", 2, 200...300), ("up", 1, 120...220), ("bottom", 1, end...end), ("down", 1, end...end), ("top", 1, 0...0), ("up", 1, 0...0)] as [(String, Int, ClosedRange<CGFloat>)] {
-            var step = Step(kind: "scroll", target: Self.target, control: nil, value: way, ifMissing: nil)
-            step.limit = pages
-            let before = pane.documentVisibleRect.minY, reply = try await desktop.execute(step) { _ in true }, now = pane.documentVisibleRect.minY
-            precondition(stands.contains(now), "Scrolling \(way) from \(before) ended at \(now): \(reply)")
-            precondition(reply.contains("already") == (now == before), "Scrolling \(way) from \(before) to \(now) said: \(reply)")
+        // Word says of its own bar that it is off, and takes it all the same.
+        final class Bar: NSScroller {
+            override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? { attribute == .enabled ? false : super.accessibilityAttributeValue(attribute) }
         }
-        pane.removeFromSuperview()
+        for whole in [false, true] {
+            let pane = NSScrollView(frame: NSRect(x: 330, y: 40, width: 150, height: 90)), lines = Lines(frame: NSRect(x: 0, y: 0, width: 130, height: 2000))
+            lines.whole = whole
+            for index in 0..<100 {
+                let line = NSTextField(labelWithString: "Line \(index)")
+                line.frame = NSRect(x: 0, y: index * 20, width: 120, height: 18)
+                lines.addSubview(line)
+            }
+            pane.hasVerticalScroller = true
+            if whole { pane.verticalScroller = Bar() }
+            pane.documentView = lines
+            window.contentView!.addSubview(pane)
+            let end = lines.frame.height - pane.contentView.bounds.height
+            for (way, pages, stands) in [("down", 1, 60...120), ("down", 2, 200...300), ("up", 1, 120...220), ("bit", 1, 150...250), ("bottom", 1, end...end), ("down", 1, end...end), ("top", 1, 0...0), ("up", 1, 0...0)] as [(String, Int, ClosedRange<CGFloat>)] {
+                var step = Step(kind: "scroll", target: Bundle.main.bundleIdentifier!, control: nil, value: way == "bit" ? "down" : way, ifMissing: nil)
+                if way == "bit" { step.by = "bit" } else { step.limit = pages }
+                let before = pane.documentVisibleRect.minY, reply = try await desktop.execute(step) { _ in true }, now = pane.documentVisibleRect.minY
+                precondition(stands.contains(now), "Scrolling \(way) from \(before) ended at \(now): \(reply)")
+                precondition(reply.contains("already") == (now == before), "Scrolling \(way) from \(before) to \(now) said: \(reply)")
+            }
+            pane.removeFromSuperview()
+        }
+        // In a mail app the list at the side has the keyboard, and what the person reads is the letter beside it. Who means the list says so.
+        let letters = Entries(40) { row, _ in NSTextField(labelWithString: "Letter \(row)") }, table = NSTableView(), list = letters.pane([50], in: table)
+        let letter = NSScrollView(frame: NSRect(x: 396, y: 40, width: 84, height: 90)), text = Lines(frame: NSRect(x: 0, y: 0, width: 70, height: 2000))
+        text.whole = true
+        letter.documentView = text
+        list.frame = NSRect(x: 330, y: 40, width: 62, height: 90)
+        for pane in [list, letter] {
+            pane.hasVerticalScroller = true
+            window.contentView!.addSubview(pane)
+        }
+        window.makeFirstResponder(table)
+        for (named, moves) in [(nil, letter), ("list", list)] as [(String?, NSScrollView)] {
+            let before = [list, letter].map(\.documentVisibleRect.minY)
+            _ = try await desktop.execute(Step(kind: "scroll", target: Bundle.main.bundleIdentifier!, control: named, value: "down", ifMissing: nil)) { _ in true }
+            let went = zip([list, letter], before).filter { $0.documentVisibleRect.minY != $1 }.map(\.0)
+            precondition(went == [moves], "Scrolling the \(named ?? "letter") moved \(went.count) parts, the list \(went.contains(list))")
+        }
+        for pane in [list, letter] { pane.removeFromSuperview() }
     }
 
     // A clock that goes on beside a button is no reason to look again before the press.
@@ -2230,6 +2333,14 @@ final class Meeting: NSView {
         guard works.count == 1, let work = works.first, let tried = work.tried.first else { preconditionFailure("The report of the work: \(works)") }
         precondition(work.place == Self.target && work.done && work.looks == 2 && work.tried.count == 1, "The report of the work: \(work)")
         precondition(tried.kind == "press" && tried.role == "AXMenuItem" && tried.changed && tried.label == "Shapes → More → Star…" && tried.brought == [.init(role: "AXButton", label: "Paint the star")], "What was tried: \(tried)")
+        // With a menu of the window open the app offers no other command.
+        let menu = OpenMenu.with([("Report", nil, {})])
+        menu.frame = NSRect(x: 330, y: 40, width: 150, height: 40)
+        menu.closed = { [weak menu] in menu?.removeFromSuperview() }
+        window.contentView!.addSubview(menu)
+        _ = try await run("In \(appName), draw a star from the menus")
+        precondition(menu.superview == nil && chosen.count == 2, "With a menu open: \(chosen)")
+        chosen.removeLast()
         do {
             _ = try await run("In \(appName), draw a square from the menus", worked: { works = $0 })
             preconditionFailure("A command that is off was chosen")
@@ -2362,6 +2473,35 @@ final class Meeting: NSView {
         reply = try await desktop.execute(type) { _ in true }
         try await wait { self.chosen.count == 5 }
         precondition(search.stringValue == "blue kite" && chosen.last == "Looked for blue kite", "Typed into a search field: “\(search.stringValue)”, \(chosen), \(reply)")
+        // A letter in a window of its own has no search, and the app switches the command off. Its other window has one, which Bob reads there too.
+        let letter = NSWindow(contentRect: window.frame, styleMask: [.titled], backing: .buffered, defer: false), finds = shapes.item(withTitle: "Find Shape")!
+        letter.isReleasedWhenClosed = false
+        letter.title = "Dear Ann"
+        letter.contentView!.addSubview(NSButton(title: "Answer", target: nil, action: nil))
+        window.addChildWindow(letter, ordered: .above)
+        bring(letter)
+        let watching = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in MainActor.assumeIsolated { finds.isEnabled = fixtureWindow === self.window } }
+        try await Task.sleep(for: .milliseconds(200))
+        let other = try await desktop.observe(Self.target).controls.first { $0.label == AppControl.otherWindow + window.title }
+        precondition(other?.more?.contains(submit.title) == true && other?.more?.contains("Answer") == false, "The other window holds \(other?.more ?? "nothing")")
+        var behind = Step(kind: "type", target: Self.target, control: "Shapes → Find Shape", value: "green kite", ifMissing: nil)
+        behind.submit = true
+        reply = try await desktop.execute(behind) { _ in true }
+        try await wait { self.chosen.count == 6 }
+        precondition(fixtureWindow === window && search.stringValue == "green kite" && chosen.popLast() == "Looked for green kite", "A search behind a letter: “\(search.stringValue)”, \(chosen), \(reply)")
+        // With a search nowhere the letter is in front again, and the work goes on there.
+        watching.invalidate()
+        finds.isEnabled = false
+        bring(letter)
+        do {
+            _ = try await desktop.execute(behind) { _ in true }
+            throw MasterError("A search that no window offers was made")
+        } catch is FlowUnavailable {}
+        precondition(fixtureWindow === letter, "The letter is no longer in front")
+        finds.isEnabled = true
+        window.removeChildWindow(letter)
+        letter.close()
+        bring(window)
         // The same through the command's shortcut. The new words take the place of what the field holds, and without
         // Return nothing is looked up.
         window.makeFirstResponder(nil)
@@ -2746,6 +2886,86 @@ final class Meeting: NSView {
         precondition(Desktop.seen([hidden, shown, front]) === front)
         precondition(Desktop.seen([hidden, menuBar]) === menuBar)
         precondition(Desktop.seen([hidden]) == nil && Desktop.seen([Copy(.regular, ended: true)]) == nil && Desktop.seen([]) == nil)
+        verifyTold()
+    }
+
+    // Of what an action brought up the models hear a few of each kind. With the first four alone, the rows of a list that moved were all they heard of a letter that had opened.
+    func verifyTold() {
+        func parts(_ role: String, _ name: String, _ numbers: ClosedRange<Int>) -> [AppControl] { numbers.map { .init(role: role, label: "\(name) \($0)", actions: [], state: nil) } }
+        func note(_ entries: Int) -> [AppControl] { [.init(role: "AXStaticText", label: AppControl.moreEntries, actions: [], state: "\(entries) entries")] }
+        var press = Interaction.Attempt(kind: "press", label: "Letter 1", changed: true)
+        press.recordChanges(from: note(12) + parts("AXRow", "Letter", 1...4), to: note(14) + parts("AXRow", "Letter", 3...8) + parts("AXButton", "Answer", 1...4) + parts("AXStaticText", "Line", 1...4))
+        precondition(press.appeared == ["Letter 5", "Letter 6", "Answer 1", "Answer 2", "Answer 3", "Line 1", "Line 2", "Line 3"], "The models hear of \(press.appeared ?? [])")
+    }
+
+    var onPress = {}
+    @objc func pressed() { onPress() }
+    private func button(_ title: String, at y: CGFloat = 190) -> NSButton {
+        let button = NSButton(title: title, target: self, action: #selector(pressed))
+        button.frame = NSRect(x: 330, y: y, width: 150, height: 30)
+        window.contentView!.addSubview(button)
+        return button
+    }
+
+    // A window can change in one part at once and fill another half a second later, as a mail app does with an email that opens. The models judge it once it is full, and hear of
+    // what came late as what the press did.
+    func verifyFilling() async throws {
+        let letter = button("Letter about the pier"), find = button("Find letters", at: 60)
+        onPress = { [self] in
+            letter.title = "Letter about the pier, open"
+            find.removeFromSuperview()
+            Task { @MainActor in
+                try await Task.sleep(for: .milliseconds(500))
+                status.stringValue = "The pier is done"
+            }
+        }
+        _ = try await run("In \(appName), open the letter about the pier")
+        letter.removeFromSuperview()
+        status.stringValue = "Ready"
+    }
+
+    // The person's next words can stop Bob right after a press, before he has looked at what it did. He goes on knowing of it.
+    func verifyStopped() async throws {
+        let gate = button("Open the gate"), config = try await bridge.request(.init(op: "config")).config
+        let step = Step(kind: "operate", target: Self.target, control: nil, value: nil, ifMissing: nil, goal: "open the gate")
+        var open: OpenWork?, opened = false
+        let work = Task { try await desktop.operate(step, config: config, history: [], bridge: bridge, approve: { _ in true }, keep: { open = $0 }, progress: { print($0) }) }
+        onPress = {
+            opened = true
+            work.cancel()
+        }
+        do {
+            _ = try await work.value
+            throw MasterError("The work went on")
+        } catch is CancellationError {}
+        precondition(opened && open?.completed.map(\.label) == ["Open the gate"], "Bob knows of \(open?.completed.map(\.label) ?? [])")
+        gate.removeFromSuperview()
+    }
+
+    // A press can bring up another app: a file opens in Word, a link in the browser. The work goes on there and knows how it came to it.
+    func verifyBrought() async throws {
+        let file = button("Harbour plan"), config = try await bridge.request(.init(op: "config")).config, own = Bundle.main.bundleIdentifier!, name = NSRunningApplication.current.localizedName!
+        onPress = { broughtUp = true }
+        defer { broughtUp = false }
+        func work(in app: String, came: GoesOnIn? = nil) async throws -> String {
+            let step = Step(kind: "operate", target: app, control: nil, value: nil, ifMissing: nil, goal: "open the harbour plan and find its first line")
+            return try await desktop.operate(step, config: config, history: [], before: came.map { [$0.told] } ?? [], bridge: bridge, approve: { _ in true }, came: came, progress: { print($0) }).0
+        }
+        do {
+            throw MasterError("The work stayed: " + (try await work(in: Self.target)))
+        } catch let on as GoesOnIn {
+            precondition(on.app == own && on.completed.map(\.label) == ["Harbour plan"] && on.completed[0].changed && on.completed[0].appeared == [name], "\(on)")
+            precondition(on.told.hasSuffix("“Harbour plan” there brought up \(name), and the work goes on here."), on.told)
+            precondition(on.learned.route?.map(\.label) == ["Harbour plan"], "Bob keeps the way as \(on.learned.route ?? [])")
+            let reply = try await work(in: own, came: on)
+            precondition(reply == "Verified", reply)
+        }
+        file.removeFromSuperview()
+        // A file that was open already brings up its old window. Once some program has sent keys, that can be anyone's doing. And after an app that quits, the next one comes up by itself.
+        let old = Sent.Window(id: 1, pid: -1, title: "Harbour plan"), new = Sent.Window(id: 2, pid: -1, title: "Harbour plan"), letters = Sent.Window(id: 3, pid: -2, title: "Letters")
+        let sent = Sent(windows: [letters, old])
+        precondition(sent.brought(-1, over: -2, among: [old, letters], keys: false) && !sent.brought(-1, over: -2, among: [old, letters], keys: true))
+        precondition(sent.brought(-1, over: -2, among: [new, old, letters], keys: true) && !sent.brought(-1, over: -2, among: [old], keys: false))
     }
 
     func verifyForm() async throws {
@@ -2878,6 +3098,10 @@ final class Meeting: NSView {
         case "busy": try await verifyBusyApp()
         case "week": try await verifyWeek()
         case "field": try await verifyLateField()
+        case "after":
+            try await verifyFilling()
+            try await verifyStopped()
+            try await verifyBrought()
         case "sections": try await verifySections()
         case "settings": try await verifySettings()
         case "page": try await verifyPage()

@@ -1972,7 +1972,8 @@ test("\"continue\" and \"try again\" are about the request before, and about the
   assert.deepEqual((await run("Try again", ["Open Notes and put it on the left", "Stopped: The model took too long to answer."], {}, undefined)).steps,
     [{ kind: "open", target: "Notes" }, { kind: "window", target: "front", value: "left" }]);
   assert.deepEqual((await run("Do it once more", ["Scroll down", "Scrolled down."])).steps, [{ kind: "scroll", target: notebook!.id, value: "down" }]);
-  assert.deepEqual((await run("Continue", ["Scroll down", "Scrolled down."])).steps, [{ kind: "scroll", target: notebook!.id, value: "down" }]);
+  const down = { kind: "scroll", target: notebook!.id, value: "down" };
+  assert.deepEqual((await run("Continue", ["Scroll down", "Scrolled down."], { scrolled: down })).steps, [down]);
 });
 
 test("a page opened by a link opens once more in the browser window in front", async () => {

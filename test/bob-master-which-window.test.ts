@@ -9,7 +9,7 @@ const target = "com.example.mail";
 const settings = masterSettingsSchema.parse({ planner: { provider: "ollama", model: "fixture" }, decision: { provider: "jev", model: "fixture" }, allowAllApps: false, allowedApps: [target] });
 // A small window with reminders in front of the one with the mail.
 const look = (more: object = {}) => interactionSchema.parse({ target, goal: "Which email came last?", appName: "Garden Mail", plannerKey: plannerKey(settings), completed: [], history: [], controls: [
-  { role: "AXMenuBarItem", label: "File", actions: ["inspectMenu"] }, { role: "AXWindow", label: "2 Reminders", actions: [] }, { role: "AXWindow", label: "Another window → Inbox", actions: ["raise"] }, { role: "AXWindow", label: "Another window → Settings", actions: ["raise"] },
+  { role: "AXMenuBarItem", label: "File", actions: ["inspectMenu"] }, { role: "AXWindow", label: "2 Reminders", actions: [] }, { role: "AXWindow", label: "Another window → Inbox", actions: ["raise"], more: "Search · Mira, The new ropes" }, { role: "AXWindow", label: "Another window → Settings", actions: ["raise"] },
   { role: "AXRow", label: "Water  the plants", actions: ["press"] }, { role: "AXButton", label: "Snooze", actions: ["press"] }], ...more });
 const says = (shares: Record<string, number>, seen: unknown[] = []): AskJev => async (state, questions) => {
   if (!("which" in questions) || !Object.keys((questions.which as { criteria: object }).criteria).includes("front")) return Object.fromEntries(Object.keys(questions).map(id => [id, { noul: 0 }]));
@@ -22,8 +22,8 @@ test("a request can be about another window of the app than the one in front", a
   assert.equal(await otherWindow(look(), says({ front: 0.6, "window 1": 0.3, "window 2": 0.1 }, seen)), 2);
   assert.equal(await otherWindow(look(), says({ front: 0.1, "window 1": 0.2, "window 2": 0.7 })), 3);
   assert.equal(await otherWindow(look(), says({ front: 0.8, "window 1": 0.18, "window 2": 0.02 })), undefined);
-  // The model reads what the window in front holds, and the others by their titles.
-  assert.deepEqual(seen[0]!.state, { goal: "Which email came last?", app: "Garden Mail", front: ["Water the plants", "Snooze"] });
+  // The model reads what each of the windows holds, and their titles.
+  assert.deepEqual(seen[0]!.state, { goal: "Which email came last?", app: "Garden Mail", front: ["Water the plants", "Snooze"], others: { "window 1": "Search · Mira, The new ropes", "window 2": "" } });
   assert.match(seen[0]!.criteria.front!, /“2 Reminders”/);
   assert.match(seen[0]!.criteria["window 1"]!, /“Inbox”/);
 });

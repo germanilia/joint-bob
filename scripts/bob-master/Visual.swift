@@ -227,8 +227,8 @@ extension Desktop {
     // A key goes to the app alone. A click goes through the screen, and only while its place belongs to this window or
     // to the element itself: a list of suggestions lies in a window of its own.
     // Stop if the window, focus or the hit-tested app has changed.
-    // With a key held, such as Command, a click means something else in each place, so it has to land in the element itself.
-    func sendInput(_ kind: String, window: AXUIElement, element: AXUIElement, visual: VisualLabel?, holding keys: CGEventFlags = []) throws {
+    // With a key held, such as Command, a click means something else in each place, so it has to land in the element itself. The same goes for two clicks.
+    func sendInput(_ kind: String, window: AXUIElement, element: AXUIElement, visual: VisualLabel?, holding keys: CGEventFlags = [], twice: Bool = false) throws {
         let pid = try processID(window)
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
             throw MasterError("Bring the target app forward before using mouse or keyboard input.")
@@ -238,10 +238,10 @@ extension Desktop {
         let down, up: CGEvent?
         if kind == "click", let visual {
             let point = CGPoint(x: visual.frame.midX, y: visual.frame.midY)
-            let own: Bool
+            let own: Bool, anywhere = keys.isEmpty && !twice
             if let hit = onScreen(at: point) {
-                own = try processID(hit) == pid && (keys.isEmpty && attribute(hit, kAXWindowAttribute).map({ CFEqual($0, window) }) == true || lies(hit, in: element))
-            } else { own = keys.isEmpty && inFront(window, at: point, pid: pid) }
+                own = try processID(hit) == pid && (anywhere && attribute(hit, kAXWindowAttribute).map({ CFEqual($0, window) }) == true || lies(hit, in: element))
+            } else { own = anywhere && inFront(window, at: point, pid: pid) }
             guard own else { throw MasterError("That place is covered or has moved. No click was sent.") }
             down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)
             up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
@@ -256,8 +256,11 @@ extension Desktop {
         try Task.checkCancellation()
         down.flags = keys
         up.flags = keys
-        post(down, to: pid)
-        post(up, to: pid)
+        for click in 1...(twice ? 2 : 1) {
+            if twice { [down, up].forEach { $0.setIntegerValueField(.mouseEventClickState, value: Int64(click)) } }
+            post(down, to: pid)
+            post(up, to: pid)
+        }
     }
 
     // Types text as keys, for an editor that says yes to a text change and shows none. The keys go to the app only,

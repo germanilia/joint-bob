@@ -95,6 +95,7 @@ extension Desktop {
                   approve: @MainActor (Step) async throws -> Bool) async throws -> (attempt: Interaction.Attempt, detail: Interaction.Detail?) {
         let pid = try processID(window), takenOver = takeovers()
         try await comeBack(to: pid)
+        Self.sent = Sent()
         let before = try await captureApp(pid: pid, frame: seen.frame)
         // `left` is what a change of the window cut off. Not told of it, the model took a wing whose walls had moved for the whole wing.
         var done: [Move] = [], left: ArraySlice<Move> = [], problem: String?, last: CGPoint?

@@ -28,6 +28,8 @@ struct Step: Codable, Equatable {
     }
     var goal: String? = nil
     var limit: Int? = nil
+    // With "scroll": only a “bit” of what is in view, or “steady”, slowly and on and on.
+    var by: String? = nil
     var includeViews: Bool? = nil
     var rankByViews: Bool? = nil
     var rankByDate: Bool? = nil
@@ -515,6 +517,49 @@ struct FlowUnavailable: LocalizedError {
     var errorDescription: String? { why }
 }
 
+// The work goes on in another app: its last action brought that one up, or it goes back to the one it came from.
+struct GoesOnIn: Error {
+    let app: String
+    // The window it leaves, and everything that was done until here.
+    let from: AXUIElement, completed: [Interaction.Attempt]
+    // The step as Bob keeps it, with the way to here.
+    let learned: Step
+    let told: String
+}
+
+// What was on the screen when Bob last did something in a window. What comes up after that is what it did.
+struct Sent {
+    let at = Date(), front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    var windows: [Window]
+    // The apps that show their first window of their own accord: they were starting already.
+    var starting: Set<pid_t>
+
+    init(windows: [Window] = Self.windows()) {
+        self.windows = windows
+        starting = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && Desktop.starting($0) }.map(\.processIdentifier))
+            .subtracting(Self.windows(.optionOnScreenOnly).map(\.pid))
+    }
+
+    struct Window: Equatable { let id: Int, pid: pid_t, title: String? }
+
+    // Whether the app in front came of it, by the windows there are now. A file that was open already brings up its old window. `own`: the app Bob did it in. Once that one has quit,
+    // the next one comes to the front by itself. `keys`: some program has sent keys since, as Bob does when he types and the software of a mouse does for its buttons. Those can switch
+    // to another app as well, so an old window does not count then.
+    func brought(_ app: pid_t, over own: pid_t, among now: [Window], keys: Bool) -> Bool {
+        guard app != front, now.contains(where: { $0.pid == own }), let window = now.first(where: { $0.pid == app }) else { return false }
+        return !(keys && windows.contains(window))
+    }
+
+    // The windows of all apps, from the front to the back.
+    static func windows(_ which: CGWindowListOption = .optionAll) -> [Window] {
+        let all = CGWindowListCopyWindowInfo([which, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return all.compactMap { one in
+            guard one[kCGWindowLayer as String] as? Int == 0, let id = one[kCGWindowNumber as String] as? Int, let pid = one[kCGWindowOwnerPID as String] as? pid_t else { return nil }
+            return .init(id: id, pid: pid, title: one[kCGWindowName as String] as? String)
+        }
+    }
+}
+
 // Before its window closes or it quits, the app asks the person something, such as whether to save.
 struct AppAsks: LocalizedError {
     let app, question: String
@@ -672,6 +717,14 @@ struct Part {
     var touring = false
     // The app that the last step left in front. A step done beside work in a window can put it over the app of that work.
     static var leftInFront: pid_t?
+    // Nothing once a step of its own, such as opening an app, has changed what is on the screen.
+    static var sent: Sent?
+    // How many such steps are under way. They can run beside work in a window.
+    static var stepping = 0
+    // The window of the app that work came from, for the way back.
+    var cameFrom: AXUIElement?
+    // Takes what goes on by itself once its request is done, and ends with the words for it.
+    var rolls: @MainActor (@escaping @MainActor () async throws -> String) -> Void = { _ in }
     // Lets clicks through Bob's own panel to what lies below it, or no longer.
     var lookThrough: @MainActor (Bool) -> Void = { _ in }
     var guide: ScreenGuide?
@@ -733,7 +786,13 @@ struct Part {
     func execute(_ step: Step, after previous: Step? = nil, reused: (Step.Browser) -> Void = { _ in },
                  approve: @MainActor (Step) async -> Bool) async throws -> String {
         try await checkpoint()
-        defer { Self.leftInFront = NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        Self.stepping += 1
+        defer {
+            Self.stepping -= 1
+            Self.leftInFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            if step.kind != "scroll" || Self.leftInFront != front { Self.sent = nil }
+        }
         switch step.kind {
         case "window":
             return try await moveWindow(step, after: previous, approve: approve)
@@ -1135,9 +1194,10 @@ struct Part {
     }
 
     // What a part is, with a password field and a search field told apart from other fields. Nothing for a field that
-    // fails to say which it is: Bob neither reads nor fills what may be a password.
+    // fails to say which it is: Bob neither reads nor fills what may be a password. Nothing for a ruler either: the stops on it have no names, and Word takes a sixth of
+    // a second over each, which was three quarters of every look at its window.
     func role(of part: Part) throws -> String? {
-        guard let role = try attribute(part, kAXRoleAttribute) as? String,
+        guard let role = try attribute(part, kAXRoleAttribute) as? String, role != "AXRuler",
               !AppControl.fields.contains(role) || part.error(kAXSubroleAttribute) != .failure else { return nil }
         return AppControl.effectiveRole(role, subrole: try attribute(part, kAXSubroleAttribute) as? String)
     }
