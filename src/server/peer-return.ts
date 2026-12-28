@@ -10,6 +10,7 @@ import { quickNotesAfterReturn, syncSharedQuickNotes } from "./shared-quick-note
 import { resetSharedTranscriptPulls } from "./shared-transcripts.js";
 import { resendScopedCredentials } from "./scoped-credentials.js";
 import { catchUpConversationRunnerAttachments } from "../secret-replication.js";
+import { onConversationRunElsewhere } from "../conversation-ownership.js";
 
 /**
  * Coming back. Background sync stops sending to a machine that does not answer
@@ -42,6 +43,7 @@ export async function resumeDeliveriesTo(peerId: string): Promise<void> {
 /** Attachments made here to conversations other machines run. Twin sync never carries them, so a machine is told again whenever it is heard from. */
 export async function catchUpConversationSecrets(owner?: string): Promise<void> {
   const db = await clusterV2Database(), local = await getClusterNode();
+  if (owner === local.id) return;
   await catchUpConversationRunnerAttachments(conversationRunnerTransport(db, local.id), owner);
 }
 
@@ -50,6 +52,10 @@ let listening = false;
 export function resumeDeliveriesOnReturn(): void {
   if (listening) return;
   listening = true;
+  // A conversation that comes to run on another machine takes the secrets attached here to it.
+  onConversationRunElsewhere((record) => {
+    void catchUpConversationSecrets(record.ownerNodeId).catch((error) => console.warn(`Giving ${record.ownerNodeId} the secrets of the conversation it now runs failed`, error));
+  });
   onPeerReturned((peerId) => {
     resendScopedCredentials(peerId);
     void catchUpConversationSecrets(peerId).catch((error) => console.warn(`Giving ${peerId} the secrets of its conversations failed`, error));

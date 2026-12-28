@@ -97,13 +97,34 @@ function ownershipDiagnostic(event: string, record: ConversationOwnership, local
   }));
 }
 
+const runElsewhereListeners: Array<(record: ConversationOwnership) => void> = [];
+let toTell: ConversationOwnership[] = [];
+
+/**
+ * Asks whenever a machine comes to run a conversation it did not run, whether this machine handed it over or another
+ * took it itself. Asked once the change is saved, so that what is attached here to the conversation can be given there.
+ */
+export function onConversationRunElsewhere(listener: (record: ConversationOwnership) => void): void {
+  runElsewhereListeners.push(listener);
+}
+
 function saveOwnership(db: DatabaseSync, record: ConversationOwnership): void {
+  const before = selectOwnership(db, record.engine, record.sessionId);
   db.prepare(`INSERT INTO conversation_ownership
     (engine, session_id, owner_node_id, epoch, status, transfer_to_node_id)
     VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(engine, session_id) DO UPDATE SET owner_node_id = excluded.owner_node_id,
       epoch = excluded.epoch, status = excluded.status, transfer_to_node_id = excluded.transfer_to_node_id`)
     .run(record.engine, record.sessionId, record.ownerNodeId, record.epoch, record.status, record.transferToNodeId);
+  const newlyRun = record.status === "owned" && (!before || before.ownerNodeId !== record.ownerNodeId || before.status !== "owned");
+  if (!newlyRun || !runElsewhereListeners.length) return;
+  toTell.push(record);
+  // After the transaction that saves it has committed: every writer commits before it yields.
+  if (toTell.length === 1) setImmediate(() => {
+    const due = toTell;
+    toTell = [];
+    for (const item of due) for (const listener of runElsewhereListeners) listener(item);
+  });
 }
 
 function publishOwnership(db: DatabaseSync, record: ConversationOwnership, originNodeId: string): void {

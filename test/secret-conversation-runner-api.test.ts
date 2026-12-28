@@ -133,6 +133,21 @@ test("a secret attached to a conversation another machine runs is given to that 
     assert.deepEqual(asked, [], "another machine coming back tells it nothing");
     await catchUpConversationSecrets();
     assert.deepEqual(asked.map((entry) => [entry.path, entry.body]), [[TOLD_PATH, { accountId: dev, scopeType: "conversation", scopeId: scope, attached: true }]]);
+
+    // A conversation that moves to the other machine takes its attachments with it, as soon as it runs there.
+    (await import("../src/server/peer-return.js")).resumeDeliveriesOnReturn();
+    const ownership = await import("../src/conversation-ownership.js");
+    const runOn = async (from: { ownerNodeId: string; epoch: number }, ownerNodeId: string) => {
+      const next = { ...from, ownerNodeId, epoch: from.epoch + 1 };
+      assert.equal((await ownership.compareAndSetConversationOwnership(await ownership.getConversationOwnership("codex", "optimize-uploads"), next, local)).accepted, true);
+      return next;
+    };
+    let current = await runOn((await ownership.getConversationOwnership("codex", "optimize-uploads"))!, local);
+    asked.length = 0;
+    current = await runOn(current, runnerId);
+    const deadline = Date.now() + 10000;
+    while (!asked.some((entry) => entry.path === TOLD_PATH) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(asked.filter((entry) => entry.path === TOLD_PATH).map((entry) => entry.body), [{ accountId: dev, scopeType: "conversation", scopeId: scope, attached: true }], "given as soon as the other machine runs it");
     database.close();
   } finally {
     await node?.close();

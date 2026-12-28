@@ -134,6 +134,48 @@ test("a machine that does not take its conversation's secrets again does not sto
   assert.ok(posted.indexOf(first.account.id) >= 0 && posted.indexOf(first.account.id) < posted.indexOf(second.account.id), `the first refused and the second was still told: ${posted.join(", ")}`);
 });
 
+test("a conversation handed to another machine is said so once it is saved, and is then given the attachments made here to it", async () => {
+  const runner = twin();
+  const account = await saveAccount("Contigos-Dev");
+  madeElsewhere(account.id);
+  (await import("../src/server/scoped-credentials.js")).ensureSecretSharingSchema(database);
+  database.prepare("INSERT INTO cluster_v2_local_secret_assignments VALUES ('conversation', 'codex:handed-over', ?)").run(account.id);
+  const { transport, posted } = runnerTransport(runner, "MacBookPro-2.lan");
+  await ownership.claimConversationOwnership("codex", "handed-over", local);
+  await replication.catchUpConversationRunnerAttachments(transport);
+  assert.deepEqual(posted, [], "while this machine runs the conversation there is nobody to give anything to");
+
+  const told: Array<{ sessionId: string; ownerNodeId: string }> = [];
+  ownership.onConversationRunElsewhere((record) => told.push(record));
+  const here = (await ownership.getConversationOwnership("codex", "handed-over"))!;
+  const moved = { ...here, ownerNodeId: runner, epoch: here.epoch + 1 };
+  assert.equal((await ownership.compareAndSetConversationOwnership(here, moved, local)).accepted, true);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(told, [moved], "the machine that hands a conversation over says so once it is saved");
+  await replication.catchUpConversationRunnerAttachments(transport, told[0].ownerNodeId);
+  assert.deepEqual(posted.map((entry) => [entry.target, entry.payload.accountId, entry.payload.scopeId, entry.payload.attached]),
+    [["/api/cluster/v2/twins/credentials/conversation-attachment", account.id, "codex:handed-over", true]]);
+});
+
+test("a conversation another machine takes over itself is said so too, and one that stays here is not", async () => {
+  const runner = twin();
+  const told: Array<{ sessionId: string; ownerNodeId: string }> = [];
+  ownership.onConversationRunElsewhere((record) => told.push(record));
+  await ownership.claimConversationOwnership("pi", "stays-here", local);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const before = told.length;
+  await ownership.claimConversationOwnership("pi", "stays-here", local);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(told.length, before, "a claim that changes nothing is not told again");
+
+  const event = { id: randomUUID(), originNodeId: runner, entityType: "conversation.ownership", entityKey: "pi:taken-over", operation: "upsert",
+    payload: { engine: "pi", sessionId: "taken-over", ownerNodeId: runner, epoch: 2, status: "owned", transferToNodeId: null, originNodeId: runner },
+    createdAt: new Date().toISOString() };
+  assert.equal(ownership.applyConversationOwnershipEvent(database, event).accepted, true);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(told.slice(before).map((record) => [record.sessionId, record.ownerNodeId]), [["taken-over", runner]]);
+});
+
 test("a conversation another machine runs is told of an attachment made here to an account another machine made", async () => {
   const { runner, scope, account } = await remoteConversation("told", "Contigos-Dev");
   const { transport, posted } = runnerTransport(runner, "MacBookPro-2.lan");
