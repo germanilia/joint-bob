@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.426.9 — 2026-12-28
+
+- **Sidebar conversations** can now hide Done conversations using the Projects view menu. Done conversations show a checkmark when visible.
+
 ## 2.426.8 — 2026-12-28
 
 - **Control panel**: when the machine that reads a project's costs is restarting or away, a change you ask for there, such as "Read everything now" or saving the settings, now only shows a warning that the machine did not answer. It used to send an error report too.
