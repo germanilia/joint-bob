@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.426.3 — 2026-12-28
+
+- **A secret attached to a conversation reaches the machine that runs it.** Attach one from any of your machines and the machine that runs the conversation is given it at once, so its agent can use it. When that machine cannot be reached or does not have the secret, nothing is attached and the panel names the machine and the reason, instead of showing success. Attachments made earlier this way are given again as soon as that machine is heard from.
+- **Agents can see website sign-ins.** A website login attached to a conversation now appears in the agent's secret list with its site, so the agent knows it can sign in there. Before, the list left it out and agents answered that the credentials were not attached.
+
 ## 2.426.2 — 2026-12-28
 
 - **Bob auto takes security questions more seriously.** Questions that need logs, audit or cloud records, such as whether there was suspicious access, what someone did or how something leaked, are now treated as troubleshooting and go to a stronger model. Before, short questions of this kind were often answered by the quickest model.
