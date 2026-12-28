@@ -94,6 +94,27 @@ onPageWake(() => {
   if (crossProjectRefreshedAt && Date.now() - crossProjectRefreshedAt >= 60_000) refreshCrossProjectBadges();
 });
 
+/**
+ * A link can name a project this machine cannot see (never had it, or it is no longer shared here).
+ * The server still decides, since an unlisted id may be an older id of a merged project. A missing
+ * project drops the whole link, so the page starts as if opened without one; before 2.426.13 it stopped starting.
+ */
+async function linkedProjectId(projectId) {
+  try {
+    const { project } = await api(`/api/projects/${encodeURIComponent(projectId)}`, { quietStatuses: [404] });
+    return project.id;
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    state.initialProjectId = null;
+    state.initialSessionPath = null;
+    state.initialSessionId = null;
+    state.activeSessionPath = null;
+    state.activeSessionId = null;
+    toast("That project is not available on this machine");
+    return null;
+  }
+}
+
 export async function loadProjects() {
   setListLoading("projects", true);
   try {
@@ -121,8 +142,7 @@ export async function loadProjects() {
 
   if (state.activeProjectId && !state.projects.some((project) => project.id === state.activeProjectId)) {
     if (state.initialProjectId) {
-      const resolved = await api(`/api/projects/${encodeURIComponent(state.initialProjectId)}`);
-      state.activeProjectId = resolved.project.id;
+      state.activeProjectId = await linkedProjectId(state.initialProjectId);
     } else {
       state.activeProjectId = null;
       state.activeSessionPath = null;
