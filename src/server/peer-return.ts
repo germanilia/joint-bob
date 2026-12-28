@@ -5,10 +5,11 @@ import { onPeerReturned, resetPeerAvailability } from "../peer-presence.js";
 import { resetDirectFailures } from "../relay/transport.js";
 import { forgetHubRefusal, pullFromHubs } from "./cluster-hubs.js";
 import { pullTwinAssistants } from "../assistant-collaboration/twin-sync.js";
-import { replicationPeers, signedPeerPost } from "./replication-v2.js";
+import { conversationRunnerTransport, replicationPeers, signedPeerPost } from "./replication-v2.js";
 import { quickNotesAfterReturn, syncSharedQuickNotes } from "./shared-quick-notes.js";
 import { resetSharedTranscriptPulls } from "./shared-transcripts.js";
 import { resendScopedCredentials } from "./scoped-credentials.js";
+import { catchUpConversationRunnerAttachments } from "../secret-replication.js";
 
 /**
  * Coming back. Background sync stops sending to a machine that does not answer
@@ -38,6 +39,12 @@ export async function resumeDeliveriesTo(peerId: string): Promise<void> {
   makeDue(db, "UPDATE cluster_v2_hub_queue SET next_attempt_at=? WHERE delivered_at IS NULL AND next_attempt_at>?", now, now);
 }
 
+/** Attachments made here to conversations other machines run. Twin sync never carries them, so a machine is told again whenever it is heard from. */
+export async function catchUpConversationSecrets(owner?: string): Promise<void> {
+  const db = await clusterV2Database(), local = await getClusterNode();
+  await catchUpConversationRunnerAttachments(conversationRunnerTransport(db, local.id), owner);
+}
+
 let listening = false;
 /** Resumes deliveries whenever a peer that was away answers again. */
 export function resumeDeliveriesOnReturn(): void {
@@ -45,6 +52,7 @@ export function resumeDeliveriesOnReturn(): void {
   listening = true;
   onPeerReturned((peerId) => {
     resendScopedCredentials(peerId);
+    void catchUpConversationSecrets(peerId).catch((error) => console.warn(`Giving ${peerId} the secrets of its conversations failed`, error));
     void import("./skill-sharing.js").then(({ refreshSkillsFrom }) => refreshSkillsFrom(peerId)).catch((error) => console.warn(`Fetching skills from ${peerId} failed`, error));
     void resumeDeliveriesTo(peerId).catch((error) => console.warn(`Resuming deliveries to ${peerId} failed`, error));
     void quickNotesAfterReturn(peerId).catch((error) => console.warn(`Fetching quick notes from ${peerId} failed`, error));
@@ -89,6 +97,7 @@ export function announceReturn(slept: boolean): Promise<void> {
     await pullTwinAssistants().catch((error) => console.warn("Fetching twins' assistants failed", error));
     await import("./twin-automations.js").then(({ catchUpTwinAutomations }) => catchUpTwinAutomations()).catch((error) => console.warn("Catching up twins' automations failed", error));
     await import("./team-follows.js").then(({ resumeTeamFollows }) => resumeTeamFollows()).catch((error) => console.warn("Asking hosts about team requests failed", error));
+    await catchUpConversationSecrets().catch((error) => console.warn("Giving machines the secrets of their conversations failed", error));
   })().finally(() => { announcing = undefined; });
   return announcing;
 }

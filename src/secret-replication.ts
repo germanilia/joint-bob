@@ -8,7 +8,13 @@ import { DatabaseSync } from "node:sqlite";
 import { openNodeDatabase } from "./node-database.js";
 import { appendAuditEvent, ensureAuditSchema } from "./audit.js";
 import { getClusterNode } from "./cluster.js";
-import { decryptSecretValue, encryptSecretValue, clearSecretAccountFiles, ensureSecretSchema, getScopeSecretAccounts, normalizeWebsiteOrigin, setScopeSecretAccounts, SECRET_PROVIDERS, type SecretKind, type SecretProvider } from "./secrets.js";
+import type { PeerEndpoint } from "./cluster-peer-endpoints.js";
+import { ClusterV2HttpError } from "./cluster-v2-errors.js";
+import { isTrustedTwin } from "./cluster-sharing-policy.js";
+import { getConversationOwnership } from "./conversation-ownership.js";
+import { isPeerUnreachable } from "./peer-presence.js";
+import { isHarnessId } from "./types.js";
+import { decryptSecretValue, encryptSecretValue, clearSecretAccountFiles, ensureSecretSchema, getScopeSecretAccounts, normalizeWebsiteOrigin, secretMadeElsewhere, setScopeSecretAccounts, SECRET_PROVIDERS, type SecretKind, type SecretProvider, type SecretScopeType } from "./secrets.js";
 
 /** The material a replicating account carries to a peer. Values travel in the event body,
     which the mesh transport already authenticates and encrypts in flight; each side stores
@@ -295,6 +301,111 @@ export async function applyTwinAttachment(change: SecretAttachmentChange): Promi
   if (change.scopeType !== "conversation" && !ownedByAdmin(change.scopeType, change.scopeId, handle)) throw new NotFoundError("Secret scope not found");
   const { accountIds } = await getScopeSecretAccounts(change.scopeType, change.scopeId);
   if (accountIds.includes(change.accountId) === change.attached) return;
+  await setScopeSecretAccounts(change.scopeType, change.scopeId, change.attached ? [...accountIds, change.accountId] : accountIds.filter((id) => id !== change.accountId));
+}
+
+/** The machine that claimed a conversation, when any has. */
+async function conversationOwner(scopeType: SecretScopeType, scopeId: string): Promise<string | undefined> {
+  if (scopeType !== "conversation") return undefined;
+  const [engine, sessionId] = scopeId.split(":", 2);
+  if (!isHarnessId(engine) || !sessionId) return undefined;
+  return (await getConversationOwnership(engine, sessionId))?.ownerNodeId;
+}
+
+/** A change to a conversation's accounts that the machine running it would not take. Told to the person as it is. */
+export class SecretAttachmentRefused extends Error {
+  readonly expose = true;
+  readonly status = 409;
+}
+
+/** The routes to this machine's peers. The signed request is passed in, so this can be asked without a network. */
+export interface ConversationRunnerTransport {
+  peer: (nodeId: string) => PeerEndpoint | undefined;
+  post: (peer: PeerEndpoint, target: string, payload: unknown) => Promise<unknown>;
+}
+
+export const CONVERSATION_RUNNER_ATTACHMENT_PATH = "/api/cluster/v2/twins/credentials/conversation-attachment";
+
+/** Why a peer refused, as it said it: without the status the transport puts in front. */
+const refusalReason = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^Peer returned \d+(?:: )?/, "");
+
+/** Takes back on the machine that runs the conversation the changes it already took. Returns what it did not take back. */
+async function untake(peer: PeerEndpoint, taken: SecretAttachmentChange[], transport: ConversationRunnerTransport): Promise<string[]> {
+  const left: string[] = [];
+  for (const change of taken) {
+    try { await transport.post(peer, CONVERSATION_RUNNER_ATTACHMENT_PATH, { ...change, attached: !change.attached }); }
+    catch { left.push(change.accountId); }
+  }
+  return left;
+}
+
+/**
+ * The agents of a conversation read the secrets of the machine that runs it. A conversation another machine runs is told
+ * of each change made here to the accounts twin sync does not carry to it. A change it does not take is refused after the
+ * ones it took are taken back there, so the caller can undo the whole change here.
+ */
+export async function mirrorOnConversationRunner(scopeType: SecretScopeType, scopeId: string, accountIds: string[], previous: string[], transport: ConversationRunnerTransport): Promise<void> {
+  const owner = await conversationOwner(scopeType, scopeId);
+  if (!owner) return;
+  const local = (await getClusterNode()).id;
+  if (owner === local) return;
+  const handle = db();
+  const changed = [...new Set([...previous, ...accountIds])].filter((id) => previous.includes(id) !== accountIds.includes(id));
+  // An account made here reaches a twin that runs the conversation together with the account itself.
+  const told = changed.filter((id) => secretMadeElsewhere(id) || !isTrustedTwin(handle, local, owner));
+  if (!told.length) return;
+  const label = (accountId: string) => (handle.prepare("SELECT label FROM secret_accounts WHERE id = ?").get(accountId) as { label: string }).label;
+  const peer = transport.peer(owner);
+  const name = peer?.name ?? owner;
+  const taken: SecretAttachmentChange[] = [];
+  for (const accountId of told) {
+    const attached = accountIds.includes(accountId);
+    const undone = `"${label(accountId)}" was not ${attached ? "attached" : "removed"}`;
+    if (!peer) throw new SecretAttachmentRefused(`${name} runs this conversation and cannot be reached from this machine, so ${undone}.`);
+    const change = { accountId, scopeType, scopeId, attached };
+    try { await transport.post(peer, CONVERSATION_RUNNER_ATTACHMENT_PATH, change); }
+    catch (error) {
+      const left = taken.length ? await untake(peer, taken, transport) : [];
+      const leftover = left.length ? ` "${left.map((id) => label(id)).join("\", \"")}" was ${left.length === 1 ? "attached there and could not be taken back; remove it" : "changed there and could not be changed back; remove them"} on that machine.` : " Nothing was changed.";
+      if (isPeerUnreachable(error)) throw new SecretAttachmentRefused(`${name} runs this conversation and did not answer, so ${undone}. Try again when it is online.${leftover}`);
+      throw new SecretAttachmentRefused(`${name} runs this conversation and did not take "${label(accountId)}": ${refusalReason(error)}.${leftover}`);
+    }
+    taken.push(change);
+  }
+}
+
+/**
+ * The attachments made here to conversations other machines run, given to those machines again. Twin sync never carries
+ * them, so each is repeated whenever its machine is heard from: a machine keeps what it already has, and one that refuses
+ * does not stop the next.
+ */
+export async function catchUpConversationRunnerAttachments(transport: ConversationRunnerTransport, onlyOwner?: string): Promise<void> {
+  const handle = db();
+  // The table is made the first time a secret is shared; until then nothing was attached anywhere else.
+  if (!handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cluster_v2_local_secret_assignments'").get()) return;
+  const scopes = new Map<string, string[]>();
+  for (const row of handle.prepare("SELECT scope_id, account_id FROM cluster_v2_local_secret_assignments WHERE scope_type='conversation' ORDER BY scope_id, account_id").all() as Array<{ scope_id: string; account_id: string }>) {
+    scopes.set(row.scope_id, [...(scopes.get(row.scope_id) ?? []), row.account_id]);
+  }
+  for (const [scopeId, accountIds] of scopes) {
+    const owner = await conversationOwner("conversation", scopeId);
+    if (!owner || (onlyOwner && owner !== onlyOwner)) continue;
+    try { await mirrorOnConversationRunner("conversation", scopeId, accountIds, [], transport); }
+    catch (error) { console.warn(`Conversation secrets stay on this machine: ${error instanceof Error ? error.message : "the machine that runs the conversation did not answer"}`); }
+  }
+}
+
+/**
+ * One of the person's twins changed the accounts of a conversation this machine runs. The account is here already, as a
+ * twin's or a cluster member's copy: only the attachment travels. Anything else is refused, and the sender tells the person.
+ */
+export async function applyConversationRunnerAttachment(senderNodeId: string, change: SecretAttachmentChange): Promise<void> {
+  const local = await getClusterNode(), handle = db();
+  if (!isTrustedTwin(handle, local.id, senderNodeId)) throw new ClusterV2HttpError(403, "Forbidden");
+  if (await conversationOwner(change.scopeType, change.scopeId) !== local.id) throw new ClusterV2HttpError(404, "This machine does not run the conversation");
+  const { accountIds } = await getScopeSecretAccounts(change.scopeType, change.scopeId);
+  if (accountIds.includes(change.accountId) === change.attached) return;
+  if (!handle.prepare("SELECT 1 FROM secret_accounts WHERE id = ?").get(change.accountId)) throw new ClusterV2HttpError(422, "This machine does not have that secret account");
   await setScopeSecretAccounts(change.scopeType, change.scopeId, change.attached ? [...accountIds, change.accountId] : accountIds.filter((id) => id !== change.accountId));
 }
 

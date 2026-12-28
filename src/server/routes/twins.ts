@@ -24,7 +24,7 @@ import { acceptOwnerTranscript, forkConflictedTranscript, privateAttachmentName,
 import { receiveFileEnrollment } from "../sharing-files.js";
 import { receiveTwinRelayEvents, receiveTwinRelays } from "../twin-relay.js";
 import { isTrustedTwin } from "../../cluster-sharing-policy.js";
-import { applyTwinAttachment, receiveSecretCredentialEvents, removeDeletedTwinSecrets, type SecretCredentialEvent } from "../../secret-replication.js";
+import { applyConversationRunnerAttachment, applyTwinAttachment, receiveSecretCredentialEvents, removeDeletedTwinSecrets, type SecretCredentialEvent } from "../../secret-replication.js";
 import { secretAttachmentChangeSchema, secretCredentialBatchSchema } from "../schemas.js";
 import { acceptTwinRequest, declineTwinRequest, listTwinRequests, receiveTwinRequest, receiveTwinRequestDecline, requestTwin } from "../twin-requests.js";
 import { adoptionInventory, adoptionInventorySchema, adoptTwinProjects, completeTwinSharing, localRepairTwinSync, localTwinSharingStatus, repairTwinSync, scheduleTwinSharing, sharingTwin, twinSharingStatus } from "../twin-sharing.js";
@@ -98,6 +98,11 @@ app.post("/api/cluster/v2/twins/credentials/attachment",handler(async(request,re
   const sender=machineOnly(response),local=await getClusterNode(),db=await clusterV2Database();
   if(!isTrustedTwin(db,local.id,sender)) throw new ClusterV2HttpError(403,"Forbidden");
   await applyTwinAttachment(secretAttachmentChangeSchema.parse(request.body));
+  response.json({ok:true});
+}));
+// The other way round: a twin changed the accounts of a conversation this machine runs, so its agents see the change here.
+app.post("/api/cluster/v2/twins/credentials/conversation-attachment",handler(async(request,response)=>{
+  await applyConversationRunnerAttachment(machineOnly(response),secretAttachmentChangeSchema.parse(request.body));
   response.json({ok:true});
 }));
 

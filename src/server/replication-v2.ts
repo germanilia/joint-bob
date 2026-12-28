@@ -5,13 +5,13 @@ import { getClusterNode } from "../cluster.js";
 import { ensurePeerEndpointSchema, type PeerEndpoint } from "../cluster-peer-endpoints.js";
 import { signClusterRequest } from "../cluster-protocol.js";
 import { ensureResourceSharingSchema } from "../cluster-sharing.js";
-import { enqueueSecretCredentialSync, originSecretAccountIds, secretCredentialEventsForPeer, recordSecretCredentialReceipt, recordSecretCredentialFailure } from "../secret-replication.js";
+import { enqueueSecretCredentialSync, originSecretAccountIds, secretCredentialEventsForPeer, recordSecretCredentialReceipt, recordSecretCredentialFailure, type ConversationRunnerTransport } from "../secret-replication.js";
 import { conversationEventPrivacy, privateConversationMayTravel } from "../conversation-privacy.js";
 import { asOneLookup, isTrustedTwin, mayReceiveResource, untilWriteOrLeaseEnd } from "../cluster-sharing-policy.js";
 import { ClusterV2HttpError } from '../cluster-v2-errors.js';
 import { clusterV2Database } from "../cluster-v2-store.js";
 import { replicationEventProjectId, type ReplicationEvent } from "../replication.js";
-import { fetchPeer, peerAway } from "./peer-availability.js";
+import { fetchPeer, peerAway, PeerUnreachableError } from "./peer-availability.js";
 import { settled, warnOnChange } from "./quiet-log.js";
 import { nodesBlockedBetween } from "../node-blocks.js";
 import { systemAiEventForPeer } from "../system-ai-replication.js";
@@ -54,6 +54,14 @@ export function replicationPeers(db: DatabaseSync, local: string): PeerEndpoint[
     heard from again or its next probe is due; what was meant for it stays queued. */
 export function presentReplicationPeers(db: DatabaseSync, local: string): PeerEndpoint[] {
   return replicationPeers(db, local).filter((peer) => !peerAway(peer.nodeId));
+}
+
+/** The signed channel to the machine that runs a conversation, for telling it about its accounts. One that is away is left alone. */
+export function conversationRunnerTransport(db: DatabaseSync, local: string): ConversationRunnerTransport {
+  return {
+    peer: (nodeId) => replicationPeers(db, local).find((item) => item.nodeId === nodeId),
+    post: (peer, target, payload) => peerAway(peer.nodeId) ? Promise.reject(new PeerUnreachableError(peer.nodeId)) : signedPeerPost(peer, target, payload),
+  };
 }
 
 /** The project an event belongs to, resolving conversation events through their record. */

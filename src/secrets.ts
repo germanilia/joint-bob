@@ -597,6 +597,14 @@ export function twinOwnerOfSecret(accountId: string): string | undefined {
   return local && UUID_PATTERN.test(origin) && isTrustedTwin(db(), local.id, origin) ? origin : undefined;
 }
 
+/** Whether another machine made this account. No twin sync from here carries its attachments, so the machine that
+    runs a conversation has to be told of them. An account created here has no origin until it first replicates. */
+export function secretMadeElsewhere(accountId: string): boolean {
+  const origin = accountRow(accountId).origin_node_id;
+  const local = hasTable("cluster_node") ? (db().prepare("SELECT id FROM cluster_node LIMIT 1").get() as { id: string } | undefined)?.id : undefined;
+  return Boolean(origin && origin !== local);
+}
+
 /** The owner keeps this attachment now and sends it to every twin, so it is no longer only this machine's. */
 export function forgetLocalAttachment(scopeType: SecretScopeType, scopeId: string, accountId: string): void {
   if (!hasTable("cluster_v2_local_secret_assignments")) return;

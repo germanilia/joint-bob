@@ -17,8 +17,8 @@ import { ClusterV2HttpError } from "../../cluster-v2-errors.js";
 import { mayShareProject } from "../sharing-files.js";
 import { listTwinRelationships } from "../../cluster-twins.js";
 import { peerAway } from "../../peer-presence.js";
-import { replicationPeers, signedPeerPost } from "../replication-v2.js";
-import { enqueueSecretCredentialSync } from "../../secret-replication.js";
+import { conversationRunnerTransport, replicationPeers, signedPeerPost } from "../replication-v2.js";
+import { enqueueSecretCredentialSync, mirrorOnConversationRunner } from "../../secret-replication.js";
 import { generateSshKeyPair } from "../../github-credentials.js";
 import { Feature, requireFeature } from "../http-auth.js";
 import { FeatureAccessError } from "../../features.js";
@@ -40,15 +40,24 @@ async function syncToTwins(): Promise<void> {
 }
 
 /**
- * Saves a scope's accounts. One that a twin owns is attached on that machine too, which sends it to every twin;
- * while the owner cannot be reached or refuses, the attachment stays on this machine, as it always did.
+ * Saves a scope's accounts. The agents of a conversation read the secrets of the machine that runs it, so a conversation
+ * another machine runs is told first, and a change it does not take is undone here. An account a twin owns is attached on
+ * that machine too, which sends it to every twin; while the owner cannot be reached or refuses, the attachment stays on
+ * this machine, as it always did.
  */
 async function saveScope(scopeType: SecretScopeType, scopeId: string, accountIds: string[]): Promise<void> {
   const previous = (await getScopeSecretAccounts(scopeType, scopeId)).accountIds;
+  const db = await clusterV2Database(), local = (await getClusterNode()).id;
   await setScopeSecretAccounts(scopeType, scopeId, accountIds);
   await syncToTwins();
+  try {
+    await mirrorOnConversationRunner(scopeType, scopeId, accountIds, previous, conversationRunnerTransport(db, local));
+  } catch (error) {
+    await setScopeSecretAccounts(scopeType, scopeId, previous);
+    await syncToTwins();
+    throw error;
+  }
   const changed = [...new Set([...previous, ...accountIds])].filter((id) => previous.includes(id) !== accountIds.includes(id));
-  const db = await clusterV2Database(), local = (await getClusterNode()).id;
   await Promise.all(changed.map(async (accountId) => {
     const owner = twinOwnerOfSecret(accountId);
     const peer = owner && !peerAway(owner) ? replicationPeers(db, local).find((item) => item.nodeId === owner) : undefined;
