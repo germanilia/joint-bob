@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.428.0 — 2026-12-28
+
+- **Movable Bob button**: Bob's floating button can now be dragged anywhere on screen (position persists across reloads) or dragged onto the bottom trash zone to hide it. Open Cmd+K (Ctrl+K on Windows/Linux) and type "Master Bob" to bring the button back or reset its position.
+
 ## 2.427.0 — 2026-12-28
 
 - **Bob Master scrolls everywhere.** "Scroll down", "Scroll down a bit" and "Go to the end of the document" now work in Word, Excel, web pages, lists and editors, wherever the keyboard is, in well under a second. "Scroll down slowly so I can read" goes on by itself until you say "stop", and "faster" or "slower" changes its pace. You can say it while Bob is busy with something else. Word used to jump back to the top, because Bob went by what Word says about its own scroll bar.
