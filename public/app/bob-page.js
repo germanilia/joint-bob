@@ -11,7 +11,7 @@ import { api } from "./api.js";
 
 import { closeConversationPopup, isControlCenterOpen, saveControlCenter } from "./control-center.js";
 import { currentControlView, showControlView } from "./control-views.js";
-import { initFloatingChat } from "./bob-float.js";
+import { initFloatingChat, initFloatingFab } from "./bob-float.js";
 import { currentScreen } from "./current-screen.js";
 import { elements } from "./elements.js";
 import { setMobileView } from "./layout.js";
@@ -156,6 +156,7 @@ chatFold.before(wholePage);
 
 // Bob's button floats too: it is the app's one way to him, on every page and on the phone.
 const fab = elements.openControlCenterButton;
+initFloatingFab({ fab, layer });
 fab.addEventListener("click", (event) => {
   if (!body.classList.contains("bob-desk")) {
     // On a phone it opens his page, which an open dialog would cover.

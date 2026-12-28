@@ -4,6 +4,7 @@
 
 import { isMacPlatform } from "../keymap.js";
 import { api } from "./api.js";
+import { isBobFabHidden, restoreBobFab } from "./bob-float.js";
 import { isNodeAdmin } from "./node-admin.js";
 import { runChatShortcut, CHAT_SHORTCUT_CONTROLS } from "./chat-shortcuts.js";
 import { navDestinations, teamDestinations } from "./nav-destinations.js";
@@ -94,8 +95,19 @@ function actionResults() {
   return [...chat, ...app];
 }
 
+function masterBobActions() {
+  const hidden = isBobFabHidden();
+  return [{
+    kind: "bob",
+    title: hidden ? "Master Bob: Bring back Bob button" : "Master Bob: Reset Bob button position",
+    subtitle: hidden ? "Restore the floating Bob icon on screen" : "Move the floating Bob icon back to its default spot",
+    tile: "Bring back Bob",
+    action: () => restoreBobFab(),
+  }];
+}
+
 /** Every page, settings section and command, by its title: what Bob can open when he is asked to (bob-hands.js). */
-export const appPlaces = () => [...placeResults(), ...actionResults(), ...baseWindows, ...settingsWindowPlaces()];
+export const appPlaces = () => [...placeResults(), ...actionResults(), ...masterBobActions(), ...baseWindows, ...settingsWindowPlaces()];
 
 const OPEN_WORDS = /^(?:(?:please|bob|hey|ok|okay|can you|could you)[\s,]+)*(?:open|show(?: me)?|go(?: back)? to|take me(?: back)? to)\s+(?:(?:the|my)\s+)?(.+?)[\s.!?]*$/i;
 const placeName = (text) => text.toLowerCase().replace(/\b(?:page|screen|window|tab|section|settings)\b/g, "").replace(/\s+/g, " ").trim();
@@ -120,7 +132,8 @@ function matchingDestinations(query) {
 function renderGoto(query) {
   elements.spotlightGoto.hidden = Boolean(query.trim());
   if (elements.spotlightGoto.hidden) return;
-  elements.spotlightGoto.replaceChildren(...[...placeResults(), ...actionResults()].map((result) => {
+  const tiles = [...placeResults(), ...actionResults(), ...(isBobFabHidden() ? masterBobActions() : [])];
+  elements.spotlightGoto.replaceChildren(...tiles.map((result) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `ghost spotlight-tile ${result.kind}`;
