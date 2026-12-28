@@ -190,6 +190,19 @@ export async function runHarnessUpdates(adapters = listDiscoveredHarnesses()): P
   return results;
 }
 
+/** AWS's AI-DLC is updated with the agents. It is not one of them, so it has a row of its own. */
+let aidlc: HarnessUpdateStatus = { id: "aidlc", label: "AI-DLC", state: "idle", checkedAt: null, error: null, version: null };
+
+async function updateAidlc(): Promise<void> {
+  const { keepFrameworkCurrent } = await import("./server/aidlc-framework.js");
+  try {
+    const version = await keepFrameworkCurrent();
+    aidlc = { ...aidlc, state: version ? "succeeded" : "idle", checkedAt: version ? new Date().toISOString() : null, error: null, version };
+  } catch (error) {
+    aidlc = { ...aidlc, state: "failed", checkedAt: new Date().toISOString(), error: updateError(error) };
+  }
+}
+
 let current = listDiscoveredHarnesses().map((adapter) => status(adapter, adapter.configuration?.update ? "idle" : "unsupported"));
 let active: Promise<void> | null = null;
 
@@ -219,19 +232,23 @@ async function withVersions(entries: HarnessUpdateStatus[], adapters: HarnessAda
 /** Reads every harness's version once at startup; each update run reads them again. */
 export async function loadHarnessVersions(adapters = listDiscoveredHarnesses()): Promise<void> {
   const entries = adapters.map((adapter) => current.find(({ id }) => id === adapter.id) ?? status(adapter, adapter.configuration?.update ? "idle" : "unsupported"));
-  const versioned = await withVersions(entries, adapters);
-  if (!active) current = versioned;
+  const framework = await import("./server/aidlc-framework.js");
+  framework.activateFramework();
+  const [versioned, version] = await Promise.all([withVersions(entries, adapters), framework.installedVersion().catch(() => null)]);
+  if (!active) { current = versioned; aidlc = { ...aidlc, version }; }
 }
 
-export function harnessUpdateStatus(): { running: boolean; harnesses: HarnessUpdateStatus[]; pi: typeof piSdkStatus & { pendingVersion: string | null } } {
-  return { running: Boolean(active), harnesses: current.map((entry) => ({ ...entry })), pi: { ...piSdkStatus, pendingVersion: pendingPiSdkVersion() } };
+export function harnessUpdateStatus(): { running: boolean; harnesses: HarnessUpdateStatus[]; aidlc: HarnessUpdateStatus; pi: typeof piSdkStatus & { pendingVersion: string | null } } {
+  return { running: Boolean(active), harnesses: current.map((entry) => ({ ...entry })), aidlc: { ...aidlc }, pi: { ...piSdkStatus, pendingVersion: pendingPiSdkVersion() } };
 }
 
 export function startHarnessUpdates(): { running: boolean; harnesses: HarnessUpdateStatus[] } {
   if (active) return harnessUpdateStatus();
   current = listDiscoveredHarnesses().map((adapter) => status(adapter, adapter.configuration?.update ? "running" : "unsupported"));
   const adapters = listDiscoveredHarnesses();
-  active = runHarnessUpdates(adapters).then(async (results) => { current = await withVersions(results, adapters); }).finally(() => { active = null; });
+  aidlc = { ...aidlc, state: "running", error: null };
+  active = Promise.all([runHarnessUpdates(adapters).then(async (results) => { current = await withVersions(results, adapters); }), updateAidlc()])
+    .then(() => undefined).finally(() => { active = null; });
   return harnessUpdateStatus();
 }
 

@@ -481,6 +481,8 @@ export const userPreferencesSchema = z.object({
 }).strict();
 export const socketMessageSchema = z.object({
   type: z.string().max(40),
+  /** The answer to the offer of a newer AI-DLC in this conversation's folder. */
+  upgrade: z.boolean().optional(),
   message: z.string().max(100_000).optional(),
   queueId: z.string().uuid().optional(),
   waitId: z.string().uuid().optional(),

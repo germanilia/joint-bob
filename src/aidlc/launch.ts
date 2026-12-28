@@ -3,6 +3,9 @@ import path from "node:path";
 import { describeTasks, pickupRule, taskTracker, describeCode } from "./connectors.js";
 import { AIDLC_ROLES, type AidlcConfig, type AidlcMergePolicy, type AidlcRoleId, type AidlcWorkType } from "./schema.js";
 
+/** Opens the first message of an AI-DLC conversation. */
+export const AIDLC_SESSION_HEADER = "[Joint Bob AI-DLC Session";
+
 export interface AidlcSuggestion {
   workType: Exclude<AidlcWorkType, "auto">;
   roles: AidlcRoleId[];
@@ -139,17 +142,18 @@ Finishing: each changed project is committed to its own repository, one by one. 
 `;
 }
 
-export function buildAidlcConversationPrompt(launch: AidlcLaunchRequest, config: AidlcConfig, suggestion: AidlcSuggestion, projects: AidlcWorkspaceProject[] = []): string {
+export function buildAidlcConversationPrompt(launch: AidlcLaunchRequest, config: AidlcConfig, suggestion: AidlcSuggestion, projects: AidlcWorkspaceProject[] = [], local = false): string {
   const typeBlock = launch.workType === "auto"
     ? `Work type: ${suggestion.workType} (classified automatically). ${suggestion.reason}
 Check this against the specs. If another enabled type fits better (${config.enabledScopes.join(", ")}), say so and let the user decide.`
     : `Work type: ${launch.workType} (chosen by the user). Do not reclassify it.`;
 
-  const handOff = projects.length
+  // Without automations nothing would pick a handed-off task up.
+  const handOff = local ? "" : projects.length
     ? "   - **Hand off to automation**: create one parent task for the whole feature where the orchestrator project keeps its tasks (ask where when that is not set), then one task per project that needs changes, in that project's own task tool, with its part of the spec, a link to the parent and the order the tasks must be done in. Start each project's task as its rules above say, and list the child tasks in the parent. The orchestrator's own settings for the parent task: " + describeTasks(config.connections)
     : `   - **Hand off to automation**: package the workspace AI-DLC artifacts onto a ${taskTracker(config.connections).item} with the label \`${config.labels.handoff}\`, then ${pickupRule(config).apply} so the Part 2 delivery automation implements, tests, reviews, and applies merge classification. ${describeTasks(config.connections)} If this conversation has no account for it, ask the user to attach one.`;
 
-  return `[Joint Bob AI-DLC Session — awslabs/aidlc-workflows]
+  return `${AIDLC_SESSION_HEADER} — awslabs/aidlc-workflows]
 Read \`.aidlc/config.json\` and \`.aidlc/workflows/README.md\` first.
 
 ${typeBlock}
@@ -161,12 +165,12 @@ Initial specs from user:
 ${launch.initialSpecs.trim() || "(No initial specs provided yet — ask the user to describe the goal.)"}
 
 Process instructions:
-1. Run the \`awslabs/aidlc-workflows\` Ideation, Inception, and Planning interview for this work type. If AI-DLC is not set up for this agent in the project, \`.aidlc/workflows/upstream.json\` has its source and install command; ask the user before installing it.
+1. Run the \`awslabs/aidlc-workflows\` Ideation, Inception, and Planning interview for this work type. Joint Bob puts AWS's AI-DLC files for Claude, Codex and Kiro into the folder and keeps them current; do not install or update them yourself. Without them, follow the stages yourself.
 2. Fit the questions to the people taking part. Ask each one only about their own area, in their language, and say which role a question is for. For an area nobody covers, do not ask specialist questions: choose a sensible default, record it as an assumption in the spec, and have the people present confirm the assumptions before Construction.
 3. Save all generated AI-DLC specs and plans inside this workspace under \`.aidlc/intents/<slug>/\`.
-4. STOP before Construction begins and present the per-feature implementation choice:
+4. STOP before Construction begins and ${local ? "wait for the user to approve the plan. Then build it here on this machine with their guidance." : `present the per-feature implementation choice:
    - **Implement locally**: continue Construction here on this machine with user guidance.
-${handOff}`;
+${handOff}`}`;
 }
 
 export function evaluateMergeClassification(

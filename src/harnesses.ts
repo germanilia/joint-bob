@@ -301,7 +301,7 @@ export async function getHarnessRuntime(id: HarnessId): Promise<HarnessRuntime> 
   const adapter = getHarness(id);
   if (!adapter.runtime) throw new Error(`${adapter.label} does not support execution`);
   // Every model run a session starts passes the spend budgets first.
-  const pending = adapter.runtime().then(async (runtime) => (await import("./budget-guard.js")).guardRuntime(runtime));
+  const pending = adapter.runtime().then(async (runtime) => (await import("./server/aidlc-versions.js")).followAidlc((await import("./budget-guard.js")).guardRuntime(runtime), id));
   runtimePromises.set(id, pending);
   try {
     return await pending;

@@ -701,6 +701,16 @@
             <button class="ghost compact destructive" id="conversationLockForceButton" type="button" data-testid="conversation-lock-force-button">Force ownership transfer</button>
           </div>
         </div>
+        <div class="conversation-lock done-conversation-notice" id="aidlcVersionNotice" role="status" data-testid="aidlc-version-notice" hidden>
+          <div class="conversation-lock-copy">
+            <strong id="aidlcVersionTitle"></strong>
+            <span id="aidlcVersionDetail" data-testid="aidlc-version-detail"></span>
+          </div>
+          <div class="conversation-lock-actions">
+            <button class="primary compact" id="aidlcUpgradeButton" type="button" data-testid="aidlc-version-upgrade">Upgrade</button>
+            <button class="ghost compact" id="aidlcKeepButton" type="button" data-testid="aidlc-version-keep"></button>
+          </div>
+        </div>
         <div class="conversation-lock done-conversation-notice" id="doneConversationNotice" role="status" data-testid="done-conversation-notice" hidden>
           <div class="conversation-lock-copy">
             <strong id="doneConversationTitle">Read-only</strong>
@@ -2572,7 +2582,7 @@
           </label>
           <fieldset class="phase-settings">
             <legend>Agent harnesses</legend>
-            <p>Harnesses update every 24 hours. Joint Bob keeps npm-based harnesses in persistent managed storage.</p>
+            <p>Harnesses update every 24 hours. Joint Bob keeps npm-based harnesses in persistent managed storage. AWS's AI-DLC is updated with them, and installed once a project uses it.</p>
             <div class="updates-node-list" id="harnessUpdatesList" data-testid="harness-updates-list"></div>
             <button class="ghost" type="button" id="harnessUpdatesButton" data-testid="harness-updates-button">Update harnesses now</button>
           </fieldset>
@@ -3491,6 +3501,7 @@
           </div>
           <div class="aidlc-wizard-header-actions">
             <button type="button" class="ghost" id="aidlcSyncRepoButton" hidden data-testid="aidlc-sync-repo-button">Read from repo</button>
+            <label class="checkbox-row"><input type="checkbox" id="aidlcLocalOnlyCheckbox" data-testid="aidlc-local-only" /> Local only: no automations for now</label>
             <button type="button" class="ghost" id="aidlcSelectRecommendedButton" data-testid="aidlc-select-recommended">Select all recommended</button>
           </div>
         </div>

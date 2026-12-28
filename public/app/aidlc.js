@@ -24,6 +24,9 @@ const STEPS = [
   { key: "preview", title: "Plan & approve", hint: "Everything that saving would create, change or remove. Nothing happens until you approve it." },
 ];
 
+/** The steps that are only about automated delivery. */
+const AUTOMATION_STEPS = ["modules", "merge", "identities", "import", "automations"];
+
 /** Shown only while a project is being set up: what the person writes there replaces the recommended answers. */
 const INTAKE_STEP = { key: "intake", title: "About you", hint: "Optional. Write about the product, your role and how you want the process to work, and the next steps come filled in. Skip it to start from the recommended answers." };
 
@@ -42,6 +45,7 @@ const wizardLegacyList = document.querySelector("#aidlcLegacyList");
 const wizardReplaceLegacy = document.querySelector("#aidlcReplaceLegacyCheckbox");
 const wizardSelectRecommendedBtn = document.querySelector("#aidlcSelectRecommendedButton");
 const wizardSyncRepoBtn = document.querySelector("#aidlcSyncRepoButton");
+const wizardLocalOnly = document.querySelector("#aidlcLocalOnlyCheckbox");
 const wizardBackBtn = document.querySelector("#aidlcWizardBackButton");
 const wizardNextBtn = document.querySelector("#aidlcWizardNextButton");
 const wizardApplyBtn = document.querySelector("#aidlcWizardApplyButton");
@@ -61,7 +65,8 @@ function deepClone(value) {
 }
 
 function wizardSteps() {
-  return [...(wizardState.legacyDetected ? [EXISTING_STEP] : []), ...(wizardState.enabled ? [] : [INTAKE_STEP]), ...STEPS];
+  const steps = wizardState.bindings.automate ? STEPS : STEPS.filter((step) => !AUTOMATION_STEPS.includes(step.key));
+  return [...(wizardState.legacyDetected ? [EXISTING_STEP] : []), ...(wizardState.enabled ? [] : [INTAKE_STEP]), ...steps];
 }
 
 function stepIndex() {
@@ -81,6 +86,8 @@ function moveStep(offset) {
 }
 
 function renderStepMarkers() {
+  // The intake can choose it too.
+  wizardLocalOnly.checked = !wizardState.bindings.automate;
   wizardStepsEl.replaceChildren(...wizardSteps().map((step, index) => {
     const li = document.createElement("li");
     const button = document.createElement("button");
@@ -537,6 +544,13 @@ export async function openAidlcWizard(project, { slotKey = null, step = null } =
   await renderWizardStep();
 }
 
+wizardLocalOnly.addEventListener("change", () => {
+  if (!wizardState) return;
+  wizardState.bindings.automate = !wizardLocalOnly.checked;
+  if (stepIndex() < 0) wizardState.step = "preview";
+  renderWizardStep().catch((error) => toast.error(error.message));
+});
+
 wizardSelectRecommendedBtn.addEventListener("click", () => {
   if (!wizardState) return;
   const { workspace, modules } = wizardState.config;
@@ -603,9 +617,10 @@ wizardForm.addEventListener("submit", async (event) => {
     wizardResultBox.hidden = false;
     wizardResultBox.replaceChildren();
     const headline = document.createElement("strong");
-    headline.textContent = result.repo.committed
-      ? `AI-DLC committed (${result.repo.commitSha.slice(0, 7)}) and ${result.managedAutomations.length} managed automations synced.`
-      : `AI-DLC files written and ${result.managedAutomations.length} managed automations synced.`;
+    const written = result.repo.committed ? `AI-DLC committed (${result.repo.commitSha.slice(0, 7)})` : "AI-DLC files written";
+    headline.textContent = wizardState.bindings.automate
+      ? `${written} and ${result.managedAutomations.length} managed automations synced.`
+      : `${written}. No automations, webhooks or CI workflows were created or changed.`;
     wizardResultBox.append(headline);
     if (result.repo.committed) {
       const push = document.createElement("p");

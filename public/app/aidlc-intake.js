@@ -84,6 +84,7 @@ function apply(wizard, answers) {
   wizard.bindings = clone(wizard.defaults.bindings);
   wizard.preselected.clear();
   const { config } = wizard;
+  if (answers.localOnly !== undefined) wizard.bindings.automate = !answers.localOnly;
   if (answers.roles?.length) config.rolesPool = answers.roles;
   if (answers.scopes?.length) config.enabledScopes = answers.scopes;
   if (answers.defaultDepth) config.defaultDepth = answers.defaultDepth;
@@ -128,6 +129,7 @@ function changedAnswers(wizard) {
   const before = wizard.defaults.config;
   const names = (items, ids) => ids.map((id) => items.find((item) => item.id === id)?.label ?? id).join(", ");
   const changes = [];
+  if (bindings.automate !== wizard.defaults.bindings.automate) changes.push(["connections", bindings.automate ? "With automations" : "Local only: no automations for now"]);
   if (!same(config.rolesPool, before.rolesPool)) changes.push(["roles", `Roles: ${names(catalog.roles, config.rolesPool)}`]);
   if (!same(config.enabledScopes, before.enabledScopes)) changes.push(["scopes", `Kinds of work: ${names(catalog.workTypes, config.enabledScopes)}`]);
   if (config.defaultDepth !== before.defaultDepth) changes.push(["scopes", `Depth: ${config.defaultDepth}`]);

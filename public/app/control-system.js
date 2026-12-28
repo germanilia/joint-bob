@@ -4,7 +4,6 @@
 // Each says what it means and how to fix it, with a button to the screen that holds the fix.
 
 import { api } from "./api.js";
-import { state } from "./state.js";
 
 let messages = [];
 let readAt = 0;
@@ -34,7 +33,6 @@ const OPENERS = {
   "settings-guardian": settingsTab("guardian"),
   "settings-cluster": settingsTab("cluster"),
   "settings-harnesses": settingsTab("engines"),
-  aidlc: ({ projectId }) => import("./aidlc.js").then(({ openAidlcWizard }) => openAidlcWizard(state.projects.find((project) => project.id === projectId), { step: "framework" })),
 };
 
 function element(tag, className, text) {

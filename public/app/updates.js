@@ -144,7 +144,8 @@ function piNotes(pi) {
 function renderHarnessUpdates(status) {
   elements.harnessUpdatesList.replaceChildren();
   const pi = status.harnessUpdates?.pi;
-  for (const harness of status.harnessUpdates?.harnesses ?? []) {
+  const aidlc = status.harnessUpdates?.aidlc;
+  for (const harness of [...(status.harnessUpdates?.harnesses ?? []), ...(aidlc ? [aidlc] : [])]) {
     const checked = harness.checkedAt ? ` · ${new Date(harness.checkedAt).toLocaleString()}` : "";
     const isPi = harness.id === "pi" && pi;
     elements.harnessUpdatesList.append(nodeRow({

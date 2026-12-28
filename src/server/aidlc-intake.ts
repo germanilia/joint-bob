@@ -58,6 +58,7 @@ const answerSchema = z.object({
   }).optional(),
   notifications: z.object({ channel: z.enum(["none", "ntfy", "telegram", "slack", "other"]), destination: words(1_000).optional() }).optional(),
   jobsOff: list(z.enum(AIDLC_AUTOMATION_SLOTS)),
+  localOnly: z.boolean().optional(),
   existing: list(z.object({ ref: z.string(), job: z.enum([...AIDLC_AUTOMATION_SLOTS, "none"]).optional(), note: words(600) })),
   notes: words(2_000).default(""),
 });
@@ -89,6 +90,7 @@ function instructions(current: AidlcConfig): string {
     ].join("\n"),
     'notifications: {channel: "none"|"ntfy"|"telegram"|"slack"|"other", destination}. destination is the topic, chat or channel, copied exactly from the person\'s text.',
     `jobsOff: array of jobs the person does not want AI-DLC to create:\n${jobs.join("\n")}`,
+    "localOnly: true when the person wants no automations for now, only AI-DLC conversations on their own machine",
     'existing: one entry for EVERY existing automation: {ref, job, note}. job is the job it already does (a key above), or "none". note: one or two plain sentences on what it does and anything the person should watch out for, such as overlapping another automation or merging without review.',
     "notes: a short plain summary for the person of what you understood, and what they asked for that these settings cannot express.",
     `Current values: ${JSON.stringify({ roles: current.rolesPool, scopes: current.enabledScopes, defaultDepth: current.defaultDepth, allowSkipPerConversation: current.allowSkipPerConversation, modules: Object.fromEntries(AIDLC_MODULE_IDS.map((id) => [id, current.modules[id].enabled])), merge: current.mergePolicy, tools: current.connections })}`,

@@ -146,7 +146,11 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   await page.getByTestId("aidlc-framework-version").fill("9.9.9");
   await page.getByTestId("aidlc-framework-pin").click();
   await page.getByText("AWS has no release 9.9.9").waitFor({ state: "visible" });
-  await page.getByTestId("aidlc-framework-auto").check();
+  // Local only leaves automation out of the setup until it is unticked.
+  await page.getByTestId("aidlc-local-only").check();
+  assert.equal(await page.getByTestId("aidlc-step-automations").count(), 0);
+  await page.getByTestId("aidlc-local-only").uncheck();
+  await page.getByTestId("aidlc-step-automations").waitFor({ state: "visible" });
   if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/framework-refused.png` });
   await page.getByTestId("aidlc-step-connections").click();
 
@@ -237,7 +241,6 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   assert.ok(existsSync(configPath), `Expected ${configPath} to exist on disk`);
   const writtenConfig = JSON.parse(await readFile(configPath, "utf8"));
   assert.equal(writtenConfig.version, 1);
-  assert.deepEqual(writtenConfig.upstream, { repository: "awslabs/aidlc-workflows", ...writtenConfig.upstream, autoUpdate: true });
 
   assert.equal(writtenConfig.automations["self_healing.pipeline_fixer"].enabled, false);
   assert.equal(writtenConfig.automations["core.pr_reviewer"].prompt, "Always check the changelog.");
@@ -427,6 +430,23 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
 
   if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/result.png` });
   assert.deepEqual(await readOwn(), ownBefore, "the project's own automations are untouched");
+
+  // A conversation whose folder is on an older AI-DLC than the machine is asked, and upgrades on a yes.
+  const stamp = path.join(legacyProject.path, ".claude", "tools", "data", "aidlc-stamp.json");
+  await mkdir(path.dirname(stamp), { recursive: true });
+  await writeFile(stamp, JSON.stringify({ distribution: "claude", frameworkVersion: "2.11.5" }));
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByTestId("workspace-projects-button").click();
+  await page.getByTestId("workspace-recent-all").click();
+  await page.getByTestId("project-list-search-input").fill(legacyProject.name);
+  await page.locator(`[data-project-id="${legacyProject.id}"] .project-card`).click();
+  await page.locator(".session-card", { hasText: "Makor deployment information" }).first().click();
+  await page.getByTestId("aidlc-version-notice").waitFor({ state: "visible" });
+  assert.match(await page.getByTestId("aidlc-version-detail").innerText(), /This folder is on 2\.11\.5/);
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/upgrade.png` });
+  await page.getByTestId("aidlc-version-upgrade").click();
+  await page.getByTestId("aidlc-version-notice").waitFor({ state: "hidden" });
+  assert.equal(JSON.parse(await readFile(stamp, "utf8")).frameworkVersion, "2.12.0");
 
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
   assert.deepEqual(failedApiCalls, [], `Unexpected failed API calls: ${failedApiCalls.join("; ")}`);

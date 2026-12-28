@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.430.0 — 2026-12-28
+
+- **AI-DLC without automation.** Tick **Local only: no automations for now** in the wizard to set up just what AI-DLC conversations need. No automations, webhooks or CI workflows are created, changed or removed. Untick it later to add them.
+- **AI-DLC is updated like the other agent tools.** Joint Bob installs and updates AWS's AI-DLC along with Pi, Codex, Claude and Kiro, and shows it in **Settings → Updates**.
+- **New conversations start on the newest version.** Joint Bob checks AWS and brings the AI-DLC files in the folder up to date, for Claude, Codex and Kiro.
+- **Older conversations ask first.** When you continue one whose folder is on an older version, choose **Upgrade** or **Keep**. The version belongs to the folder, so conversations sharing a folder share it.
+- **Removed:** the per-project **Install new AWS versions by themselves** option and the control center message about new versions.
+
 ## 2.429.0 — 2026-12-28
 
 - **AI-DLC can start from your own words.** A new setup now opens on an optional **About you** step. Write about the product, how you see the process and your roles; the System AI agent reads it and fills in the wizard instead of the recommended answers. Skip it to keep the recommended ones.

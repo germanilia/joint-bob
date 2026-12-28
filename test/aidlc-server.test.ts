@@ -88,7 +88,22 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
   assert.deepEqual(planned.webhooks.create, []);
   assert.deepEqual((await api<{ automations: unknown[] }>(node, session, "GET", "/automations")).body.automations, []);
 
-  // 5. Apply writes files, deletes legacy, commits to Git, creates managed automations
+  // Local only commits what conversations need and makes no automation; the full setup below can follow it.
+  const onlyHere = { config: catalogRes.body.recommended, bindings: { repoSlug: "example/demo", automate: false }, connect: true };
+  const localPlan = await planOf(onlyHere);
+  assert.deepEqual([localPlan.automations.save, localPlan.webhooks.create, localPlan.webhooks.manual], [[], [], []]);
+  assert.ok(!localPlan.files.write.some((file) => file.startsWith(".github/")));
+  const local = await api<{ repo: { committed: boolean; writtenPaths: string[] }; managedAutomations: unknown[]; bindings: { automate: boolean } }>(node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/apply`, { ...onlyHere, commit: true });
+  assert.equal(local.status, 200);
+  assert.equal(local.body.repo.committed, true);
+  assert.ok(local.body.repo.writtenPaths.includes(".aidlc/config.json"));
+  assert.ok(!local.body.repo.writtenPaths.some((file) => file.startsWith(".github/")));
+  assert.deepEqual([local.body.bindings.automate, local.body.managedAutomations], [false, []]);
+  assert.deepEqual((await api<{ automations: unknown[] }>(node, session, "GET", "/automations")).body.automations, []);
+  const localPrompt = await api<{ prompt: string }>(node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/launch-prompt`, { workType: "auto", roles: "auto", initialSpecs: "Add a help modal" });
+  assert.match(localPrompt.body.prompt, /build it here on this machine/);
+  assert.doesNotMatch(localPrompt.body.prompt, /Hand off to automation/);
+
   const applyRes = await api<{
     enabled: boolean;
     repo: { committed: boolean; commitSha: string | null; deletedPaths: string[]; writtenPaths: string[] };

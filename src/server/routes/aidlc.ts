@@ -351,15 +351,18 @@ function lookingBody<T>(schema: z.ZodType<T>, raw: unknown): { body: T; missing:
 /** Everything a save would do, for the person to approve. It changes nothing, here or at the provider. */
 async function savePlan(project: ProjectRecord, config: z.infer<typeof aidlcConfigSchema>, bindings: AidlcProjectBindings, replaceLegacy: boolean, connect: boolean) {
   const db = await clusterV2Database();
-  const changes = automationChanges(db, project, config, bindings);
+  const local = !bindings.automate;
+  const changes = local ? { save: [], remove: [] } : automationChanges(db, project, config, bindings);
   for (const { input } of changes.save) validateProjectSecretAccounts(project.id, input.secretAccountIds);
   if (changes.save.length) defaultAutomationEngine();
   const ownReviewer = !doneByExisting(bindings, "core.pr_reviewer");
   const legacyPaths = replaceLegacy ? await detectLegacyAidlc(project.path) : [];
-  const repo = buildAidlcRepoPlan(config, legacyPaths, replaceLegacy, ownReviewer);
+  const repo = buildAidlcRepoPlan(config, legacyPaths, replaceLegacy, ownReviewer, local);
+  const retired = local ? [] : await retiredAidlcWorkflows(project.path, config, ownReviewer);
   const changed = (existing: Record<string, unknown>, input: Record<string, unknown>) => COMPARED.filter(([key]) => !isDeepStrictEqual(existing[key], input[key])).map(([, label]) => label);
   return {
-    files: { write: repo.filesToWrite.map((file) => file.path), remove: [...repo.pathsToDelete, ...await retiredAidlcWorkflows(project.path, config, ownReviewer)] },
+    local,
+    files: { write: repo.filesToWrite.map((file) => file.path), remove: [...repo.pathsToDelete, ...retired] },
     automations: {
       save: changes.save.map(({ spec, existing, input }) => ({
         slotKey: spec.slotKey, name: input.name, trigger: input.trigger, schedule: input.schedule, accountIds: input.secretAccountIds,
@@ -367,8 +370,8 @@ async function savePlan(project: ProjectRecord, config: z.infer<typeof aidlcConf
       })),
       remove: changes.remove.filter((item) => item.existing).map(({ slotKey, existing }) => ({ slotKey, name: existing!.name })),
     },
-    webhooks: await planWebhooks(project, config, bindings, changes, connect),
-    problems: await serverProblems(project, config, bindings),
+    webhooks: local ? { create: [], manual: [], remove: [], keep: [] } : await planWebhooks(project, config, bindings, changes, connect),
+    problems: local ? [] : await serverProblems(project, config, bindings),
   };
 }
 
@@ -393,13 +396,14 @@ app.post("/api/projects/:projectId/aidlc/preview", async (request, response, nex
     const { body, missing } = lookingBody(previewSchema, request.body);
     const legacyPaths = body.replaceLegacy ? await detectLegacyAidlc(project.path) : [];
     const bindings = body.bindings ?? getProjectAidlcBindings(await clusterV2Database(), project.id);
-    const plan = buildAidlcRepoPlan(body.config, legacyPaths, body.replaceLegacy, !doneByExisting(bindings, "core.pr_reviewer"));
-    const retired = await retiredAidlcWorkflows(project.path, body.config, !doneByExisting(bindings, "core.pr_reviewer"));
+    const local = !bindings.automate;
+    const plan = buildAidlcRepoPlan(body.config, legacyPaths, body.replaceLegacy, !doneByExisting(bindings, "core.pr_reviewer"), local);
+    const retired = local ? [] : await retiredAidlcWorkflows(project.path, body.config, !doneByExisting(bindings, "core.pr_reviewer"));
     response.json({
       filesToWrite: plan.filesToWrite.map(({ path: filePath, summary }) => ({ path: filePath, summary })),
       pathsToDelete: [...plan.pathsToDelete, ...retired],
-      automationsCount: desiredAidlcAutomations(project, body.config, bindings).length,
-      automations: describeAidlcAutomations(project, body.config, bindings),
+      automationsCount: local ? 0 : desiredAidlcAutomations(project, body.config, bindings).length,
+      automations: local ? [] : describeAidlcAutomations(project, body.config, bindings),
       missing,
     });
   } catch (error) {
@@ -417,12 +421,18 @@ app.post("/api/projects/:projectId/aidlc/apply", async (request, response, next)
     const db = await clusterV2Database();
     // Everything that could refuse an automation is checked before the repository is touched.
     const requested = body.bindings ?? getProjectAidlcBindings(db, project.id);
-    const desired = desiredAidlcAutomations(project, body.config, requested);
+    const desired = requested.automate ? desiredAidlcAutomations(project, body.config, requested) : [];
     for (const { input } of desired) validateProjectSecretAccounts(project.id, input.secretAccountIds);
     if (desired.length) defaultAutomationEngine();
-    const repo = await applyAidlcRepoPlan(project.path, body.config, { replaceLegacy: body.replaceLegacy, commit: body.commit, ownReviewer: !doneByExisting(requested, "core.pr_reviewer") });
+    const repo = await applyAidlcRepoPlan(project.path, body.config, { replaceLegacy: body.replaceLegacy, commit: body.commit, ownReviewer: !doneByExisting(requested, "core.pr_reviewer"), local: !requested.automate });
     const bindings = body.bindings ? setProjectAidlcBindings(db, project.id, body.bindings) : requested;
-    const saved = await saveAutomations(project, body.config, body.connect);
+    let saved;
+    if (requested.automate) saved = await saveAutomations(project, body.config, body.connect);
+    else {
+      // Automations an earlier full setup made keep running as they are.
+      broadcastToProject(project.id, { type: "aidlcChanged", projectId: project.id });
+      saved = { reconcile: { createdCount: 0, updatedCount: 0, deletedCount: 0 }, connections: [], leftovers: [], failed: [], managedAutomations: managedSummary(listManagedAidlcAutomations(db, project.id)) };
+    }
     (await projectAudience(project.id))({ type: "projectsChanged" });
     response.json({ enabled: true, config: body.config, bindings, repo, ...saved });
   } catch (error) {
@@ -454,7 +464,8 @@ app.post("/api/projects/:projectId/aidlc/launch-prompt", async (request, respons
     // The dialog sends the suggestion it showed, so the conversation starts with the same one.
     const suggestion = launch.suggestion ?? await classifyAidlcWork(launch.initialSpecs, config);
     const projects = launch.workspace ? await openWorkspaceConversation(project, launch.workspace.projectIds, { ...launch.workspace, engine: launch.workspace.engine as HarnessId }) : [];
-    const prompt = buildAidlcConversationPrompt(launch, config, suggestion, projects);
+    const { automate } = getProjectAidlcBindings(await clusterV2Database(), project.id);
+    const prompt = buildAidlcConversationPrompt(launch, config, suggestion, projects, !automate);
     response.json({ prompt, suggestion });
   } catch (error) {
     if (error instanceof AidlcWorkspaceError || error instanceof ProjectWorktreeError) { sendError(response, 409, error.message); return; }

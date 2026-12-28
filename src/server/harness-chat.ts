@@ -74,6 +74,8 @@ import { isScheduledPromptText } from "../scheduled-prompt.js";
 import { isSilentWebhookRequest, silentScheduledReview } from "./scheduled-review.js";
 import { nearestReasoning } from "./git-review-run.js";
 import { socketMessageSchema } from "./schemas.js";
+import { answerOffer, versionNotice } from "./aidlc-versions.js";
+import { hasProjectAidlcConfig } from "../aidlc/repo-files.js";
 import { claimConversationLocally, describeConversationOwner, type ForeignConversationOwner, requireLocalConversationOwner } from "./sessions-helpers.js";
 import { projectAdditionalPaths } from "./session-scope.js";
 import { flags } from "./state.js";
@@ -2440,6 +2442,19 @@ async function autoRespondCommand(connection: HarnessChatConnection, request: No
   void drainHarnessPromptQueue(connection).catch(promptQueueFailed(connection));
 }
 
+/** Which AI-DLC version the conversation's folder is on, and the person's answer when a newer one is offered. */
+async function aidlcVersionCommand(connection: HarnessChatConnection, upgrade: boolean | undefined): Promise<void> {
+  const { cwd } = connection.shared;
+  if (upgrade !== undefined) await serializeMutation(connection, async () => {
+    await writable(connection);
+    if (harnessSessionBusy(connection.shared)) throw new Error("Wait until the agent is done, then choose again");
+    await answerOffer(cwd, upgrade);
+  });
+  const notice = await versionNotice(cwd);
+  // A conversation with no messages yet is not asked: its first one brings the folder to the newest version.
+  send(connection.socket, { type: "aidlcVersion", ...notice, offer: connection.shared.session.messages.length ? notice.offer : null });
+}
+
 export async function handleHarnessChatMessage(connection: HarnessChatConnection, raw: Buffer): Promise<void> {
   const message = socketMessageSchema.parse(JSON.parse(raw.toString()));
   if (message.type === "prompt") {
@@ -2457,6 +2472,10 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
   }
   if (["forceStartQueuedPrompt", "editQueuedPrompt", "cancelQueuedPrompt", "swapQueuedPrompts", "mergeQueuedPrompts"].includes(message.type)) {
     await serializeMutation(connection, () => queueCommand(connection, message));
+    return;
+  }
+  if (message.type === "aidlcVersion") {
+    await aidlcVersionCommand(connection, message.upgrade);
     return;
   }
   if (await controls(connection, message)) return;
@@ -2597,7 +2616,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
     if (!shared.session.messages.length && transcript.segments.length > 1 && !connection.handoffContext) connection.handoffContext = buildHandoffContext(transcript.messages);
     // Live events emitted while loading history are already covered by the replay below.
     attachHarnessClient(shared, options.socket);
-    send(options.socket, { type: "ready", poolAttempts: latestPoolAttempts(options.project.id,conversationId), project: options.project, engine: options.engine, sessionId: shared.session.id, sessionFile: shared.session.file ?? null, messages: opening.messages, liveReplayCount: shared.liveEvents.length, ...(opening.earlier ? { earlierMessages: opening.earlier - (browserMessages[0]?.id === "transcript-trimmed" ? 1 : 0), earlierDurationMs: opening.earlierDurationMs } : {}), status: harnessStatus(shared), ownership: options.ownership, executionNodeId: local.id, executionNodeName: local.name, readOnly: options.readOnly, readOnlyReason: options.readOnly ? options.readOnlyReason ?? null : null, conversationId, conversationStartedAt, turnStartedAt: shared.turnStartedAt ?? null, turnConnection: shared.turnInFlight ? shared.turnConnection ?? null : null, scheduled, scheduledTurn: scheduled && shared.scheduledTurn, bobGoal: goal ?? null, autoRespond: autoRespond ?? null, autoRespondDecision: autoDecisionView(connection), autoRespondDefaults: { instructions: DEFAULT_AUTO_RESPOND_INSTRUCTIONS, stopInstructions: DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, maxResponses: 10 }, routing: routing ?? { active: false, mode: routingMode }, conversationCommands, diagnostics, digest: storedDigest(options.project.id, conversationId) ?? null, summaryPolicy: summaryPolicyView(summaryPolicy), guardianReviews: pendingGuardianReviews(options.project.id, conversationId), ...(transcript.segments.length > 1 ? { segments: transcript.segments } : {}) });
+    send(options.socket, { type: "ready", aidlc: hasProjectAidlcConfig(shared.cwd), poolAttempts: latestPoolAttempts(options.project.id,conversationId), project: options.project, engine: options.engine, sessionId: shared.session.id, sessionFile: shared.session.file ?? null, messages: opening.messages, liveReplayCount: shared.liveEvents.length, ...(opening.earlier ? { earlierMessages: opening.earlier - (browserMessages[0]?.id === "transcript-trimmed" ? 1 : 0), earlierDurationMs: opening.earlierDurationMs } : {}), status: harnessStatus(shared), ownership: options.ownership, executionNodeId: local.id, executionNodeName: local.name, readOnly: options.readOnly, readOnlyReason: options.readOnly ? options.readOnlyReason ?? null : null, conversationId, conversationStartedAt, turnStartedAt: shared.turnStartedAt ?? null, turnConnection: shared.turnInFlight ? shared.turnConnection ?? null : null, scheduled, scheduledTurn: scheduled && shared.scheduledTurn, bobGoal: goal ?? null, autoRespond: autoRespond ?? null, autoRespondDecision: autoDecisionView(connection), autoRespondDefaults: { instructions: DEFAULT_AUTO_RESPOND_INSTRUCTIONS, stopInstructions: DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, maxResponses: 10 }, routing: routing ?? { active: false, mode: routingMode }, conversationCommands, diagnostics, digest: storedDigest(options.project.id, conversationId) ?? null, summaryPolicy: summaryPolicyView(summaryPolicy), guardianReviews: pendingGuardianReviews(options.project.id, conversationId), ...(transcript.segments.length > 1 ? { segments: transcript.segments } : {}) });
     for (const event of shared.liveEvents) send(options.socket, event);
     refreshHarnessPromptQueue(connection);
     // A summary that fell behind while nobody had this open catches up now; one is first written after the next answer.

@@ -1,16 +1,17 @@
-// Keeps AWS's own AI-DLC (awslabs/aidlc-workflows) up to date: the `aidlc` tool on this machine, which every project
-// without a pin follows, and the version a pinned project stays on. It only uses that tool's public commands.
+// Keeps AWS's own AI-DLC (awslabs/aidlc-workflows) up to date: the `aidlc` tool on this machine, one of the agent tools
+// Joint Bob installs and updates, and the version a pinned project stays on. It only uses that tool's public commands.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { hasProjectAidlcConfig, readProjectAidlcConfig } from "../aidlc/repo-files.js";
+import { hasProjectAidlcConfig } from "../aidlc/repo-files.js";
 import { listProjects } from "../store.js";
 import type { ProjectRecord } from "../types.js";
 
 const LATEST_RELEASE = "https://github.com/awslabs/aidlc-workflows/releases/latest/download";
-const DAY_MS = 24 * 60 * 60_000;
+/** A new conversation asks AWS again only after this long. */
+const CHECK_AGAIN_MS = 10 * 60_000;
 /** Folders an agent's AI-DLC files are in. Each holds a stamp with the version that wrote them. */
 const AGENT_FOLDERS = [".claude", ".codex", ".kiro", ".cursor", ".aidlc"];
 /** AWS stamps these two with another name than its `--harness` option takes. */
@@ -38,12 +39,6 @@ export interface FrameworkStatus {
   outcome: { ok: boolean; message: string } | null;
 }
 
-export interface WaitingUpdate { version: string; projectId: string; projectName: string; failure: string | null }
-
-let waiting: WaitingUpdate | null = null;
-/** A newer AWS release that this machine has not got, for a project that follows AWS. Known from the daily check. */
-export const waitingFrameworkUpdate = (): WaitingUpdate | null => waiting;
-
 function answerOf(command: string, args: string[], cwd: string): Promise<ToolAnswer | null> {
   const PATH = [process.env.PATH, path.join(os.homedir(), ".local", "bin")].filter(Boolean).join(path.delimiter);
   return new Promise((resolve, reject) => {
@@ -57,10 +52,10 @@ function answerOf(command: string, args: string[], cwd: string): Promise<ToolAns
   });
 }
 
-const aidlc = (...args: string[]) => answerOf("aidlc", [...args, "--json"], os.homedir());
+export const aidlc = (...args: string[]) => answerOf("aidlc", [...args, "--json"], os.homedir());
 
 /** Runs a command that changes something and has to succeed. */
-async function change(...args: string[]): Promise<ToolAnswer> {
+export async function change(...args: string[]): Promise<ToolAnswer> {
   const answer = await aidlc(...args);
   if (!answer) throw new AidlcFrameworkError("AWS's AI-DLC is not installed on this machine yet. Install it first");
   if (answer.code !== 0) throw new AidlcFrameworkError(answer.message);
@@ -82,12 +77,13 @@ async function newestRelease(installed: string | null): Promise<{ latest: string
   }
 }
 
-async function installedVersion(): Promise<string | null> {
+export async function installedVersion(): Promise<string | null> {
   const answer = await aidlc("version") as { binaryVersion?: string } | null;
   return answer?.binaryVersion ?? null;
 }
 
-async function projectFiles(projectPath: string): Promise<FrameworkStatus["files"]> {
+/** The version of the AI-DLC files each agent has in a folder. */
+export async function projectFiles(projectPath: string): Promise<FrameworkStatus["files"]> {
   const stamps = AGENT_FOLDERS.map((folder) => path.join(projectPath, folder, "tools", "data", "aidlc-stamp.json")).filter(existsSync);
   return Promise.all(stamps.map(async (file) => {
     const { distribution, frameworkVersion } = JSON.parse(await readFile(file, "utf8")) as { distribution: string; frameworkVersion: string };
@@ -121,13 +117,18 @@ async function alone(work: () => Promise<string>): Promise<string> {
   } finally { working = false; }
 }
 
-/** Installs AWS's tool, or moves it to AWS's newest release. Projects without a pin follow when they are opened next. */
+/** AI-DLC's hooks in a project call `aidlc`, so the agents need the folder AWS installs it in on their PATH. */
+export function activateFramework(): void {
+  const bin = path.join(os.homedir(), ".local", "bin");
+  const entries = (process.env.PATH ?? "").split(path.delimiter);
+  if (existsSync(path.join(bin, "aidlc")) && !entries.includes(bin)) process.env.PATH = [...entries, bin].join(path.delimiter);
+}
+
+/** Installs AWS's tool, or moves it to AWS's newest release. */
 export function updateFramework(): Promise<string> {
   return alone(async () => {
     if (await installedVersion()) {
-      const { message } = await change("update");
-      waiting = null;
-      return message;
+      return (await change("update")).message;
     }
     const response = await fetch(`${LATEST_RELEASE}/install.sh`, { signal: AbortSignal.timeout(60_000) });
     if (!response.ok) throw new AidlcFrameworkError(`AWS's installer could not be downloaded: GitHub answered ${response.status}`);
@@ -137,6 +138,7 @@ export function updateFramework(): Promise<string> {
       await writeFile(script, await response.text());
       const answer = (await answerOf("sh", [script, "--yes", "--json"], folder))!;
       if (answer.code !== 0) throw new AidlcFrameworkError(answer.message);
+      activateFramework();
       return answer.message;
     } finally { await rm(folder, { recursive: true, force: true }); }
   });
@@ -150,7 +152,6 @@ export function pinFramework(project: ProjectRecord, version: string | null): Pr
     if (!answer) throw new AidlcFrameworkError("AWS's AI-DLC is not installed on this machine yet. Install it first");
     if (answer.code === 3) throw new AidlcFrameworkError(`AWS has no release ${version} that can be installed`);
     if (answer.code !== 0) throw new AidlcFrameworkError(answer.message);
-    if (waiting?.projectId === project.id) waiting = null;
     for (const { harness } of await projectFiles(project.path)) {
       const refreshed = (await aidlc("config", "--harness", harness, ...target))!;
       if (refreshed.code !== 0) throw new AidlcFrameworkError(`The version was changed, but the ${harness} files were not brought to it: ${refreshed.message}`);
@@ -159,28 +160,25 @@ export function pinFramework(project: ProjectRecord, version: string | null): Pr
   });
 }
 
-/** Looks for a new AWS release for the projects that follow AWS. It installs one only when a project asks for that. */
-export async function followFrameworkReleases(): Promise<void> {
-  const following = (await listProjects()).filter((project) => hasProjectAidlcConfig(project.path) && !existsSync(path.join(project.path, ".aidlc-version")));
-  const installed = following.length ? await installedVersion() : null;
-  if (!installed) { waiting = null; return; }
-  const { latest, updateAvailable, problem } = await newestRelease(installed);
-  if (problem) { console.warn("AI-DLC release check failed:", problem); return; }
-  if (!updateAvailable) { waiting = null; return; }
-  waiting = { version: latest!, projectId: following[0].id, projectName: following[0].name, failure: null };
-  const automatic = await Promise.all(following.map(async (project) => {
-    // A config another machine wrote with a newer Joint Bob cannot be read here; it must not stop the others.
-    try { return (await readProjectAidlcConfig(project.path))!.upstream.autoUpdate; }
-    catch (error) { console.warn(`AI-DLC settings of ${project.name} could not be read`, error); return false; }
-  }));
-  if (!automatic.includes(true)) return;
-  try { console.info(`AI-DLC: ${await updateFramework()}`); }
-  catch (error) { waiting = { ...waiting, failure: error instanceof Error ? error.message : String(error) }; }
+let checkedAt = 0;
+let bringing: Promise<void> | null = null;
+
+/** Installs AWS's newest release on this machine unless it is here already. Callers at the same time share one run. */
+export function latestFramework(force = false): Promise<void> {
+  if (!bringing && !force && Date.now() - checkedAt < CHECK_AGAIN_MS) return Promise.resolve();
+  bringing ??= (async () => {
+    const installed = await installedVersion();
+    const { updateAvailable, problem } = installed ? await newestRelease(installed) : { updateAvailable: true, problem: null };
+    if (problem) throw new AidlcFrameworkError(problem);
+    if (updateAvailable) console.info(`AI-DLC: ${await updateFramework()}`);
+    checkedAt = Date.now();
+  })().finally(() => { bringing = null; });
+  return bringing;
 }
 
-/** The first check runs well after startup, clear of the release health check. */
-export function scheduleFrameworkReleaseChecks(): void {
-  const check = () => void followFrameworkReleases().catch((error) => console.warn("AI-DLC release check failed", error));
-  setTimeout(check, 10 * 60_000).unref();
-  setInterval(check, DAY_MS).unref();
+/** The daily update of this machine's agent tools. AI-DLC is installed once a project here uses it. */
+export async function keepFrameworkCurrent(): Promise<string | null> {
+  const wanted = await installedVersion() || (await listProjects()).some((project) => hasProjectAidlcConfig(project.path));
+  if (wanted) await latestFramework(true);
+  return installedVersion();
 }

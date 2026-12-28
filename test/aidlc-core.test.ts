@@ -487,7 +487,7 @@ test("pipelines, errors and deployments can each be in a tool of their own, with
   } });
   const db = new DatabaseSync(":memory:");
   const project = { id: "p-sources", name: "Sources" };
-  const bindings = { repoSlug: "acme/shop", implementerAccountId: code, reviewerAccountId: null, tasksAccountId: null, pipelinesAccountId: builds, errorsAccountId: alerts, deploymentsAccountId: null, notificationsAccountId: null, notifications: { channel: "none" as const, serviceId: null, destination: "" }, existing: {}, engine: null };
+  const bindings = { repoSlug: "acme/shop", implementerAccountId: code, reviewerAccountId: null, tasksAccountId: null, pipelinesAccountId: builds, errorsAccountId: alerts, deploymentsAccountId: null, notificationsAccountId: null, notifications: { channel: "none" as const, serviceId: null, destination: "" }, existing: {}, engine: null, automate: false };
   setProjectAidlcBindings(db, project.id, bindings);
   assert.deepEqual(getProjectAidlcBindings(db, project.id), bindings);
   const { automations } = await reconcileProjectAidlcAutomations(db, project, config, commands(db));

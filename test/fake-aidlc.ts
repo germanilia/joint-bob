@@ -17,7 +17,13 @@ case "$1 $2" in
     if [ "$3" = 9.9.9 ]; then echo '{"ok":false,"code":3,"message":"No published native release is available yet"}'; exit 3; fi
     echo "$3" > "$5/.aidlc-version"; echo '{"ok":true,"code":0,"message":"pinned"}' ;;
   "config --unpin") rm -f "$4/.aidlc-version"; echo '{"ok":true,"code":0,"message":"unpinned"}' ;;
-  "config --harness") echo '{"ok":true,"code":0,"message":"refreshed"}' ;;
+  "config --harness")
+    case "$3" in kiro-v2) folder=.kiro; name=kiro ;; kiro) folder=.kiro; name=kiro-ide ;; *) folder=.$3; name=$3 ;; esac
+    if [ -e "$5/$folder/edited" ]; then echo '{"ok":false,"code":4,"message":"edited files in conflict"}'; exit 4; fi
+    version=$(cat "$5/.aidlc-version" 2>/dev/null || cat installed)
+    mkdir -p "$5/$folder/tools/data"
+    echo "{\\"distribution\\":\\"$name\\",\\"frameworkVersion\\":\\"$version\\"}" > "$5/$folder/tools/data/aidlc-stamp.json"
+    echo '{"ok":true,"code":0,"message":"refreshed"}' ;;
 esac
 `;
 

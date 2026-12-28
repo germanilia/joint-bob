@@ -36,6 +36,8 @@ export const aidlcProjectBindingsSchema = z.object({
   errorsAccountId: z.string().uuid().nullable().default(null),
   deploymentsAccountId: z.string().uuid().nullable().default(null),
   notificationsAccountId: z.string().uuid().nullable().default(null),
+  /** False: only the local parts, AI-DLC conversations. Saving then creates, changes and removes no automation, webhook or workflow. */
+  automate: z.boolean().default(true),
   notifications: notificationsSchema.prefault({}),
   existing: z.partialRecord(z.enum(AIDLC_AUTOMATION_SLOTS), z.array(existingLinkSchema).min(1).max(20)).default({}),
   engine: z.string().trim().min(1).max(80).nullable().default(null),
@@ -101,9 +103,10 @@ export function ensureAidlcSchema(db: DatabaseSync): void {
     pipelines_account_id TEXT,
     errors_account_id TEXT,
     deployments_account_id TEXT,
+    automate INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL
   )`);
-  addColumns(db, "aidlc_project_bindings", ["tasks_account_id TEXT", "notifications TEXT", "existing TEXT", "pipelines_account_id TEXT", "errors_account_id TEXT", "deployments_account_id TEXT"]);
+  addColumns(db, "aidlc_project_bindings", ["tasks_account_id TEXT", "notifications TEXT", "existing TEXT", "pipelines_account_id TEXT", "errors_account_id TEXT", "deployments_account_id TEXT", "automate INTEGER NOT NULL DEFAULT 1"]);
   db.exec(`CREATE TABLE IF NOT EXISTS aidlc_managed_automations(
     project_id TEXT NOT NULL,
     slot_key TEXT NOT NULL,
@@ -146,6 +149,7 @@ export function getProjectAidlcBindings(db: DatabaseSync, projectId: string): Ai
       : row.notifications_account_id ? { channel: "other", serviceId: null, destination: "The channel of the attached notifications account." }
       : { channel: "none", serviceId: null, destination: "" },
     existing: typeof row.existing === "string" ? savedLinks(row.existing) : {},
+    automate: row.automate === 1,
     engine: typeof row.engine === "string" ? row.engine : null,
   };
 }
@@ -154,8 +158,8 @@ export function setProjectAidlcBindings(db: DatabaseSync, projectId: string, raw
   ensureAidlcSchema(db);
   const bindings = aidlcProjectBindingsSchema.parse(raw);
   const now = new Date().toISOString();
-  db.prepare(`INSERT INTO aidlc_project_bindings(project_id, repo_slug, implementer_account_id, reviewer_account_id, notifications_account_id, engine, tasks_account_id, notifications, existing, pipelines_account_id, errors_account_id, deployments_account_id, updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+  db.prepare(`INSERT INTO aidlc_project_bindings(project_id, repo_slug, implementer_account_id, reviewer_account_id, notifications_account_id, engine, tasks_account_id, notifications, existing, pipelines_account_id, errors_account_id, deployments_account_id, automate, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(project_id) DO UPDATE SET
       repo_slug=excluded.repo_slug,
       implementer_account_id=excluded.implementer_account_id,
@@ -168,6 +172,7 @@ export function setProjectAidlcBindings(db: DatabaseSync, projectId: string, raw
       pipelines_account_id=excluded.pipelines_account_id,
       errors_account_id=excluded.errors_account_id,
       deployments_account_id=excluded.deployments_account_id,
+      automate=excluded.automate,
       updated_at=excluded.updated_at`).run(
     projectId,
     bindings.repoSlug,
@@ -181,6 +186,7 @@ export function setProjectAidlcBindings(db: DatabaseSync, projectId: string, raw
     bindings.pipelinesAccountId,
     bindings.errorsAccountId,
     bindings.deploymentsAccountId,
+    Number(bindings.automate),
     now,
   );
   return getProjectAidlcBindings(db, projectId);

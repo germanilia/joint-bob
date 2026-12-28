@@ -118,6 +118,8 @@ function fixture(overrides: Record<string, any> = {}) {
     // Asking other assistants isn't part of attaching to a conversation.
     JOINT_BOB_AGENT_TOOL_NAMES: [], promptStarted: () => {}, promptEnded: () => {},
     // An ordinary public conversation: nothing about it is kept private.
+    // An ordinary project, without AI-DLC.
+    hasProjectAidlcConfig: () => false,
     conversationPrivacy: () => undefined, keepConversationPrivate: () => {}, privateAttachmentCwd: (sessionId: string) => `/private/${sessionId}`,
     ...overrides,
   };

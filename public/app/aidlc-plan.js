@@ -78,8 +78,9 @@ export async function renderPlanStep(container, ctx) {
   const files = [...plan.files.write.map((path) => line("create", "Write", path, "In the repository.")), ...plan.files.remove.map((path) => line("remove", "Delete", path, "From the repository."))];
   panel.replaceChildren(
     ...warnings(ctx, plan),
-    section("Automations", automationRows(wizard, plan.automations), "None.", "aidlc-plan-automations"),
-    section("Webhooks", webhookRows(wizard, plan.webhooks), "None to create or remove.", "aidlc-plan-webhooks"),
+    ...(plan.local
+      ? [tagged(makeNode("p", "aidlc-suggestion-banner", "Local only: AI-DLC conversations on this machine. No automations, webhooks or CI workflows are created, changed or removed. Untick “Local only” later to add them."), "aidlc-plan-local")]
+      : [section("Automations", automationRows(wizard, plan.automations), "None.", "aidlc-plan-automations"), section("Webhooks", webhookRows(wizard, plan.webhooks), "None to create or remove.", "aidlc-plan-webhooks")]),
     section("Repository: one local commit, not pushed", files, "No files change.", "aidlc-plan-files"),
     makeNode("p", "compact-copy", "Nothing is created, changed or removed until you choose Approve and apply."),
   );

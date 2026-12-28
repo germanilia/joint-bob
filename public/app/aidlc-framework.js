@@ -1,5 +1,5 @@
 // The AI-DLC wizard's "AWS updates" step: which version of AWS's own AI-DLC this machine and project use, and the
-// ways to move it. The buttons act at once; only "install by itself" is a setting that is saved with the rest.
+// ways to move it. The buttons act at once.
 import { tagged } from "./aidlc-import.js";
 import { field, helpText } from "./aidlc-sources.js";
 import { api } from "./api.js";
@@ -15,7 +15,7 @@ function versionList({ installed, latest, pinned, files, problem }) {
     ["This machine", installed ?? "not installed"],
     ["Newest from AWS", latest ?? `not known. ${problem}`],
     ["This project", pinned ? `stays on ${pinned}` : "follows this machine"],
-    ["Its AI-DLC files", files.length ? files.map((file) => `${file.harness} ${file.version}`).join(", ") : "none yet. The first AI-DLC conversation asks before it adds them"],
+    ["Its AI-DLC files", files.length ? files.map((file) => `${file.harness} ${file.version}`).join(", ") : "none yet. The first AI-DLC conversation with Claude, Codex or Kiro adds them"],
   ];
   const list = tagged(makeNode("dl", "aidlc-versions"), "aidlc-framework-versions");
   for (const [name, value] of rows) list.append(makeNode("dt", "", name), makeNode("dd", "", value));
@@ -60,17 +60,7 @@ function paint(wizard, box, status, outcome) {
   if (outcome) machine.append(tagged(makeNode("p", outcome.ok ? "aidlc-suggestion-banner" : "aidlc-warning", outcome.message), "aidlc-framework-outcome"));
   if (!installed) machine.append(makeButton(`Install AI-DLC${latest ? ` ${latest}` : ""} on this machine`, "aidlc-framework-update", () => act(wizard, box, { action: "update" }), "primary"));
   else if (updateAvailable) machine.append(makeButton(`Update this machine to ${latest}`, "aidlc-framework-update", () => act(wizard, box, { action: "update" }), "primary"));
-  machine.append(helpText("This is AWS's own tool, used by every project on this machine that is not kept on a version. Such a project brings its files up to date in its next AI-DLC conversation, which asks before it commits them. Other machines have their own copy."), notes);
-
-  const follow = makeNode("section", "aidlc-connection");
-  const automatic = makeNode("label", "checkbox-row");
-  const input = tagged(makeNode("input"), "aidlc-framework-auto");
-  input.type = "checkbox";
-  input.checked = wizard.config.upstream.autoUpdate;
-  input.addEventListener("change", () => { wizard.config.upstream.autoUpdate = input.checked; });
-  automatic.append(input, "Install new AWS versions by themselves");
-  follow.append(makeNode("strong", "", "New versions"), automatic,
-    helpText("Joint Bob looks once a day. Without this it only tells you, in the control center, that a new version is there. The choice is saved with your other settings, and does nothing while the project is kept on a version."));
+  machine.append(helpText("This is AWS's own tool, updated once a day with Pi, Claude, Codex and Kiro (Settings → Updates). A new conversation brings its folder to the newest version. A conversation you continue asks you before it upgrades. Other machines have their own copy."), notes);
 
   const keep = makeNode("section", "aidlc-connection");
   const version = makeNode("input");
@@ -80,7 +70,7 @@ function paint(wizard, box, status, outcome) {
     makeButton("Keep the project on it", "aidlc-framework-pin", () => act(wizard, box, { action: "pin", version: version.value.trim() })));
   if (pinned) keep.append(makeButton("Follow this machine again", "aidlc-framework-unpin", () => act(wizard, box, { action: "unpin" })));
   keep.append(helpText("Everyone who works on the project then uses this version, also after AWS releases a newer one. It changes files in the project at once; commit them so the others have it."));
-  box.replaceChildren(machine, follow, keep);
+  box.replaceChildren(machine, keep);
 }
 
 export async function renderFrameworkStep(container, { wizard }) {

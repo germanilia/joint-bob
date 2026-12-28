@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { recommendedAidlcConfig } from "../src/aidlc/schema.js";
-import { followFrameworkReleases, frameworkStatus, pinFramework, updateFramework, waitingFrameworkUpdate } from "../src/server/aidlc-framework.js";
+import { frameworkStatus, keepFrameworkCurrent, latestFramework, pinFramework } from "../src/server/aidlc-framework.js";
 import { addProject } from "../src/store.js";
 import { installFakeAidlc } from "./fake-aidlc.js";
 
-test("the version of AWS's AI-DLC is shown, updated, pinned and followed", async (t) => {
+test("the version of AWS's AI-DLC is shown and pinned", async (t) => {
   const bin = await mkdtemp(path.join(os.tmpdir(), "aidlc-fake-"));
   const PATH = process.env.PATH;
   const real = globalThis.fetch;
@@ -17,11 +16,6 @@ test("the version of AWS's AI-DLC is shown, updated, pinned and followed", async
   globalThis.fetch = (async () => new Response(JSON.stringify({ version: "2.12.0" }))) as typeof fetch;
   const project = await addProject("Framework", await mkdtemp(path.join(os.tmpdir(), "aidlc-framework-")), { writeInstructions: false });
   const calls = async () => (await readFile(path.join(bin, "calls"), "utf8")).trim().split("\n");
-  const configure = async (autoUpdate: boolean) => {
-    await mkdir(path.join(project.path, ".aidlc"), { recursive: true });
-    const config = recommendedAidlcConfig();
-    await writeFile(path.join(project.path, ".aidlc", "config.json"), JSON.stringify({ ...config, upstream: { ...config.upstream, autoUpdate } }));
-  };
 
   // Not on this machine: the newest version is still known, and a pin says what is missing.
   assert.deepEqual(await frameworkStatus(project), { installed: null, latest: "2.12.0", updateAvailable: false, problem: null, pinned: null, files: [], outcome: null });
@@ -44,39 +38,32 @@ test("the version of AWS's AI-DLC is shown, updated, pinned and followed", async
   await assert.rejects(pinFramework(project, "9.9.9"), /AWS has no release 9\.9\.9/);
   assert.deepEqual((await frameworkStatus(project)).outcome, { ok: false, message: "AWS has no release 9.9.9 that can be installed" });
 
-  // A pinned project, and one without AI-DLC, wait for nothing.
-  await followFrameworkReleases();
-  assert.equal(waitingFrameworkUpdate(), null);
-  await configure(true);
-  await followFrameworkReleases();
-  assert.equal(waitingFrameworkUpdate(), null);
-  assert.ok(!(await calls()).includes("update --json"), "a pinned project is not moved");
   await pinFramework(project, null);
   assert.equal(existsSync(path.join(project.path, ".aidlc-version")), false);
-
-  // Unpinned: the person is told, and the update is installed only when the project asks for it.
-  await configure(false);
-  await followFrameworkReleases();
-  assert.deepEqual(waitingFrameworkUpdate(), { version: "2.12.0", projectId: project.id, projectName: "Framework", failure: null });
-  assert.ok(!(await calls()).includes("update --json"));
-  await configure(true);
-  await writeFile(path.join(bin, "broken"), "");
-  await followFrameworkReleases();
-  assert.equal(waitingFrameworkUpdate()!.failure, "no space left");
-  await writeFile(path.join(bin, "installed"), "2.12.0\n");
-  await followFrameworkReleases();
-  assert.equal(waitingFrameworkUpdate(), null, "nothing waits once it is installed");
-  await writeFile(path.join(bin, "installed"), "2.11.5\n");
-  await assert.rejects(updateFramework(), /no space left/);
 });
 
-test("a new AWS version is installed by itself where a project asks for it", async (t) => {
+test("AI-DLC is kept at AWS's newest release like the other agent tools", async (t) => {
   const bin = await mkdtemp(path.join(os.tmpdir(), "aidlc-fake-"));
   const PATH = process.env.PATH;
   t.after(() => { process.env.PATH = PATH; });
+  // No project here uses AI-DLC and the tool is not installed, so nothing is installed for it.
+  assert.equal(await keepFrameworkCurrent(), null);
+
   await installFakeAidlc(bin);
   process.env.PATH = `${bin}${path.delimiter}${PATH}`;
-  await followFrameworkReleases();
+  const calls = async () => (await readFile(path.join(bin, "calls"), "utf8")).trim().split("\n");
+  assert.equal(await keepFrameworkCurrent(), "2.12.0");
+  assert.ok((await calls()).includes("update --json"));
+
+  // A check made just now is not repeated by the next conversation.
+  const before = (await calls()).length;
+  await latestFramework();
+  assert.equal((await calls()).length, before);
+
+  await writeFile(path.join(bin, "installed"), "2.11.5\n");
+  await writeFile(path.join(bin, "broken"), "");
+  await assert.rejects(latestFramework(true), /no space left/);
+  await rm(path.join(bin, "broken"));
+  await latestFramework(true);
   assert.equal((await readFile(path.join(bin, "installed"), "utf8")).trim(), "2.12.0");
-  assert.equal(waitingFrameworkUpdate(), null);
 });
