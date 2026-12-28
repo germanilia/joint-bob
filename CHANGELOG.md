@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.426.13 — 2026-12-28
+
+- **Links to a project**: opening a link to a project this machine does not have now says "That project is not available on this machine" and the app starts normally. Before, it showed "Project not found", sent an error report and stopped starting halfway, so Alerts was missing from the left bar and the project list was not kept up to date.
+
 ## 2.426.12 — 2026-12-28
 
 - Conversations Bob creates now launch with the harness and Full Auto routing scope matching the subscription pool assigned to that project (mandatory cluster pool, project, workspace, or default pool) just like a user-opened conversation, fixing "Routing skipped: no candidate available" when Pi has no sign-in for the project.
