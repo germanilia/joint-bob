@@ -323,4 +323,15 @@ test("a link to the settings shows the costs to someone who may not change them,
   await reader.context().close();
 });
 
+test("a part of the page that the machine did not answer is a warning, and no fault is reported", async () => {
+  const reports: string[] = [];
+  await page.route("**/api/client-errors", async (route) => { reports.push(route.request().postData() ?? ""); await route.fulfill({ json: {} }); });
+  const stop = await answer({ action: "breakdown" }, refuse);
+  await open(first, "breakdown");
+  await page.locator(".toast-warning", { hasText: "It is off" }).waitFor();
+  await rested(page);
+  assert.deepEqual([await page.locator(".toast-error", { hasText: "It is off" }).count(), await unread().count(), reports.filter((report) => report.includes("It is off"))], [0, 0, []], "the board still loads, and nothing is reported");
+  stop();
+});
+
 test("no page had an error", () => { assert.deepEqual(app.errors, []); });
