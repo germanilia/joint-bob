@@ -65,6 +65,12 @@ test("validateRoutingPolicy rejects mappings the local harnesses cannot serve", 
   assert.throws(() => validateRoutingPolicy(policy({ harnesses: { antigravity: { levels: { "8": { modelId: "default", thinkingLevel: "xhigh", description: "Complex multi-file work" } } } } })), /Google Antigravity does not support thinking level xhigh/);
 });
 
+test("validateRoutingPolicy saves a retired Claude release as its family alias", () => {
+  const saved = validateRoutingPolicy(policy({ harnesses: { claude: { levels: { "9": { provider: "claude", modelId: "claude-opus-5-5", thinkingLevel: "high", description: "Complex multi-file work", fallbacks: [{ provider: "claude", modelId: "claude-sonnet-5-5", thinkingLevel: "high" }] } } } } }));
+  assert.equal(saved.harnesses.claude.levels["9"]?.modelId, "opus");
+  assert.equal(saved.harnesses.claude.levels["9"]?.fallbacks?.[0]?.modelId, "sonnet");
+});
+
 test("validateRoutingPolicy accepts a valid policy", () => {
   const parsed = validateRoutingPolicy(policy());
   assert.equal(parsed.harnesses.kiro.levels["7"]?.modelId, "default");

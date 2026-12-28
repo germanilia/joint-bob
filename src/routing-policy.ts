@@ -10,7 +10,7 @@ import type { HarnessModel } from "./harnesses/runtime.js";
 import { resolveDataDirectory } from "./data-directory.js";
 import { type ReplicationEvent } from "./replication.js";
 import { piModelAllowed } from "./pi-model-policy.js";
-import { isRetiredModel } from "./retired-models.js";
+import { currentClaudeModel, isRetiredModel } from "./retired-models.js";
 
 /** The routing policy of the implicit legacy cluster, where every peer sees every project. */
 export const LEGACY_CLUSTER_ID = "";
@@ -110,6 +110,11 @@ export function routingPolicyDatabase(): DatabaseSync {
 /** Validates a policy against the registered harnesses and classifiers on this node. */
 export function validateRoutingPolicy(policy: unknown): RoutingPolicy {
   const parsed = routingPolicySchema.parse(policy);
+  // A Claude release retired after the policy was saved runs on its family alias, as saved defaults and pools do.
+  // fix: saving any change refused "claude-opus-5-5 is not allowed for automatic routing" (ilia-mac-2, 2026-12-28).
+  for (const mapping of Object.values(parsed.harnesses.claude?.levels ?? {})) {
+    for (const candidate of mapping ? [mapping, ...(mapping.fallbacks ?? [])] : []) candidate.modelId = currentClaudeModel(candidate.modelId);
+  }
   if (!getDifficultyClassifier(parsed.classifierId)) throw new RoutingPolicyError(400, `Unknown classifier: ${parsed.classifierId}`);
   for (const adapter of listDiscoveredHarnesses()) {
     const entry = parsed.harnesses[adapter.id];

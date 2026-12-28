@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.426.10 — 2026-12-28
+
+- **Routing configurations**: a configuration saved while Opus 5.5 or Sonnet 5.5 was current can be saved again. Those releases are retired, and a level still set to one now saves as its family ("opus", "sonnet"), which runs the newest release, as saved defaults and pools already do. Before, every save of that configuration, even a new name, failed with "claude-opus-5-5 is not allowed for automatic routing".
+
 ## 2.426.9 — 2026-12-28
 
 - **Sidebar conversations** can now hide Done conversations using the Projects view menu. Done conversations show a checkmark when visible.
