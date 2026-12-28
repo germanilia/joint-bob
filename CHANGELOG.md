@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.426.6 — 2026-12-28
+
+- One of Joint Bob's own tests, about a node that comes back and asks its peers what changed, failed on a clean test database: the file sync take-over step reads a projects table that the test never created. The test creates that table before its engine starts now, as a real node has it.
+
 ## 2.426.5 — 2026-12-28
 
 - **Control panel**: when the machine that reads a project's costs is restarting or away, a view that asks it something now shows a warning that it did not answer. It used to show an error and send an error report.
