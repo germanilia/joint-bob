@@ -121,7 +121,7 @@ function openAiChoice(ctx, isMove) {
       return [{ title: name.value.trim(), service: "openai", credentials: await read() }];
     },
     create: ({ title, credentials }) => ({ id: crypto.randomUUID(), name: title, ...ctx.options().openAiAccount, credentials, scanSeconds: Number(often.value) }),
-    element: el("div", { className: "atab-stack", testid: "aws-choice-openai" }, grid(!isMove && field("Name", name, "aws-choice-name"), fields), adminKeyHint(ctx), !isMove && short(field("Read it", often, "aws-choice-openai-often", "What is used, what it costs and what changed. This is free."))),
+    element: el("div", { className: "atab-stack", testid: "aws-choice-openai" }, grid(!isMove && field("Name", name, "aws-choice-name"), fields), adminKeyHint(), !isMove && short(field("Read it", often, "aws-choice-openai-often", "What is used, what it costs and what changed. This is free."))),
   };
 }
 

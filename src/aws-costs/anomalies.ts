@@ -5,7 +5,7 @@ import type { AwsCostSettings } from "./config.js";
 import type { CostDay } from "./costs.js";
 import { addDays, DAY_MS, dayStart, HOUR_MS, monthStart } from "./days.js";
 import { addedHourly, type LiveRate, type ResourceChange } from "./live.js";
-import { median, spread, usd } from "./numbers.js";
+import { median, spread, sum, usd } from "./numbers.js";
 import type { Sample } from "./store.js";
 
 export interface Anomaly {
@@ -20,7 +20,7 @@ export interface Anomaly {
   actual: number;
   expected: number;
   per: "day" | "hour";
-  /** What it has cost above the expected so far; for the live rate, what it adds in a day. */
+  /** What it has cost above the expected so far. */
   impact: number;
   /** The service (or region) had never cost anything in the days it was compared with. */
   first: boolean;
@@ -97,33 +97,50 @@ export function newRegions(rows: BilledRow[], basis: "unblended" | "amortized", 
   });
 }
 
-/** The least history a live rate is compared with. */
+/** How far back a live rate is compared, and the least history it takes. What goes on for longer is usual by then. */
+export const LIVE_WEEK_MS = 7 * DAY_MS;
 const LIVE_HISTORY_MS = 2 * DAY_MS;
+
+/** The last reading of every hour. An account is read many times while things change in it and seldom while nothing does, and what its busy minutes cost is not what is usual. */
+const onceAnHour = (readings: Sample[]): Sample[] => readings.filter(({ at }, index) => Math.floor(at / HOUR_MS) !== Math.floor((readings[index + 1]?.at ?? Infinity) / HOUR_MS));
+
+/** What a service has cost above the expected since a time. A reading counts until the next one. */
+export const costAbove = (readings: Sample[], service: string, expected: number, from: number, now: number): number =>
+  sum(readings.map(({ at, services }, index) => at < from ? 0 : ((services[service] ?? 0) - expected) * ((readings[index + 1]?.at ?? now) - at) / HOUR_MS));
+
+/** How the anomalies that go on stand now. One is over when the service costs about what it did before it, or when a week has made it usual. */
+function goingOn(live: LiveRate, before: Sample[], open: Anomaly[], limits: Limits): Anomaly[] {
+  return open.map((item) => {
+    const hourly = live.services.find((rate) => rate.service === item.service)?.hourly ?? 0;
+    const isOver = hourly <= limitFor(item.expected, 0, limits.minUsdPerDay / 24, limits.minPercent) || live.at - item.from >= LIVE_WEEK_MS;
+    return { ...item, to: isOver ? live.at : null, actual: Math.max(item.actual, hourly), impact: costAbove(before, item.service, item.expected, item.from, live.at) };
+  });
+}
 
 /**
  * Services that cost much more an hour now than in the last week, or than their typical billed day while there is no
  * week of readings yet; without a bill nothing is unusual until then. A billed day does not say how it goes up and down, so
- * twice its average hour is still usual. One reading is not enough: the one before it must have been as high.
+ * twice its average hour is still usual. Machines come and go within minutes, so it is unusual once it has really cost the
+ * limit more without a break, and not when it would if it went on for a day. That takes a day at most, so the last day is
+ * no part of what it is compared with.
  * `byPeaks` is for what comes and goes with people's days, as the use of models does: only more than in the busiest hour of
  * that week is unusual then.
  */
 export function liveAnomalies(live: LiveRate, samples: Sample[], usualDay: Record<string, number> | null, open: Anomaly[], changes: ResourceChange[], limits: Limits, byPeaks = false): Anomaly[] {
-  const earlier = samples.filter((sample) => sample.at < live.at - 3 * HOUR_MS), previous = samples.filter((sample) => sample.at < live.at).at(-1);
-  const known = earlier.length > 0 && live.at - earlier[0].at >= LIVE_HISTORY_MS;
-  if (!known && !usualDay) return [];
-  const services = new Set([...live.services.map((rate) => rate.service), ...open.map((item) => item.service)]);
-  const found: Anomaly[] = [];
-  for (const service of services) {
-    const hourly = live.services.find((rate) => rate.service === service)?.hourly ?? 0, history = earlier.map((sample) => sample.services[service] ?? 0);
-    const going = open.find((item) => item.service === service);
-    // One that goes on would soon be the busiest hour itself.
-    const expected = byPeaks ? going?.expected ?? Math.max(...history) : known ? median(history) : (usualDay![service] ?? 0) / 24;
+  const before = samples.filter((sample) => sample.at < live.at), earlier = before.filter((sample) => sample.at < live.at - DAY_MS), hours = byPeaks ? earlier : onceAnHour(earlier);
+  const known = earlier.length > 0 && live.at - earlier[0].at >= LIVE_HISTORY_MS, found = goingOn(live, before, open, limits);
+  if (!known && !usualDay) return found;
+  for (const { service, hourly } of live.services) {
+    if (open.some((item) => item.service === service)) continue;
+    const history = hours.map((sample) => sample.services[service] ?? 0);
+    const expected = byPeaks ? Math.max(...history) : known ? median(history) : (usualDay![service] ?? 0) / 24;
     const limit = limitFor(expected, byPeaks ? 0 : known ? spread(history) : expected / 3, limits.minUsdPerDay / 24, limits.minPercent);
-    if (hourly <= limit) { if (going) found.push({ ...going, to: live.at }); continue; }
-    if (going) { found.push({ ...going, actual: Math.max(going.actual, hourly), impact: (Math.max(going.actual, hourly) - going.expected) * 24 }); continue; }
-    if (!previous || (previous.services[service] ?? 0) <= limit) continue;
-    found.push({ id: `live|${service}|${live.at}`, source: "live", service, region: "", from: previous.at, to: null, actual: hourly, expected, per: "hour", impact: (hourly - expected) * 24, first: expected < 0.0005,
-      causes: changesOf(changes, service, live.at - DAY_MS, live.at + 1) });
+    if (hourly <= limit) continue;
+    const lastUsual = before.filter((sample) => (sample.services[service] ?? 0) <= limit).at(-1)?.at ?? 0, from = before.find(({ at }) => at > lastUsual)?.at ?? live.at;
+    const impact = costAbove(before, service, expected, from, live.at);
+    // One high reading has cost nothing yet: it can be a glitch.
+    if (!impact || impact < limits.minUsdPerDay) continue;
+    found.push({ id: `jump|${service}|${live.at}`, source: "live", service, region: "", from, to: null, actual: hourly, expected, per: "hour", impact, first: expected < 0.0005, causes: changesOf(changes, service, from, live.at + 1) });
   }
   return found;
 }

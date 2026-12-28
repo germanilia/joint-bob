@@ -176,6 +176,9 @@
 .aws-event summary, .aws-looked summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .aws-event details ul { display: grid; gap: 3px; margin: 6px 0 0; padding: 0 0 0 10px; border-left: 2px solid var(--line-strong); list-style: none; overflow-wrap: anywhere; }
 .aws-event details time { color: var(--muted); }
+/* What a changed alert would have made of it. */
+.aws-event .aws-verdict { color: var(--text); font-weight: 600; }
+.aws-event.gone strong { color: var(--muted); text-decoration: line-through; }
 .aws-looked { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.5; }
 .aws-looked p { margin-top: 6px; color: var(--muted); }
 .aws-event .aws-action { padding-left: 10px; border-left: 2px solid var(--line-strong); color: var(--muted); }
@@ -196,6 +199,13 @@
 .aws-list-tools > .aws-item-tools { align-self: center; margin-block: 0; }
 .aws-cell-head { display: flex; align-items: flex-start; gap: 8px; }
 .aws-breakdown :is(.aws-cell-head, .aws-item-tools) { align-items: center; align-self: center; }
+/* The box below something whose alert is changed. */
+.aws-tune { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 2px 0 12px; padding: 12px 14px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-ctl); font-size: 13px; line-height: 1.5; }
+.aws-tune + .aws-event { border-top: 0; }
+.aws-tune > div:first-child > * { display: block; overflow-wrap: anywhere; }
+.aws-tune strong { font-weight: 600; }
+.aws-tune small { color: var(--muted); font-size: 12.5px; }
+.aws-tune > p:empty { display: none; }
 
 /* ---------- the AI ---------- */
 .aws-analysis { display: grid; gap: 8px; font-size: 13.5px; line-height: 1.55; }

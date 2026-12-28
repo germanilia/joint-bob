@@ -57,7 +57,7 @@ function watcherOf(id: string): Watcher {
 /** Since when something was done in an account that moves the bill and that no whole check has read. */
 export const costsMovedAt = (id: string): number | undefined => watcherOf(id).movedAt;
 /** Has the whole account read again soon. */
-export const costsMoved = (id: string): void => { watcherOf(id).movedAt ??= Date.now(); };
+const costsMoved = (id: string): void => { watcherOf(id).movedAt ??= Date.now(); };
 /** A whole check begins, which finds what was done until now. */
 export const costsRead = (id: string): void => { delete watcherOf(id).movedAt; };
 

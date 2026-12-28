@@ -233,15 +233,19 @@ test("an instance that starts is in the next check, with its price and who start
   assert.equal(asked("GetMetricData").length, 0, "usage is counted in steps of five minutes");
   assert.deepEqual(second.found, []);
 
-  const third = await check(NOW + 2 * MINUTE);
+  // At $60 an hour it takes five minutes until it has cost $5 more than usual.
+  assert.deepEqual((await check(NOW + 5 * MINUTE)).found, []);
+  const third = await check(NOW + 7 * MINUTE);
   assert.deepEqual(third.found.map((item) => [item.source, item.service, item.to]), [["live", EC2, null]]);
   assert.match(third.found[0].causes[0], /training \(p5\.48xlarge.*\) started: \+\$60\.00 an hour, by engineer \/ dana/);
   assert.deepEqual(third.changes, [], "it is not new any more");
 
   fake.account.instances.pop();
-  const fourth = await check(NOW + 3 * MINUTE);
+  const fourth = await check(NOW + 8 * MINUTE);
   assert.deepEqual(fourth.changes.map((change) => [change.what, change.before]), [["stopped", 60]]);
-  assert.equal(fourth.anomalies.find((item) => item.source === "live")!.to, NOW + 3 * MINUTE);
+  const over = fourth.anomalies.find((item) => item.source === "live")!;
+  assert.deepEqual([over.from, over.to], [NOW + MINUTE, NOW + 8 * MINUTE]);
+  near(over.impact, 7, "what it really cost, for seven minutes");
 });
 
 test("an event that CloudTrail delivers late still names who did it", async () => {

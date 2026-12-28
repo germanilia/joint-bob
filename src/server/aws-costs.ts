@@ -21,7 +21,7 @@ import { closeUnchecked, raiseAlerts, tellFailing } from "./aws-cost-alerts.js";
 import { analyseCosts } from "./aws-cost-ai.js";
 import { asCostOwner, awsCostDatabase, awsCostsChanged } from "./aws-cost-database.js";
 import { sendScheduledReport } from "./aws-cost-reports.js";
-import { analyseUnusual, costsMoved, costsMovedAt, costsRead, endInstant, readHistoryNow, setUpInstant, tellFound, watchWhatIsDue } from "./aws-cost-watch.js";
+import { analyseUnusual, costsMovedAt, costsRead, endInstant, readHistoryNow, setUpInstant, tellFound, watchWhatIsDue } from "./aws-cost-watch.js";
 import { flags } from "./state.js";
 
 const TICK_MS = 5_000;
@@ -50,8 +50,6 @@ async function tellReading(db: DatabaseSync, monitor: Monitor, project: string, 
   const { id, projectId, settings } = monitor, { changes, events } = reading, anomalies = reading.anomalies.filter((item) => isNews(item, reading, now)), listed = watchList(db, monitor, reading, now);
   const rules = settings.rules.filter((rule) => isAbout(rule, id) && !["question", "suspicion", "event"].includes(rule.condition.kind));
   await Promise.all([raiseAlerts(db, getBoard(db, projectId)!, project, rules, { account: id, before, anomalies, changes }), tellFound(db, monitor, project, { events, suspicions: listed })]);
-  // Spending is unusual when two readings say so, and the second one does not wait for the schedule.
-  if (changes.length) costsMoved(id);
   await awsCostsChanged(projectId);
   return listed.length > 0 || reading.found.some((item) => isNews(item, reading, now));
 }

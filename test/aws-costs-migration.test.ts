@@ -3,11 +3,12 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import type { Anomaly } from "../src/aws-costs/anomalies.js";
 import { awsCostSettingsSchema } from "../src/aws-costs/config.js";
 import { reportHtml } from "../src/aws-costs/report-page.js";
 import type { Report } from "../src/aws-costs/report.js";
 import { applyRules, type Alert, type RuleInput } from "../src/aws-costs/rules.js";
-import { emptyState, ensureAwsCostSchema, getBoard, monitorsOf, readBilled, readEntries, readEntry, readLive, readSamples } from "../src/aws-costs/store.js";
+import { emptyState, ensureAwsCostSchema, getBoard, monitorsOf, putEntry, readBilled, readEntries, readEntry, readLive, readSamples } from "../src/aws-costs/store.js";
 import { of } from "../src/aws-costs/together.js";
 import type { AccountEntryKind } from "../src/aws-costs/store.js";
 
@@ -120,4 +121,21 @@ test("the first tables are gone after that, a second start changes nothing, and 
   damaged.prepare("UPDATE aws_cost_monitors SET runs='{' WHERE project_id='new'").run();
   assert.throws(() => ensureAwsCostSchema(damaged));
   assert.deepEqual([damaged.prepare("SELECT project_id FROM aws_cost_monitors").all().length, damaged.prepare("SELECT * FROM aws_cost_entries").all(), getBoard(damaged, "shop")], [2, (before as Record<string, object[]>).aws_cost_entries, undefined]);
+});
+
+test("a jump that was kept with what it would have cost in a day stays with its alert when it really cost the limit, and is gone when it did not", () => {
+  const db = oldDatabase();
+  ensureAwsCostSchema(db);
+  const [{ id: account }] = monitorsOf(db, getBoard(db, "shop")!), from = AT - 10 * HOUR, insert = db.prepare("INSERT INTO aws_cost_rates (account_id, at, hourly, services, assumed) VALUES (?, ?, ?, ?, 0)");
+  // EC2 cost two dollars an hour more than usual for six hours, and S3 as much for half an hour. Each was told for what it would have cost in a day.
+  for (const [hour, EC2, S3] of [[0, 3, 3], [0.5, 3, 1], [6, 1, 1]]) insert.run(account, from + hour * HOUR, EC2 + S3, JSON.stringify({ EC2, S3 }));
+  for (const [service, hours] of [["EC2", 6], ["S3", 0.5]] as const) {
+    putEntry(db, account, "anomaly", `live|${service}|1`, from, { ...anomaly, id: `live|${service}|1`, source: "live", service, from, to: from + hours * HOUR, actual: 3, expected: 1, per: "hour", impact: 48 });
+    putEntry(db, "shop", "alert", service, from, { ...alert(9, 1, `${account}/live|${service}|1`, AT), id: service, account });
+  }
+  ensureAwsCostSchema(db);
+  const left = () => [readEntries<Anomaly>(db, account, "anomaly").map(({ id, impact }) => [id, impact]).sort(), ["EC2", "S3"].map((id) => readEntry<Alert>(db, "shop", "alert", id)!.subject)], wanted = [[[anomaly.id, 51], ["jump|EC2|1", 12]], [`${account}/jump|EC2|1`, `${account}/live|S3|1`]];
+  assert.deepEqual(left(), wanted);
+  ensureAwsCostSchema(db);
+  assert.deepEqual(left(), wanted, "a second start changes nothing");
 });

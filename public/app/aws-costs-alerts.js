@@ -3,8 +3,9 @@
 import { askablePanel, itemTools, rulesFacts, ruleSubject } from "./aws-costs-bob.js";
 import { EVENTS, isKnownEvent } from "./aws-costs-events.js";
 import { accountsField, channelsField, checklist, createEditList, FROM_ZERO, listIn, MONEY, needed, numberIn, tick, ticked, wholeTo, wordsBox } from "./aws-costs-fields.js";
-import { accountWords, channelWords, conditionWords, createPager, el, nothing, refill, SUSPICIONS } from "./aws-costs-format.js";
+import { el, nothing, ruleLines, ruleWords, SUSPICIONS } from "./aws-costs-format.js";
 import { alertItem, alertsFacts } from "./aws-costs-panels.js";
+import { createEvents } from "./aws-costs-tune.js";
 import { field, input, select, switchRow, textarea } from "./automation-trigger.js";
 import { makeButton } from "./relay-ui.js";
 
@@ -61,7 +62,7 @@ const CONDITIONS = {
   rate: ["The cost right now is high", [["usdPerHour", "USD an hour", number(MONEY)], ["service", "Service", service]]],
   spike: ["The cost right now jumps", [["usdPerHour", "By at least (USD an hour)", number(MONEY)], ["percent", "And by at least this percent", number(wholeTo(10_000))], ["minutes", "Within this many minutes", number({ min: 5, max: 1440, step: 1 })], NOT_FOR]],
   increase: ["A day costs more than the week before it", [["percent", "At least this percent more", number(wholeTo(10_000))], ["minUsd", "And at least this much more (USD)", number(FROM_ZERO)], ["service", "Service", service]]],
-  anomaly: ["Spending is unusual", [["minUsd", "At least this much more than usual (USD)", number(FROM_ZERO, "What counts as unusual is in Settings.")], NOT_FOR]],
+  anomaly: ["Spending is unusual", [["minUsd", "Once it has cost this much more than usual (USD)", number(FROM_ZERO, "What it really cost, however high it is right now. What counts as unusual is in Settings.")], NOT_FOR]],
   suspicion: ["Something looks suspicious", [["severity", "Tell me", severity], NOT_FOR, ["kinds", "", kinds]]],
   resource: ["Something new runs", [["text", "That matches", text("Part of its name, type, service or region. Empty means anything.", "g5")], ["minUsdPerHour", "For at least (USD an hour)", number(FROM_ZERO)], NOT_FOR]],
   event: ["Someone does something", [["names", "", events], ["actor", "By", text("Part of the user's or the role's name. Empty means anyone.")], NOT_FOR]],
@@ -92,9 +93,6 @@ const OUTCOMES = { sent: "sent", failed: "failed", uncertain: "may not have arri
 const CHANNELS = { inApp: "Joint Bob", push: "Push", ntfy: "ntfy", telegram: "Telegram" };
 /** "Joint Bob: sent · Push: failed (No device is set to get this project's notifications)". */
 const deliveryWords = (deliveries) => deliveries.map(({ channel, status, error }) => `${CHANNELS[channel]}: ${OUTCOMES[status]}${error ? ` (${error})` : ""}`).join(" · ");
-
-/** What an alert waits for, and where and whom it tells. */
-const ruleLines = ({ condition, accounts = [], channels, repeatHours }) => [`${conditionWords(condition)}.`, accounts.length > 0 && `Only in ${accountWords(accounts)}.`, channels && `Tells you ${channelWords(channels)}${repeatHours ? `, again every ${repeatHours}\u00a0h` : ""}.`].filter(Boolean);
 
 function ruleEditor(ctx, rule) {
   const name = input("text", { maxLength: 120, value: rule.name, dir: "auto" }), condition = conditionField(), channels = channelsField(ctx, "aws-rule"), about = accountsField(ctx, "aws-rule", rule.accounts), repeat = input("number", { ...wholeTo(720), value: rule.repeatHours ?? "", placeholder: "once" });
@@ -131,7 +129,7 @@ function ruleEditor(ctx, rule) {
   const described = wordsBox(ctx, { what: "rule", testid: "aws-rule-draft", label, action, placeholder, more: () => ({ ...(isAlert ? { rule: read() } : {}), ...(issue ? { issue } : {}) }), take(draft) {
     (isAlert ? fill : fillNew)(draft);
     isAlert = true;
-    return `Now: ${[...ruleLines(draft), ...(draft.enabled === false ? ["It is switched off."] : [])].join(" ")}`;
+    return `Now: ${ruleWords(draft)}`;
   } });
   return {
     element: el("div", { className: "atab-stack" }, described.element, isSaved && on.row, field("Name", name, "aws-rule-name"), condition.element, about.element,
@@ -141,8 +139,9 @@ function ruleEditor(ctx, rule) {
       if (described.isUnread()) throw new Error(`What you wrote is not in the alert yet. Press “${action}” first.`);
       return read();
     },
-    /** What the person looks at, and what they want changed when they said it already. */
+    /** What the person looks at, the alert as they changed it there, and what they want changed when they said it to Bob. */
     tell(hint) {
+      if (hint.draft) fill(hint.draft);
       issue = hint.issue ?? "";
       described.say(hint.words, issue && `“This” is: ${issue.split("\n")[0]}`);
     },
@@ -156,21 +155,20 @@ const newRule = (name, condition) => ({ id: crypto.randomUUID(), name, enabled: 
 const RAISED_SHOWN = 10;
 
 export function createAlerts(ctx) {
-  const services = el("datalist", { id: "awsCostServices" }), raised = el("ul", { className: "aws-events", testid: "aws-alerts" }), none = nothing("No alert was raised yet.");
+  const services = el("datalist", { id: "awsCostServices" }), none = nothing("No alert was raised yet.");
   /** The alert the left bar led to, marked for as long as the page shows it. */
   let pointed = null;
-  const raisedItem = (alert) => {
-    const item = alertItem(ctx, alert, alert.deliveries.length ? [el("small", {}, deliveryWords(alert.deliveries))] : []);
+  const raised = createEvents(ctx, { testid: "aws-alerts", size: RAISED_SHOWN, draw(here, alert) {
+    const item = alertItem(here, alert, alert.deliveries.length ? [el("small", {}, deliveryWords(alert.deliveries))] : []);
     item.classList.toggle("pointed", alert.id === pointed);
     return item;
-  };
-  const pager = createPager(RAISED_SHOWN, "aws-alerts-pager", (items) => refill(raised, items.map(raisedItem)));
+  } });
   function showRaised(id) {
     const index = ctx.costs().alerts.findIndex((alert) => alert.id === id);
     if (index < 0) return;
     pointed = id;
-    pager.to(index);
-    raised.children[index % RAISED_SHOWN].scrollIntoView({ block: "center" });
+    raised.to(index);
+    raised.list.querySelector(".pointed").scrollIntoView({ block: "center" });
   }
   const needsBudget = ({ condition }) => condition.kind === "forecast" && condition.usd === null && ctx.costs().settings.monthlyBudgetUsd === null;
   const rules = createEditList({
@@ -180,9 +178,9 @@ export function createAlerts(ctx) {
     createEditor: (rule) => ruleEditor(ctx, rule), tools: (rule) => itemTools(ctx, { ...ruleSubject(ctx.costs(), rule), pencil: false }), save: (edit) => ctx.save(({ rules: now }) => ({ rules: edit(now) })),
   });
   return {
-    element: el("div", { className: "aws-view aws-columns" }, services, askablePanel(ctx, "Your alerts", { title: "the alerts that are set up", about: () => rulesFacts(ctx.costs()) }, rules.element), askablePanel(ctx, "Raised", { title: "the alerts that were raised", about: () => alertsFacts(ctx.costs()) }, raised, none, pager.element)),
+    element: el("div", { className: "aws-view aws-columns" }, services, askablePanel(ctx, "Your alerts", { title: "the alerts that are set up", about: () => rulesFacts(ctx.costs()) }, rules.element), askablePanel(ctx, "Raised", { title: "the alerts that were raised", about: () => alertsFacts(ctx.costs()) }, raised.list, none, raised.pager)),
     tools: [],
-    /** `place` is what another view or Bob points at: an alert by its id as `rule`, or the `kind` of a new one; what the person looks at (`issue`), and what they want in their `words`. The left bar points at one that was `raised`. */
+    /** `place` is what another view or Bob points at: an alert by its id as `rule`, or the `kind` of a new one; what the person looks at (`issue`), the alert as they changed it there (`draft`), and what they want in their `words`. The left bar points at one that was `raised`. */
     show(place) {
       if (place?.raised) { requestAnimationFrame(() => showRaised(place.raised)); return; }
       if (place) requestAnimationFrame(() => rules.edit(place.rule ?? newRule("", { kind: place.kind, ...START[place.kind] }), place));
@@ -192,7 +190,7 @@ export function createAlerts(ctx) {
       services.replaceChildren(...rows.map((row) => new Option(row.name)));
       rules.update(settings.rules, ctx.canChange());
       none.hidden = alerts.length > 0;
-      pager.update(alerts);
+      raised.update(alerts);
     },
   };
 }

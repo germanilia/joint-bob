@@ -3,12 +3,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { monthChart, rateChart } from "../public/app/aws-cost-charts.js";
-import { continueDaily, dailyAnomalies, liveAnomalies, mergeAnomalies, newRegions, type Anomaly } from "../src/aws-costs/anomalies.js";
+import { continueDaily, dailyAnomalies, LIVE_WEEK_MS, liveAnomalies, mergeAnomalies, newRegions, type Anomaly } from "../src/aws-costs/anomalies.js";
 import type { BilledRow } from "../src/aws-costs/billing.js";
 import { periodDays } from "../src/aws-costs/config.js";
 import { assumedSamples, breakdown, costDays, costOfSamples, monthForecast, UNBILLED, unbilledRows, type CostDay } from "../src/aws-costs/costs.js";
 import { addDays, daysBetween, dayStart, HOUR_MS, monthStart, settledThrough } from "../src/aws-costs/days.js";
-import { liveRate, priceResources, resourceChanges, type LiveRate, type PricedResource } from "../src/aws-costs/live.js";
+import { liveRate, priceResources, resourceChanges, type LiveRate, type PricedResource, type ResourceChange } from "../src/aws-costs/live.js";
 import { median, spread, sum, usd } from "../src/aws-costs/numbers.js";
 import { billedUsage } from "../src/aws-costs/prices.js";
 import { billedUsageTypes, splitUsageType } from "../src/aws-costs/regions.js";
@@ -222,18 +222,49 @@ test("a region that never cost anything is reported once", () => {
   assert.deepEqual(found.map((item) => [item.region, item.actual, item.first]), [["us-west-2", 9, true]]);
 });
 
-test("the live rate must be high twice before it is an anomaly, and ends when it is back", () => {
-  const now = Date.parse("2026-12-23T12:00:00Z"), history = Array.from({ length: 72 }, (_, index): Sample => ({ at: now - (72 - index) * HOUR_MS, hourly: 1, services: { EC2: 1 } }));
-  const live = (hourly: number): LiveRate => reading(now, [], { hourly, services: [{ service: "EC2", hourly, running: hourly, metered: 0, steady: 0 }] });
-  assert.deepEqual(liveAnomalies(live(5), history, {}, [], [], LIMITS), [], "one reading can be a glitch");
-  const second = [...history, { at: now - 60_000, hourly: 5, services: { EC2: 5 } }], [found] = liveAnomalies(live(5), second, {}, [], [], LIMITS);
-  assert.equal(found.to, null);
-  near(found.expected, 1);
-  near(found.impact, 4 * 24);
-  const [ended] = liveAnomalies(live(1), second, {}, [found], [], LIMITS);
-  assert.equal(ended.to, now);
-  // A new account is compared with its typical billed day until there is history.
-  const firstDay = (hourly: number) => liveAnomalies(live(hourly), [{ at: now - 60_000, hourly, services: { EC2: hourly } }], { EC2: 24 }, [], [], LIMITS);
+const AT = Date.parse("2026-12-23T12:00:00Z");
+/** What EC2 cost an hour at a time. */
+const ec2At = (at: number, hourly: number): Sample => ({ at, hourly, services: { EC2: hourly } });
+const ec2Now = (hourly: number, at = AT): LiveRate => reading(at, [], { hourly, services: [{ service: "EC2", hourly, running: hourly, metered: 0, steady: 0 }] });
+/** Three days at $1 an hour, read once an hour until `hours` ago. */
+const quietUntil = (hours: number): Sample[] => Array.from({ length: 72 }, (_, index) => ec2At(AT - (72 - index) * HOUR_MS, 1)).filter(({ at }) => at < AT - hours * HOUR_MS);
+const jumps = (hourly: number, samples: Sample[], open: Anomaly[] = [], changes: ResourceChange[] = []) => liveAnomalies(ec2Now(hourly), samples, null, open, changes, LIMITS);
+
+test("a jump is unusual once it has really cost the limit more, however high it is", () => {
+  assert.deepEqual(jumps(5, quietUntil(0)), [], "one reading can be a glitch");
+  assert.deepEqual(jumps(5, [...quietUntil(0.25), ec2At(AT - 14 * 60_000, 5)]), [], "machines that ran for some minutes: 93 cents, and not the $96 of a whole day");
+  const bursts = Array.from({ length: 12 }, (_, index) => AT - (12 - index) * HOUR_MS).flatMap((at) => [ec2At(at, 5), ec2At(at + 15 * 60_000, 1)]);
+  assert.deepEqual(jumps(5, [...quietUntil(12), ...bursts]), [], "as often as they like");
+  const started = (name: string, at: number): ResourceChange => ({ id: name, at, what: "started", resource: { id: name, name, kind: "instance", service: "EC2", region: "eu-central-1", detail: "m5.large" }, before: 0, after: 2 });
+  const [found, ...others] = jumps(5, [...quietUntil(2), ec2At(AT - 2 * HOUR_MS, 5)], [], [started("yesterday", AT - 20 * HOUR_MS), started("build", AT - 2 * HOUR_MS)]);
+  assert.deepEqual([found.from, found.to, found.expected, others], [AT - 2 * HOUR_MS, null, 1, []]);
+  near(found.impact, 8);
+  assert.deepEqual(found.causes.map((cause) => cause.split(" ")[0]), ["build"], "what was started long before did not cause it");
+});
+
+test("a jump that goes on stays one entry until it is back, or until a week has made it usual", () => {
+  const since = AT - 2 * HOUR_MS, high = [...quietUntil(2), ec2At(since, 5)], [found] = jumps(5, high);
+  const stands = (hours: number, hourly: number, open: Anomaly) => {
+    const at = AT + hours * HOUR_MS, samples = [...high, ...Array.from({ length: hours }, (_, index) => ec2At(AT + index * HOUR_MS, 5))].filter((sample) => sample.at >= at - LIVE_WEEK_MS), [item, ...others] = liveAnomalies(ec2Now(hourly, at), samples, null, [open], [], LIMITS);
+    assert.deepEqual([item.id, item.from, others], [found.id, since, []]);
+    return item;
+  };
+  const later = stands(48, 7, found);
+  assert.deepEqual([later.to, later.actual], [null, 7]);
+  near(later.impact, 4 * 50, "two days later its own hours are no reason to end it");
+  assert.equal(stands(48, 1.1, later).to, AT + 48 * HOUR_MS);
+  assert.equal(stands(7 * 24 - 3, 5, later).to, null);
+  assert.equal(stands(7 * 24 - 2, 5, later).to, since + LIVE_WEEK_MS);
+});
+
+test("what is usual is taken from every hour once, however often it was read", () => {
+  const busy = AT - 40 * HOUR_MS, readings = Array.from({ length: 119 }, (_, index) => ec2At(busy + (index + 1) * 30_000, 5));
+  const samples = [...quietUntil(2), ...readings, ec2At(AT - 2 * HOUR_MS, 5)].sort((left, right) => left.at - right.at);
+  assert.equal(jumps(5, samples)[0].expected, 1);
+});
+
+test("a new account is compared with its typical billed day until there is history", () => {
+  const firstDay = (hourly: number) => liveAnomalies(ec2Now(hourly), [ec2At(AT - 2 * HOUR_MS, hourly)], { EC2: 24 }, [], [], LIMITS);
   assert.equal(firstDay(5)[0].expected, 1);
   assert.deepEqual(firstDay(1.9), [], "a busy hour of a usual day");
 });
@@ -251,7 +282,7 @@ test("an incident longer than what is looked at stays one entry, and one that is
 });
 
 test("the bill's later word about a live anomaly joins it instead of a second entry", () => {
-  const live: Anomaly = { id: "live|EC2|1", source: "live", service: "EC2", region: "", from: dayStart("2026-12-20") + HOUR_MS, to: null, actual: 5, expected: 1, per: "hour", impact: 96, first: false, causes: [], explanation: "A GPU was started." };
+  const live: Anomaly = { id: "jump|EC2|1", source: "live", service: "EC2", region: "", from: dayStart("2026-12-20") + HOUR_MS, to: null, actual: 5, expected: 1, per: "hour", impact: 96, first: false, causes: [], explanation: "A GPU was started." };
   const daily: Anomaly = { ...live, id: "daily|EC2|2026-12-20", source: "daily", from: dayStart("2026-12-20"), to: null, actual: 110, expected: 24, per: "day", impact: 86, explanation: undefined };
   const merged = mergeAnomalies([live], [daily]);
   assert.equal(merged.length, 1);

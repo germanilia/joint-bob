@@ -1,5 +1,5 @@
-// Beside everything on the Control panel: Bob's button, which opens his chat about that very thing, and beside what somebody is
-// told about the pencil, which opens the alert behind it to be changed in the person's own words. AWS and the AI are stand-ins
+// Beside everything on the Control panel: Bob's button, which opens his chat about that very thing, and has the alert behind it
+// changed as the person says. The pencil beside it has a test of its own (ui-aws-costs-tune.test.ts). AWS and the AI are stand-ins
 // (../fake-aws.ts). What Bob answers is made up here: his side has a test of its own (../control-center-bob-about-api.test.ts).
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -125,9 +125,10 @@ test("a panel is about the accounts that are shown, and only their keys go along
   await becomes(keysOf, [production, build]);
 });
 
-test("the pencil opens the alert behind an item, and it is changed in the person's own words", async () => {
+test("in the form with all its settings, the alert behind an item is changed in the person's own words too", async () => {
   await openTab(page, "anomalies");
   await found("opened SSH").getByTestId("aws-tune").click();
+  await at("aws-tune-settings").click();
   const editor = at("aws-rules-editor"), words = at("aws-rule-draft-words");
   await editor.getByText(/^“This” is: engineer \/ noam opened SSH/).waitFor();
   assert.equal(await at("aws-tab-alerts").getAttribute("aria-pressed"), "true");

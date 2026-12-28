@@ -100,7 +100,7 @@ test("something new that runs, a change someone makes and unusual spending each 
   assert.match(send({ kind: "resource", text: "", minUsdPerHour: 61 }, unknown)[0], /^training started\. p5\.48xlarge in us-west-2 \(Amazon EC2\)\. What it costs is not known yet: neither the bill nor the price list has a price for it\. Started by dana/);
   assert.match(send({ kind: "event", names: ["purchase"], actor: "" }, given)[0], /root: PurchaseReservedInstancesOffering/);
   assert.deepEqual(send({ kind: "event", names: ["purchase"], actor: "dana" }, given), []);
-  assert.match(send({ kind: "anomaly", minUsd: 20 }, given)[0], /Amazon EC2 costs \$60\.00 an hour instead of about \$1\.00\. Dana started a training machine/);
+  assert.match(send({ kind: "anomaly", minUsd: 20 }, given)[0], /Amazon EC2 costs \$60\.00 an hour instead of about \$1\.00, \$1,416\.00 more so far\. Dana started a training machine/);
   const once = rule({ kind: "event", names: ["purchase"], actor: "" }, { repeatHours: 1 }), sent = applyRules([once], given, [], randomUUID).send;
   assert.deepEqual(applyRules([once], { ...given, now: NOW + 5 * HOUR }, sent, randomUUID), { send: [], resolved: [] }, "what happened does not happen again");
 });

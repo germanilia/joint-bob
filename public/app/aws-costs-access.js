@@ -55,8 +55,8 @@ export const readingPolicy = ({ policy }) => policyPart(policy, "aws-policy", "T
 export const instantPolicy = ({ instantPolicy: policy }) => policyPart(policy, "aws-instant-policy", "The permissions “within seconds” needs as well", "A second IAM policy for the user or the role. It can only make, use and delete what is named joint-bob-events-….");
 
 const ADMIN_KEYS = "https://platform.openai.com/settings/organization/admin-keys";
-/** Where an admin key comes from, and what becomes of it. */
-export const adminKeyHint = (ctx) => hint("An owner of the organization makes an admin key at ", el("a", { href: ADMIN_KEYS, target: "_blank", rel: "noopener" }, "platform.openai.com"), `. It reads the costs, the API keys and the audit log of the whole organization, and the key of one project does not. It is kept in Secrets on ${ctx.machine().name}, and no conversation gets it unless you ask Bob about this account.`);
+/** Where an admin key comes from, and what it reads. */
+export const adminKeyHint = () => hint("An owner of the organization makes an admin key at ", el("a", { href: ADMIN_KEYS, target: "_blank", rel: "noopener" }, "platform.openai.com"), ". It reads the costs, the API keys and the audit log of the whole organization, and the key of one project does not.");
 
 // ---- the fields for it ----
 
@@ -97,10 +97,10 @@ function awsFields(ctx, { now, same, testid }) {
   };
 }
 
-/** An admin key that is in Secrets, or a new one. `keyName()` is what a new one is called in Secrets, where it goes once it was tried. */
-function openAiFields(ctx, { now, same, testid, keyName, isTaken }) {
+/** An admin key that is in Secrets, or a new one. `keyName()` is what a new one is called in Secrets, where it goes once it was tried, and `keyReach` says who gets it there. */
+function openAiFields(ctx, { now, same, testid, keyName, keyReach = "No conversation gets it unless you ask Bob about this account.", isTaken }) {
   const { control, offer, chosen } = wayChoice(ctx, "openai", { now, first: same ? [[SAME, same]] : [], last: [[NEW_KEY, "A new admin key…"]], isTaken });
-  const key = input("password", { autocomplete: "off", placeholder: "sk-admin-…" }), choice = field("Get in with", control, `${testid}-credentials`), typed = field("Admin key", key, `${testid}-key`);
+  const key = input("password", { autocomplete: "off", placeholder: "sk-admin-…" }), choice = field("Get in with", control, `${testid}-credentials`), typed = field("Admin key", key, `${testid}-key`, `Kept in Secrets on ${ctx.machine().name}. ${keyReach}`);
   const sync = () => { typed.hidden = control.value !== NEW_KEY; choice.hidden = control.length < 2; };
   control.addEventListener("change", sync);
   sync();
@@ -146,5 +146,5 @@ export function accessPart(ctx, account, asked) {
     } catch (error) { results.replaceChildren(hint(error.message)); }
     test.disabled = false;
   });
-  return { element: part(`${SERVICE_NAMES[service]} access`, grid(fields), actions(test), results, service === "openai" ? adminKeyHint(ctx) : readingPolicy(ctx.options())), read };
+  return { element: part(`${SERVICE_NAMES[service]} access`, grid(fields), actions(test), results, service === "openai" ? adminKeyHint() : readingPolicy(ctx.options())), read };
 }

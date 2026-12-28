@@ -11,7 +11,7 @@ import { applyRules, type Alert, type RuleInput } from "../aws-costs/rules.js";
 import { currentAnomalies, ofAll, snapshot, type AccountSnapshot } from "../aws-costs/snapshot.js";
 import { monitorsOf, NO_LIMIT, putEntry, rateAt, readEntries, readLive, readSamples, type Board, type Monitor, type Sample } from "../aws-costs/store.js";
 import type { Suspicion } from "../aws-costs/suspicions.js";
-import { of, sumDays, sumSamples } from "../aws-costs/together.js";
+import { of, sumDays, sumSamples, type Of } from "../aws-costs/together.js";
 import type { TrailEvent } from "../aws-costs/trail.js";
 import { alertMessage, deliverCostMessage } from "./aws-cost-delivery.js";
 
@@ -26,31 +26,38 @@ export interface News {
 
 const changedSince = (db: DatabaseSync, id: string, since: number): ResourceChange[] => readEntries<ResourceChange>(db, id, "change", { since });
 
-/** What an account cost an hour at a time, and at every reading since. A bill brings other prices with it, and those are no jump, so what was read before it gets its prices: it cost what the reading with the bill did, but for what was started or changed in between. The use of OpenAI's models comes and goes with people's days, so there it takes more than the busiest hour of the week before to be a jump. */
-function ratesSince(db: DatabaseSync, { id, settings: { service }, state: { billedAt = 0 } }: Monitor, at: number): Sample[] {
-  if (service) return [{ ...readSamples(db, id, at - 7 * DAY_MS).filter((sample) => sample.at <= at).reduce((most, sample) => sample.hourly > most.hourly ? sample : most, rateAt(db, id, at)), at }];
-  const first = rateAt(db, id, at), readings = [first, ...readSamples(db, id, first.at + 1)];
-  if (billedAt <= first.at) return readings;
+/** What an account cost an hour at a time, and at every reading since, up to one. A bill brings other prices with it, and those are no jump, so what was read before it gets its prices: it cost what the reading with the bill did, but for what was started or changed in between. The use of OpenAI's models comes and goes with people's days, so there it takes more than the busiest hour of the week before to be a jump. */
+export function ratesSince(db: DatabaseSync, { id, settings: { service }, state: { billedAt = 0 } }: Monitor, at: number, until: number): Sample[] {
+  if (service) return [{ ...readSamples(db, id, at - 7 * DAY_MS, { until: at }).reduce((most, sample) => sample.hourly > most.hourly ? sample : most, rateAt(db, id, at)), at }];
+  const first = rateAt(db, id, at), readings = [first, ...readSamples(db, id, first.at + 1, { until })];
+  if (billedAt <= first.at || billedAt > until) return readings;
   const billed = rateAt(db, id, billedAt), changes = changedSince(db, id, first.at + 1).filter((change) => change.at <= billedAt);
   return readings.map((reading) => reading.at < billedAt ? { ...without(billed, changes.filter((change) => change.at > reading.at)), at: reading.at } : reading);
 }
 
-/** The least that some accounts cost an hour together since a time, and what was started or changed in them after that. */
-function lowestSince(db: DatabaseSync, monitors: Monitor[], at: number): ReturnType<RuleInput["lowestSince"]> {
-  const rate = sumSamples(monitors.map((monitor) => ratesSince(db, monitor, at)), { complete: true }).reduce((lowest, sample) => sample.hourly <= lowest.hourly ? sample : lowest);
-  return { rate, changes: ofAll(monitors, (id) => changedSince(db, id, rate.at + 1)) };
+/** What some accounts cost an hour together from one time to another, and what was started or changed in them meanwhile. */
+export interface Course { rates: Sample[]; changes: Array<Of<ResourceChange>> }
+export function courseOf(db: DatabaseSync, monitors: Monitor[], from: number, until: number): Course {
+  const rates = sumSamples(monitors.map((monitor) => ratesSince(db, monitor, from, until)), { complete: true });
+  return { rates, changes: ofAll(monitors, (id) => changedSince(db, id, rates[0].at)).filter((change) => change.at <= until) };
+}
+
+/** The least of it from one time to another, and what was started or changed after that. What it was at the first of them was read before it. */
+export function lowestIn({ rates, changes }: Course, since: number, until: number): ReturnType<RuleInput["lowestSince"]> {
+  const first = Math.max(0, rates.filter(({ at }) => at <= since).length - 1), rate = rates.slice(first).filter(({ at }) => at <= until).reduce((lowest, sample) => sample.hourly <= lowest.hourly ? sample : lowest);
+  return { rate, changes: changes.filter(({ at }) => at > rate.at && at <= until) };
 }
 
 /** From when on an account's days can be compared: all that its bill has, or the whole days since it is read. */
 const comparableFrom = (db: DatabaseSync, { monitor: { id, settings }, days }: AccountSnapshot): string => settings.bill.enabled ? days[0].day : addDays(dayOf(rateAt(db, id, 0).at), 1);
 
 /** Everything the rules about some accounts are checked with. */
-function inputFor(db: DatabaseSync, { settings }: Board, monitors: Monitor[], { account = "", before = [], anomalies = [], changes = [], events = [], suspicions = [], answers = {} }: News, now: number): RuleInput {
+export function inputFor(db: DatabaseSync, { settings }: Board, monitors: Monitor[], { account = "", before = [], anomalies = [], changes = [], events = [], suspicions = [], answers = {} }: News, now: number): RuleInput {
   const { accounts, days, live, forecast } = snapshot(db, monitors, settings.monthlyBudgetUsd, now), others = monitors.filter(({ id }) => id !== account);
   return {
     now, days, forecast, live: live!, answers, changes: of(account, changes), events: of(account, events), suspicions: of(account, suspicions),
     before: before.length ? sumDays(accounts.map((item) => item.monitor.id === account ? before : item.days)) : [],
-    knownFrom: accounts.map((item) => comparableFrom(db, item)).sort().at(-1)!, lowestSince: (at) => lowestSince(db, monitors, at),
+    knownFrom: accounts.map((item) => comparableFrom(db, item)).sort().at(-1)!, lowestSince: (at) => lowestIn(courseOf(db, monitors, at, now), at, now),
     // What goes on in the accounts that were not read now still does.
     anomalies: [...of(account, anomalies), ...ofAll(others, (id) => currentAnomalies(db, id, now).filter((item) => item.to === null))],
     names: settings.accounts.length > 1 ? Object.fromEntries(settings.accounts.map(({ id, name }) => [id, name])) : {},

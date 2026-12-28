@@ -1,5 +1,5 @@
 // What stands beside everything on the Control panel. Bob's button opens his chat about that very thing, with what the page knows
-// about it and the keys that reach it. The pencil opens the alert behind it, or what the AI goes by, to be changed in the
+// about it and the keys that reach it. The pencil changes the alert behind it (aws-costs-tune.js), or what the AI goes by, in the
 // person's own words.
 import { askBobAbout } from "./bob-subject.js";
 import { anomalyWords, channelWords, conditionWords, drawn, el, SERVICE_NAMES, serviceOf } from "./aws-costs-format.js";
@@ -93,7 +93,7 @@ const boardFacts = ({ forecast: { days, ...month }, live, anomalies, suspicions,
 
 /** The server takes this many characters. */
 const MOST = 60_000;
-const UNITS = "Amounts are US dollars. hourly, before and after are dollars an hour, and an anomaly's actual and expected are for its `per`. Times are in the user's time zone.";
+const UNITS = "Amounts are US dollars. hourly, before and after are dollars an hour, and an anomaly's actual and expected are for its `per`; its impact is what it has cost more than usual so far. Times are in the user's time zone.";
 /** Milliseconds, which a model would have to count. */
 const TIMES = new Set(["at", "endedAt", "last", "from", "to", "happenedAt", "resolvedAt", "sentAt"]);
 /** What only the page itself goes by. */
@@ -136,7 +136,9 @@ function askBob(ctx, { title, about, accounts, tune = newAlert("spend", title) }
 
 const hat = () => el("img", { src: "/icon-mark.svg", alt: "" });
 const iconButton = (testid, label, icon, onclick) => el("button", { type: "button", className: "aws-icon-button", title: label, testid, onclick, attrs: { "aria-label": label } }, icon);
-const tuneButton = (ctx, { tune, pencil = true }) => tune && pencil && ctx.canChange() && iconButton("aws-tune", tune.hint, drawn('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"></path></svg>'), () => ctx.open(tune.tab, tune.place));
+/** An alert that is there is changed right below the item, and anything else where it is set up. */
+const change = (ctx, item, { tab, place }) => place.rule ? ctx.tune(item) : ctx.open(tab, place);
+const tuneButton = (ctx, item) => { const { tune, pencil = true } = item; return tune && pencil && ctx.canChange() && iconButton("aws-tune", tune.hint, drawn('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"></path></svg>'), () => change(ctx, item, tune)); };
 
 const DISMISSED_MS = 8000;
 /** Puts an item away, on every device. The row leaves at once; the page is read again after the answer, also after a refusal. */
