@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.426.4 — 2026-12-28
+
+- **A conversation's secrets follow it to another machine.** When a conversation comes to run on another of your machines, whether you move it there or start it there, the secrets attached to it on this machine are given to that machine at once. Before, they reached it only when this machine restarted or the other one came back online.
+
 ## 2.426.3 — 2026-12-28
 
 - **A secret attached to a conversation reaches the machine that runs it.** Attach one from any of your machines and the machine that runs the conversation is given it at once, so its agent can use it. When that machine cannot be reached or does not have the secret, nothing is attached and the panel names the machine and the reason, instead of showing success. Attachments made earlier this way are given again as soon as that machine is heard from.
