@@ -75,6 +75,7 @@ export function pickupWarning(ctx, slotKey, item) {
 }
 
 function verdict(wizard, item) {
+  if (item.review !== undefined) return `From your intake review: ${item.suggestedSlot ? `does the job of ${jobName(wizard, item.suggestedSlot)}` : "does none of AI-DLC's jobs"}. ${item.review}`;
   if (!item.suggestedSlot) return item.confidence === null ? "Its name fits none of AI-DLC's jobs." : "It does something AI-DLC has no job for.";
   const job = jobName(wizard, item.suggestedSlot);
   if (item.confidence === null) return `Its name fits ${job}.`;

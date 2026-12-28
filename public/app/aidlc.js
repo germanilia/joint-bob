@@ -2,6 +2,7 @@ import { connectionResults, pickupText, renderAutomationsStep } from "./aidlc-fl
 import { renderFrameworkStep } from "./aidlc-framework.js";
 import { newSessionScope, syncNewSessionScope } from "./aidlc-workspace.js";
 import { keepImportedOn, preselectExisting, renderImportStep } from "./aidlc-import.js";
+import { intakeNeedsReading, intakeNextLabel, newIntake, readIntake, renderIntakeStep } from "./aidlc-intake.js";
 import { renderPlanStep } from "./aidlc-plan.js";
 import { accountSelect, card, field, helpText, renderSourcesStep } from "./aidlc-sources.js";
 import { api } from "./api.js";
@@ -22,6 +23,9 @@ const STEPS = [
   { key: "automations", title: "Automations", hint: "How work moves through this project, who does each job and what starts it. Imported automations are shown in the job they do." },
   { key: "preview", title: "Plan & approve", hint: "Everything that saving would create, change or remove. Nothing happens until you approve it." },
 ];
+
+/** Shown only while a project is being set up: what the person writes there replaces the recommended answers. */
+const INTAKE_STEP = { key: "intake", title: "About you", hint: "Optional. Write about the product, your role and how you want the process to work, and the next steps come filled in. Skip it to start from the recommended answers." };
 
 /** Shown first, and only when the project already holds AI-DLC files. */
 const EXISTING_STEP = { key: "existing", title: "Existing AI-DLC files", hint: "Decide whether to delete the AI-DLC files already in this project, or keep them." };
@@ -57,7 +61,7 @@ function deepClone(value) {
 }
 
 function wizardSteps() {
-  return wizardState.legacyDetected ? [EXISTING_STEP, ...STEPS] : STEPS;
+  return [...(wizardState.legacyDetected ? [EXISTING_STEP] : []), ...(wizardState.enabled ? [] : [INTAKE_STEP]), ...STEPS];
 }
 
 function stepIndex() {
@@ -420,6 +424,7 @@ const flowContext = {
   get wizard() { return wizardState; },
   codeHost, taskTracker, hasMergeGate, canConnect, loadPreview, loadPlan, showConnections, unfinishedNote, openStep,
   approvable(ok) { wizardApplyBtn.disabled = !ok; },
+  paintNext() { wizardNextBtn.textContent = wizardState.step === "intake" ? intakeNextLabel(wizardState) : "Next"; },
   rerender() {
     const top = wizardBody.scrollTop;
     renderWizardStep().then(() => { wizardBody.scrollTop = top; }).catch((error) => toast.error(error.message));
@@ -448,6 +453,7 @@ async function renderWizardStep() {
   const last = index === steps.length - 1;
   wizardBackBtn.disabled = index === 0;
   wizardNextBtn.hidden = last;
+  flowContext.paintNext();
   // A configured project can save from any step; a new one reviews the preview first.
   wizardApplyBtn.hidden = !wizardState.enabled && !last;
   // Saving goes through the plan: elsewhere the button leads to it, and there it waits for the plan to be shown.
@@ -458,7 +464,8 @@ async function renderWizardStep() {
   // A change on the Automations step redraws in place, so the window does not jump.
   if (wizardState.step !== "automations") wizardBody.replaceChildren();
 
-  if (wizardState.step === "connections") renderSourcesStep(wizardBody, flowContext);
+  if (wizardState.step === "intake") { renderIntakeStep(wizardBody, flowContext); flowContext.paintNext(); }
+  else if (wizardState.step === "connections") renderSourcesStep(wizardBody, flowContext);
   else if (wizardState.step === "roles") renderRolesStep(wizardBody);
   else if (wizardState.step === "scopes") renderScopesStep(wizardBody);
   else if (wizardState.step === "modules") renderModulesStep(wizardBody);
@@ -501,6 +508,9 @@ export async function openAidlcWizard(project, { slotKey = null, step = null } =
     legacyDetected: status.legacyDetected,
     legacyPaths: status.legacyPaths,
     config: deepClone(status.config),
+    // What the recommended answers are, for the intake to start from.
+    defaults: { config: deepClone(status.config), bindings: deepClone(status.bindings) },
+    intake: newIntake(),
     bindings: deepClone(status.bindings),
     managed: status.managedAutomations,
     gitlabServers: status.gitlabServers,
@@ -513,7 +523,7 @@ export async function openAidlcWizard(project, { slotKey = null, step = null } =
     connect: true,
     ntfyServices: ntfy.services,
     // A configured project opens on the automations map, the part people come back to change.
-    step: step ?? (status.enabled ? "automations" : status.legacyDetected ? "existing" : "connections"),
+    step: step ?? (status.enabled ? "automations" : status.legacyDetected ? "existing" : "intake"),
   };
   wizardState.existingReady = loadExisting(wizardState);
   wizardProjectLabel.textContent = `AI-DLC · ${project.name}`;
@@ -559,7 +569,10 @@ wizardSyncRepoBtn.addEventListener("click", async () => {
 
 wizardBackBtn.addEventListener("click", () => moveStep(-1));
 
-wizardNextBtn.addEventListener("click", () => moveStep(1));
+wizardNextBtn.addEventListener("click", () => {
+  if (wizardState?.step === "intake" && intakeNeedsReading(wizardState)) void readIntake(flowContext);
+  else moveStep(1);
+});
 
 wizardCloseBtn.addEventListener("click", () => wizardDialog.close());
 

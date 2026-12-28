@@ -440,6 +440,8 @@ AI-DLC runs a project's feature work as a planned process built on [awslabs/aidl
 
 **Set up a project.** Tick **Set up AI-DLC workflow** when creating a project, or open the project's **⋮** menu and choose **AI-DLC**. The wizard asks which tools and accounts the project uses, then for roles, work types, delivery modules, merge rules and notifications, and ends with a plan you approve. It writes `.aidlc/config.json`, `.aidlc/workflows/` and, with core delivery on and both code and pipelines on GitHub, two files in `.github/workflows/`, then commits only those. Push the commit. Secret accounts stay in Joint Bob and never enter the repository.
 
+**Start from your own words (optional).** A new setup opens on **About you**. Write about the product and its state, how you see the process, your roles in the company, and anything else, for example what to look at in the automations you already have. The System AI agent (**Settings → System AI**) reads the text together with those automations and fills in the next steps instead of the recommended answers. It lists every answer it changed and what each of your automations does. You can change any of them, and nothing is saved before you approve the plan. Your text is not saved or committed. Skip the step to start from the recommended answers.
+
 **Every source in its own tool.** The **Tools & accounts** step has one card for each thing the automations work with, and each card has its own tool, place, account and rules:
 
 | Source | Tools |

@@ -44,6 +44,7 @@ import {
   recommendedAidlcConfig,
 } from "../../aidlc/schema.js";
 import { getClusterNode } from "../../cluster.js";
+import { intakeState, readIntake, startIntake } from "../aidlc-intake.js";
 import { FRAMEWORK_VERSION, frameworkStatus, frameworkWorking, pinFramework, updateFramework } from "../aidlc-framework.js";
 import { connectAutomation, connectSavedAutomations, planWebhooks, removeHooks, whyNotConnectable, gitlabServer, serverProblems, suggestedCodeHost } from "../aidlc-hooks.js";
 import { listProjectAutomations } from "../automation-peers.js";
@@ -261,21 +262,55 @@ app.post("/api/projects/:projectId/aidlc/framework", async (request, response, n
 });
 
 /** Every automation of the project that AI-DLC did not create, on every machine, so none is duplicated or disturbed. */
+async function otherAutomations(project: ProjectRecord) {
+  const [{ automations, errors }, db] = await Promise.all([listProjectAutomations(project.id), clusterV2Database()]);
+  const own = new Set(listManagedAidlcAutomations(db, project.id).map((item) => item.webhookId));
+  return { others: [...new Map(automations.filter((item) => !own.has(item.id)).map((item) => [item.id, item])).values()], errors };
+}
+
 app.get("/api/projects/:projectId/aidlc/existing", async (request, response, next) => {
   try {
     const project = await getProject(request.params.projectId);
     if (!project) { sendError(response, 404, "Project not found"); return; }
     if (!await mayConfigure(project, request, response)) return;
-    const [{ automations, errors }, local, peers, db] = await Promise.all([listProjectAutomations(project.id), getClusterNode(), listRuntimePeers(project.id), clusterV2Database()]);
+    const [{ others, errors }, local, peers] = await Promise.all([otherAutomations(project), getClusterNode(), listRuntimePeers(project.id)]);
     const nodeNames = new Map([[local.id, local.name], ...peers.map((peer) => [peer.id, peer.name] as const)]);
-    const own = new Set(listManagedAidlcAutomations(db, project.id).map((item) => item.webhookId));
-    const others = [...new Map(automations.filter((item) => !own.has(item.id)).map((item) => [item.id, item])).values()];
     const { matches, byName } = await matchJobs(others);
     const existing: ExistingAutomation[] = others.map((item) => ({
       id: item.id, nodeId: item.nodeId, nodeName: nodeNames.get(item.nodeId) ?? "another machine", name: item.name, description: item.description ?? "", instructions: item.context,
       trigger: item.trigger, schedule: item.schedule, enabled: item.enabled, suggestedSlot: matches.get(item.id)!.slotKey, confidence: matches.get(item.id)!.confidence,
     }));
     response.json({ existing, byName, errors: errors.map(({ nodeId, error }) => `${nodeNames.get(nodeId) ?? "A machine"}: ${error}`) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+const intakeSchema = z.object({ text: z.string().trim().min(1, "Write something to read first").max(20_000) }).strict();
+
+/** Starts reading the person's intake into wizard answers; the result is read with GET. */
+app.post("/api/projects/:projectId/aidlc/intake", async (request, response, next) => {
+  try {
+    const project = await getProject(request.params.projectId);
+    if (!project) { sendError(response, 404, "Project not found"); return; }
+    if (!await mayConfigure(project, request, response)) return;
+    const { text } = intakeSchema.parse(request.body);
+    startIntake(project.id, async () => readIntake(project, text, (await otherAutomations(project)).others, await firstConfig(project)));
+    response.status(202).json({ working: true });
+  } catch (error) {
+    if (refusedSettings(error, response)) return;
+    next(error);
+  }
+});
+
+app.get("/api/projects/:projectId/aidlc/intake", async (request, response, next) => {
+  try {
+    const project = await getProject(request.params.projectId);
+    if (!project) { sendError(response, 404, "Project not found"); return; }
+    if (!await mayConfigure(project, request, response)) return;
+    const reading = intakeState(project.id);
+    if (!reading) { sendError(response, 404, "Nothing is being read. Send your text again."); return; }
+    response.json(reading);
   } catch (error) {
     next(error);
   }

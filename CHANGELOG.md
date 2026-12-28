@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.429.0 — 2026-12-28
+
+- **AI-DLC can start from your own words.** A new setup now opens on an optional **About you** step. Write about the product, how you see the process and your roles; the System AI agent reads it and fills in the wizard instead of the recommended answers. Skip it to keep the recommended ones.
+- **Your automations are reviewed there too.** It says what each existing automation does, which AI-DLC job it covers and what to watch out for. A matching one is imported, so no second one is created.
+- **You see what changed.** Every answer that differs from the recommended one is listed with a way to its step. Nothing is saved before you approve the plan.
+
 ## 2.428.0 — 2026-12-28
 
 - **Movable Bob button**: Bob's floating button can now be dragged anywhere on screen (position persists across reloads) or dragged onto the bottom trash zone to hide it. Open Cmd+K (Ctrl+K on Windows/Linux) and type "Master Bob" to bring the button back or reset its position.

@@ -75,6 +75,10 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   const wizard = page.getByTestId("aidlc-wizard-dialog");
   await wizard.waitFor({ state: "visible" });
 
+  // The optional intake comes first; skipping it leaves the recommended answers.
+  assert.equal(await page.getByTestId("aidlc-wizard-next").innerText(), "Skip, use the recommended answers");
+  await page.getByTestId("aidlc-wizard-next").click();
+
   // What makes the AI pick a task up is a field of its own.
   await page.getByTestId("aidlc-pickup-value").fill("claude-please");
   await page.getByTestId("aidlc-pickup-value").press("Tab");
@@ -362,6 +366,8 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   assert.equal(await page.getByTestId("aidlc-replace-legacy-checkbox").isChecked(), false, "deleting is never preselected");
   assert.equal(await page.getByTestId("aidlc-step-existing").innerText(), "1 · Existing AI-DLC files");
   await page.getByTestId("aidlc-replace-legacy-checkbox").check();
+  await page.getByTestId("aidlc-wizard-next").click();
+  await page.getByTestId("aidlc-intake-text").waitFor({ state: "visible" });
   await page.getByTestId("aidlc-wizard-next").click();
   await page.getByTestId("aidlc-code-provider").waitFor({ state: "visible" });
   assert.equal(await page.getByTestId("aidlc-legacy-banner").isVisible(), false, "the deletion choice stays on its own step");
