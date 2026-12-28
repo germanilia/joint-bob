@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.426.5 — 2026-12-28
+
+- **Control panel**: when the machine that reads a project's costs is restarting or away, a view that asks it something now shows a warning that it did not answer. It used to show an error and send an error report.
+
 ## 2.426.4 — 2026-12-28
 
 - **A conversation's secrets follow it to another machine.** When a conversation comes to run on another of your machines, whether you move it there or start it there, the secrets attached to it on this machine are given to that machine at once. Before, they reached it only when this machine restarted or the other one came back online.

@@ -112,8 +112,13 @@ function contextOf(mine) {
     /** Answers null after telling the person why something could not be done. */
     async ask(action, params = {}) {
       let answer = null;
-      // While the costs cannot be read the page says so once, not for each part of it.
-      try { answer = await command(mine, action, params); } catch (error) { if (error.status === 409) toast(error.message, 8000, "warning"); else if (!READS.has(action) || !mine.problem) toast.error(error.message); }
+      // While the costs cannot be read the page says so once, not for each part of it. A machine that did not answer is
+      // restarting or away: the person is warned, and it is no fault to report.
+      try { answer = await command(mine, action, params); } catch (error) {
+        const told = READS.has(action) && mine.problem;
+        if (error.status === 409 || (error.status === 503 && !told)) toast(error.message, 8000, "warning");
+        else if (!told) toast.error(error.message);
+      }
       // After a refusal too: the page can be behind what is saved.
       if (!READS.has(action) && !TRIES.has(action)) { mine.awaits = true; await refresh(mine); }
       return answer;
