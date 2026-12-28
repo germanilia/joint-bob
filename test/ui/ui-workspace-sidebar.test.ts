@@ -339,6 +339,7 @@ test("project names, status dots and row menus of the bar keep one column each",
     list.replaceChildren(
       conversationRow(card("Running", "running"), { note: "MOL", testid: "column-row", onOpen: menu, onMenu: menu }),
       conversationRow(card("Waiting", "needs-you"), { note: "Joint Bob", testid: "column-row", onOpen: menu, onMenu: menu }),
+      conversationRow(card("Done", "done"), { note: "Joint Bob", testid: "column-row", onOpen: menu, onMenu: menu }),
       conversationRow(card("No status"), { note: "Contigos", testid: "column-row", onOpen: menu, onMenu: menu }),
       conversationRow(card("No status or menu"), { note: "adlc poc", testid: "column-row", onOpen: menu }),
     );
@@ -346,7 +347,62 @@ test("project names, status dots and row menus of the bar keep one column each",
     return { notes: right("small"), dots: right(".ws-dot"), menus: right(".bar-more") };
   })()`) as { notes: number[]; dots: number[]; menus: number[] };
   if (process.env.JOINT_BOB_TEST_SHOT) await page.screenshot({ path: process.env.JOINT_BOB_TEST_SHOT, clip: { x: 0, y: 0, width: 420, height: 620 } });
-  assert.equal(edges.notes.length, 4);
+  assert.equal(edges.notes.length, 5);
   for (const [name, column] of Object.entries(edges)) assert.equal(new Set(column).size, 1, `${name} end at one edge: ${column.join(", ")}`);
   assert.ok(edges.notes[0] < edges.dots[0] && edges.dots[0] < edges.menus[0]);
+});
+
+test("the sidebar marks done conversations and can hide them in both lists", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  const at = (id: string) => page.getByTestId(id);
+  await page.goto(node.url, { waitUntil: "domcontentloaded" });
+  await at("login-username-input").fill(environment.username);
+  await at("login-password-input").fill(environment.password);
+  await at("login-submit-button").click();
+  await at("workspace-projects-button").click();
+
+  const project = at("workspace-recent-project").filter({ hasText: "Internal Assistant" });
+  const rows = page.locator(".bar-project", { has: project }).getByTestId("bar-project-conversation");
+  if (await project.getAttribute("aria-expanded") === "false") await project.click();
+  const otherTitle = await rows.nth(1).locator("span").innerText();
+  const otherRecent = at("sidebar-recent").filter({ has: page.getByText(otherTitle, { exact: true }) });
+  await rows.nth(1).click();
+  await otherRecent.waitFor();
+  const title = await rows.first().locator("span").innerText();
+  const projectRow = rows.filter({ has: page.getByText(title, { exact: true }) });
+  const recentRow = at("sidebar-recent").filter({ has: page.getByText(title, { exact: true }) });
+  await projectRow.click();
+  await recentRow.waitFor();
+  await at("chat-done-button").click();
+  const saved = page.waitForResponse((response) => response.url().endsWith("/sessions/done") && response.request().method() === "PUT");
+  await at("conversation-feedback-submit").click();
+  assert.ok((await saved).ok(), "the Done mark was saved before reload");
+
+  const done = (row: typeof projectRow) => row.getByRole("img", { name: "Done", exact: true });
+  await done(projectRow).waitFor({ timeout: 5_000 });
+  await done(recentRow).waitFor();
+
+  const toggleHideDone = async (wasHidden: boolean) => {
+    await at("bar-view").click();
+    const toggle = at("bar-view-hide-done");
+    assert.equal(await toggle.getAttribute("aria-pressed"), String(wasHidden));
+    await toggle.click();
+  };
+  await toggleHideDone(false);
+  await projectRow.waitFor({ state: "detached" });
+  await recentRow.waitFor({ state: "detached" });
+  await otherRecent.waitFor();
+  await rows.first().waitFor();
+  assert.equal(await at("bar-view").evaluate((button) => button.classList.contains("on")), true);
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await at("workspace-projects-button").click();
+  await rows.first().waitFor();
+  await otherRecent.waitFor();
+  await projectRow.waitFor({ state: "detached" });
+  await recentRow.waitFor({ state: "detached" });
+
+  await toggleHideDone(true);
+  await done(projectRow).waitFor();
+  await done(recentRow).waitFor();
 });
