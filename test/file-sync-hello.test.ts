@@ -86,6 +86,9 @@ const runningAnswer = { ok: true, fileSync: { protocol: FILE_SYNC_PROTOCOL, minP
 test("the engine starts against the stand-in worker", { timeout: 30_000 }, async () => {
   // A node that did cluster work has its identity; the worker gets its signing key.
   getOrCreateClusterIdentity(await clusterV2Database(), (await getClusterNode()).id);
+  // A node's main store is open by then too: the take-over step reads the projects table at every start and hello.
+  (await clusterV2Database()).exec(`CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, workspace_id TEXT NOT NULL DEFAULT 'personal', color TEXT,
+    path TEXT NOT NULL UNIQUE, mac_path TEXT, sync_folder_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
   await index.startFileSync();
   await until(stubOps, (ops) => ops.some((entry) => entry.op === "announce"), "the worker's first configure and announce");
 });
