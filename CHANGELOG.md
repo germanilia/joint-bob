@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.431.0 — 2026-12-28
+
+- **Change an alert where you see it.** On the Control panel, the pencil beside a raised alert, an unusual cost or something suspicious now opens a box right below it, always for the alert that told you. Say in your own words what should change and press **Try it**. The box says what the alert would be, and the list shows which of the alerts it raised would still have come and which would not. Nothing is saved before you press **Save**. The pencil used to open a form elsewhere on the page, and while another alert was open there, it stayed on that one.
+- **“Unusual spending” counts what it really cost.** An alert from $5 tells you once the costs are really $5 above the usual. It used to tell you as soon as the cost an hour would have come to that in a day, so machines that ran for a few minutes set it off. Earlier ones that never cost that much leave the list of anomalies.
+- When the machine that reads the costs runs an older Joint Bob, the page says that it needs an update. It used to show an internal error.
+- The form for an OpenAI account says where its admin key is kept and who gets it.
+
 ## 2.430.0 — 2026-12-28
 
 - **AI-DLC without automation.** Tick **Local only: no automations for now** in the wizard to set up just what AI-DLC conversations need. No automations, webhooks or CI workflows are created, changed or removed. Untick it later to add them.
