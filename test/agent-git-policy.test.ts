@@ -75,7 +75,8 @@ test("agent git refuses branch and worktree creation but allows everyday command
   }
 });
 
-test("agents can keep working in existing checkouts without creating another repository", async (t) => {
+// Cloning is allowed anywhere. The clone is an ordinary checkout, so the branch guard applies in it too.
+test("agents can clone a repository and still may not create branches in the clone", async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "jb-git-checkouts-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const workspace = path.join(directory, "assigned-worktree");
@@ -88,9 +89,13 @@ test("agents can keep working in existing checkouts without creating another rep
   writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
   writeFileSync(path.join(existing, "voice.ts"), "export const voice = true;\n");
 
-  const clone = guarded(workspace, ["clone", existing, newCheckout]);
-  assert.equal(clone.status, 1, clone.stdout + clone.stderr);
-  assert.match(clone.stderr, /Joint Bob: agents may not create git repositories/);
+  const clone = guarded(workspace, ["clone", "-q", existing, newCheckout]);
+  assert.equal(clone.status, 0, clone.stdout + clone.stderr);
+  const inside = guarded(newCheckout, ["rev-parse", "--is-inside-work-tree"]);
+  assert.equal(inside.stdout.trim(), "true");
+  const branch = guarded(newCheckout, ["branch", "feature"]);
+  assert.equal(branch.status, 1, branch.stdout + branch.stderr);
+  assert.match(branch.stderr, /Joint Bob: agents may not create git branches or worktrees/);
 
   const init = guarded(workspace, ["init", "-q"]);
   assert.equal(init.status, 0, init.stdout + init.stderr);
@@ -119,6 +124,7 @@ test("every agent environment puts the git guard first on PATH and explains the 
   const policy = agentCapabilityInstructionFiles().find((file) => file.path === "/virtual/JOINT_BOB_GIT.md");
   assert.match(policy?.content ?? "", /never create git branches or git worktrees/);
   assert.match(policy?.content ?? "", /Joint Bob worktree/);
+  assert.match(policy?.content ?? "", /`git clone` is allowed/);
 });
 
 // Agents read "when a task needs isolation, create one" and "one issue per worktree" as standing
