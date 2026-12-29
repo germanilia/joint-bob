@@ -383,12 +383,19 @@ test("a report is made, opens as a page of its own and downloads as a table", as
   assert.match(download.suggestedFilename(), /^Costs-of-the-team-.*\.csv$/);
 });
 
-test("Settings lists the projects whose costs are followed, and opens them", async () => {
-  await page.getByTestId("aws-close").click();
-  await page.getByTestId("settings-open-button").click();
-  await page.getByTestId("settings-tab-aws-costs").click();
-  const row = page.getByTestId("aws-cost-project-row").filter({ hasText: app.project.name });
-  await row.waitFor();
+test("Settings lists the projects whose costs are followed with their host, and opens them and their settings", async () => {
+  const row = page.getByTestId("aws-cost-project-row").filter({ hasText: app.project.name }), list = async () => {
+    await page.getByTestId("aws-close").click();
+    await page.getByTestId("settings-open-button").click();
+    await page.getByTestId("settings-tab-aws-costs").click();
+    await row.waitFor();
+  };
+  await list();
+  assert.equal(await row.getByTestId("aws-cost-project-host").innerText(), `Host: ${app.node.name} (this machine)`);
+  await row.getByTestId("aws-cost-project-settings").click();
+  await page.getByTestId("aws-budget").waitFor();
+  assert.equal(await page.getByTestId("aws-host").isVisible(), false, "without another machine there is nothing to choose");
+  await list();
   assert.match(await row.innerText(), /\$[\d,.]+ this month, heading for \$[\d,]+ with a budget of \$1,500\. Account 111122223333\./);
   await row.getByTestId("aws-cost-project-open").click();
   await page.getByTestId("aws-costs").waitFor();
@@ -453,23 +460,6 @@ test("everything fits and can be read on a phone and a desktop, in every theme",
     }
   }
   await phone.context().close();
-});
-
-test("someone who did not set the costs up sees them, and nothing to change them with", async () => {
-  const { as, own, person } = await app.member("bea");
-  await app.save({}, { projectId: own, key: await app.saveKey(as, "The shop's key"), as });
-  app.giveAway(own);
-  const reader = await app.enter(`/?projectId=${own}&awsCosts=overview`, undefined, person);
-  await reader.getByTestId("aws-forecast-total").filter({ hasText: "$" }).waitFor(READING);
-  const visible = async (...ids: string[]) => Promise.all(ids.map((id) => reader.getByTestId(id).first().isVisible()));
-  assert.deepEqual(await visible("aws-tab-settings", "aws-arrange", "aws-check", "aws-analyse", "aws-question", "aws-set-budget", "aws-change-accounts"), Array(7).fill(false));
-  await tab("alerts", reader);
-  await reader.getByTestId("aws-rules-item").first().waitFor();
-  assert.deepEqual(await visible("aws-rules-add", "aws-rules-add-events", "aws-rules-edit"), [false, false, false]);
-  assert.equal(await reader.getByTestId("aws-rules-enabled").first().isDisabled(), true);
-  await tab("reports", reader);
-  assert.deepEqual(await visible("aws-report-make", "aws-plans-add"), [false, false]);
-  await reader.context().close();
 });
 
 test("stopping forgets everything and leads back to the start", async () => {

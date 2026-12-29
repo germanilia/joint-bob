@@ -56,14 +56,17 @@ function liveView({ at, hourly, services, resources, usage }: SharedRate) {
 const POINT_MS = 5 * 60_000;
 const points = (samples: Sample[]): Array<Pick<Sample, "at" | "hourly">> => [...new Map(samples.map(({ at, hourly }) => [Math.floor(at / POINT_MS), { at, hourly }])).values()];
 
+/** What the person who looks may do: change the settings, and use the kill switches. */
+interface May { write: boolean; kills: boolean }
+
 /** How one of the accounts is doing. */
-function accountView(monitor: Monitor, { live, forecast }: AccountSnapshot, canChange: boolean, now: number) {
+function accountView(monitor: Monitor, { live, forecast }: AccountSnapshot, { write, kills }: May, now: number) {
   const { id, settings, state, runs: { watch, kill } } = monitor, { name, enabled, bill, security } = settings, { paid } = state, service = serviceOf(settings);
   return {
-    id, name, service, awsId: state.account?.id ?? null, /** What an organization of OpenAI is called there. */ title: service === "aws" ? null : state.account?.arn ?? null, enabled, working: checkRunning(id), check: state.check ?? null, sources: { ...state.sources, ...(security.enabled && watch ? { security: watch } : {}) }, instant: canChange ? instantStatus(monitor) : null,
+    id, name, service, awsId: state.account?.id ?? null, /** What an organization of OpenAI is called there. */ title: service === "aws" ? null : state.account?.arn ?? null, enabled, working: checkRunning(id), check: state.check ?? null, sources: { ...state.sources, ...(security.enabled && watch ? { security: watch } : {}) }, instant: write ? instantStatus(monitor) : null,
     billed: bill.enabled, billedAt: state.billedAt ?? null, calculatedFrom: state.calculatedFrom ?? null, next: { check: nextCheck(monitor, state.check?.at ?? now), billing: bill.enabled ? (state.billedAt ?? now) + billEvery(settings) : null },
     /** Its kill switch, for whoever may use it. */
-    kill: settings.kill && canChange ? { going: isKilling(id), last: kill ?? null } : null,
+    kill: settings.kill && write && kills ? { going: isKilling(id), last: kill ?? null } : null,
     paid: { ...paid, usd: paid.costExplorer * COST_EXPLORER_REQUEST_USD + paid.metrics * CLOUDWATCH_METRIC_USD }, hourly: live?.hourly ?? null, spent: forecast.spent, forecast: forecast.total,
   };
 }
@@ -73,10 +76,12 @@ export const ALERTS_SHOWN = 200;
 /** For how long what looked suspicious stays on the page, and how many of its events. */
 const SUSPICION_DAYS = 30, EVENTS_SHOWN = 20;
 
+export const withoutKills = (settings: AwsCostSettings): AwsCostSettings => ({ ...settings, accounts: settings.accounts.map(({ kill, ...account }) => account) });
 /** The settings for someone who may only look: without the credentials and the kill switches, who is expected in the accounts, where alerts and reports go, and what the AI is asked. */
 function forViewer({ accounts, rules, reports, analysis: { instructions, ...analysis }, ...shown }: AwsCostSettings) {
   return { ...shown, analysis, accounts: accounts.map(({ credentials, kill, security: { expected, ...security }, ...account }) => ({ ...account, security })), rules: rules.map(({ channels, ...rule }) => rule), reports: reports.map(({ channels, ...plan }) => plan) };
 }
+const settingsFor = (settings: AwsCostSettings, { write, kills }: May) => !write ? forViewer(settings) : kills ? settings : withoutKills(settings);
 
 /** The names in the order that gives them their colours. Every name keeps the one it has when all accounts are shown; what is only seen among some of them takes those that are free. */
 function coloured(all: string[], here: string[]): string[] {
@@ -87,15 +92,15 @@ function coloured(all: string[], here: string[]): string[] {
 /** What the person wants to see. */
 interface Picked { accounts: string[]; period: Period }
 
-/** Everything the page shows at first. `canChange`: whether the person who asks may change the settings. */
-export function costBoard(db: DatabaseSync, board: Board, { accounts, period }: Picked, canChange: boolean, now = Date.now()) {
+/** Everything the page shows at first, to someone who may do so much with it. */
+export function costBoard(db: DatabaseSync, board: Board, { accounts, period }: Picked, may: May, now = Date.now()) {
   const { projectId, settings, runs } = board, monitors = monitorsOf(db, board), each = new Map(monitors.map((monitor) => [monitor, accountSnapshot(db, monitor, now)])), picked = pickedAccounts(monitors, accounts), shown = knownAccounts(picked);
   // What the accounts may cost together says nothing about some of them.
   const budget = monitors.every((monitor) => !monitor.settings.enabled || picked.includes(monitor)) ? settings.monthlyBudgetUsd : null, of = (some: Monitor[]) => joined(some.map((monitor) => each.get(monitor)!), budget, now), known = of(shown);
-  const { from, to } = periodDays(period, dayOf(now)), by = (dimension: string) => breakdownOf(db, known, dimension, from, to, false), views = monitors.map((monitor) => accountView(monitor, each.get(monitor)!, canChange, now));
+  const { from, to } = periodDays(period, dayOf(now)), by = (dimension: string) => breakdownOf(db, known, dimension, from, to, false), views = monitors.map((monitor) => accountView(monitor, each.get(monitor)!, may, now));
   const isShown = stillShown(db, projectId), inPicked = ({ account }: { account?: string }): boolean => !account || picked.some(({ id }) => id === account);
   return {
-    settings: canChange ? settings : forViewer(settings), /** Named by whoever saves others in their place. */ savedAt: board.updatedAt, accounts: views, picked: picked.map(({ id }) => id),
+    settings: settingsFor(settings, may), /** Named by whoever saves others in their place. */ savedAt: board.updatedAt, accounts: views, picked: picked.map(({ id }) => id),
     runs, next: { analysis: nextAnalysis(board, runs.analysis?.at ?? now), reports: Object.fromEntries(settings.reports.map((plan) => [plan.id, nextReport(board, plan)])) },
     working: { check: picked.some(({ id }) => checkRunning(id)), ...costAiWork(projectId), report: reportInWork(projectId) },
     paid: { costExplorer: sum(views.map(({ paid }) => paid.costExplorer)), metrics: sum(views.map(({ paid }) => paid.metrics)), usd: sum(views.map(({ paid }) => paid.usd)) },
@@ -103,7 +108,7 @@ export function costBoard(db: DatabaseSync, board: Board, { accounts, period }: 
     forecast: known.forecast, live: known.live && liveView(known.live), samples: points(sumSamples(shown.map(({ id }) => readSamples(db, id, now - 7 * DAY_MS)))),
     anomalies: ofAll(picked, (id) => currentAnomalies(db, id, now)).filter((item) => isShown("anomaly", item)), suspicions: ofAll(picked, (id) => recentSuspicions(db, id, now, SUSPICION_DAYS)).filter((item) => isShown("suspicion", item, item.last)).map((item) => ({ ...item, count: item.events.length, events: item.events.slice(-EVENTS_SHOWN) })),
     changes: ofAll(picked, (id) => readEntries<ResourceChange>(db, id, "change", { since: now - 7 * DAY_MS, limit: 200 })).filter((item) => isShown("change", item)).sort((left, right) => right.at - left.at).slice(0, 20),
-    alerts: readEntries<Alert>(db, projectId, "alert", { limit: ALERTS_SHOWN }).filter(inPicked).filter((alert) => isShown("alert", alert, alert.sentAt)).map((alert) => canChange ? alert : { ...alert, deliveries: [] }), analyses: readEntries<Analysis | Answer>(db, projectId, "analysis", { limit: 30 }).flatMap((item) => shownOf(item, isShown) ?? []), dismissedNotices: dismissedNotices(db, projectId), reports: readEntries<ReportInfo>(db, projectId, "report"),
+    alerts: readEntries<Alert>(db, projectId, "alert", { limit: ALERTS_SHOWN }).filter(inPicked).filter((alert) => isShown("alert", alert, alert.sentAt)).map((alert) => may.write ? alert : { ...alert, deliveries: [] }), analyses: readEntries<Analysis | Answer>(db, projectId, "analysis", { limit: 30 }).flatMap((item) => shownOf(item, isShown) ?? []), dismissedNotices: dismissedNotices(db, projectId), reports: readEntries<ReportInfo>(db, projectId, "report"),
   };
 }
 

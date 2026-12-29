@@ -212,7 +212,7 @@ export function syncSettingsAccess() {
   for (const node of document.querySelectorAll("[data-requires-settings]")) {
     node.hidden = !allowed;
   }
-  if (!allowed && ["relay", "aws-costs"].includes(elements.settingsForm.dataset.tab)) selectSettingsTab("account");
+  if (!allowed && elements.settingsForm.dataset.tab === "relay") selectSettingsTab("account");
 }
 
 let runtimeDefaults;

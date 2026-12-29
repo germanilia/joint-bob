@@ -6,15 +6,13 @@ import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import type { Page } from "playwright-core";
 import { projectNamed } from "../dev-nodes.js";
-import { arrived, becomes, openTab, PHONE, READING, rested, startCostsApp, TIMEZONE, type CostsApp } from "./aws-costs-app.js";
+import { arrived, becomes, openTab, PHONE, pressAll, READING, rested, startCostsApp, TIMEZONE, type CostsApp } from "./aws-costs-app.js";
 
 interface About { title: string; data: string; secretAccountIds: string[]; tune: string | null }
 interface Sent { message: string; projectId?: string; about?: About }
-/** What a button hands to Bob's chat. */
-interface Subject extends Omit<About, "tune"> { projectId: string; tune: { label: string } | null }
 const QUESTION = "What is this, and what should I do about it?", SUSPICIOUS = "the alert “Something suspicious”";
-/** The board of `app.project` has two accounts, each with a key of its own; `other` is a project that is not set up. Bea has a project of her own. */
-let app: CostsApp, page: Page, sent: Sent[], other: string, production: string, build: string, bea: Awaited<ReturnType<CostsApp["member"]>>;
+/** The board of `app.project` has two accounts, each with a key of its own; `other` is a project that is not set up. */
+let app: CostsApp, page: Page, sent: Sent[], other: string, production: string, build: string;
 const at = (testid: string, on = page) => on.getByTestId(testid);
 const found = (text: string, on = page) => at("aws-found", on).locator(".aws-event").filter({ hasText: text });
 const ruleNamed = async (name: string) => (await app.costsOf()).settings.rules.find((rule: { name: string }) => rule.name === name);
@@ -39,15 +37,6 @@ async function say(words: string, on = page): Promise<Sent> {
   return sent[messages];
 }
 
-/** Presses every button of Bob in the view that is open, and gives what each hands over. */
-const pressAll = (on = page) => on.evaluate(() => {
-  const handed: any[] = [], pressed = new AbortController();
-  window.addEventListener("bob-subject-chosen", (event) => { const { open, tune, ...subject } = (event as CustomEvent).detail; handed.push({ ...subject, tune: tune && { label: tune.label } }); }, { signal: pressed.signal });
-  for (const button of document.querySelectorAll<HTMLElement>("#awsCosts [data-testid^=aws-ask-bob]")) if (button.checkVisibility()) button.click();
-  pressed.abort();
-  return handed;
-}) as Promise<Subject[]>;
-
 before(async () => {
   app = await startCostsApp();
   other = projectNamed(app.node, "Joint Bob").id;
@@ -56,11 +45,7 @@ before(async () => {
   const { account } = await app.ask({ action: "options", projectId: app.project.id, timezone: TIMEZONE });
   const followed = (name: string, accountId: string) => ({ id: randomUUID(), name, ...account, credentials: { kind: "account", accountId }, scanSeconds: 300, bill: { enabled: true, hours: 8 }, security: { ...account.security, instant: false } });
   await app.save({ accounts: [followed("Production", production), followed("Build", build)], monthlyBudgetUsd: 1500 }, { key: production });
-  bea = await app.member("bea");
-  await app.save({}, { projectId: bea.own, key: await app.saveKey(bea.as, "The shop's key"), as: bea.as });
-  const boardOf = async (projectId: string, as = app.session) => (await app.ask({ action: "board", projectId, accounts: [], period: "last-7-days", watching: false }, as)).costs;
-  await becomes(async () => { const { anomalies, suspicions, analyses, working } = await boardOf(app.project.id); return Boolean(anomalies.length && suspicions.length && analyses.length && !working.check); }, true, READING);
-  await becomes(async () => (await boardOf(bea.own, bea.as)).suspicions.length > 0, true, READING);
+  await becomes(async () => { const { anomalies, suspicions, analyses, working } = await app.costsOf(); return Boolean(anomalies.length && suspicions.length && analyses.length && !working.check); }, true, READING);
   await app.ask({ action: "create-report", content: { name: "Costs of the team", accounts: [], period: "last-7-days", sections: ["summary", "services"] } });
   await becomes(async () => (await app.costsOf()).reports.length, 1, READING);
   page = await app.enter(`/?projectId=${app.project.id}&awsCosts=anomalies`);
@@ -99,7 +84,7 @@ test("everything on the page has the button, and all of it fits in a message", a
     await openTab(page, tab);
     const bare = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#awsCosts .aws-panel > header, #awsCosts .aws-event, #awsCosts [data-testid=aws-report], #awsCosts [data-testid$=-item]")].filter((item) => item.checkVisibility() && !item.querySelector("[data-testid^=aws-ask-bob]")).map((item) => item.innerText.split("\n")[0]));
     assert.deepEqual(bare, [], `${tab}: without the button`);
-    const handed = await pressAll();
+    const handed = await pressAll(page);
     buttons[tab] = handed.length;
     for (const { title, projectId, data, secretAccountIds } of handed) {
       assert.equal(projectId, app.project.id, title);
@@ -113,7 +98,7 @@ test("everything on the page has the button, and all of it fits in a message", a
 
 test("a panel is about the accounts that are shown, and only their keys go along", async () => {
   await openTab(page, "overview");
-  const keysOf = async () => { const [{ secretAccountIds }] = (await pressAll()).filter(({ title }) => title === "the panel “Right now”"); return secretAccountIds; };
+  const keysOf = async () => { const [{ secretAccountIds }] = (await pressAll(page)).filter(({ title }) => title === "the panel “Right now”"); return secretAccountIds; };
   assert.deepEqual(await keysOf(), [production, build]);
   const chip = at("aws-filter").getByRole("button", { name: "Build" });
   await rested(page);
@@ -250,21 +235,6 @@ test("on a phone Bob comes to the front, the item leads back to the page, and ev
   await costs.waitFor({ state: "hidden" });
   await at("control-chat-input", phone).waitFor();
   await phone.context().close();
-});
-
-test("someone who may only look can ask Bob, but gets no key, no way in and nothing to change", async () => {
-  const { own, person } = bea;
-  app.giveAway(own);
-  const reader = await app.enter(`/?projectId=${own}&awsCosts=anomalies`, undefined, person);
-  await found("opened SSH", reader).waitFor(READING);
-  assert.equal(await at("aws-tune", reader).count(), 0);
-  const handed = await pressAll(reader);
-  assert.ok(handed.length > 1);
-  for (const { title, projectId, data, secretAccountIds, tune } of handed) {
-    assert.deepEqual([projectId, secretAccountIds, tune], [own, [], null], title);
-    assert.ok(!data.includes("get_in"), title);
-  }
-  await reader.context().close();
 });
 
 test("no page had an error", () => { assert.deepEqual([app.errors, app.refusals], [[], []]); });

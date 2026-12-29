@@ -1,5 +1,5 @@
 // AWS costs read by another machine: one with a role that may read the account. The same person sets them up from their
-// laptop, and somebody whose own machine is in the cluster changes them as far as the machine that reads them lets them.
+// laptop, and everybody who has the project changes them, as far as the machine that reads them lets theirs.
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -7,15 +7,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
-import { addPerson, joinCluster, listen, makeCluster, saveKey, shareKey, shareProject, standIns, until, type Machine } from "./aws-costs-cluster.js";
+import { addPerson, joinCluster, listen, makeCluster, saveKey, shareKey, shareProject, standIns, until, visit, type Machine } from "./aws-costs-cluster.js";
 import { buildAccount, OPENAI_KEY, sampleAccount, sampleOrganization } from "./aws-costs-sample.js";
 import { api, pairTwinNodes, seedDevEnvironment, signIn, startDevNode, stopDevNode, type DevEnvironment } from "./dev-nodes.js";
 import { startFakeAws, type FakeAws } from "./fake-aws.js";
 import { startFakeOpenAi, type FakeOpenAi } from "./fake-openai.js";
 
-const ORGANIZATION = "0c1d2e3f-0000-4000-8000-00000000a1b2", ONLY_THEIRS = "Only the person who set up these costs, or this machine's admin, can do that", ROLE = "arn:aws:iam::777788889999:role/joint-bob";
+const ORGANIZATION = "0c1d2e3f-0000-4000-8000-00000000a1b2", LOOK_ONLY = "The machine that reads these costs lets other machines only look. Its admin can change that there in Settings → Node.", NO_KILL = "A kill switch is for whoever set these costs up and for the admins of the machines that have this project", ROLE = "arn:aws:iam::777788889999:role/joint-bob";
 /** `instance` reads the costs, `laptop` is its twin, and `maya` is somebody else's machine in the same cluster. */
-let root: string, fake: FakeAws, openAi: FakeOpenAi, instance: Machine, laptop: Machine, maya: Machine, /** One more person of the instance. */ bea: Machine, clusterId: string, project: { id: string; name: string }, other: { id: string }, onLaptop: Awaited<ReturnType<typeof listen>>, onMaya: typeof onLaptop;
+let root: string, fake: FakeAws, openAi: FakeOpenAi, instance: Machine, laptop: Machine, maya: Machine, /** Maya, signed in on the instance itself. */ visitor: Machine, /** One more person of the instance. */ bea: Machine, clusterId: string, project: { id: string; name: string }, other: { id: string }, onLaptop: Awaited<ReturnType<typeof listen>>, onMaya: typeof onLaptop;
 const children: ChildProcess[] = [];
 
 /** Asks the instance, from any of the machines. */
@@ -30,7 +30,7 @@ const board = (machine: Machine, projectId = project.id) => done(machine, { acti
 const save = async (machine: Machine, changes: object) => { const { settings, savedAt } = (await board(machine)).costs; return ask(machine, { action: "save", settings: { ...settings, ...changes }, replaces: savedAt }); };
 const machines = async ({ node, session }: Machine): Promise<any[]> => (await api<any>(node, session, "GET", `/aws-costs/machines?projectId=${project.id}`)).body.machines;
 /** The projects in the left bar of one of the machines. */
-const everywhere = async ({ node, session }: Machine) => { const { projects, complete } = (await api<any>(node, session, "GET", "/aws-costs/projects?everywhere=1")).body; return { complete, ids: projects.map(({ projectId }: any) => projectId).sort() }; };
+const everywhere = async ({ node, session }: Machine) => { const { projects, complete } = (await api<any>(node, session, "GET", "/aws-costs/projects")).body; return { complete, ids: projects.map(({ projectId }: any) => projectId).sort() }; };
 /** When the first account on a board was read, or 0 while it is. */
 const readAt = async (machine: Machine, projectId = project.id): Promise<number> => { const { costs } = await board(machine, projectId); return costs.working.check ? 0 : costs.accounts[0].check?.at ?? 0; };
 /** An account as the page would have it, without anything made in AWS. */
@@ -42,7 +42,7 @@ before(async () => {
   [fake, openAi] = await Promise.all([startFakeAws(sampleAccount(), buildAccount()), startFakeOpenAi(sampleOrganization())]);
   const [mine, team] = await Promise.all([seedDevEnvironment(path.join(root, "alex"), 2), seedDevEnvironment(path.join(root, "maya"), 1, { username: "maya" })]), [first, second] = mine.nodes;
   const enter = async (environment: DevEnvironment, node: typeof first): Promise<Machine> => ({ node, session: await signIn(environment, node) });
-  children.push(await startDevNode(mine, first, { ...standIns(fake), JOINT_BOB_OPENAI_API: openAi.url, JOINT_BOB_TEST_MULTI_USER_READY: "1" }), ...await Promise.all([startDevNode(mine, second), startDevNode(team, team.nodes[0])]));
+  children.push(await startDevNode(mine, first, { ...standIns(fake), JOINT_BOB_OPENAI_API: openAi.url, JOINT_BOB_TEST_MULTI_USER_READY: "1" }), ...await Promise.all([startDevNode(mine, second), startDevNode(team, team.nodes[0], { JOINT_BOB_TEST_MULTI_USER_READY: "1" })]));
   project = first.projects.find((item) => item.name === "Internal Assistant")!;
   other = first.projects.find((item) => item.id !== project.id)!;
   // Costs that were set up before the machines were paired, which gives a person another account id.
@@ -54,6 +54,7 @@ before(async () => {
   [instance, laptop, maya] = await Promise.all([enter(mine, first), enter(mine, second), enter(team, team.nodes[0])]);
   clusterId = await makeCluster(instance, maya);
   await shareProject(instance, clusterId, project.id, maya);
+  visitor = await visit(team, first);
   [onLaptop, onMaya] = await Promise.all([listen(laptop, project.id), listen(maya, project.id)]);
 });
 after(async () => {
@@ -128,6 +129,32 @@ test("an alert is shown on every machine that the costs were saved from", async 
   assert.deepEqual(deliveries, [{ channel: "inApp", status: "sent" }, { channel: "push", status: "failed", error: "No device is set to get this project's notifications" }]);
 });
 
+test("everybody who has the project changes the costs wherever they sit, and a kill switch is for the admins of its machines", async () => {
+  const noa = await addPerson(maya, "noa");
+  await joinCluster(instance, clusterId, noa);
+  assert.deepEqual((await everywhere(visitor)).ids, [project.id], "somebody who is at home elsewhere has the list too");
+  const kills = async () => (await board(maya)).costs.settings.accounts.map(({ kill }: any) => kill?.keep), before = await kills();
+  assert.deepEqual(before, [undefined, undefined, ["Production"]]);
+  for (const [person, monthlyBudgetUsd] of [[noa, 710], [visitor, 720]] as const) {
+    const { canChange, costs } = await board(person), options = await done(person, { action: "options", timezone: "UTC" });
+    assert.deepEqual([canChange, options.killPolicy, options.machineCredentials, options.telegram, options.secrets.map(({ label }: any) => label)], [true, null, false, [], ["Team key"]]);
+    assert.deepEqual([costs.accounts.map(({ kill }: any) => kill), costs.settings.accounts.some((account: any) => "kill" in account)], [[null, null, null], false]);
+    const saved = await save(person, { monthlyBudgetUsd });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.deepEqual([(await board(laptop)).costs.settings.monthlyBudgetUsd, await kills()], [monthlyBudgetUsd, before], "the kill switch that they do not see stays as it is");
+    assert.equal((await save(person, { accounts: costs.settings.accounts.map((account: any) => ({ ...account, kill: { credentials: null, keep: [] } })) })).status, 200);
+    assert.deepEqual(await kills(), before, "and they can neither change one nor set one up");
+    for (const body of [{ action: "kill-preview", account: ORGANIZATION }, { action: "kill", account: ORGANIZATION, confirm: "OpenAI" }]) {
+      const refused = await ask(person, body);
+      assert.deepEqual([refused.status, refused.body.error], [403, NO_KILL], body.action);
+    }
+    const role = await ask(person, { action: "test-access", credentials: { kind: "instance-role" }, region: "eu-central-1", bill: true });
+    assert.equal(role.status, 403, "what the machine itself has is for its admin");
+  }
+  const { openAiKeys: [{ id }] } = await done(visitor, { action: "options", timezone: "UTC" });
+  assert.deepEqual(await done(visitor, { action: "save-key", label: "Again", key: OPENAI_KEY }), { accountId: id });
+});
+
 test("a machine that takes no work from others is only looked at from there", async () => {
   const allow = async (automations: boolean) => assert.equal((await api(instance.node, instance.session, "PUT", "/settings", { runnerAccess: { conversations: true, automations } })).status, 200);
   await allow(false);
@@ -141,7 +168,7 @@ test("a machine that takes no work from others is only looked at from there", as
   assert.equal(listed.find((item) => item.id === instance.node.nodeId).costs.accounts, 3);
   for (const body of [{ action: "save", settings: mine.costs.settings, replaces: mine.costs.savedAt }, { action: "remove" }, { action: "check", accounts: [] }, { action: "options", timezone: "UTC" }, { action: "ask", accounts: [], question: "How much is it?" }, { action: "test-access", credentials: { kind: "instance-role" }, region: "eu-central-1", bill: true }, { action: "save-key", label: "Mine", key: OPENAI_KEY }, { action: "kill-preview", account: ORGANIZATION }, { action: "kill", account: ORGANIZATION, confirm: "OpenAI" }]) {
     const refused = await ask(maya, body);
-    assert.deepEqual([refused.status, refused.body.error], [403, ONLY_THEIRS], body.action);
+    assert.deepEqual([refused.status, refused.body.error], [403, LOOK_ONLY], body.action);
   }
   assert.equal((await ask(maya, { action: "board", accounts: [], period: "last-7-days", watching: false }, other.id)).status, 404, "a project that is not shared does not exist for her");
   await allow(true);
@@ -163,9 +190,10 @@ test("a machine that is slow to answer is waited for, as it may follow a project
   assert.deepEqual([listed.find(({ id }) => id === instance.node.nodeId).costs?.accounts, bar.ids], [3, [project.id, other.id].sort()]);
 });
 
-test("the left bar names the projects that any machine follows, and only those the machine shares", async () => {
+test("a machine lists the projects that any machine follows, each with its host, and only those it shares", async () => {
   assert.deepEqual(await everywhere(maya), { complete: true, ids: [project.id] });
-  assert.deepEqual((await api<any>(laptop.node, laptop.session, "GET", "/aws-costs/projects")).body.projects, [], "the laptop itself follows none");
+  const { projects } = (await api<any>(laptop.node, laptop.session, "GET", "/aws-costs/projects")).body;
+  assert.deepEqual(projects.map(({ projectId, nodeId, machine, via }: any) => [projectId, nodeId, machine, via]).sort(), [project.id, other.id].sort().map((id) => [id, instance.node.nodeId, instance.node.name, undefined]));
 });
 
 test("somebody else in the cluster can stop them there, and set them up anew", async () => {
@@ -193,15 +221,26 @@ test("costs set up from another machine use what the cluster shares, whoever of 
   assert.equal((await save(maya, { accounts: [build] })).status, 200);
 });
 
-test("whoever takes over what somebody else of the machine set up needs credentials of their own", async () => {
-  const [{ id }] = maya.node.projects, here = (machine: Machine, body: object) => api<any>(machine.node, machine.session, "POST", "/aws-costs", { projectId: id, ...body });
+test("costs stay with whoever set them up when others change them, and whoever takes them over needs credentials of their own", async () => {
+  const [{ id }] = maya.node.projects, here = (machine: Machine, body: object) => api<any>(machine.node, machine.session, "POST", "/aws-costs", { projectId: id, ...body }), costs = async () => (await here(instance, { action: "board", accounts: [], period: "last-7-days", watching: false })).body.costs;
+  const change = async (machine: Machine, changes: object) => { const { settings, savedAt } = await costs(); return here(machine, { action: "save", settings: { ...settings, ...changes }, replaces: savedAt }); };
   await shareProject(maya, clusterId, id, bea);
-  const { defaults, account } = (await here(bea, { action: "options", timezone: "UTC" })).body, accounts = [followed(account, "Shop", { kind: "account", accountId: await saveKey(bea, "Only Bea's", "AKIASAMPLE") })];
-  assert.equal((await here(bea, { action: "save", settings: { ...defaults, accounts }, replaces: null })).status, 200);
-  const { settings, savedAt } = (await here(instance, { action: "board", accounts: [], period: "last-7-days", watching: false })).body.costs, take = (changes: object) => here(instance, { action: "save", settings: { ...settings, monthlyBudgetUsd: 500, ...changes }, replaces: savedAt });
-  const refused = await take({});
+  const cem = await addPerson(instance, "cem");
+  await joinCluster(instance, clusterId, cem);
+  const { defaults, account } = (await here(bea, { action: "options", timezone: "UTC" })).body, shop = followed(account, "Shop", { kind: "account", accountId: await saveKey(bea, "Only Bea's", "AKIASAMPLE") }), byRole = { accounts: [{ ...shop, credentials: { kind: "instance-role" } }] };
+  assert.equal((await here(bea, { action: "save", settings: { ...defaults, accounts: [shop] }, replaces: null })).status, 200);
+  for (const [machine, monthlyBudgetUsd] of [[cem, 400], [instance, 500]] as const) assert.equal((await change(machine, { monthlyBudgetUsd })).status, 200);
+  assert.ok(!(await here(cem, { action: "options", timezone: "UTC" })).body.secrets.some(({ label }: any) => label === "Only Bea's"), "her key is not offered to others");
+  assert.equal((await change(cem, byRole)).status, 403);
+  const before = (await until(costs, ({ working, accounts: [{ check }] }) => check && !working.check, "the first check")).accounts[0].check.at;
+  await here(cem, { action: "check", accounts: [] });
+  const { settings, accounts: [{ check }] } = await until(costs, ({ working, accounts: [item] }) => item.check.at > before && !working.check, "a check after the changes");
+  assert.deepEqual([settings.monthlyBudgetUsd, check.error], [500, null], "it goes on with her key");
+
+  assert.equal((await api(bea.node, bea.session, "POST", `/clusters/${clusterId}/leave`, { expectedEpoch: 1 })).status, 200);
+  const refused = await change(instance, { monthlyBudgetUsd: 600 });
   assert.deepEqual([refused.status, refused.body.error], [409, "An AWS access key chosen from Secrets was deleted, or you may not use it. Choose other credentials for that account."]);
-  assert.equal((await take({ accounts: [{ ...settings.accounts[0], credentials: { kind: "instance-role" } }] })).status, 200);
+  assert.equal((await change(instance, byRole)).status, 200);
 });
 
 test("while the instance is off, its last word stays and a request says who did not answer", async () => {

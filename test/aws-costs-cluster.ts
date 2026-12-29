@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import WebSocket from "ws";
-import { api, type SeededNode, type SignedIn } from "./dev-nodes.js";
+import { openNodeDatabase } from "../src/node-database.js";
+import { api, signIn, type DevEnvironment, type SeededNode, type SignedIn } from "./dev-nodes.js";
 import type { FakeAws } from "./fake-aws.js";
 
 export interface Machine { node: SeededNode; session: SignedIn }
@@ -49,6 +50,15 @@ export async function addPerson(admin: Machine, username: string): Promise<Machi
   const changed = await post("change-password", { currentPassword: oneTimePassword, newPassword: `a-new-password-of-${username}` }, { Cookie: session.cookie, "x-csrf-token": session.csrfToken });
   assert.equal(changed.status, 204);
   return { node, session };
+}
+
+/** Signs somebody in on a machine that isn't theirs, once it has heard of them: a few tries before that would lock them out. */
+export async function visit(environment: DevEnvironment, node: SeededNode): Promise<Machine> {
+  await until(() => {
+    const db = openNodeDatabase(path.join(node.dataDir, "node.db"), { readOnly: true });
+    try { return db.prepare("SELECT 1 FROM users WHERE username = ? AND home_node_id IS NOT NULL").get(environment.username); } finally { db.close(); }
+  }, Boolean, `${environment.username} to be known on the machine they visit`);
+  return { node, session: await signIn(environment, node) };
 }
 
 /** Shares a project of one machine with a cluster, and waits until another one has it. */

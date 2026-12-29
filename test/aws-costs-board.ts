@@ -64,11 +64,11 @@ export async function startBoard(now: number, accounts: FakeAccount[], { of: eac
     /** Saves other settings of one account. */
     change: (id: string, changes: Partial<Followed>) => save({ accounts: settings.accounts.map((item) => item.id === id ? { ...item, ...changes } : item) }),
     /** What the page shows of some accounts, or of all. */
-    view: (picked: string[] = [], period: Period = "last-30-days") => costBoard(db, saved(), { accounts: picked, period }, true),
+    view: (picked: string[] = [], period: Period = "last-30-days") => costBoard(db, saved(), { accounts: picked, period }, { write: true, kills: true }),
     /** What every service cost, with everything below it. */
     services: (period: Period) => costBreakdown(db, saved(), { accounts: [], period }, "usage").rows,
     /** The alerts of a rule, the newest first. */
-    alerts: (name: string): Alert[] => costBoard(db, saved(), { accounts: [], period: "last-7-days" }, true).alerts.filter((alert) => alert.rule === name),
+    alerts: (name: string): Alert[] => costBoard(db, saved(), { accounts: [], period: "last-7-days" }, { write: true, kills: true }).alerts.filter((alert) => alert.rule === name),
     /** Moves the clock, and reads the first account then, or another one. */
     read: async (after: number, { id = settings.accounts[0].id, bill = false } = {}): Promise<void> => { mock.timers.tick(after); await checkAwsCosts(id, bill); },
   };

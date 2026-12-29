@@ -10,10 +10,12 @@ import { toast } from "./shell.js";
 import { state } from "./state.js";
 
 const LAST_KEY = "joint-bob-control-panel-project";
-let followed = [];
+let followed = [], whole = true;
 
-/** The projects whose costs are followed, as they were read last. */
+/** The projects whose costs are followed, as they were read last, each with its host: the machine that reads them. */
 export const followedProjects = () => followed;
+/** Whether every machine said then what it follows. */
+export const isWhole = () => whole;
 
 /** What a project spent this month, as a button that opens its page: it lies beside the project's name (recent-projects.js). */
 export function amountOf({ projectId, name, error, spent, budget }) {
@@ -31,13 +33,14 @@ export function amountOf({ projectId, name, error, spent, budget }) {
 
 const announce = () => window.dispatchEvent(new CustomEvent("control-panel-projects"));
 
-async function load() {
-  const { projects, complete } = await api("/api/aws-costs/projects?everywhere=1"), found = new Set(projects.map(({ projectId }) => projectId));
+export async function readFollowed() {
+  const { projects, complete } = await api("/api/aws-costs/projects"), found = new Set(projects.map(({ projectId }) => projectId));
   // A machine that cannot say now has not stopped following its projects.
   followed = complete ? projects : [...projects, ...followed.filter(({ projectId }) => !found.has(projectId))];
+  whole = complete;
   announce();
 }
-export const loadControlPanel = () => { if (!state.isRemoteLogin) load().catch((error) => console.warn("The projects whose costs are followed could not be read", error)); };
+export const loadControlPanel = () => void readFollowed().catch((error) => console.warn("The projects whose costs are followed could not be read", error));
 
 /** The page read what a project costs. The list is behind when that is the first time, or when somebody else set it up. */
 export function checkRow(id, { accounts }) {

@@ -3,7 +3,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { actingAccount } from "../account-context.js";
 import { ACCESS_POLICY, testAccess, type AccessResult } from "../aws-costs/access.js";
 import { alertSchema } from "../aws-costs/analysis.js";
 import { dismiss, dismissedItemSchema, putBack } from "../aws-costs/dismissed.js";
@@ -16,7 +15,6 @@ import { openAiClient } from "../aws-costs/openai-client.js";
 import { regionSchema } from "../aws-costs/regions.js";
 import { pickedAccounts } from "../aws-costs/snapshot.js";
 import { getBoard, getMonitor, monitorsOf, type Board, type Owner } from "../aws-costs/store.js";
-import { Feature, FeatureAccessError } from "../features.js";
 import { listNtfyServices } from "../ntfy.js";
 import { nextCronRun, timezoneSchema, type Schedule } from "../schedule.js";
 import { NotFoundError } from "../not-found.js";
@@ -24,13 +22,13 @@ import { accountOfSomeoneElse } from "../ownership.js";
 import { attachedSecretAccounts, awsAccountCredentials, isSecretAccountAllowedForProject, isSecretAccountMeantForProject, listSecretAccounts, OPENAI_ADMIN_PREFIX, openAiAdminAccounts, openAiAdminKey, saveSecretAccount } from "../secrets.js";
 import { getProject } from "../store.js";
 import { analyseCosts, answerCostQuestion, answeringQuestion, draftFromWords } from "./aws-cost-ai.js";
-import { awsCostDatabase, awsCostsChanged } from "./aws-cost-database.js";
+import { asPerson, awsCostDatabase, awsCostsChanged } from "./aws-cost-database.js";
 import { deliverCostMessage } from "./aws-cost-delivery.js";
 import { previewKill, useKill } from "./aws-cost-kill.js";
 import { AwsCostError } from "./aws-cost-link.js";
 import { deleteReport, makeAskedReport, readReport, reportInWork } from "./aws-cost-reports.js";
 import { tryAlert } from "./aws-cost-try.js";
-import { costActivity, costBoard, costBreakdown, costStatus } from "./aws-cost-view.js";
+import { costActivity, costBoard, costBreakdown, costStatus, withoutKills } from "./aws-cost-view.js";
 import { setUpInstant } from "./aws-cost-watch.js";
 import { checkAwsCosts, checkForViewer, removeAwsCosts, saveAwsCosts } from "./aws-costs.js";
 import { destinations } from "./telegram-delivery.js";
@@ -72,25 +70,41 @@ export const costCommandSchema = z.discriminatedUnion("action", [
 ]);
 export type CostCommand = z.infer<typeof costCommandSchema>;
 
-/** Who asks. `accountId` is the person whose credentials and channels the settings they save will use. */
-export interface Caller { accountId: string | null; /** The admin of this machine. */ admin: boolean; /** False for someone at another machine who may only look. */ write: boolean; /** The machine they sit at, if it is another one. */ nodeId: string | null }
+/** Who asks. `accountId` is null for someone who is at home on another machine. */
+export interface Caller { accountId: string | null; /** The admin of this machine. */ admin: boolean; /** The admin of the machine they sit at, this one or another. */ leads: boolean; /** False for someone at another machine who may only look. */ write: boolean; /** The machine they sit at, if it is another one. */ nodeId: string | null }
+/** Somebody at work on a project's costs. `owner` is whose these are once they saved them: the person whose credentials and channels are used. */
+interface Worker extends Caller { owner: string | null; /** They get nothing of this machine but what is meant for the project. */ guest: boolean; /** They may set up a kill switch and use it. */ kills: boolean }
+
+/** Costs stay with whoever set them up for as long as that person can open the project, and everybody else works on them in their place. Those that were set up from another machine belong to nobody here, and to this one's admin once they go on with them. */
+async function ownerOf(project: string, board: Board | undefined, { accountId, admin }: Caller): Promise<string | null> {
+  if (!board) return accountId;
+  if (board.ownerAccountId === null) return admin ? accountId : null;
+  return await asPerson(board.ownerAccountId, () => getProject(project)) ? board.ownerAccountId : accountId;
+}
+function workerFrom(caller: Caller, owner: string | null): Worker {
+  const guest = !caller.admin && (owner === null || owner !== caller.accountId);
+  return { ...caller, owner, guest, kills: caller.leads || !guest };
+}
 /** Whom a board that somebody saves is for from then on. `nodeIds` are the other machines it was saved from before. */
-const ownerFrom = ({ accountId, nodeId }: Caller, nodeIds: string[] = []): Owner => ({ ownerAccountId: accountId, nodeIds: [...new Set([...nodeIds, ...(nodeId ? [nodeId] : [])])] });
-/** Someone at a machine that belongs to somebody else. */
-const isGuest = ({ nodeId, admin }: Caller): boolean => nodeId !== null && !admin;
-/** Whether a board is another person's of this machine. One that was set up from another machine has nobody here, and its admin goes on with it. */
-const isAnothers = ({ ownerAccountId }: Board, { accountId }: Caller): boolean => ownerAccountId !== null && ownerAccountId !== accountId && accountOfSomeoneElse(ownerAccountId);
+const ownerFrom = ({ owner, nodeId }: Worker, nodeIds: string[] = []): Owner => ({ ownerAccountId: owner, nodeIds: [...new Set([...nodeIds, ...(nodeId ? [nodeId] : [])])] });
+/** Whether somebody takes over a board from another person of this machine. */
+const takesOver = ({ ownerAccountId }: Board, { owner }: Worker): boolean => ownerAccountId !== null && ownerAccountId !== owner && accountOfSomeoneElse(ownerAccountId);
 
 /** Credentials, and the service they are for. */
 interface Accessed { service: Service; credentials: CredentialSource }
 
-const READING = new Set<CostCommand["action"]>(["status", "board", "breakdown", "activity", "report"]);
+const READING = new Set<CostCommand["action"]>(["status", "board", "breakdown", "activity", "report"]), KILLING = new Set<CostCommand["action"]>(["kill-preview", "kill"]);
+/** What somebody may not do is refused before anything is done. */
+function assertMay({ action }: CostCommand, { write, kills }: Worker): void {
+  if (!write && !READING.has(action)) throw new AwsCostError(403, "The machine that reads these costs lets other machines only look. Its admin can change that there in Settings → Node.");
+  if (!kills && KILLING.has(action)) throw new AwsCostError(403, "A kill switch is for whoever set these costs up and for the admins of the machines that have this project");
+}
 
-/** Whether somebody may use an account in Secrets for a project. A guest gets nothing of this machine but what is meant for the project. */
-const isOffered = (id: string, project: string, caller: Caller): boolean => (isGuest(caller) ? isSecretAccountMeantForProject : isSecretAccountAllowedForProject)(id, project);
+/** Whether somebody may use an account in Secrets for a project. */
+const isOffered = (id: string, project: string, { guest }: Worker): boolean => (guest ? isSecretAccountMeantForProject : isSecretAccountAllowedForProject)(id, project);
 
 /** The credentials of the machine itself reach further than one project, so they are for its admin to give. */
-function assertCredentials({ service, credentials }: Accessed, project: string, caller: Caller): void {
+function assertCredentials({ service, credentials }: Accessed, project: string, caller: Worker): void {
   const source = baseOf(credentials);
   if (source.kind !== "account") {
     if (!caller.admin) throw new AwsCostError(403, "Only this machine's admin can use its AWS role or its AWS profiles. Choose an access key from Secrets.");
@@ -125,11 +139,17 @@ const credentialsIn = ({ accounts }: AwsCostSettings): Accessed[] => accounts.fl
 const channelsIn = ({ rules, reports }: AwsCostSettings): Channels[] => [...rules, ...reports].map(({ channels }) => channels);
 
 /** Settings may only name what the person who saves them may use. What they had in there before can stay: what is gone by now, such as a key that was deleted, must not keep the rest from being changed. */
-async function assertUsable(settings: AwsCostSettings, before: AwsCostSettings | undefined, project: string, caller: Caller): Promise<void> {
+async function assertUsable(settings: AwsCostSettings, before: AwsCostSettings | undefined, project: string, caller: Worker): Promise<void> {
   const added = <T>(of: (all: AwsCostSettings) => T[]): T[] => of(settings).filter((item) => !before || !of(before).some((known) => isDeepStrictEqual(known, item)));
   added(schedulesIn).forEach(assertRuns);
   for (const credentials of added(credentialsIn)) assertCredentials(credentials, project, caller);
   await assertChannels(added(channelsIn), caller);
+}
+
+/** Whoever has nothing to do with the kill switches does not get to see them either, so what they save says nothing about them: each stays as it is. */
+function withKillsOf(before: AwsCostSettings | undefined, settings: AwsCostSettings): AwsCostSettings {
+  const kills = new Map(before?.accounts.map(({ id, kill }) => [id, kill]));
+  return { ...settings, accounts: withoutKills(settings).accounts.map((account) => ({ ...account, ...(kills.get(account.id) ? { kill: kills.get(account.id) } : {}) })) };
 }
 
 /** An account belongs to one board, with everything that was read of it. */
@@ -138,10 +158,10 @@ function assertOwnAccounts(db: DatabaseSync, { accounts }: AwsCostSettings, proj
 }
 
 /** What the settings page offers to choose from: the access keys and the admin keys in Secrets, with which of them are meant for the project and which are attached to it, and what this machine itself has. */
-async function costOptions(project: string, caller: Caller, timezone: string) {
+async function costOptions(project: string, caller: Worker, timezone: string) {
   const attached = attachedSecretAccounts(project), offered = (accounts: Array<{ id: string; label: string }>) => accounts.filter(({ id }) => isOffered(id, project, caller)).map(({ id, label }) => ({ id, label, ofProject: isSecretAccountMeantForProject(id, project), attached: attached.includes(id) }));
   return { secrets: offered((await listSecretAccounts()).filter((account) => account.provider === "aws" && !account.websiteOrigin)), openAiKeys: offered(openAiAdminAccounts()), machineCredentials: caller.admin, profiles: caller.admin ? await machineProfiles() : [], ntfy: ntfyServers(), telegram: await telegramGroups(caller),
-    defaults: defaultSettings(timezone), account: defaultAccount(timezone), openAiAccount: defaultOpenAiAccount(timezone), policy: ACCESS_POLICY, instantPolicy: INSTANT_POLICY, killPolicy: KILL_POLICY };
+    defaults: defaultSettings(timezone), account: defaultAccount(timezone), openAiAccount: defaultOpenAiAccount(timezone), policy: ACCESS_POLICY, instantPolicy: INSTANT_POLICY, /** Null for someone who may not set a kill switch up. */ killPolicy: caller.kills ? KILL_POLICY : null };
 }
 
 async function tryAccess({ service, credentials }: Accessed, region: string | null, bill: boolean): Promise<AccessResult> {
@@ -149,13 +169,12 @@ async function tryAccess({ service, credentials }: Accessed, region: string | nu
   catch (error) { throw new AwsCostError(400, `These credentials do not work: ${(error as Error).message}`); }
 }
 
-/** Keeps an admin key of OpenAI, once it is known to work. It can do anything to the organization, so it is attached to nothing: conversations do not get it. What somebody at another machine brings belongs to the project. */
-async function saveAdminKey(project: string, { label, key }: Extract<CostCommand, { action: "save-key" }>, caller: Caller): Promise<{ accountId: string }> {
-  if (actingAccount()?.isRemoteLogin) throw new FeatureAccessError(Feature.SECRETS_MANAGE);
+/** Keeps an admin key of OpenAI, once it is known to work. It can do anything to the organization, so it is attached to nothing: conversations do not get it. What a guest brings belongs to the project. */
+async function saveAdminKey(project: string, { label, key }: Extract<CostCommand, { action: "save-key" }>, caller: Worker): Promise<{ accountId: string }> {
   try { await organizationBehind(openAiClient(() => key)); }
   catch (error) { throw new AwsCostError(400, `This key does not work: ${(error as Error).message}`); }
   const known = openAiAdminAccounts().find(({ id }) => isOffered(id, project, caller) && openAiAdminKey(id) === key);
-  return { accountId: known?.id ?? (await saveSecretAccount({ label, provider: "openai", replicate: false, variables: [{ name: "OPENAI_ADMIN_KEY", kind: "value", value: key }], ...(isGuest(caller) ? { projectId: project, attach: false } : {}) })).id };
+  return { accountId: known?.id ?? (await saveSecretAccount({ label, provider: "openai", replicate: false, variables: [{ name: "OPENAI_ADMIN_KEY", kind: "value", value: key }], ...(caller.guest ? { projectId: project, attach: false } : {}) })).id };
 }
 
 function assertRead(db: DatabaseSync, board: Board): void {
@@ -207,17 +226,12 @@ async function onBoard(command: CostCommand, db: DatabaseSync, board: Board, pro
   return { ok: true };
 }
 
-/** Runs a command for someone who may see the project; what they may not do is refused here. */
-export async function runCostCommand(command: CostCommand, caller: Caller): Promise<unknown> {
-  const project = await getProject(command.projectId);
-  if (!project) throw new AwsCostError(404, "Project not found");
-  const db = await awsCostDatabase(), board = getBoard(db, project.id), canChange = caller.write && (!board || caller.admin || board.ownerAccountId === caller.accountId);
-  if (!canChange && !READING.has(command.action)) throw new AwsCostError(403, "Only the person who set up these costs, or this machine's admin, can do that");
+async function carryOut(command: CostCommand, db: DatabaseSync, board: Board | undefined, project: { id: string; name: string }, caller: Worker): Promise<unknown> {
   switch (command.action) {
     case "status": return board ? costStatus(db, board) : null;
     case "board":
       if (command.watching && caller.write) await checkForViewer(project.id);
-      return { canChange, costs: board ? costBoard(db, board, command, canChange) : null };
+      return { canChange: caller.write, costs: board ? costBoard(db, board, command, caller) : null };
     case "options": return costOptions(project.id, caller, command.timezone);
     case "test-access": {
       const asked: Accessed = { service: serviceOf(command), credentials: command.credentials };
@@ -232,13 +246,23 @@ export async function runCostCommand(command: CostCommand, caller: Caller): Prom
       try { return await draftFromWords(project.id, command, { ntfy: ntfyServers(), telegram: await telegramGroups(caller) }); }
       catch (error) { throw new AwsCostError(502, (error as Error).message); }
     case "save": {
-      await assertUsable(command.settings, board && !isAnothers(board, caller) ? board.settings : undefined, project.id, caller);
-      assertOwnAccounts(db, command.settings, project.id);
-      const left = await saveAwsCosts(project.id, ownerFrom(caller, board?.nodeIds), command.settings, command.replaces);
+      const settings = caller.kills ? command.settings : withKillsOf(board?.settings, command.settings);
+      await assertUsable(settings, board && !takesOver(board, caller) ? board.settings : undefined, project.id, caller);
+      assertOwnAccounts(db, settings, project.id);
+      const left = await saveAwsCosts(project.id, ownerFrom(caller, board?.nodeIds), settings, command.replaces);
       if (!left) throw new AwsCostError(409, "These settings were changed somewhere else in the meantime. The page has them now, so make your change again.");
       return { ok: true, left };
     }
   }
   if (!board) throw new AwsCostError(404, "The costs of this project are not followed");
   return onBoard(command, db, board, project, caller);
+}
+
+/** Runs a command for someone who may see the project. */
+export async function runCostCommand(command: CostCommand, caller: Caller): Promise<unknown> {
+  const project = await getProject(command.projectId);
+  if (!project) throw new AwsCostError(404, "Project not found");
+  const db = await awsCostDatabase(), board = getBoard(db, project.id), worker = workerFrom(caller, await ownerOf(project.id, board, caller));
+  assertMay(command, worker);
+  return asPerson(worker.owner, () => carryOut(command, db, board, project, worker));
 }

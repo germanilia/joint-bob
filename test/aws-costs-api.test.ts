@@ -169,7 +169,7 @@ test("saving starts the first check, and an analysis follows it", async () => {
   assert.ok(own.check > check.at && next.analysis > runs.analysis.at && own.billing > Date.now());
   assert.ok(heard.some((message) => message.type === "awsCostsChanged" && message.projectId === project.id), "an open page is told to read again");
   const { projects } = (await api<any>(node, session, "GET", "/aws-costs/projects")).body;
-  assert.deepEqual(projects.map((item: any) => [item.projectId, item.name, item.budget]), [[project.id, project.name, 1500]]);
+  assert.deepEqual(projects.map((item: any) => [item.projectId, item.name, item.nodeId, item.machine, item.budget]), [[project.id, project.name, node.nodeId, node.name, 1500]]);
   const { machines } = (await api<any>(node, session, "GET", `/aws-costs/machines?projectId=${project.id}`)).body;
   assert.deepEqual(machines.map((item: any) => [item.id, item.local, item.costs.account]), [[node.nodeId, true, "111122223333"]]);
 });
@@ -199,7 +199,7 @@ test("something new that runs reaches the ntfy topic, the open page and the list
   assert.deepEqual([notices[0].topic, notices[0].title], ["aws-costs", `${project.name}: ${alert.title}`]);
   assert.ok(notices[0].message.includes(`/?projectId=${encodeURIComponent(project.id)}&awsCosts=alerts`));
   assert.deepEqual(heard.filter((message) => message.type === "awsCostAlert" && message.title.includes("experiment")).map((message) => [message.projectId, message.page]), [[project.id, "alerts"]]);
-  const followed = await api<any>(node, session, "GET", "/aws-costs/projects?everywhere=1"), waiting = followed.body.projects.find(({ projectId }: any) => projectId === project.id).alerts;
+  const followed = await api<any>(node, session, "GET", "/aws-costs/projects"), waiting = followed.body.projects.find(({ projectId }: any) => projectId === project.id).alerts;
   assert.deepEqual(waiting.find(({ id }: any) => id === alert.id), { id: alert.id, title: alert.title, at: alert.sentAt, going: false }, "the left bar of every machine lists it");
   await done({ action: "check", accounts: [] });
   await quiet();
@@ -419,7 +419,7 @@ test("a member uses their own keys only, and sees nothing of another person's pr
   const bea: SignedIn = { cookie: signedIn.headers.get("set-cookie")!.split(";")[0], csrfToken: (await signedIn.json() as SignedIn).csrfToken };
   assert.equal((await fetch(`${node.url}/api/auth/change-password`, { method: "POST", headers: { Cookie: bea.cookie, "x-csrf-token": bea.csrfToken, "Content-Type": "application/json" }, body: JSON.stringify({ currentPassword: created.body.oneTimePassword, newPassword: "a-longer-password-1" }) })).status, 204);
   assert.equal((await ask({ action: "status" }, bea)).status, 404);
-  assert.deepEqual((await api<any>(node, bea, "GET", "/aws-costs/projects")).body, { projects: [] });
+  assert.deepEqual((await api<any>(node, bea, "GET", "/aws-costs/projects")).body, { projects: [], complete: true });
   const folder = path.join(root, "bea");
   await mkdir(folder);
   const own = (await api<any>(node, bea, "POST", "/projects", { name: "Bea's shop", path: folder, type: "bea--personal" })).body.project.id;
@@ -443,7 +443,7 @@ test("costs whose person can no longer open the project say so", async () => {
   const giveTo = (account: string) => db.prepare("UPDATE aws_cost_boards SET owner_account_id=? WHERE project_id=?").run(account, project.id);
   giveTo("someone-who-left");
   await done({ action: "check", accounts: [] });
-  assert.match((await quiet()).accounts[0].check.error, /can no longer open this project\. This machine's admin can save the settings again/);
+  assert.match((await quiet()).accounts[0].check.error, /can no longer open this project\. Somebody who can has to save the settings again/);
   await done({ action: "analyse" });
   assert.match((await quiet()).runs.analysis.error, /can no longer open this project/);
   giveTo(owner);

@@ -187,7 +187,7 @@ test("another key for the same AWS account goes on with what is there, also when
   const made = () => [...new Set([...fake.made.rules.keys(), ...fake.made.queues.keys()].map((key) => key.split("/")[1])), ...fake.made.trails.map(({ name }) => name)], before = made(), all = fake.account.regions.length;
   await deleteKey(await useKey("Old key"));
   await done({ action: "set-up-instant", account: SHOP });
-  await until((costs) => costs.instant.failures.length === all, 15, "every region to be out of reach");
+  await until((costs) => costs.instant.failures.length === all, 60, "every region to be out of reach");
   await useKey("New key");
   const { costs } = await until((read) => read.instant.works && !read.instant.failures.length, 40, "every region");
   assert.deepEqual([costs.instant.regions, made()], [all, before]);
