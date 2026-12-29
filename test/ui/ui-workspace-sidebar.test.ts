@@ -68,6 +68,11 @@ test("the desktop sidebar resizes, collapses, and restores its width", { timeout
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
   assert.ok(await width() < 80, "collapse leaves an icon rail");
   assert.ok(await inbox.isVisible(), "navigation stays available in the rail");
+  assert.ok(await page.evaluate(() => {
+    const toggle = document.querySelector('[data-testid="workspace-sidebar-toggle"]')!.getBoundingClientRect();
+    const mark = document.querySelector('[data-testid="workspace-home-button"]')!.getBoundingClientRect();
+    return toggle.bottom <= mark.top;
+  }), "the rail leads with the expand button, above the mark");
   assert.ok(await resize.isHidden(), "the rail cannot be resized until expanded");
   await toggle.press("Enter");
   assert.equal(await toggle.getAttribute("aria-expanded"), "true");

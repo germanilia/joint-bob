@@ -458,6 +458,8 @@
   body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) :is(.ws-title, .ws-places .ws-place-label, .ws-place-note, .ws-me-copy, .ws-me > svg, .ws-recent) { display: none !important; }
   body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .shell > :is(.ws-recent, .ws-list, #projectsPanel, #chatsPanel) { display: none !important; }
   body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-brand { flex-direction: column; justify-content: center; padding-inline: 0; }
+  /* The rail leads with the way back out of it: the toggle sits above the mark, New and search. */
+  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-sidebar-toggle { order: -1; }
   body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) :is(.ws-place, .ws-me) { justify-content: center; padding: 0; }
   /* Folded, the foot stacks: the person (themes) over the Settings gear, both still one click away. */
   body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-foot { flex-direction: column; }
