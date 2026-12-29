@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.434.0 — 2026-12-29
+
+- **Every alert in the Control panel now says what to do about it, with buttons that get it done.** Below each alert, anomaly and finding stands a line of advice and a button for each step, such as “Find out who it was”, “Lock them out” or “Find what to save”. Press one and Bob begins at once, with everything the page knows about it. Before he changes anything in an account, he tells you what and waits for your yes. The messages that alerts send you begin with the same advice.
+- **“Don't tell me again…” keeps an alert quiet from now on.** It offers what this alert can leave out: this person on other networks, anybody at this address, anything under $20, or the whole alert. Or say it in your own words. What you leave out goes from the list and the left bar at once, and you can undo it.
+- **The list holds only what your alerts would still tell you.** After you change an alert, what it would not tell you any more is gone from the page and the left bar.
+- **No more second alert about “unknown”.** Amazon's record leaves out who it was for some steps of a remote session. Those were told as an act of somebody unknown, on top of the alert about the person.
+- **Every event in the Control panel has a timestamp you can see.** Alerts, changes and what people did show when it happened, to the second, in your own time and then in UTC: 29 Dec, 14:32:15 (12:32:15 UTC). It stands out from the grey details beside it.
+- **An alert shows when the thing happened, not when you were told.** If more than ten minutes lie between the two, it says when you were told as well.
+
 ## 2.433.1 — 2026-12-29
 
 - **Agents can run `git clone`.** The git guard on every machine used to refuse it. Creating branches and worktrees stays refused, inside a clone too.
