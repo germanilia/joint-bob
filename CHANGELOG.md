@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.433.1 — 2026-12-29
+
+- **Agents can run `git clone`.** The git guard on every machine used to refuse it. Creating branches and worktrees stays refused, inside a clone too.
+
 ## 2.433.0 — 2026-12-29
 
 - **AI-DLC has a Designer role.** It is asked about what using the product should feel like, the main screens and flow, and the look.
