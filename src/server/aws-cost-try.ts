@@ -3,17 +3,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
 import type { AlertContent } from "../aws-costs/analysis.js";
-import type { Anomaly } from "../aws-costs/anomalies.js";
 import { isAbout, type AlertRule } from "../aws-costs/config.js";
 import { addDays, DAY_MS, dayStart } from "../aws-costs/days.js";
-import type { ResourceChange } from "../aws-costs/live.js";
-import { findingsOf, tellsOf, type Alert, type RuleInput, type Things } from "../aws-costs/rules.js";
-import { monitorsOf, rateAt, readEntries, readEntry, readLive, readSamples, type AccountEntryKind, type Board, type Monitor, type Sample } from "../aws-costs/store.js";
-import type { Suspicion } from "../aws-costs/suspicions.js";
-import { of, sumSamples, type Of, type SharedRate } from "../aws-costs/together.js";
-import type { TrailEvent } from "../aws-costs/trail.js";
+import { findingsOf, tellsOf, type Alert, type RuleInput } from "../aws-costs/rules.js";
+import { monitorsOf, rateAt, readEntries, readLive, readSamples, type Board, type Monitor, type Sample } from "../aws-costs/store.js";
+import { sumSamples, type SharedRate } from "../aws-costs/together.js";
 import { courseOf, inputFor, lowestIn, ratesSince, type Course } from "./aws-cost-alerts.js";
-import { ALERTS_SHOWN, type CostBoard } from "./aws-cost-view.js";
+import { ALERTS_SHOWN, toldOf, type CostBoard } from "./aws-cost-view.js";
 
 /** Whether one of the raised alerts would still have come; null when too little is known of what it told about. */
 export interface Tried { id: string; comes: boolean | null }
@@ -27,12 +23,6 @@ async function tryOn(raised: Alert[], rules: Array<Pick<AlertRule, "id" | "condi
     await setImmediate();
   }
   return tried;
-}
-
-/** What an alert told of in an account, as it is kept. */
-function keptOf(db: DatabaseSync, account: string, id: string): Things {
-  const one = <T extends object>(kind: AccountEntryKind, key = id): Array<Of<T>> => { const item = readEntry<T>(db, account, kind, key); return item ? of(account, [item]) : []; };
-  return { names: {}, anomalies: one<Anomaly>("anomaly"), changes: one<ResourceChange>("change"), events: one<TrailEvent>("event"), suspicions: one<Suspicion>("suspicion", id.slice(0, id.lastIndexOf("|"))) };
 }
 
 const asLive = ({ at, hourly, services }: Sample): SharedRate => ({ at, hourly, resources: [], usage: [], services: Object.entries(services).map(([service, cost]) => ({ service, hourly: cost, running: cost, metered: 0, steady: 0 })) });
@@ -52,7 +42,7 @@ const EXACT_MS = 2 * DAY_MS;
 export async function tryAlert(db: DatabaseSync, board: Board, id: string, changed: AlertContent, now = Date.now()): Promise<Tried[]> {
   const rule = { id, condition: changed.condition }, monitors = monitorsOf(db, board).filter((monitor) => readLive(db, monitor.id) && isAbout(changed, monitor.id)), input = monitors.length ? inputFor(db, board, monitors, {}, now) : null;
   /** A jump that never cost enough to be unusual was not kept (store.ts recountJumps). */
-  const inAccount = ({ account = "", subject }: Alert): boolean | null => subject.startsWith(`${account}/live|`) ? false : tellsOf(changed, { subject }, keptOf(db, account, subject.slice(account.length + 1)));
+  const inAccount = ({ account = "", subject }: Alert): boolean | null => subject.startsWith(`${account}/live|`) ? false : tellsOf(changed, { subject }, toldOf(db, changed.condition, account, subject));
   /** About what the accounts cost. That it comes is certain; that it does not, only where all it was about is known. */
   function ofCosts(alert: Alert): boolean | null {
     if (!input) return false;

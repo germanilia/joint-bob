@@ -1,9 +1,10 @@
 // Alerts about a project's AWS costs: the ones a person set up, with an editor for each kind of condition, and the ones that
 // were raised.
+import { SUSPICIONS } from "./aws-costs-advice.js";
 import { askablePanel, itemTools, rulesFacts, ruleSubject } from "./aws-costs-bob.js";
 import { EVENTS, isKnownEvent } from "./aws-costs-events.js";
 import { accountsField, channelsField, checklist, createEditList, FROM_ZERO, listIn, MONEY, needed, numberIn, tick, ticked, wholeTo, wordsBox } from "./aws-costs-fields.js";
-import { el, nothing, ruleLines, ruleWords, SUSPICIONS } from "./aws-costs-format.js";
+import { el, nothing, ruleLines, ruleWords } from "./aws-costs-format.js";
 import { alertItem, alertsFacts } from "./aws-costs-panels.js";
 import { createEvents } from "./aws-costs-tune.js";
 import { field, input, select, switchRow, textarea } from "./automation-trigger.js";

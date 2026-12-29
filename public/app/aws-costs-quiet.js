@@ -1,0 +1,99 @@
+// The choices behind “Don't tell me again…” on the Control panel: what an alert can leave out from now on of what it told
+// about, each in plain words with how it changes the alert. Anything else the person says in their own words, in the same box
+// (aws-costs-tune.js).
+import { dollars } from "./aws-cost-charts.js";
+import { kindOf, SUSPICIONS } from "./aws-costs-advice.js";
+
+// ---- how an alert changes ----
+
+/** It also leaves out whatever has all of these words (src/aws-costs/rules.ts leavesOut). */
+const without = (words) => (rule) => ({ ...rule, condition: { ...rule.condition, except: [...new Set([...(rule.condition.except ?? []), words])] } });
+/** It waits for another amount. */
+const upFrom = (key, usd) => (rule) => ({ ...rule, condition: { ...rule.condition, [key]: usd } });
+/** It has nothing to do with a kind of suspicion any more. Without any kind it would be about all of them, so it is off then. */
+function withoutKind(kind) {
+  return (rule) => {
+    const { kinds } = rule.condition, others = (kinds.length ? kinds : Object.keys(SUSPICIONS)).filter((other) => other !== kind);
+    return others.length ? { ...rule, condition: { ...rule.condition, kinds: others } } : { ...rule, enabled: false };
+  };
+}
+const switchedOff = ({ name }) => ["anything: switch this alert off", (rule) => ({ ...rule, enabled: false }), `The alert “${name}” is switched off.`];
+
+// ---- what looked suspicious ----
+
+/** What somebody does of each kind. */
+const DOES = {
+  address: (who) => `${who} on other networks`, secrets: (who) => `secrets that ${who} reads`, gpu: (who) => `GPU machines that ${who} starts`, identity: (who) => `users, keys and rights that ${who} adds`, public: (who) => `what ${who} opens to the internet`,
+  protection: (who) => `protection that ${who} switches off`, database: (who) => `what ${who} does with databases`, signin: (who) => `sign-ins of ${who}`, refused: (who) => `what AWS refuses ${who}`, new: (who) => `services and regions that ${who} starts to use`,
+};
+/** The words that every alert of a kind has. A host with an earlier version knows no others than these of a kind that has them in its titles, and none of the kinds' names. */
+const WORDS = { ...SUSPICIONS, address: "unknown address", secrets: "secret", gpu: "GPU machine", refused: "refused requests" };
+/** What is told without anybody who did it: where its name stands in the title and the text, how that is said, and the words that nothing else has. */
+const NAMED = {
+  usage: [/^(.+): \d+ times the use of /, (service) => `how much ${service} is used`, "times the use"],
+  database: [/^The database (\S+) is used/, (name) => `how much ${name} is used`, "used far more"],
+  gpu: [/^A GPU machine runs: ([^,]+)/, (name) => `the GPU machine ${name}`, "GPU machine"],
+  guardduty: [/\(([^()]+)\)$/, (type) => `findings such as ${type}`, ""],
+};
+
+/** Whoever CloudTrail does not name (src/aws-costs/trail.ts NAMELESS). */
+const NAMELESS = "unknown";
+/** Of a role that a machine took, the title has the role alone: its sessions have other names every time. */
+const nameIn = (title, actor) => [actor, actor.split(" / ")[0]].find((name) => name && name !== NAMELESS && title.includes(name));
+
+function ofSuspicion({ kind, title, text, actor, from }) {
+  const who = nameIn(title, actor), [pattern, says, words] = NAMED[kind] ?? [], name = pattern?.exec(`${title}\n${text}`)?.[1];
+  return [
+    who && DOES[kind] && [DOES[kind](who), without(`${who} ${WORDS[kind]}`)],
+    name && [says(name), without(`${name} ${words}`.trim())],
+    from && kind === "address" && [`anybody at ${from}`, without(`${WORDS.address} ${from}`)],
+    from && kind === "signin" && !who && [`sign-ins from ${from}`, without(`${from} ${WORDS.signin}`)],
+    who && [`anything ${who} does`, without(who)],
+    [`anything under “${SUSPICIONS[kind]}”`, withoutKind(kind)],
+  ];
+}
+
+// ---- costs, resources and events ----
+
+const ofAnomaly = ({ service, region }) => [[service || region, without(service || region)]];
+const ofChange = ({ resource: { name }, actor }) => [[name, without(name)], actor && [`anything ${actor} starts`, without(actor)]];
+/** What somebody did is told as "dana: CreateRole". */
+const ofEvent = ({ title }) => { const [actor, name] = title.split(": "); return [[`${name} by ${actor}`, without(`${actor} ${name}`)], [`${name} by anybody`, without(name)], [`anything ${actor} does`, without(actor)]]; };
+
+/** The amounts in what an alert says, where they stand as "$1,234.50". */
+const amountsIn = (words) => [...words.matchAll(/\$([\d,.]*\d)/g)].map(([, amount]) => Number(amount.replaceAll(",", "")));
+/** For each kind of alert the amount it waits for, what is less than another one, and how much it told of. An alert about what everything costs has that only in its words (src/aws-costs/rules.ts). */
+const LESS = {
+  anomaly: ["minUsd", (usd) => `anything under ${usd}`, (thing) => thing?.impact],
+  resource: ["minUsdPerHour", (usd) => `anything under ${usd} an hour`, (thing) => thing && thing.after - thing.before],
+  spend: ["usd", (usd) => `anything under ${usd}`, (thing, { title }) => amountsIn(title)[0]],
+  rate: ["usdPerHour", (usd) => `anything under ${usd} an hour`, (thing, { title }) => amountsIn(title)[0]],
+  spike: ["usdPerHour", (usd) => `jumps of less than ${usd} an hour`, (thing, { text }) => amountsIn(text)[0]],
+  increase: ["minUsd", (usd) => `days that cost less than ${usd} more`, (thing, { text }) => { const [cost, usual] = amountsIn(text); return cost - usual; }],
+};
+/** The next round amount, as in $1, $2, $5, $10, $20. */
+function roundAbove(usd) {
+  const size = 10 ** Math.floor(Math.log10(usd));
+  return [1, 2, 5, 10].map((times) => times * size).find((amount) => amount > usd);
+}
+/** Whatever costs no more than what the alert told of, up to a round amount. What that cost is not always known. */
+function ofAmount(kind, thing, alert) {
+  const [key, says, costOf] = LESS[kind] ?? [], usd = costOf?.(thing, alert);
+  return usd > 0 && [says(dollars(roundAbove(usd))), upFrom(key, roundAbove(usd))];
+}
+
+// ---- all of it ----
+
+/** What an alert told about can be gone from the page by now. Of what looked suspicious its kind is still known then. */
+const OF = {
+  suspicion: (thing, alert) => ofSuspicion(thing ?? { kind: kindOf(alert, "suspicion"), title: "", text: "", actor: "", from: "" }),
+  anomaly: (thing) => thing ? ofAnomaly(thing) : [], resource: (thing) => thing ? ofChange(thing) : [], event: (thing, alert) => ofEvent(alert),
+};
+/**
+ * What `rule` can leave out, as `[words, change(rule), done]`: `alert` is what it told, when that is known, and `thing` what it
+ * told about, when that is still on the page. `done` is what is said afterwards, where that is not made from the words.
+ */
+export function quietings(rule, thing, alert) {
+  const { kind } = rule.condition;
+  return [...(OF[kind]?.(thing, alert) ?? []), ofAmount(kind, thing, alert), kind !== "suspicion" && switchedOff(rule)].filter(Boolean);
+}

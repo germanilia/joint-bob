@@ -223,6 +223,31 @@ test("a reading leaves alone what the person is in the middle of", async () => {
   assert.equal(await service.evaluate((button) => button === document.activeElement), true, "the keyboard is where it was");
 });
 
+test("when something happened is told to the second, in the reader's own time and in UTC, and when they were told if that was later", async () => {
+  // Half an hour after midnight in Jerusalem, which is the day before in UTC; and noon.
+  const midnight = Date.parse("2026-03-01T22:30:05Z"), noon = midnight + 12 * 3_600_000, last = noon + 90_000;
+  const alert = (title: string, times: object) => ({ id: title, ruleId: "", rule: "Suspicious", subject: title, title, text: "", at: midnight, sentAt: midnight, resolvedAt: midnight, deliveries: [], ...times });
+  await answer({ action: "board" }, async (route) => {
+    const response = await route.fetch(), body = await response.json(), account = body.costs.settings.accounts[0].id;
+    body.costs.alerts = [alert("At once", { happenedAt: midnight, at: midnight + 15_000 }), alert("Later", { happenedAt: midnight, at: midnight + 2 * 3_600_000 }), alert("Goes on", { resolvedAt: null })];
+    body.costs.suspicions = [{ id: "address", account, kind: "address", severity: "low", title: "Dana works from elsewhere", text: "", explanation: null, actor: "dana", at: noon, last, day: null, from: "", region: "", service: "", count: 2, events: [{ at: noon, text: "StartSession" }, { at: last, text: "GetSecretValue" }] }];
+    await route.fulfill({ response, json: body });
+  });
+  /** Safari puts an “at” where Chrome has a comma, and both have narrow spaces. */
+  const words = async (list: string, parts: string) => (await at(list).locator(parts).allInnerTexts()).map((text) => text.replace(/\s/g, " ").replaceAll(" at ", ", "));
+  await open(first, "alerts");
+  await at("aws-alerts").getByText("Goes on").waitFor();
+  assert.deepEqual(await words("aws-alerts", "small"), [
+    "Mar 2, 12:30:05 AM (Mar 1, 10:30:05 PM UTC) · told 15 s after it happened · Suspicious",
+    "Mar 2, 12:30:05 AM (Mar 1, 10:30:05 PM UTC) · told on Mar 2, 02:30 AM · Suspicious",
+    "since Mar 2, 12:30:05 AM (Mar 1, 10:30:05 PM UTC) · Suspicious",
+  ]);
+  await openTab(page, "anomalies");
+  const strange = at("aws-found").getByRole("listitem").filter({ has: page.locator("strong", { hasText: "Dana works from elsewhere" }) });
+  await strange.getByText("2 events").click();
+  assert.deepEqual((await words("aws-found", "time")).slice(-3), ["Mar 2, 12:30:05 PM – 12:31:35 PM (10:30:05 AM – 10:31:35 AM UTC)", "Mar 2, 12:30:05 PM (10:30:05 AM UTC)", "Mar 2, 12:31:35 PM (10:31:35 AM UTC)"]);
+});
+
 test("a sentence that is not true any more is written anew", async () => {
   assert.deepEqual(await page.evaluate(async () => {
     const { refill } = await import("/app/aws-costs-format.js"), line = document.createElement("p");

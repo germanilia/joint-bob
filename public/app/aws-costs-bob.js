@@ -1,9 +1,12 @@
 // What stands beside everything on the Control panel. Bob's button opens his chat about that very thing, with what the page knows
 // about it and the keys that reach it. The pencil changes the alert behind it (aws-costs-tune.js), or what the AI goes by, in the
-// person's own words.
+// person's own words. Below what somebody is told about is what to do about it, with a button for each step.
+import { adviceOn, kindOf } from "./aws-costs-advice.js";
 import { askBobAbout } from "./bob-subject.js";
 import { anomalyWords, channelWords, conditionWords, drawn, el, SERVICE_NAMES, serviceOf } from "./aws-costs-format.js";
 import { openProjectCosts } from "./aws-costs-open.js";
+import { quietings } from "./aws-costs-quiet.js";
+import { makeButton } from "./relay-ui.js";
 import { toast } from "./shell.js";
 
 // ---- what tells about something, and can be changed ----
@@ -18,10 +21,10 @@ const newAlert = (kind, issue) => ({ label: "a new alert", hint: "Add an alert f
 /** What the AI is asked to pay attention to; `finding` is what it said, when it is about that. */
 export const analysisWords = (finding = "") => ({ label: "what the AI pays attention to", hint: finding ? "Tell the AI what to make of this" : "Edit what the AI pays attention to", tab: "settings", place: { analysis: finding } });
 
-/** The alert that tells about something in an account: the one that covers it, else the first of that kind, else one that is still to be made. */
+/** The alert that tells about something in an account: the one that covers it, else the first of that kind, else one that is still to be made. `tells` is whether it does. */
 function alertBehind({ settings: { rules } }, kind, account, covers, issue) {
   const those = rules.filter(({ condition }) => condition.kind === kind), covering = those.find(({ enabled, accounts, condition }) => enabled && (!accounts.length || accounts.includes(account)) && covers(condition)), rule = covering ?? those[0];
-  return rule ? alertNamed(rule, issue) : newAlert(kind, issue);
+  return rule ? { ...alertNamed(rule, issue), tells: rule === covering } : newAlert(kind, issue);
 }
 
 const SEVERITIES = ["low", "medium", "high"];
@@ -31,28 +34,39 @@ const SEVERITIES = ["low", "medium", "high"];
 const NAME_LENGTH = 160;
 export const named = (what, name) => `the ${what} “${name.length > NAME_LENGTH ? `${name.slice(0, NAME_LENGTH)}…` : name}”`;
 
-export const anomalySubject = (costs, anomaly) => ({
-  title: named("anomaly", anomalyWords(anomaly)), dismiss: { what: "anomaly", account: anomaly.account, id: anomaly.id, title: anomalyWords(anomaly) }, accounts: [anomaly.account], about: () => anomaly,
-  tune: alertBehind(costs, "anomaly", anomaly.account, ({ minUsd }) => anomaly.impact >= minUsd, issueOf(anomalyWords(anomaly), anomaly.region && `In ${anomaly.region}`, ...anomaly.causes, anomaly.explanation)),
-});
+/** What the server knows a thing by when it is put away. */
+const itemOf = (what, title, { account = null, id }) => ({ what, account, id, title });
+/** Whether an alert told about a thing in an account. How bad that was then follows its id (src/aws-costs/rules.ts). */
+const toldAbout = ({ subject }, { account, id }) => `${subject}|`.startsWith(`${account}/${id}|`);
+
+/** What of a thing the alert `tune` can leave out, and what is put away with it: the thing itself, and the newest alert about it. */
+function quietAbout({ settings: { rules }, alerts }, tune, thing, item) {
+  const told = alerts.find((alert) => toldAbout(alert, thing));
+  return tune.tells ? { quiet: quietings(rules.find(({ id }) => id === tune.place.rule), thing), told, away: [item, ...(told ? [itemOf("alert", told.title, told)] : [])] } : {};
+}
+
+export const anomalySubject = (costs, anomaly) => {
+  const { account, impact, region, causes, explanation, to } = anomaly, title = anomalyWords(anomaly), dismiss = itemOf("anomaly", title, anomaly);
+  const tune = alertBehind(costs, "anomaly", account, ({ minUsd }) => impact >= minUsd, issueOf(title, region && `In ${region}`, ...causes, explanation));
+  return { title: named("anomaly", title), dismiss, accounts: [account], about: () => anomaly, tune, ...adviceOn(to === null ? "anomaly" : "over", title), ...quietAbout(costs, tune, anomaly, dismiss) };
+};
 
 export const suspicionSubject = (costs, suspicion) => {
-  const { account, kind, severity, title, text, actor, from, region, service } = suspicion;
-  return {
-    title: named("suspicion", title), dismiss: { what: "suspicion", account, id: suspicion.id, title }, accounts: [account], about: () => suspicion,
-    tune: alertBehind(costs, "suspicion", account, ({ severity: least, kinds }) => SEVERITIES.indexOf(severity) >= SEVERITIES.indexOf(least) && (!kinds.length || kinds.includes(kind)), issueOf(title, text, actor && `By ${actor}`, from && `From ${from}`, region && `In ${region}`, service)),
-  };
+  const { account, kind, severity, title, text, actor, from, region, service } = suspicion, dismiss = itemOf("suspicion", title, suspicion);
+  const tune = alertBehind(costs, "suspicion", account, ({ severity: least, kinds }) => SEVERITIES.indexOf(severity) >= SEVERITIES.indexOf(least) && (!kinds.length || kinds.includes(kind)), issueOf(title, text, actor && `By ${actor}`, from && `From ${from}`, region && `In ${region}`, service));
+  return { title: named("suspicion", title), dismiss, accounts: [account], about: () => suspicion, tune, ...adviceOn(kind, `${title}\n${text}`), ...quietAbout(costs, tune, suspicion, dismiss) };
 };
 
 /** An alert as it is set up, the way Bob reads it. */
 const definition = ({ name, enabled, condition, channels, repeatHours }) => ({ name, enabled, waits_for: conditionWords(condition), condition, ...(channels ? { tells: channelWords(channels) } : {}), repeatHours });
 
 export const alertSubject = ({ settings: { rules }, anomalies, suspicions, changes }, alert) => {
-  const rule = rules.find(({ id }) => id === alert.ruleId);
+  const { title, text, account } = alert, rule = rules.find(({ id }) => id === alert.ruleId), dismiss = itemOf("alert", title, alert);
+  // What it is about can be on the page too, with more about it.
+  const [what, thing] = [["anomaly", anomalies], ["suspicion", suspicions], ["change", changes]].map(([kind, things]) => [kind, things.find((item) => toldAbout(alert, item))]).find(([, found]) => found) ?? [];
   return {
-    title: named("alert", alert.title), dismiss: { what: "alert", account: alert.account ?? null, id: alert.id, title: alert.title }, accounts: alert.account ? [alert.account] : [], tune: rule && alertNamed(rule, issueOf(alert.title, alert.text)),
-    // What it is about can be on the page too, with more about it.
-    about: () => ({ ...alert, ...(rule ? {} : { alert_behind_it: "deleted" }), what_it_is_about: [...anomalies, ...suspicions, ...changes].find(({ id, account }) => alert.subject.startsWith(`${account}/${id}`)) }),
+    title: named("alert", title), dismiss, accounts: account ? [account] : [], tune: rule && alertNamed(rule, issueOf(title, text)), about: () => ({ ...alert, ...(rule ? {} : { alert_behind_it: "deleted" }), what_it_is_about: thing }), thing,
+    ...adviceOn(kindOf(alert, rule?.condition.kind), `${title}\n${text}`), ...(rule?.enabled ? { quiet: quietings(rule, thing, alert), told: alert, away: [dismiss, ...(thing ? [itemOf(what, title, thing)] : [])] } : {}),
   };
 };
 
@@ -121,14 +135,14 @@ window.addEventListener("bob-room-changes", () => {
   setTimeout(() => laidOut.disconnect(), 300);
 });
 
-/** Without anything that tells about an item, words can still make a new alert. */
-function askBob(ctx, { title, about, accounts, tune = newAlert("spend", title) }, button) {
+/** Without anything that tells about an item, words can still make a new alert. With an `order` Bob begins at once. */
+function askBob(ctx, { title, about, accounts, tune = newAlert("spend", title) }, button, order) {
   pressed = button;
   const costs = ctx.costs(), project = ctx.project(), concerned = costs.settings.accounts.filter(({ id }) => (accounts.length ? accounts : costs.picked).includes(id));
   askBobAbout({
     title, projectId: project.id, open: () => void openProjectCosts(project.id), secretAccountIds: [...new Set(concerned.flatMap(({ credentials }) => credentials ? keysIn(credentials) : []))],
     data: written(costs, { units: UNITS, what_they_look_at: about(), ...behind(costs, tune), accounts: concerned.map((account) => accountFacts(costs, account, ctx.machine().name)), ...boardFacts(costs) }),
-    tune: ctx.canChange() ? { label: tune.label, run: (words) => openProjectCosts(project.id, tune.tab, { ...tune.place, words }) } : null,
+    tune: ctx.canChange() ? { label: tune.label, run: (words) => openProjectCosts(project.id, tune.tab, { ...tune.place, words }) } : null, order,
   });
 }
 
@@ -149,6 +163,15 @@ async function dismiss(ctx, item, button) {
 }
 /** `dismiss` is what the server knows the item by: `what` it is, the `account` it is in or null, its `id` and its `title`. */
 const dismissButton = (ctx, item) => item && ctx.canChange() && iconButton("aws-dismiss", `Dismiss “${item.title}”`, drawn('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>'), ({ currentTarget }) => void dismiss(ctx, item, currentTarget));
+
+/** What to do about an item, and the buttons for it. With each step Bob begins at once; before he changes anything in an account, he says what and waits for a yes. */
+export function nextSteps(ctx, item) {
+  const { advice, steps, quiet = [] } = item, isTold = quiet.length > 0 && ctx.canChange();
+  return [
+    advice && el("p", { className: "aws-advice" }, el("b", {}, "What to do: "), advice),
+    el("div", { className: "aws-actions" }, steps.map(({ label, order }) => makeButton(label, "aws-step", ({ currentTarget }) => askBob(ctx, item, currentTarget, order))), isTold && makeButton("Don't tell me again…", "aws-quiet", () => ctx.tune(item, true), "aws-link")),
+  ];
+}
 
 /** Beside an item. */
 export const itemTools = (ctx, item) => el("div", { className: "aws-item-tools" }, tuneButton(ctx, item), iconButton("aws-ask-bob", `Ask Bob about ${item.title}`, hat(), ({ currentTarget }) => askBob(ctx, item, currentTarget)), dismissButton(ctx, item.dismiss));

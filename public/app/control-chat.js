@@ -654,8 +654,8 @@ const ofKind = (list, kind) => list.filter((attachment) => attachment.kind === k
 /** Bob's answers about an item of a page, by their id, with that item: a reply to one is about it too. */
 const answeredAbout = new Map();
 
-/** Resolves with what Bob answered, for the voice conversation to say; empty when it failed. `about` is the item of a page the person asks about (bob-subject.js), or null. */
-async function send(text, sent, answerOnly, spoken = false, about = answerOnly ? null : bobSubject()) {
+/** Resolves with what Bob answered, for the voice conversation to say; empty when it failed. `about` is the item of a page the person asks about (bob-subject.js), or null, and `ordered` says that a button beside it wrote the message. */
+async function send(text, sent, answerOnly, spoken = false, about = answerOnly ? null : bobSubject(), ordered = false) {
   const projectId = about?.projectId ?? (elements.controlChatProject.value || undefined);
   elements.controlChatSend.disabled = true;
   document.body.classList.add("bob-answering"); // he stays in view when his answer opens another page (bob-page.js)
@@ -665,10 +665,10 @@ async function send(text, sent, answerOnly, spoken = false, about = answerOnly ?
   renderMessages();
   const files = sent.length ? { images: ofKind(sent, "image"), files: ofKind(sent, "file") } : {};
   try {
-    const quick = !answerOnly && !sent.length ? await quickAnswer(text) : null;
+    const quick = !answerOnly && !ordered && !sent.length ? await quickAnswer(text) : null;
     if (quick !== null) return quick;
     // The display settings go along, so Bob's display agent can change them in this page.
-    const result = await api("/api/control-center/bob/message", { method: "POST", body: JSON.stringify({ message: text, ...files, appearance: appearanceContext(), screen: currentScreen().text, ...(projectId ? { projectId } : {}), ...(answerOnly ? { answerOnly: true } : {}), ...(spoken ? { spoken: true } : {}), ...(about ? { about: { title: about.title, data: about.data, secretAccountIds: about.secretAccountIds, tune: about.tune ? about.tune.label : null } } : {}) }) });
+    const result = await api("/api/control-center/bob/message", { method: "POST", body: JSON.stringify({ message: text, ...files, appearance: appearanceContext(), screen: currentScreen().text, ...(projectId ? { projectId } : {}), ...(answerOnly ? { answerOnly: true } : {}), ...(spoken ? { spoken: true } : {}), ...(about ? { about: { title: about.title, data: about.data, secretAccountIds: about.secretAccountIds, tune: about.tune ? about.tune.label : null, ...(ordered ? { work: true } : {}) } } : {}) }) });
     if (about) answeredAbout.set(result.reply.id, about);
     if (result.appearance) applyAppearance(result.appearance);
     // The timeline may already hold the person's message: it was read again while Bob worked.
@@ -896,6 +896,8 @@ window.addEventListener("project-selected", followProject);
 window.addEventListener("aws-costs-page", ({ detail }) => { pageProject = detail; followProject(); });
 // An item of a page belongs to a project, whichever one the chat was about.
 window.addEventListener("bob-subject-chosen", ({ detail }) => switchChatProject(detail.projectId));
+// What a button beside an item says is to be done. What the person says about it afterwards can be anything again.
+window.addEventListener("bob-order", ({ detail: { order, about } }) => void send(order, [], false, false, about, true));
 elements.controlChatClear?.addEventListener("click", () => {
   void (async () => {
     const projectId = elements.controlChatProject.value || null;

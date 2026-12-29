@@ -4,7 +4,7 @@
 import { isIP } from "node:net";
 import { isAwsAddress } from "./aws-addresses.js";
 import { DAY_MS } from "./days.js";
-import type { TrailEvent, TrailRecord } from "./trail.js";
+import { NAMELESS, type TrailEvent, type TrailRecord } from "./trail.js";
 
 /** When something was seen, for the first and for the last time. */
 export type Seen = Record<string, [first: number, last: number]>;
@@ -49,7 +49,7 @@ export const byHand = (record: TrailRecord): boolean => isPerson(record) && isIP
 export const byAws = ({ identity, event }: TrailRecord): boolean => identity === "AWSService" || identity === "" || event.actor.startsWith("AWSServiceRoleFor");
 
 /** What AWS lets anybody ask without credentials, such as the sign-in of an app's users with Amazon Cognito. It does not tell who works in the account. */
-export const byNobody = ({ identity, event }: TrailRecord): boolean => identity === "Unknown" && event.actor === "unknown";
+export const byNobody = ({ identity, event }: TrailRecord): boolean => identity === "Unknown" && event.actor === NAMELESS;
 
 const PRIVATE = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|f[cd]|fe80:|::1$)/i;
 

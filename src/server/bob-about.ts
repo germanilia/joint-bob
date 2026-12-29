@@ -14,6 +14,8 @@ export const aboutSchema = z.object({
   secretAccountIds: z.array(z.string().uuid()).max(20),
   /** What of it the page can change as the person says, in words; null for nothing. */
   tune: z.string().trim().min(1).max(200).nullable(),
+  /** The message is what a button of the page has done about it, so nobody has to find out what the person wants. */
+  work: z.literal(true).optional(),
 }).strict();
 export type BobAbout = z.infer<typeof aboutSchema>;
 

@@ -1,8 +1,9 @@
 // Sends an alert or a report about a project's AWS costs to the channels Joint Bob already has. A channel that fails
 // does not keep the others from being tried, and how each one took it is kept with what was sent.
 import { z } from "zod";
+import { adviceOn, kindOf } from "../../public/app/aws-costs-advice.js";
 import { userIdForAccount } from "../auth.js";
-import type { Channels } from "../aws-costs/config.js";
+import type { AlertRule, Channels } from "../aws-costs/config.js";
 import type { Alert } from "../aws-costs/rules.js";
 import type { Owner } from "../aws-costs/store.js";
 import { getClusterNode } from "../cluster.js";
@@ -95,10 +96,10 @@ export async function deliverCostMessage(to: Addressee, channels: Channels, mess
 
 const LISTED = 10;
 
-/** One message for everything a rule found in one check, however much that was. */
-export function alertMessage(project: string, alerts: Alert[]): CostMessage {
+/** One message for everything a rule found in one check, however much that was. What to do comes first, because a phone shows only the beginning. */
+export function alertMessage(project: string, { condition }: Pick<AlertRule, "condition">, alerts: Alert[]): CostMessage {
   const [first] = alerts, page = "alerts";
-  if (alerts.length === 1) return { title: `${project}: ${first.title}`, text: first.text, page };
+  if (alerts.length === 1) return { title: `${project}: ${first.title}`, text: `${adviceOn(kindOf(first, condition.kind), `${first.title}\n${first.text}`).advice}\n\n${first.text}`, page };
   const more = alerts.length - LISTED;
   return { title: `${project}: ${first.rule} (${alerts.length})`, text: [...alerts.slice(0, LISTED).map((alert) => `• ${alert.title}`), ...(more > 0 ? [`and ${more} more`] : [])].join("\n"), page };
 }

@@ -3,7 +3,7 @@
 // account does the work (src/server/aws-cost-kill.ts), and goes on when nobody looks.
 import { accessFields, policyPart } from "./aws-costs-access.js";
 import { grid, hint } from "./aws-costs-fields.js";
-import { count, el, moment, refill, serviceOf, stateIcon, whyNot } from "./aws-costs-format.js";
+import { count, el, refill, serviceOf, stateIcon, timestamp, whyNot } from "./aws-costs-format.js";
 import { field, input, switchRow, textarea } from "./automation-trigger.js";
 import { makeButton } from "./relay-ui.js";
 
@@ -81,7 +81,7 @@ function previewParts({ preview, problem }, { last }, words) {
   return [
     missing.length > 0 && line("critical", `What it gets in with may not do all of this, so something will be left: ${missing.join(", ")}`), strangers.length > 0 && line("warning", `On the list of those that stay, but found nowhere: ${strangers.join(", ")}`),
     el("h3", {}, goes.length ? `${act} ${count(goes.length, one)}` : `There is no ${one} to ${act.toLowerCase()}`), goes.length > 0 && targetsIn(goes), stays.length > 0 && el("details", { className: "aws-policy" }, el("summary", { testid: "aws-kill-stays" }, `${count(stays.length, one)} ${stays.length === 1 ? "stays" : "stay"}`), targetsIn(stays)),
-    el("p", { className: "aws-note" }, besides), last && el("p", { className: "aws-note" }, `Used last on ${moment(last.at)}: ${howMany(last, words)}.`),
+    el("p", { className: "aws-note" }, besides), last && el("p", { className: "aws-note" }, `Used last on ${timestamp(last.at)}: ${howMany(last, words)}.`),
   ].filter(Boolean);
 }
 

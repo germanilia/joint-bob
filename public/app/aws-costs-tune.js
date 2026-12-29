@@ -1,5 +1,6 @@
-// The pencil beside something on the Control panel changes the alert behind it in a box right below it. The person says in their
-// own words what should change, and sees before it is saved which of the alerts that it raised would still have come.
+// The pencil beside something on the Control panel changes the alert behind it in a box right below it. What the person does not
+// want to be told again is left out with one press. Anything else they say in their own words, and see before it is saved which of
+// the alerts that it raised would still have come.
 import { wordsBox } from "./aws-costs-fields.js";
 import { count, createPager, el, refill, ruleWords } from "./aws-costs-format.js";
 import { makeButton } from "./relay-ui.js";
@@ -18,13 +19,45 @@ function effectWords(verdicts) {
   return [effect && `With this change, ${effect}.`, lost > 0 && `${count(lost, "alert")} cannot be tried: too little is known of what ${lost === 1 ? "it" : "they"} told about.`].filter(Boolean).join(" ");
 }
 
+// ---- what somebody does not want to be told again ----
+
+const UNDO_MS = 15_000;
+
+/** Has the alert leave something out from now on, and puts away what it told about it. `change(rule)` is how the alert is then, and `done` what is said about it. Answers whether that worked. */
+async function leaveOut(ctx, { told, away, tune: { place: { rule: id } } }, change, done) {
+  const saveAs = (edit) => ctx.save(({ rules }) => ({ rules: rules.map((rule) => rule.id === id ? edit(rule) : rule) })), putAway = (dismissed) => Promise.all(away.map((item) => ctx.ask("dismiss", { item, dismissed })));
+  const before = ctx.costs().settings.rules.find((rule) => rule.id === id), { id: same, ...changed } = change(before);
+  // A host with an earlier version does not know what the kinds of suspicion are called, and would go on telling.
+  if (told && before.condition.kind === "suspicion") {
+    const tried = await ctx.ask("try-alert", { id, rule: changed });
+    if (!tried) return false;
+    if (tried.some((one) => one.id === told.id && one.comes)) { toast(`${ctx.machine().name} has an earlier version of Joint Bob, which cannot leave this out. Update it first.`, 8000, "warning"); return false; }
+  }
+  if (!await saveAs(change)) return false;
+  await putAway(true);
+  toast(done, UNDO_MS, "info", { key: `aws-quiet-${id}`, label: "Undo", async run() { if (await saveAs(() => before)) await putAway(false); } });
+  return true;
+}
+
+/** What the alert can leave out with one press; nothing when there is nothing to choose from. */
+function choicesOf(ctx, item, close) {
+  const choices = item.quiet.map(([words, change, done = `You will not be told about ${words} any more.`]) => makeButton(words, "aws-quiet-choice", async () => {
+    const wait = (isWaiting) => { for (const choice of choices) choice.disabled = isWaiting; };
+    wait(true);
+    if (await leaveOut(ctx, item, change, done)) close(); else wait(false);
+  }));
+  return choices.length ? el("div", { className: "aws-quiet", testid: "aws-quiet-choices" }, el("strong", {}, "Don't tell me again about"), el("div", { className: "aws-actions" }, choices)) : null;
+}
+
+// ---- the box ----
+
 /**
- * The box for the alert `place.rule`: what it says now, the person's words, what it says after them, and what that would have
- * made of the alerts it raised, which `verdicts()` has by their ids. `again()` draws the list around the box when they
- * changed, and `close()` takes the box away.
+ * The box for the alert behind `item`: what it says now, what it can leave out, the person's words, what it says after them, and
+ * what that would have made of the alerts it raised, which `verdicts()` has by their ids. `again()` draws the list around the box
+ * when they changed, and `close()` takes the box away.
  */
-function createBox(ctx, place, { again, close }) {
-  const { id, ...now } = ctx.costs().settings.rules.find((rule) => rule.id === place.rule);
+function createBox(ctx, item, { again, close }) {
+  const { quiet = [], tune: { place } } = item, { id, ...now } = ctx.costs().settings.rules.find((rule) => rule.id === place.rule), choices = choicesOf(ctx, { ...item, quiet }, close);
   const effect = el("p", { testid: "aws-tune-effect", attrs: { role: "status" } }), problem = el("p", { className: "aws-error", attrs: { role: "alert" } });
   let draft = now, verdicts = new Map();
   function tell(words, tried = []) {
@@ -41,7 +74,7 @@ function createBox(ctx, place, { again, close }) {
     const shown = (tried ?? []).filter((one) => ctx.costs().alerts.some((alert) => alert.id === one.id));
     tell(tried ? effectWords(shown.map(({ comes }) => comes)) : "", shown);
   }
-  const words = wordsBox(ctx, { what: "rule", testid: "aws-tune-draft", label: "What should change, in your own words", action: "Try it", placeholder: "Not for the CI runners, and only from 20 dollars", more: () => ({ rule: draft, issue: place.issue }), take(next) {
+  const words = wordsBox(ctx, { what: "rule", testid: "aws-tune-draft", label: choices ? "Or say in your own words what should change" : "What should change, in your own words", action: "Try it", placeholder: "Not for the CI runners, and only from 20 dollars", more: () => ({ rule: draft, issue: place.issue }), take(next) {
     draft = next;
     keep.hidden = false;
     void tryOut();
@@ -59,8 +92,9 @@ function createBox(ctx, place, { again, close }) {
   }, "primary compact"), { hidden: true });
   const settings = makeButton("All its settings", "aws-tune-settings", () => { close(); ctx.open("alerts", { ...place, draft }); });
   return {
-    element: el("li", { className: "aws-tune", testid: "aws-tune-box" }, el("div", {}, el("strong", { dir: "auto" }, `The alert “${now.name}”`), el("small", { dir: "auto" }, ruleWords(now))), words.element, effect, problem, el("div", { className: "aws-actions" }, keep, settings, makeButton("Cancel", "aws-tune-cancel", close))),
-    focus: words.focus, verdicts: () => verdicts,
+    element: el("li", { className: "aws-tune", testid: "aws-tune-box" }, el("div", {}, el("strong", { dir: "auto" }, `The alert “${now.name}”`), el("small", { dir: "auto" }, ruleWords(now))), choices, words.element, effect, problem, el("div", { className: "aws-actions" }, keep, settings, makeButton("Cancel", "aws-tune-cancel", close))),
+    /** `atChoices`: whoever does not want to be told again has something to press, and nothing to write. */
+    focus: (atChoices) => atChoices && choices ? choices.querySelector("button").focus() : words.focus(), verdicts: () => verdicts,
   };
 }
 
@@ -98,14 +132,14 @@ export function createEvents(ctx, { testid, size, draw }) {
     open = null;
     pager.again();
   }
-  function tune({ dismiss, tune: { place } }) {
-    const key = keyOf(dismiss);
+  function tune(item, atChoices = false) {
+    const key = keyOf(item.dismiss);
     if (open?.key !== key) {
-      const box = { key, rule: place.rule, ...createBox(ctx, place, { again: () => pager.again(), close: () => close(box) }) };
+      const box = { key, rule: item.tune.place.rule, ...createBox(ctx, item, { again: () => pager.again(), close: () => close(box) }) };
       open = box;
       pager.again();
     }
-    open.focus();
+    open.focus(atChoices);
     open.element.scrollIntoView({ block: "nearest" });
   }
   return {

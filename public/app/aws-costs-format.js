@@ -1,6 +1,7 @@
 // Words, amounts and small pieces shared by the views of the AWS costs page.
 import { NO_RESPONSE } from "./api.js";
 import { dollars } from "./aws-cost-charts.js";
+import { SUSPICIONS } from "./aws-costs-advice.js";
 import { eventWords } from "./aws-costs-events.js";
 import { makeButton } from "./relay-ui.js";
 
@@ -51,12 +52,6 @@ const OPENAI_SOURCES = { billing: "The bill", usage: "What the models are used f
 /** What a part of what is read is called. */
 export const sourceName = (account, source) => (serviceOf(account) === "openai" ? OPENAI_SOURCES : SOURCE_NAMES)[source];
 
-/** What can look suspicious, as src/aws-costs/config.ts SUSPICION_KINDS has it. */
-export const SUSPICIONS = {
-  new: "New services and regions", gpu: "GPU machines", usage: "Unusual usage", address: "Unknown IP addresses", secrets: "Secrets", database: "Databases", identity: "New users, keys and rights", signin: "Sign-ins", refused: "Refused requests",
-  protection: "Protection switched off", public: "Open to the internet", guardduty: "GuardDuty findings",
-};
-
 /** Why a machine did not do something, in its own words. */
 export const whyNot = (error) => error.status ? error.cause.message : NO_RESPONSE;
 
@@ -79,6 +74,13 @@ export const count = (number, one, many = `${one}s`) => `${number} ${number === 
 // ---- times ----
 
 export const moment = (at) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** When something happened, from its beginning to its end: in the reader's own time, and in UTC as AWS's own records have it. The day in UTC is only left out while it is the same one. */
+export function timestamp(from, to = from) {
+  const day = { month: "short", day: "numeric" }, time = { hour: "2-digit", minute: "2-digit", second: "2-digit" }, words = (options) => new Intl.DateTimeFormat(undefined, options).formatRange(from, to);
+  const days = new Set([from, to].flatMap((at) => [new Date(at).getDate(), new Date(at).getUTCDate()]));
+  return `${words({ ...day, ...time })} (${words({ ...(days.size > 1 && day), ...time, timeZone: "UTC" })} UTC)`;
+}
 
 /** When something began that can be years old: its time only matters in the first days. */
 export const sinceWords = (at) => Date.now() - at < 7 * 86_400_000 ? moment(at) : new Date(at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });

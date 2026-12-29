@@ -30,15 +30,17 @@ function choose(next) {
 /**
  * Opens Bob's chat about an item: its `title`, the `projectId` it belongs to, what the page knows about it as `data` (JSON), the
  * ids of the accounts in Secrets that reach it, and `open()`, which goes back to its page. `tune` is what of it the page changes the way the person says, as
- * `{ label, run(words) }`, or null. A question is in the box, to be sent or typed over; what they had typed before stays.
+ * `{ label, run(words) }`, or null. A question is in the box, to be sent or typed over; what they had typed before stays. With an
+ * `order`, which is what a button of the page says is to be done, Bob begins at once (control-chat.js).
  */
-export function askBobAbout(next) {
+export function askBobAbout({ order = "", ...next }) {
   const input = elements.controlChatInput, typed = input.value === QUESTION ? "" : input.value;
-  openBobChat(typed || QUESTION);
+  openBobChat(typed || (order ? "" : QUESTION));
   if (!typed) input.select();
   screen = currentScreen().text;
   choose(next);
   window.dispatchEvent(new CustomEvent("bob-subject-chosen", { detail: next }));
+  if (order) window.dispatchEvent(new CustomEvent("bob-order", { detail: { order, about: next } }));
 }
 
 name.addEventListener("click", () => subject.open());

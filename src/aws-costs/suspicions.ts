@@ -11,7 +11,7 @@ import { asksSecret, byAws, byHand, byNobody, isFamiliar, isPerson, learn, onIns
 import type { PricedResource } from "./live.js";
 import { usd } from "./numbers.js";
 import { HOURS_PER_MONTH } from "./prices.js";
-import { CHANGES, type TrailEvent, type TrailRecord } from "./trail.js";
+import { CHANGES, NAMELESS, type TrailEvent, type TrailRecord } from "./trail.js";
 
 export interface Suspicion {
   id: string;
@@ -58,10 +58,10 @@ interface Scene { record: TrailRecord; who: string; person: Person; habits: Habi
 /** Someone who works from many networks, a build service for example, is not told by them. */
 const MANY_NETWORKS = 5;
 
-/** Somebody acts from where they never were. What they do there in the first hour belongs to it. */
+/** Somebody acts from where they never were. What they do there in the first hour belongs to it. Of what has no name, such as the second half of a session that somebody starts on a machine, nobody can say where it usually comes from. */
 function addressSigns({ record, who, person, habits }: Scene): Sign[] {
   const { event } = record, network = workedFrom(event), earlier = event.at - HOUR_MS, stolen = onInstance(event.actor);
-  if (!network || seenBefore(person.networks, network, earlier)) return [];
+  if (!network || who === NAMELESS || seenBefore(person.networks, network, earlier)) return [];
   const usual = Object.keys(person.networks).filter((name) => seenBefore(person.networks, name, earlier)), everyone = Object.entries(habits.people).filter(([name]) => name !== who).flatMap(([, other]) => Object.keys(other.networks));
   // Of someone new it only means something when nobody else is known there either. The credentials of an instance belong in AWS.
   const strange = isFamiliar(person, event.at) ? (stolen || usual.length > 0) && usual.length <= MANY_NETWORKS : isPerson(record) && everyone.length > 0 && !everyone.includes(network);

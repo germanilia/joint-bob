@@ -197,6 +197,7 @@ test("something new that runs reaches the ntfy topic, the open page and the list
   assert.deepEqual(alert.deliveries, [{ channel: "inApp", status: "sent" }, { channel: "push", status: "failed", error: "No device is set to get this project's notifications" }, { channel: "ntfy", status: "sent" }]);
   assert.equal(notices.length, 1);
   assert.deepEqual([notices[0].topic, notices[0].title], ["aws-costs", `${project.name}: ${alert.title}`]);
+  assert.ok(notices[0].message.startsWith(`Does somebody need this? If not, have it stopped before it adds up.\n\n${alert.text}`), "what to do comes first");
   assert.ok(notices[0].message.includes(`/?projectId=${encodeURIComponent(project.id)}&awsCosts=alerts`));
   assert.deepEqual(heard.filter((message) => message.type === "awsCostAlert" && message.title.includes("experiment")).map((message) => [message.projectId, message.page]), [[project.id, "alerts"]]);
   const followed = await api<any>(node, session, "GET", "/aws-costs/projects"), waiting = followed.body.projects.find(({ projectId }: any) => projectId === project.id).alerts;
