@@ -23,3 +23,17 @@ export function callerLeftTakeover(request: Pick<Request, "method" | "path">, si
   console.warn(`${request.method} ${request.path} stopped after the caller closed the request: ${error.message}`);
   return true;
 }
+
+/**
+ * The error a transfer throws after cancelling its fence on the source failed. When the caller already left and the
+ * source did not answer, the caller's cancellation stays the error, so it is only logged: nobody waits for the answer,
+ * and the next take-ownership settles the fence. Any other cancellation failure is a fault.
+ */
+export function fenceCancelFailure(error: unknown, failure: unknown, sourceUnreachable: boolean): unknown {
+  const reason = failure instanceof Error ? failure.message : failure;
+  if (error instanceof TransferCancelledError && sourceUnreachable) {
+    console.warn(`Transfer fence was not cancelled after the caller left; the next take-ownership settles it: ${reason}`);
+    return error;
+  }
+  return new Error(`${error instanceof Error ? error.message : error}. Transfer cancellation failed: ${reason}`);
+}

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import type { Response } from "express";
-import { callerLeftTakeover, takeoverSignal, TransferCancelledError } from "../src/server/takeover-cancel.js";
+import { callerLeftTakeover, fenceCancelFailure, takeoverSignal, TransferCancelledError } from "../src/server/takeover-cancel.js";
 
 const request = { method: "POST", path: "/api/projects/p1/sessions/take-ownership" };
 
@@ -59,4 +59,26 @@ test("a cancellation error without a disconnect is not swallowed, and a finished
   response.writableEnded = true;
   response.emit("close");
   assert.equal(signal.aborted, false, "closing after the answer was sent is not a cancellation");
+});
+
+test("a fence cancellation that cannot reach the source after the caller left keeps the caller's cancellation", () => {
+  const { response, disconnect } = disconnectedResponse();
+  const signal = takeoverSignal(response as unknown as Response);
+  disconnect();
+  const warnings = captureWarnings();
+  let thrown: unknown;
+  try {
+    thrown = fenceCancelFailure(signal.reason, new TypeError("fetch failed"), true);
+    assert.equal(thrown, signal.reason);
+    assert.equal(callerLeftTakeover(request, signal, thrown), true);
+  } finally { warnings.restore(); }
+  assert.match(warnings.lines[0], /Transfer fence was not cancelled after the caller left.*fetch failed/);
+});
+
+test("other fence cancellation failures stay faults", () => {
+  const refused = fenceCancelFailure(new TransferCancelledError(), new Error("Could not cancel transfer (403)"), false);
+  assert.ok(!(refused instanceof TransferCancelledError));
+  assert.equal((refused as Error).message, "Transfer cancelled by the caller. Transfer cancellation failed: Could not cancel transfer (403)");
+  const stayed = fenceCancelFailure(new Error("Owner did not answer"), new TypeError("fetch failed"), true);
+  assert.equal((stayed as Error).message, "Owner did not answer. Transfer cancellation failed: fetch failed");
 });

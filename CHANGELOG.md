@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.431.2 — 2026-12-29
+- When you leave the page while taking over a conversation and the other machine does not answer, Joint Bob no longer sends an error report. The next takeover settles the transfer.
+
 ## 2.431.1 — 2026-12-29
 - **The log says why Bob auto found no model.** When a sign-in in a subscription pool could not list its models, Bob auto left it out without a word, and the turn only said "no candidate available". The node log now names the sign-in and the reason.
 

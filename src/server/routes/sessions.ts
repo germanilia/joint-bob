@@ -35,7 +35,7 @@ import { promptQueueIsDraining } from "../chat.js";
 import { peerMayRunHere } from "../cluster-helpers.js";
 import { sendError } from "../http-auth.js";
 import { isPeerUnreachable } from "../peer-availability.js";
-import { callerLeftTakeover, takeoverSignal } from "../takeover-cancel.js";
+import { callerLeftTakeover, fenceCancelFailure, takeoverSignal } from "../takeover-cancel.js";
 import { flushReplicationOutbox } from "../maintenance.js";
 import { flushPushSubscriptionOutbox } from "../push-flush.js";
 import { ConversationForkError, forkLocalConversation } from "../conversation-fork.js";
@@ -882,7 +882,7 @@ export async function takeLocalSessionOwnership(project: ProjectRecord, payload:
       // The owner may have fenced the queue even if its reply was lost.
       const fence = { ...expected, status: "transferring" as const, transferToNodeId: local.id };
       try { await settleQueueTransfer(project.id, fence, peers, "cancel"); }
-      catch (failure) { throw new Error(`${error instanceof Error ? error.message : error}. Transfer cancellation failed: ${failure instanceof Error ? failure.message : failure}`); }
+      catch (failure) { throw fenceCancelFailure(error, failure, peerIsUnreachable(failure)); }
     }
     throw error;
   }
