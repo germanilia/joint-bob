@@ -873,7 +873,11 @@ async function automaticPoolCatalogue(connection: HarnessChatConnection, pool: T
     automaticCatalogue(connection, id, entirePiProfile ? member.provider : provider, entirePiProfile))));
   const offered = new Map<string, AutomaticModel>();
   for (const [index, catalogue] of catalogues.entries()) {
-    if (catalogue.status === "rejected") continue;
+    if (catalogue.status === "rejected") {
+      // Without this line a turn whose members all fail only says "no candidate available".
+      console.warn(`Routing catalogue unavailable for ${id} pool member ${members[index].profileId}`, chatErrorMessage(catalogue.reason));
+      continue;
+    }
     for (const model of catalogue.value) {
       const key = JSON.stringify([model.provider, model.id, model.resolvedModelId, model.billing]);
       const entry = offered.get(key);

@@ -649,3 +649,26 @@ test("schedules and webhooks use a Kiro-only Auto pool even when Claude is the p
     assert.match(String(refused?.error), /selected pool has no signed-in, compatible model/);
   } finally { db.close(); }
 });
+
+test("Bob Auto logs which pool sign-in could not list its models", { timeout: 120_000 }, async () => {
+  const add = async (label: string) => (await api<{ profile: { id: string } }>(node, session, "POST", "/provider-profiles", {
+    provider: "kiro", label, kiro: { startUrl: "https://fixture.awsapps.com/start", region: "us-east-1" },
+  })).body.profile.id;
+  const broken = await add("Broken Kiro"), working = await add("Working Kiro");
+  const pool = await api<{ pool: { id: string } }>(node, session, "POST", "/provider-profiles/pools", { name: "Half broken", profileIds: [broken, working], fallbackModels: {} });
+  const chosen = await api(node, session, "PUT", "/provider-profiles/pool-selection", { scope: "default", scopeId: "", poolId: pool.body.pool.id });
+  assert.equal(chosen.status, 200, JSON.stringify(chosen.body));
+  const brokenHome = path.join(node.dataDir, "kiro-profile-auth", broken, "kiro");
+  await mkdir(brokenHome, { recursive: true });
+  await writeFile(path.join(brokenHome, "fixture-no-models"), "");
+
+  let serverLog = "";
+  server!.stderr!.on("data", (chunk) => { serverLog += String(chunk); });
+  answer = { level: 8, confidence: 0.9 };
+  const chat = openChat(node.url, session.cookie, projectId, "kiro:new", { routingScope: "harness" });
+  sockets.push(chat.socket);
+  await waitFor(chat.messages, () => chat.messages.some(message => message.type === "ready"));
+  chat.socket.send(JSON.stringify({ type: "prompt", message: "Answer from the sign-in that still works", requestId: randomUUID() }));
+  await completed(chat.messages, 1);
+  assert.match(serverLog, new RegExp(`Routing catalogue unavailable for kiro pool member ${broken}`));
+});

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.431.1 — 2026-12-29
+- **The log says why Bob auto found no model.** When a sign-in in a subscription pool could not list its models, Bob auto left it out without a word, and the turn only said "no candidate available". The node log now names the sign-in and the reason.
+
 ## 2.431.0 — 2026-12-28
 
 - **Change an alert where you see it.** On the Control panel, the pencil beside a raised alert, an unusual cost or something suspicious now opens a box right below it, always for the alert that told you. Say in your own words what should change and press **Try it**. The box says what the alert would be, and the list shows which of the alerts it raised would still have come and which would not. Nothing is saved before you press **Save**. The pencil used to open a form elsewhere on the page, and while another alert was open there, it stayed on that one.
