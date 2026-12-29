@@ -112,7 +112,15 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   await page.getByTestId("aidlc-step-automations").click();
   await page.getByText("fill in where the Jira tasks are").first().waitFor({ state: "visible" });
   assert.deepEqual(failedApiCalls.splice(0).map((call) => call.split(" ")[0]), ["400"], "unfinished settings are refused once");
-  await page.getByTestId("aidlc-step-connections").click();
+  // The plan of a local-only setup says why it cannot be approved, and leads to the step with the field.
+  await page.getByTestId("aidlc-local-only").check();
+  await page.getByTestId("aidlc-unfinished").filter({ hasText: /Before you can save:.*Jira project key/ }).waitFor({ state: "visible" });
+  assert.equal(await page.getByTestId("aidlc-apply-button").isDisabled(), true);
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/blocked.png` });
+  await page.getByTestId("aidlc-unfinished-open").click();
+  await page.getByTestId("aidlc-tasks-location").waitFor({ state: "visible" });
+  failedApiCalls.splice(0);
+  await page.getByTestId("aidlc-local-only").uncheck();
   await page.getByTestId("aidlc-tasks-location").fill("APP");
   if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/connections.png` });
   assert.equal(await page.getByTestId("aidlc-binding-tasks").inputValue(), "", "another tool starts without an account");

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.432.1 — 2026-12-29
+
+- **AI-DLC says why it cannot be saved.** When a setting was missing, **Plan & approve** showed a plain grey line under a greyed-out button. It now says what has to be filled in, names the field, and **Fill it in** takes you there.
+
 ## 2.432.0 — 2026-12-29
 
 - **See which machine hosts a project's costs, and work on them from every machine.** **Settings → Control panel** now lists every project whose costs are followed, on this machine or another one, with its host. A project's own settings begin with the host too, and another machine can be chosen there. Everybody who has the project sees its costs and can change what is followed, the alerts, the reports and the settings, on each of its machines and whether or not they own the project. A machine that has the project but no line to the host gets there through the machine that shares it with both.

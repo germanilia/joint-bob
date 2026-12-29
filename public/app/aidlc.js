@@ -484,7 +484,8 @@ async function renderWizardStep() {
     try { await (wizardState.step === "automations" ? renderAutomationsStep : renderPlanStep)(wizardBody, flowContext); }
     catch (error) {
       // The server refuses unfinished settings; its message says which step to complete.
-      wizardBody.replaceChildren(Object.assign(document.createElement("p"), { className: "aidlc-suggestion-banner", textContent: error.cause ? error.cause.message : error.message }));
+      const message = error.cause ? error.cause.message : error.message;
+      wizardBody.replaceChildren(error.status === 400 ? unfinishedNote(message) : Object.assign(document.createElement("p"), { className: "aidlc-warning", textContent: message }));
     }
   }
 }

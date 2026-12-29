@@ -147,7 +147,8 @@ const connectionsSchema = z.object({
   if (code.provider === "other" && !code.notes) context.addIssue({ code: "custom", path: ["code", "notes"], message: "Tools & accounts: describe how to reach your code host" });
   if (tasks.provider === "other" && !tasks.notes) context.addIssue({ code: "custom", path: ["tasks", "notes"], message: "Tools & accounts: describe how to reach your task tool" });
   if (tasks.provider !== "other" && !tasks.location && !sharesCode(connections, "tasks")) {
-    context.addIssue({ code: "custom", path: ["tasks", "location"], message: `Tools & accounts: fill in where the ${taskTracker(connections).label} tasks are` });
+    const { label, locationLabel } = taskTracker(connections);
+    context.addIssue({ code: "custom", path: ["tasks", "location"], message: `Tools & accounts: fill in where the ${label} tasks are (“${locationLabel.replace(/ \(empty: .*\)$/, "")}”)` });
   }
   for (const { id, title } of OTHER_SOURCES) {
     const { provider, location, notes } = connections[id];
