@@ -7,7 +7,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 import { aidlcCatalog, aidlcConfigSchema, recommendedAidlcConfig } from "../src/aidlc/schema.js";
-import { applyAidlcRepoPlan, buildAidlcRepoPlan, detectLegacyAidlc, readProjectAidlcConfig } from "../src/aidlc/repo-files.js";
+import { applyAidlcRepoPlan, buildAidlcRepoPlan, detectLegacyAidlc, readProjectAidlcConfig, renderAidlcWorkflowGuide } from "../src/aidlc/repo-files.js";
 import { DatabaseSync } from "node:sqlite";
 import { createAutomation, deleteWebhook, getWebhook, listWebhooks, updateAutomation, webhookInputSchema } from "../src/webhooks.js";
 import { aidlcProjectBindingsSchema, describeAidlcAutomations, desiredAidlcAutomations, getProjectAidlcBindings, listManagedAidlcAutomations, setManagedHooks, reconcileProjectAidlcAutomations, setProjectAidlcBindings, type AidlcAutomationCommands } from "../src/aidlc/automations.js";
@@ -275,6 +275,28 @@ test("the launch prompt fits its questions to the people taking part and keeps a
   const automatic = buildAidlcConversationPrompt({ workType: "auto", roles: "auto", initialSpecs: "Fix the export crash" }, config, suggestion);
   assert.match(automatic, /Work type: bugfix \(classified automatically\)/);
   assert.match(automatic, /has not said who is taking part\. Ask that first/);
+});
+
+test("a PoC brings in the designer and stays a demo: no hand-off, no merge into a delivery branch", () => {
+  const config = recommendedAidlcConfig();
+  assert.ok(aidlcCatalog().roles.some((role) => role.id === "designer"));
+  assert.ok(config.enabledScopes.includes("poc"));
+  const specs = "Build a PoC of the claims portal for a customer";
+  const suggestion = suggestAidlcSetup(specs, config);
+  assert.equal(suggestion.workType, "poc");
+  assert.deepEqual(suggestion.roles, ["product_pm", "designer", "tech_lead"], "the PoC's people take part even when the roles pool does not list them");
+
+  const prompt = buildAidlcConversationPrompt({ workType: "poc", roles: ["designer"], initialSpecs: specs }, config, suggestion);
+  assert.match(prompt, /Designer: ask about/);
+  assert.match(prompt, /AWS's `poc` scope/);
+  assert.match(prompt, /never merge or push it to a development or production branch/);
+  assert.match(prompt, /holds no real customer data/);
+  assert.doesNotMatch(prompt, /Hand off to automation/);
+  assert.match(renderAidlcWorkflowGuide(config, false), /## PoC path/);
+
+  const without = { ...config, enabledScopes: ["feature" as const] };
+  assert.equal(suggestAidlcSetup(specs, without).workType, "feature", "a project without PoC ticked does not get one");
+  assert.doesNotMatch(renderAidlcWorkflowGuide(without, false), /## PoC path/);
 });
 
 test("classification uses the decision model's answer and says when only keywords decided", async () => {

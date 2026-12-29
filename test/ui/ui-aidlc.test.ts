@@ -315,7 +315,14 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   // Classified automatically, then overridden by the person.
   const typeSelect = page.getByTestId("new-session-aidlc-type");
   await page.waitForFunction(() => document.querySelector('[data-testid="new-session-aidlc-type"] option[value="auto"]')?.textContent === "Automatic: Security patch");
+  // A PoC comes with its people; another path gives the question back to the conversation.
+  await typeSelect.selectOption("poc");
+  for (const role of ["product_pm", "designer", "tech_lead"]) assert.equal(await page.getByTestId(`new-session-aidlc-role-${role}`).isChecked(), true, role);
+  assert.equal(await page.getByTestId("new-session-aidlc-roles-auto").isChecked(), false);
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/poc.png` });
   await typeSelect.selectOption("hotfix");
+  assert.equal(await page.getByTestId("new-session-aidlc-role-designer").isChecked(), false);
+  assert.equal(await page.getByTestId("new-session-aidlc-roles-auto").isChecked(), true);
   assert.match(await page.getByTestId("new-session-aidlc-suggestion").innerText(), /You chose Hotfix\. Automatic suggestion: Security patch/);
   await page.getByTestId("new-session-aidlc-role-product_pm").check();
   assert.equal(await page.getByTestId("new-session-aidlc-roles-auto").isChecked(), false);

@@ -699,7 +699,10 @@ async function classifyNewSession() {
 }
 
 newSessionCheckbox.addEventListener("change", () => { newSessionFields.hidden = !newSessionCheckbox.checked; });
-newSessionTypeSelect.addEventListener("change", () => renderClassification());
+newSessionTypeSelect.addEventListener("change", () => {
+  tickRolesOfPath(catalogCache.workTypes);
+  renderClassification();
+});
 newSessionSpecsInput.addEventListener("input", () => {
   clearTimeout(classifyTimer);
   classifyTimer = setTimeout(() => { void classifyNewSession(); }, CLASSIFY_DELAY_MS);
@@ -718,14 +721,31 @@ function roleCheckbox(testid, text, title = "") {
   return { label, input, caption };
 }
 
+/** Whether the ticked people are the ones the chosen path ticked, not the person. */
+let rolesFromPath = false;
+
+/** Some kinds of work, like a PoC, come with their people: choosing one ticks them, unless the person already chose. */
+function tickRolesOfPath(workTypes) {
+  const boxes = [...newSessionRolesBox.querySelectorAll("input[data-role-id]")];
+  if (!rolesFromPath && boxes.some((box) => box.checked)) return;
+  const people = workTypes.find((item) => item.id === newSessionTypeSelect.value).people;
+  boxes.forEach((box) => { box.checked = Boolean(people?.includes(box.dataset.roleId)); });
+  newSessionRolesBox.querySelector('[data-testid="new-session-aidlc-roles-auto"]').checked = !people;
+  rolesFromPath = Boolean(people);
+}
+
 function renderNewSessionRoles(roles) {
+  rolesFromPath = false;
   const auto = roleCheckbox("new-session-aidlc-roles-auto", "Ask me in the conversation");
   auto.input.checked = true;
   auto.caption.dataset.rolesAutoText = "";
   const people = roles.map((role) => {
     const person = roleCheckbox(`new-session-aidlc-role-${role.id}`, role.label, `Asked about ${role.asks}`);
     person.input.dataset.roleId = role.id;
-    person.input.addEventListener("change", () => { auto.input.checked = !people.some((entry) => entry.input.checked); });
+    person.input.addEventListener("change", () => {
+      rolesFromPath = false;
+      auto.input.checked = !people.some((entry) => entry.input.checked);
+    });
     return person;
   });
   auto.input.addEventListener("change", () => {

@@ -4,6 +4,7 @@ import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promi
 import path from "node:path";
 import { promisify } from "node:util";
 import { codeHost, hasMergeGate, pickupRule, taskTracker } from "./connectors.js";
+import { POC_DEMO_CHECKS } from "./launch.js";
 import { aidlcConfigSchema, type AidlcConfig } from "./schema.js";
 
 const execFileAsync = promisify(execFile);
@@ -92,7 +93,7 @@ export async function detectLegacyAidlc(projectPath: string): Promise<string[]> 
   return found.filter((_rel, index) => inside[index]).sort();
 }
 
-function renderAidlcWorkflowGuide(config: AidlcConfig, local: boolean): string {
+export function renderAidlcWorkflowGuide(config: AidlcConfig, local: boolean): string {
   const autoCategories = config.mergePolicy.autoMergeCategories.join(", ");
   const roles = config.rolesPool.join(", ");
   const scopes = config.enabledScopes.join(", ");
@@ -118,6 +119,13 @@ Upstream methodology source: https://github.com/awslabs/aidlc-workflows (${confi
    - **Implement locally**: continue Construction guided in this session.
 ${local ? "" : `   - **Hand off to automation**: create a ${taskTracker(config.connections).item} with the label \`${config.labels.handoff}\`, then ${pickupRule(config).apply}, carrying all generated workspace AI-DLC artifacts.`}
 
+${config.enabledScopes.includes("poc") ? `
+## PoC path
+
+A PoC lets a customer get a feeling for the application. It is a demo, not a release, and it can change as often as their feedback requires. Its code is never merged into a development or production branch and is not handed to automations.
+
+Hold one short session with the product owner, designer and tech lead on what the customer should feel, the main screens and flow, the look and branding, what is only simulated, and realistic sample data. Set no time limit. ${POC_DEMO_CHECKS}
+` : ""}
 ${local ? "" : `## Part 2: Automated delivery and merge classification
 
 - ${hasMergeGate(config.connections)

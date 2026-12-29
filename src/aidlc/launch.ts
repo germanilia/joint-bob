@@ -1,7 +1,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { describeTasks, pickupRule, taskTracker, describeCode } from "./connectors.js";
-import { AIDLC_ROLES, type AidlcConfig, type AidlcMergePolicy, type AidlcRoleId, type AidlcWorkType } from "./schema.js";
+import { AIDLC_ROLES, AIDLC_WORK_TYPES, type AidlcConfig, type AidlcMergePolicy, type AidlcRoleId, type AidlcWorkType } from "./schema.js";
 
 /** Opens the first message of an AI-DLC conversation. */
 export const AIDLC_SESSION_HEADER = "[Joint Bob AI-DLC Session";
@@ -57,6 +57,9 @@ export interface AidlcHandoffPayload {
   artifacts: Array<{ path: string; bytes: number }>;
 }
 
+/** What has to hold before a customer sees a demo, and what happens after. */
+export const POC_DEMO_CHECKS = "Before the customer sees the demo, check that the main flow works, it looks as agreed, a security scan passes, it holds no real customer data and its link is private, then wait for a person to approve it. After the customer tries it, record their feedback and the product owner's decision: build it (which starts a new feature), change it, or stop.";
+
 const MAX_COMMENT_CHARS = 58_000;
 
 export function suggestAidlcSetup(initialSpecs: string, config: AidlcConfig): AidlcSuggestion {
@@ -68,7 +71,10 @@ export function suggestAidlcSetup(initialSpecs: string, config: AidlcConfig): Ai
   let workType: Exclude<AidlcWorkType, "auto"> = pickType("feature");
   let reason = "Defaulted to feature workflow based on general scope.";
 
-  if (/\b(security|auth|oauth|csrf|xss|sql injection|rbac|permission|token|secret|cve|vulnerability)\b/.test(text)) {
+  if (enabled.has("poc") && /\b(poc|proof of concept|prototype)\b/.test(text)) {
+    workType = "poc";
+    reason = "Detected that a proof of concept is asked for.";
+  } else if (/\b(security|auth|oauth|csrf|xss|sql injection|rbac|permission|token|secret|cve|vulnerability)\b/.test(text)) {
     workType = pickType("security_patch");
     reason = "Detected security or authentication keywords in initial specs.";
   } else if (/\b(hotfix|urgent|outage|prod crash|p0|sev1|emergency)\b/.test(text)) {
@@ -89,12 +95,15 @@ export function suggestAidlcSetup(initialSpecs: string, config: AidlcConfig): Ai
 }
 
 export function suggestAidlcRoles(workType: Exclude<AidlcWorkType, "auto">, initialSpecs: string, config: AidlcConfig): AidlcRoleId[] {
+  const people = AIDLC_WORK_TYPES.find((type) => type.id === workType)!.people;
+  if (people) return [...people];
   const text = initialSpecs.toLowerCase();
   const pool = new Set<AidlcRoleId>(config.rolesPool);
   const roles = new Set<AidlcRoleId>();
   if (pool.has("tech_lead")) roles.add("tech_lead");
   if (pool.has("qa_reviewer")) roles.add("qa_reviewer");
   if (workType === "feature" && pool.has("product_pm")) roles.add("product_pm");
+  if (workType === "feature" && pool.has("designer")) roles.add("designer");
   if ((workType === "feature" || workType === "infra" || /\b(schema|migration|architecture|database)\b/.test(text)) && pool.has("architect")) {
     roles.add("architect");
   }
@@ -160,6 +169,14 @@ Check this against the specs. If another enabled type fits better (${config.enab
     ? "   - **Hand off to automation**: create one parent task for the whole feature where the orchestrator project keeps its tasks (ask where when that is not set), then one task per project that needs changes, in that project's own task tool, with its part of the spec, a link to the parent and the order the tasks must be done in. Start each project's task as its rules above say, and list the child tasks in the parent. The orchestrator's own settings for the parent task: " + describeTasks(config.connections)
     : `   - **Hand off to automation**: package the workspace AI-DLC artifacts onto a ${taskTracker(config.connections).item} with the label \`${config.labels.handoff}\`, then ${pickupRule(config).apply} so the Part 2 delivery automation implements, tests, reviews, and applies merge classification. ${describeTasks(config.connections)} If this conversation has no account for it, ask the user to attach one.`;
 
+  const poc = (launch.workType === "auto" ? suggestion.workType : launch.workType) === "poc";
+  // A PoC is never handed off or merged: its code must not reach production.
+  const finish = poc
+    ? `This is a PoC: a demo that lets a customer get a feeling for the application, not a release. Keep the session short and settle what they should feel, the main screens and flow, the look and branding, what is only simulated, and realistic sample data. Set no time limit. STOP before building and wait for approval. Then build it here, apart from the product's code (in this conversation's worktree, or in a \`poc/\` folder when there is none): never merge or push it to a development or production branch, and do not hand it to automations. When the customer wants it built for real, that starts as a new feature. ${POC_DEMO_CHECKS}`
+    : `STOP before Construction begins and ${local ? "wait for the user to approve the plan. Then build it here on this machine with their guidance." : `present the per-feature implementation choice:
+   - **Implement locally**: continue Construction here on this machine with user guidance.
+${handOff}`}`;
+
   return `${AIDLC_SESSION_HEADER} — awslabs/aidlc-workflows]
 Read \`.aidlc/config.json\` and \`.aidlc/workflows/README.md\` first.
 
@@ -172,12 +189,10 @@ Initial specs from user:
 ${launch.initialSpecs.trim() || "(No initial specs provided yet — ask the user to describe the goal.)"}
 
 Process instructions:
-1. Run the \`awslabs/aidlc-workflows\` Ideation, Inception, and Planning interview for this work type. Joint Bob puts AWS's AI-DLC files for Claude, Codex and Kiro into the folder and keeps them current; do not install or update them yourself. Without them, follow the stages yourself.
+1. Run the \`awslabs/aidlc-workflows\` Ideation, Inception, and Planning interview for this work type${poc ? ", with AWS's `poc` scope" : ""}. Joint Bob puts AWS's AI-DLC files for Claude, Codex and Kiro into the folder and keeps them current; do not install or update them yourself. Without them, follow the stages yourself.
 2. Fit the questions to the people taking part. Ask each one only about their own area, in their language, and say which role a question is for. For an area nobody covers, do not ask specialist questions: choose a sensible default, record it as an assumption in the spec, and have the people present confirm the assumptions before Construction.
 3. Save all generated AI-DLC specs and plans inside this workspace under \`.aidlc/intents/<slug>/\`.
-4. STOP before Construction begins and ${local ? "wait for the user to approve the plan. Then build it here on this machine with their guidance." : `present the per-feature implementation choice:
-   - **Implement locally**: continue Construction here on this machine with user guidance.
-${handOff}`}`;
+4. ${finish}`;
 }
 
 export function evaluateMergeClassification(

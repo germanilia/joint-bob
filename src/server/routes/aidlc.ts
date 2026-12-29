@@ -86,7 +86,7 @@ const suggestSchema = z.object({
   initialSpecs: z.string().max(40_000).default(""),
 }).strict();
 
-const concreteWorkTypeSchema = z.enum(["feature", "bugfix", "hotfix", "refactor", "infra", "security_patch"]);
+const concreteWorkTypeSchema = z.enum(["feature", "bugfix", "hotfix", "refactor", "infra", "security_patch", "poc"]);
 
 const launchPromptSchema = z.object({
   workType: z.enum(AIDLC_WORK_TYPE_IDS).default("auto"),
@@ -104,7 +104,8 @@ const launchPromptSchema = z.object({
 const handoffSchema = z.object({
   title: z.string().trim().min(1).max(200),
   summary: z.string().trim().min(1).max(20_000),
-  workType: concreteWorkTypeSchema,
+  // A PoC is a demo: it is never handed to the automations that deliver code.
+  workType: concreteWorkTypeSchema.exclude(["poc"]),
   roles: z.array(z.enum(AIDLC_ROLE_IDS)).min(1),
   artifactPaths: z.array(z.string().trim().min(1).max(400)).max(50).default([]),
   userFacing: z.boolean().optional(),

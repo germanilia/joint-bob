@@ -202,6 +202,12 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
   assert.ok(handoffRes.body.payload.labels.includes("aidlc-handoff"));
   assert.equal(handoffRes.body.payload.comments.length, 1);
 
+  const pocHandoff = await api<{ error: string }>(
+    node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/handoff`,
+    { title: "Claims demo", summary: "Customer demo", workType: "poc", roles: ["designer"] },
+  );
+  assert.equal(pocHandoff.status, 400, "a PoC is never handed to the delivery automations");
+
   const traversalRes = await api<{ error: string }>(
     node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/handoff`,
     {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.433.0 — 2026-12-29
+
+- **AI-DLC has a Designer role.** It is asked about what using the product should feel like, the main screens and flow, and the look.
+- **AI-DLC has a PoC path.** A demo for a customer: choosing **PoC** as the type of work ticks Product / PM, Designer and Tech Lead, and the demo is never merged into a delivery branch or handed to automations.
+- **Projects already set up have to tick PoC.** Open **AI-DLC**, tick it on the scopes step and save. Update every machine first: older releases cannot read a setup that lists PoC or Designer.
+
 ## 2.432.2 — 2026-12-29
 
 - **New conversations know the project uses AI-DLC.** Every conversation in a set-up project is told where its settings are, also one started without the AI-DLC tick.

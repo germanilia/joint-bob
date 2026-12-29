@@ -9,6 +9,7 @@ export const AIDLC_ROLE_IDS = [
   "architect",
   "devops_release",
   "security",
+  "designer",
 ] as const;
 export type AidlcRoleId = (typeof AIDLC_ROLE_IDS)[number];
 
@@ -20,6 +21,7 @@ export const AIDLC_WORK_TYPE_IDS = [
   "refactor",
   "infra",
   "security_patch",
+  "poc",
 ] as const;
 export type AidlcWorkType = (typeof AIDLC_WORK_TYPE_IDS)[number];
 
@@ -32,6 +34,7 @@ export const AIDLC_SCOPE_IDS = [
   "security_patch",
   "mvp",
   "enterprise",
+  "poc",
 ] as const;
 export type AidlcScopeId = (typeof AIDLC_SCOPE_IDS)[number];
 
@@ -221,6 +224,8 @@ export interface AidlcCatalogWorkType {
   recommended: boolean;
   summary: string;
   example: string;
+  /** Who takes part in this kind of work, whatever the project's roles pool is. */
+  people?: AidlcRoleId[];
 }
 
 export interface AidlcCatalogModule {
@@ -281,6 +286,14 @@ export const AIDLC_ROLES: AidlcCatalogRole[] = [
     summary: "Reviews authentication, permissions, secrets handling, and compliance risk.",
     example: "OAuth or RBAC change: forces security review and blocks auto-merge.",
   },
+  {
+    id: "designer",
+    label: "Designer",
+    asks: "what using it should feel like, the main screens and flow, and the look, colors and branding",
+    recommended: false,
+    summary: "Decides how the product looks and flows, and checks that the result matches.",
+    example: "Customer demo: the designer agrees the screens and branding before anything is built.",
+  },
 ];
 
 export const AIDLC_WORK_TYPES: AidlcCatalogWorkType[] = [
@@ -333,6 +346,14 @@ export const AIDLC_WORK_TYPES: AidlcCatalogWorkType[] = [
     summary: "Vulnerability remediation with mandatory human signoff before merge.",
     example: "Tighten webhook HMAC timing check and rotate verification path.",
   },
+  {
+    id: "poc",
+    label: "PoC",
+    recommended: true,
+    summary: "A demo that lets a customer get a feeling for the application. Not a release: its code never reaches production.",
+    example: "Show a customer the main screens of a claims portal with sample data.",
+    people: ["product_pm", "designer", "tech_lead"],
+  },
 ];
 
 export const AIDLC_MODULES: AidlcCatalogModule[] = [
@@ -384,7 +405,7 @@ export function recommendedAidlcConfig(): AidlcConfig {
     upstream: { repository: "awslabs/aidlc-workflows", channel: "latest", autoUpdate: false },
     harnesses: ["claude", "kiro", "codex", "cursor", "pi"],
     rolesPool: ["tech_lead", "qa_reviewer"],
-    enabledScopes: ["feature", "bugfix", "hotfix", "refactor", "infra", "security_patch"],
+    enabledScopes: ["feature", "bugfix", "hotfix", "refactor", "infra", "security_patch", "poc"],
     defaultDepth: "standard",
     allowSkipPerConversation: true,
     modules: {
