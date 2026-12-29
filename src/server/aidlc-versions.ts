@@ -94,23 +94,28 @@ async function bringToLatest(folder: string, added: string | null): Promise<void
   const to = await installedVersion();
   if (!to) throw failure;
   await release(folder);
-  const files = await projectFiles(folder);
-  const stale = files.filter((file) => file.version !== to).map((file) => file.harness);
-  await refresh(folder, [...stale, ...(added && !files.some((file) => file.harness === added) ? [added] : [])]);
+  const stale = (await projectFiles(folder)).filter((file) => file.version !== to).map((file) => file.harness);
+  await refresh(folder, [...stale, ...(added ? [added] : [])]);
   if (failure) throw failure;
 }
 
 async function prepareFolder(folder: string, engine: HarnessId, isNew: boolean, text: string): Promise<void> {
   if (!hasProjectAidlcConfig(folder)) return;
-  // Only a conversation started with AI-DLC adds AWS's files to a folder that has none for its agent.
-  const added = isNew && text.includes(AIDLC_SESSION_HEADER) ? AGENTS[engine] ?? null : null;
-  if (!added && !(await projectFiles(folder)).length) return;
+  const files = await projectFiles(folder);
+  // AWS's files are added for a conversation started with AI-DLC, and for one that asks with the `/aidlc` command.
+  const asked = /^\s*\/aidlc\b/.test(text) || (isNew && text.includes(AIDLC_SESSION_HEADER));
+  const agent = asked ? AGENTS[engine] : undefined;
+  const added = agent && !files.some((file) => file.harness === agent) ? agent : null;
+  if (!added && !files.length) return;
   if (await teamPin(folder)) {
     if (added) await refresh(folder, [added]);
-  } else if (isNew) await bringToLatest(folder, added);
-  else if (!await ownHold(folder)) {
-    const offer = await behind(folder);
-    if (offer) await hold(folder, offer.from, null);
+  } else if (isNew || !files.length) await bringToLatest(folder, added);
+  else {
+    if (!await ownHold(folder)) {
+      const offer = await behind(folder);
+      if (offer) await hold(folder, offer.from, null);
+    }
+    if (added) await refresh(folder, [added]);
   }
 }
 

@@ -354,6 +354,28 @@ async function fixtureWithGit(): Promise<{ root: string; worktrees: string; proj
   return { root, worktrees, project };
 }
 
+test("an AI-DLC setup saved but not pushed is in a new worktree, and is not a change of it", async () => {
+  const { root, worktrees, project } = await fixtureWithGit();
+  const { execSync } = await import("node:child_process");
+  try {
+    execSync("git init -q --bare -b main ../origin.git && git remote add origin ../origin.git && git push -q origin main", { cwd: project.path });
+    await mkdir(path.join(project.path, ".aidlc", "workflows"), { recursive: true });
+    await mkdir(path.join(project.path, ".aidlc", "intents"), { recursive: true });
+    await writeFile(path.join(project.path, ".aidlc", "config.json"), "{}\n");
+    await writeFile(path.join(project.path, ".aidlc", "workflows", "README.md"), "# Process\n");
+    await writeFile(path.join(project.path, ".aidlc", "intents", "draft.md"), "someone's unfinished spec\n");
+    execSync("git add .aidlc/config.json .aidlc/workflows && git commit -qm aidlc", { cwd: project.path });
+
+    const worktree = await createProjectWorktree(project, { name: "Feature" }, worktrees);
+
+    assert.equal(await readFile(path.join(worktree.path, ".aidlc", "workflows", "README.md"), "utf8"), "# Process\n");
+    assert.ok(await exists(path.join(worktree.path, ".aidlc", "config.json")));
+    assert.equal(await exists(path.join(worktree.path, ".aidlc", "intents")), false, "other uncommitted work stays in the folder");
+    const changes = await worktreeChanges(project.id, worktree.id, worktrees);
+    assert.deepEqual([changes.writes, changes.deletes], [[], []]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("creating a worktree captures uncommitted changes in base.patch that syncs between machines", async () => {
   const { root, worktrees, project } = await fixtureWithGit();
   const { execSync } = await import("node:child_process");

@@ -6,6 +6,13 @@ import { AIDLC_ROLES, type AidlcConfig, type AidlcMergePolicy, type AidlcRoleId,
 /** Opens the first message of an AI-DLC conversation. */
 export const AIDLC_SESSION_HEADER = "[Joint Bob AI-DLC Session";
 
+/** Told to every conversation of a project with a saved setup: agents do not look into hidden folders by themselves. */
+export const aidlcAgentInstructions = `# AI-DLC
+
+This project is set up for AI-DLC. Its settings are in \`.aidlc/config.json\` and \`.aidlc/workflows/README.md\`. Read both before you plan or build a feature, and follow them.
+
+AWS's \`/aidlc\` command comes from files that Joint Bob adds to the folder for Claude, Codex and Kiro when a conversation starts with AI-DLC or a message begins with \`/aidlc\`. When the user wants that command and the folder has no such files, ask them to send \`/aidlc\` followed by what they want. Do not install or update the files yourself. Without them, follow the stages in the README.`;
+
 export interface AidlcSuggestion {
   workType: Exclude<AidlcWorkType, "auto">;
   roles: AidlcRoleId[];

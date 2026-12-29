@@ -12,6 +12,7 @@ import { changeWorkspaceResidency, useWorktreeFiles, worktreeFilesChanged, workt
 import { getSettings } from "./settings.js";
 import { promisify } from "node:util";
 import { execFile, spawn } from "./subprocess.js";
+import { hasProjectAidlcConfig } from "./aidlc/repo-files.js";
 import { captureBaseline, copyAllowed, listTreeEntries, TICKET_BASELINE_DIR, TICKET_MERGE_DIR } from "./task-workspaces.js";
 import { prepareTicketMerge, readBaseline } from "./ticket-merge-ops.js";
 import { PROJECT_COLORS, type HarnessId, type ProjectColor, type ProjectRecord } from "./types.js";
@@ -614,6 +615,12 @@ async function createWorktreeFolder(project: ProjectRecord, id: string, input: C
       gitBase = await gitHead(source);
       uncommittedDiff = await gitDiff(source);
       await fs.cp(source, staging, { recursive: true, force: false, errorOnExist: true, filter: (entry) => copyCandidate(source, entry) });
+    }
+    // An AI-DLC setup saved here but not pushed yet is not in the remote branch, and applies to the worktree all the same.
+    if (remote && hasProjectAidlcConfig(source) && !hasProjectAidlcConfig(staging)) {
+      for (const entry of [".aidlc/config.json", ".aidlc/workflows"]) {
+        await fs.cp(path.join(source, entry), path.join(staging, entry), { recursive: true, filter: (file) => copyCandidate(source, file) });
+      }
     }
     await input.restore?.beforeBaseline(staging);
     await ensureWorktreeLocalFiles(source, staging);

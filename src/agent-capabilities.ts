@@ -20,6 +20,9 @@ import { revokeGuardianAgentTokens } from "./guardian/agent-token.js";
 import { mcpAgentEnvironment, revokeMcpAgentTokens } from "./mcp/agent.js";
 import { assistantIdForConversation } from "./assistant-resources.js";
 import { assistantCollaborationInstructions } from "./assistant-collaboration/bridge-tools.js";
+import { aidlcAgentInstructions } from "./aidlc/launch.js";
+import { hasProjectAidlcConfig } from "./aidlc/repo-files.js";
+import { settingsDatabase } from "./settings-store.js";
 
 export interface AgentCapabilityIdentity {
   projectId: string;
@@ -250,9 +253,17 @@ export function revokeAgentCapabilities(projectId: string, conversationId?: stri
   }
 }
 
+function aidlcInstructionFiles(projectId?: string): Array<{ path: string; content: string }> {
+  const db = settingsDatabase();
+  if (!projectId || !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'projects'").get()) return [];
+  const project = db.prepare("SELECT path FROM projects WHERE id = ?").get(projectId) as { path: string } | undefined;
+  return project && hasProjectAidlcConfig(project.path) ? [{ path: "/virtual/JOINT_BOB_AIDLC.md", content: aidlcAgentInstructions }] : [];
+}
+
 /** `sessionId` is the conversation's session here; an assistant's topics also get the instructions only they can use. */
 export function agentCapabilityInstructionFiles(projectId?: string, sessionId?: string): Array<{ path: string; content: string }> {
   const assistantTopic = assistantIdForConversation(projectId, sessionId) !== null;
-  return agentCapabilities.filter((capability) => assistantTopic || !capability.assistantTopicsOnly)
+  const files = agentCapabilities.filter((capability) => assistantTopic || !capability.assistantTopicsOnly)
     .map((capability) => capability.id === "browser" ? { ...capability.instructions, content: browserInstructionsForNode() } : capability.instructions);
+  return [...files, ...aidlcInstructionFiles(projectId)];
 }

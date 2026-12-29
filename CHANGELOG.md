@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.432.2 — 2026-12-29
+
+- **New conversations know the project uses AI-DLC.** Every conversation in a set-up project is told where its settings are, also one started without the AI-DLC tick.
+- **Typing `/aidlc` works.** Joint Bob adds AWS's files to the folder before the message reaches Claude, Codex or Kiro.
+- **New worktrees of a Git project have the setup before it is pushed.** They used to start from the remote branch without it.
+
 ## 2.432.1 — 2026-12-29
 
 - **AI-DLC says why it cannot be saved.** When a setting was missing, **Plan & approve** showed a plain grey line under a greyed-out button. It now says what has to be filled in, names the field, and **Fill it in** takes you there.
