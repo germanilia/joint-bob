@@ -123,7 +123,7 @@ async function followedProjects(): Promise<FollowedProject[]> {
   const db = await awsCostDatabase(), { id: nodeId, name: machine } = await getClusterNode();
   const projects = await Promise.all(listBoards(db).map(async (board) => {
     const project = await getProject(board.projectId);
-    return project && { projectId: project.id, name: project.name, nodeId, machine, ...costStatus(db, board), alerts: waitingAlerts(db, board.projectId) };
+    return project && { projectId: project.id, name: project.name, nodeId, machine, ...costStatus(db, board), alerts: waitingAlerts(db, board) };
   }));
   return projects.filter((project) => project !== undefined);
 }

@@ -2,9 +2,10 @@
 // the person opened, chose or typed stays. `ctx` is what the page shares: `ask(action, params)` sends a command and says so
 // when it fails, `open(tab, place)` goes to another view, `canChange()` whether this person may change anything.
 import { dayLabel, daySpan, dollars, legend, monthChart, rateChart, seriesOf } from "./aws-cost-charts.js";
-import { alertSubject, analysisWords, anomalySubject, itemTools, named, rulesFacts, suspicionSubject } from "./aws-costs-bob.js";
+import { stepNamed } from "./aws-costs-advice.js";
+import { alertSubject, analysisWords, anomalySubject, itemTools, named, nextSteps, rulesFacts, suspicionSubject } from "./aws-costs-bob.js";
 import { createChart, dailySource } from "./aws-costs-chart.js";
-import { accountName, ago, ahead, anHour, anomalyWords, changeWords, count, counting, createPager, drawn, el, everyWords, HOURS_PER_MONTH, lasting, moment, nothing, periodName, refill, resourceWords, roughly, scheduleWords, SERVICE_NAMES, serviceOf, sinceWords, sourceName, stateIcon, whichAccount } from "./aws-costs-format.js";
+import { accountName, ago, ahead, anHour, anomalyWords, changeWords, count, counting, createPager, drawn, el, everyWords, HOURS_PER_MONTH, lasting, moment, nothing, periodName, refill, resourceWords, roughly, scheduleWords, SERVICE_NAMES, serviceOf, sinceWords, sourceName, stateIcon, timestamp, whichAccount } from "./aws-costs-format.js";
 import { killButton } from "./aws-costs-kill.js";
 import { createEvents } from "./aws-costs-tune.js";
 import { segmented } from "./automation-trigger.js";
@@ -242,22 +243,21 @@ const idle = resourceTable("aws-idle", (live) => live.idle, (items) => `${count(
 const written = (tag, text, properties = {}) => el(tag, { dir: "auto", ...properties }, text);
 
 /** One thing that happened: its sign, what it is, when and how much, the details, and what can be done about it. */
-export const eventItem = (state, title, facts, text, tools, extra = []) => el("li", { className: "aws-event" }, stateIcon(state), el("div", {}, written("strong", title), el("small", {}, facts.filter(Boolean).join(" · ")), text && written("p", text), ...extra), tools);
+export const eventItem = (state, title, [when, ...facts], text, tools, extra = []) => el("li", { className: "aws-event" }, stateIcon(state), el("div", {}, written("strong", title), el("small", {}, el("time", {}, when), facts.filter(Boolean).map((fact) => ` · ${fact}`)), text && written("p", text), ...extra), tools);
 
 const CONFIRMED = { daily: "The bill confirmed it.", aws: "AWS found it too." };
 /** A machine with an earlier version says of a jump, whose id begins with “live”, what it would cost in a day. */
 export function anomalyItem(ctx, anomaly) {
-  const { id, account, from, to, impact, per, causes, explanation, confirmed } = anomaly, going = to === null, when = per === "day" ? daySpan(from, to) : going ? `since ${moment(from)}` : `${moment(from)} to ${moment(to)}`;
+  const { id, account, from, to, impact, per, causes, explanation, confirmed } = anomaly, subject = anomalySubject(ctx.costs(), anomaly), going = to === null, when = per === "day" ? daySpan(from, to) : going ? `since ${timestamp(from)}` : timestamp(from, to);
   return eventItem(going ? "serious" : "info", anomalyWords(anomaly), [going ? `going on ${when}` : when, `${dollars(impact)} more ${id.startsWith("live|") ? "a day" : "than usual"}`, anomaly.service && anomaly.region, accountName(account)],
-    [explanation ?? causes.join("; "), confirmed && CONFIRMED[confirmed.by]].filter(Boolean).join(" "), itemTools(ctx, anomalySubject(ctx.costs(), anomaly)));
+    [explanation ?? causes.join("; "), confirmed && CONFIRMED[confirmed.by]].filter(Boolean).join(" "), itemTools(ctx, subject), nextSteps(ctx, subject));
 }
 
 const SUSPICION_STATES = { low: "info", medium: "warning", high: "critical" };
-const span = (from, to) => moment(from) === moment(to) ? moment(from) : `${moment(from)} to ${moment(to)}`;
 /** What looked suspicious, in short: what the AI makes of it, or else why it is told. */
 export function suspicionItem(ctx, suspicion, whole = [suspicion.explanation ?? suspicion.text]) {
-  const { account, severity, title, at, last, day, from, region, service } = suspicion;
-  return eventItem(SUSPICION_STATES[severity], title, [day ? dayLabel(day) : span(at, last), !title.includes(service) && service, !title.includes(region) && region, from && !title.includes(from) && `from ${from}`, accountName(account)], "", itemTools(ctx, suspicionSubject(ctx.costs(), suspicion)), whole.filter(Boolean).map((part) => typeof part === "string" ? written("p", part) : part));
+  const { account, severity, title, at, last, day, from, region, service } = suspicion, subject = suspicionSubject(ctx.costs(), suspicion);
+  return eventItem(SUSPICION_STATES[severity], title, [day ? dayLabel(day) : timestamp(at, last), !title.includes(service) && service, !title.includes(region) && region, from && !title.includes(from) && `from ${from}`, accountName(account)], "", itemTools(ctx, subject), [...whole.filter(Boolean).map((part) => typeof part === "string" ? written("p", part) : part), ...nextSteps(ctx, subject)]);
 }
 
 /** Unusual costs and what looked suspicious, in one list: what still goes on, then the latest. */
@@ -268,15 +268,16 @@ const CHANGED = { started: "started", stopped: "stopped", changed: "changed size
 /** `dismiss` is false in the record of everything that happened. */
 export function changeItem(ctx, change, dismiss = true) {
   const { account, what, resource, before, after, actor, at } = change, title = `${resource.name} ${CHANGED[what]}`, more = after - before, unknown = before === null || after === null;
-  return eventItem(what === "started" ? "warning" : "info", title, [moment(at), unknown ? "price not known" : `${more < 0 ? "−" : "+"}${anHour(Math.abs(more))}`, resourceWords({ ...resource, account }), actor && `by ${actor}`], "", itemTools(ctx, { title: named("change", title), dismiss: dismiss && { what: "change", account, id: change.id, title }, accounts: [account], about: () => change }));
+  return eventItem(what === "started" ? "warning" : "info", title, [timestamp(at), unknown ? "price not known" : `${more < 0 ? "−" : "+"}${anHour(Math.abs(more))}`, resourceWords({ ...resource, account }), actor && `by ${actor}`], "", itemTools(ctx, { title: named("change", title), dismiss: dismiss && { what: "change", account, id: change.id, title }, accounts: [account], about: () => change }));
 }
 
 /** Longer than this after it happened, an alert was not raised because it happened but because somebody looked. */
 const RAISED_AT_ONCE_MS = 10 * 60_000;
-export function alertItem(ctx, alert, extra) {
-  const { account, title, text, at, happenedAt, resolvedAt, rule } = alert;
-  return eventItem(resolvedAt === null ? "warning" : "info", title, [resolvedAt === null ? `since ${moment(at)}` : moment(at), happenedAt && at - happenedAt < RAISED_AT_ONCE_MS && `told ${lasting(at - happenedAt)} after it happened`, rule, accountName(account)],
-    text, itemTools(ctx, alertSubject(ctx.costs(), alert)), extra);
+const toldWords = (at, happenedAt) => at - happenedAt < RAISED_AT_ONCE_MS ? `told ${lasting(at - happenedAt)} after it happened` : `told on ${moment(at)}`;
+export function alertItem(ctx, alert, extra = []) {
+  const { account, title, text, at, happenedAt, resolvedAt, rule } = alert, subject = alertSubject(ctx.costs(), alert), { explanation } = subject.thing ?? {};
+  return eventItem(resolvedAt === null ? "warning" : "info", title, [resolvedAt === null ? `since ${timestamp(at)}` : timestamp(happenedAt ?? at), happenedAt && toldWords(at, happenedAt), rule, accountName(account)],
+    text, itemTools(ctx, subject), [explanation && !text.includes(explanation) && written("p", `The AI: ${explanation}`), ...nextSteps(ctx, subject), ...extra]);
 }
 
 /** A list of things that happened, a few at a time. */
@@ -298,11 +299,11 @@ function happened(testid, pick, draw, empty, more) {
 // ---- the AI ----
 
 /** When it happened, as the AI has it from the data, or else when the AI wrote about it. */
-const findingTime = (at, analysed) => /^\d{4}-\d\d-\d\d$/.test(at ?? "") ? dayLabel(at) : Date.parse(at ?? "") ? moment(Date.parse(at)) : `Found ${moment(analysed)}`;
+const findingTime = (at, analysed) => /^\d{4}-\d\d-\d\d$/.test(at ?? "") ? dayLabel(at) : Date.parse(at ?? "") ? timestamp(Date.parse(at)) : `Found ${timestamp(analysed)}`;
 
 function findingItem(ctx, finding, analysed) {
-  const { title, detail, severity, monthlyUsd, action } = finding;
-  return eventItem(severity, title, [findingTime(finding.at, analysed.at), typeof monthlyUsd === "number" && Math.abs(monthlyUsd) >= 1 && `${roughly(Math.abs(monthlyUsd))} a month`], detail, itemTools(ctx, { title: named("finding", title), dismiss: { what: "finding", account: null, id: `${analysed.id}/${title}`, title }, accounts: [], about: () => finding, tune: analysisWords(title) }), [action && written("p", action, { className: "aws-action" })]);
+  const { title, detail, severity, monthlyUsd, action } = finding, subject = { title: named("finding", title), dismiss: { what: "finding", account: null, id: `${analysed.id}/${title}`, title }, accounts: [], about: () => finding, tune: analysisWords(title), steps: action ? [stepNamed("Do this")] : [] };
+  return eventItem(severity, title, [findingTime(finding.at, analysed.at), typeof monthlyUsd === "number" && Math.abs(monthlyUsd) >= 1 && `${roughly(Math.abs(monthlyUsd))} a month`], detail, itemTools(ctx, subject), [action && written("p", action, { className: "aws-action" }), ...nextSteps(ctx, subject)]);
 }
 
 function notAnalysed({ settings, runs, working, live }) {

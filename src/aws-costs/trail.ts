@@ -61,13 +61,15 @@ interface EventDetail { errorCode?: string; errorMessage?: string; sourceIPAddre
 /** An event as EventBridge brings it (instant.ts). */
 export type ArrivedEvent = EventDetail & { eventID: string; eventName: string; eventTime: string; eventSource: string };
 
+/** Whoever did what AWS has no name for. */
+export const NAMELESS = "unknown";
 /** The person or role behind an event: "deploy-role / ilia" for a person who took a role. */
 function actorOf(identity: EventDetail["userIdentity"], username: string | undefined): string {
-  if (!identity) return username ?? "unknown";
+  if (!identity) return username ?? NAMELESS;
   if (identity.type === "Root") return "root";
   const role = identity.sessionContext?.sessionIssuer?.userName, session = identity.arn?.split("/").at(-1);
   if (role) return session && session !== role ? `${role} / ${session}` : role;
-  return identity.userName ?? identity.invokedBy ?? username ?? session ?? "unknown";
+  return identity.userName ?? identity.invokedBy ?? username ?? session ?? NAMELESS;
 }
 
 /** The ids an event names: those CloudTrail lists, and any AWS id or name in what was asked and answered. */

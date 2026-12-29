@@ -391,16 +391,16 @@ async function answerAbout({ db, session, settings, input, about, attachments, r
   const message = aboutMessage(about, input.message), place = { projectId: project.id, projectName: project.name }, options = await projectOptions(projects, session);
   const turn: BobTurn = { session, message, recentChat, project: { id: project.id, name: project.name }, options, settings };
   const user = appendBobMessage(db, session.accountId, { role: "user", text: withAttached(message, attachments), ...place });
-  const wanted = ask && !input.answerOnly ? await wishAbout(ask, about, input.message, recentChat) : null, percent = wanted && Math.round(wanted.confidence * 100);
-  const wish = wanted && wanted.confidence >= SURE_ABOUT ? wanted.wish : null;
-  const via = !wanted ? viaText(ask ? "no-answer" : "no-decision-model", null, null) : wish ? `Decision model ${percent}% · ${project.name} · ${wish}` : `Decision model ${percent}% is not sure enough, so Bob's agent answered`;
+  const wanted = ask && !input.answerOnly && !about.work ? await wishAbout(ask, about, input.message, recentChat) : null, percent = wanted && Math.round(wanted.confidence * 100);
+  const wish = about.work ? "work" : wanted && wanted.confidence >= SURE_ABOUT ? wanted.wish : null;
+  const via = about.work ? `You chose this step · ${project.name} · work` : !wanted ? viaText(ask ? "no-answer" : "no-decision-model", null, null) : wish ? `Decision model ${percent}% · ${project.name} · ${wish}` : `Decision model ${percent}% is not sure enough, so Bob's agent answered`;
   if (wish === "tune") {
     const reply = appendBobMessage(db, session.accountId, { role: "bob", text: `I opened ${about.tune} with your words in it. Check it and save it.`, via, ...place });
     notifyBobExchange(turn, reply.text);
     return { action: "answer", user, reply, projectId: project.id, screen: { tune: input.message } };
   }
   if (wish !== "work") return answerInWords({ db, session, settings, input, attachments, recentChat, projects, project, options, turn, user, via, about: { facts: aboutFacts(about), instructions: aboutInstructions(about, ask !== null) } });
-  const keys = await usableKeys(about, project.id), said = saidAbout(about, recentChat), title = `${input.message.split("\n")[0].slice(0, 40)}: ${about.title}`;
+  const keys = await usableKeys(about, project.id), said = saidAbout(about, recentChat), title = `${input.message.split("\n")[0].replace(/\.$/, "").slice(0, 40)}: ${about.title}`;
   // It works with the keys of an AWS account, so its questions are for the person and not for the responder.
   const decision: BobDecision = { kind: "task", size: "long", projectId: project.id, autoRespond: false, confidence: 1, kindConfidence: 1, team: false, teamConfidence: 1 };
   const done = await runTask({ session, settings, project, message: input.message, attachments: { ...attachments, files: [...aboutFiles(about, said), ...attachments.files] }, recentChat, model: null, decision, via, turn, about: { title, brief: aboutBrief(input.message, about, keys, said), secretAccountIds: keys.map(({ id }) => id) } });

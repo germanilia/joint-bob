@@ -1,7 +1,7 @@
 // Everything unusual about a project's accounts: costs and use that are not what they were, and what looks suspicious in
 // what people and programs did there, the latest first.
 import { headTools } from "./aws-costs-bob.js";
-import { accountWords, count, el, moment, nothing, refill, serviceOf } from "./aws-costs-format.js";
+import { accountWords, count, el, nothing, refill, serviceOf, timestamp } from "./aws-costs-format.js";
 import { allFound, anomalyItem, suspicionItem } from "./aws-costs-panels.js";
 import { createEvents } from "./aws-costs-tune.js";
 import { segmented } from "./automation-trigger.js";
@@ -15,7 +15,7 @@ const isAbout = { all: () => true, cost: ({ anomaly, suspicion }) => Boolean(ano
 function inFull(ctx, suspicion) {
   const { text, explanation, events, count: all } = suspicion;
   return suspicionItem(ctx, suspicion, [text, explanation && `The AI: ${explanation}`, events.length > 0 && el("details", { className: "aws-happened" }, el("summary", {}, all > events.length ? `The last ${events.length} of ${all} events` : count(all, "event")),
-    el("ul", {}, events.map((event) => el("li", {}, el("time", {}, moment(event.at)), " ", el("span", { dir: "auto" }, event.text)))))]);
+    el("ul", {}, events.map((event) => el("li", {}, el("time", {}, timestamp(event.at)), " ", el("span", { dir: "auto" }, event.text)))))]);
 }
 
 /** The accounts that are shown and in which it is looked for what is suspicious, as the settings have them; and the others. */

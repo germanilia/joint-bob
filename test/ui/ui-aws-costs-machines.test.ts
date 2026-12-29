@@ -104,7 +104,7 @@ test("a server that lets others only look is shown with everything it reads, wit
   await reader.getByText("From here you can only look, because Server takes no changes from this machine.").waitFor();
   for (const [view, shown, ...hidden] of [
     ["overview", "aws-forecast-total", "aws-arrange", "aws-check", "aws-analyse", "aws-question", "aws-set-budget", "aws-change-accounts"],
-    ["alerts", "aws-rules-item", "aws-rules-add", "aws-rules-add-events", "aws-rules-edit"], ["reports", "aws-tab-reports", "aws-report-make", "aws-plans-add"], ["anomalies", "aws-found", "aws-tune", "aws-dismiss"],
+    ["alerts", "aws-rules-item", "aws-rules-add", "aws-rules-add-events", "aws-rules-edit", "aws-quiet"], ["reports", "aws-tab-reports", "aws-report-make", "aws-plans-add"], ["anomalies", "aws-found", "aws-tune", "aws-dismiss", "aws-quiet"],
   ]) {
     await openTab(reader, view);
     await on(shown).first().waitFor(READING);

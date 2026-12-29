@@ -3,18 +3,20 @@
 import type { DatabaseSync } from "node:sqlite";
 import { COLOURED } from "../../public/app/aws-cost-charts.js";
 import type { Analysis, Answer } from "../aws-costs/analysis.js";
+import type { Anomaly } from "../aws-costs/anomalies.js";
 import { COST_EXPLORER_REQUEST_USD } from "../aws-costs/billing.js";
 import { dismissedNotices, shownOf, stillShown } from "../aws-costs/dismissed.js";
-import { billEvery, periodDays, serviceOf, type AwsCostSettings, type Period } from "../aws-costs/config.js";
+import { billEvery, isAbout, periodDays, serviceOf, type AwsCostSettings, type Condition, type Period } from "../aws-costs/config.js";
 import { DAY_MS, dayOf } from "../aws-costs/days.js";
 import type { ResourceChange } from "../aws-costs/live.js";
 import { CLOUDWATCH_METRIC_USD } from "../aws-costs/metrics.js";
 import { sum } from "../aws-costs/numbers.js";
 import type { ReportInfo } from "../aws-costs/report.js";
-import type { Alert } from "../aws-costs/rules.js";
+import { tellsOf, type Alert, type Things } from "../aws-costs/rules.js";
 import { accountSnapshot, breakdownOf, currentAnomalies, joined, knownAccounts, ofAll, pickedAccounts, rankedNames, recentSuspicions, snapshot, type AccountSnapshot } from "../aws-costs/snapshot.js";
-import { monitorsOf, readEntries, readSamples, type Board, type Monitor, type Sample } from "../aws-costs/store.js";
-import { sumSamples, type Of, type SharedRate } from "../aws-costs/together.js";
+import { monitorsOf, readEntries, readEntry, readSamples, type AccountEntryKind, type Board, type Monitor, type Sample } from "../aws-costs/store.js";
+import type { Suspicion } from "../aws-costs/suspicions.js";
+import { of, sumSamples, type Of, type SharedRate } from "../aws-costs/together.js";
 import type { TrailEvent } from "../aws-costs/trail.js";
 import { costAiWork } from "./aws-cost-ai.js";
 import { isKilling } from "./aws-cost-kill.js";
@@ -32,16 +34,30 @@ export function costStatus(db: DatabaseSync, board: Board, now = Date.now()): Co
     error: failed ? `${all.length > 1 ? `${failed.name}: ` : ""}${failed.error}` : null, spent: forecast.spent, forecast: forecast.total, budget: forecast.budget };
 }
 
+/** What an alert that waits for such a thing told of in an account, as it is kept. */
+export function toldOf(db: DatabaseSync, { kind }: Condition, account: string, subject: string): Things {
+  const id = subject.slice(account.length + 1), one = <T extends object>(waitsFor: Condition["kind"], entry: AccountEntryKind, key = id): Array<Of<T>> => { const item = kind === waitsFor && readEntry<T>(db, account, entry, key); return item ? of(account, [item]) : []; };
+  return { names: {}, anomalies: one<Anomaly>("anomaly", "anomaly"), changes: one<ResourceChange>("resource", "change"), events: one<TrailEvent>("event", "event"), suspicions: one<Suspicion>("suspicion", "suspicion", id.slice(0, id.lastIndexOf("|"))) };
+}
+
+/** Tells whether an alert was raised by a rule that would not raise it any more, as it is set up now. That is what nobody wants to be told of, so it is not listed either. */
+function isUnwanted(db: DatabaseSync, { rules }: AwsCostSettings): (alert: Alert) => boolean {
+  return ({ ruleId, account, subject }) => {
+    const rule = rules.find(({ id }) => id === ruleId);
+    return rule !== undefined && account !== undefined && (!isAbout(rule, account) || tellsOf(rule, { subject }, toldOf(db, rule.condition, account, subject)) === false);
+  };
+}
+
 /** An alert as the left bar lists it. `going` is false for something that happened, which has no end to wait for. */
 export interface WaitingAlert { id: string; title: string; at: number; going: boolean }
 /** How long something that happened stays in the left bar, and the most alerts a project has there. */
 const HAPPENED_MS = 7 * DAY_MS, OPEN_MS = 60 * DAY_MS, WAITING_SHOWN = 20;
 
 /** The alerts of a project that still go on, and what happened within the last week. */
-export function waitingAlerts(db: DatabaseSync, projectId: string, now = Date.now()): WaitingAlert[] {
-  const isShown = stillShown(db, projectId);
+export function waitingAlerts(db: DatabaseSync, { projectId, settings }: Board, now = Date.now()): WaitingAlert[] {
+  const isShown = stillShown(db, projectId), isOut = isUnwanted(db, settings);
   return readEntries<Alert>(db, projectId, "alert", { since: now - OPEN_MS }).filter((alert) => isShown("alert", alert, alert.sentAt)).filter(({ at, sentAt, resolvedAt }) => resolvedAt === null || resolvedAt === at && sentAt > now - HAPPENED_MS)
-    .slice(0, WAITING_SHOWN).map(({ id, title, sentAt, resolvedAt }) => ({ id, title, at: sentAt, going: resolvedAt === null }));
+    .filter((alert) => !isOut(alert)).slice(0, WAITING_SHOWN).map(({ id, title, sentAt, resolvedAt }) => ({ id, title, at: sentAt, going: resolvedAt === null }));
 }
 
 /** Accounts can have thousands of resources; the page lists those that cost most. */
@@ -98,7 +114,7 @@ export function costBoard(db: DatabaseSync, board: Board, { accounts, period }: 
   // What the accounts may cost together says nothing about some of them.
   const budget = monitors.every((monitor) => !monitor.settings.enabled || picked.includes(monitor)) ? settings.monthlyBudgetUsd : null, of = (some: Monitor[]) => joined(some.map((monitor) => each.get(monitor)!), budget, now), known = of(shown);
   const { from, to } = periodDays(period, dayOf(now)), by = (dimension: string) => breakdownOf(db, known, dimension, from, to, false), views = monitors.map((monitor) => accountView(monitor, each.get(monitor)!, may, now));
-  const isShown = stillShown(db, projectId), inPicked = ({ account }: { account?: string }): boolean => !account || picked.some(({ id }) => id === account);
+  const isShown = stillShown(db, projectId), isOut = isUnwanted(db, settings), inPicked = ({ account }: { account?: string }): boolean => !account || picked.some(({ id }) => id === account);
   return {
     settings: settingsFor(settings, may), /** Named by whoever saves others in their place. */ savedAt: board.updatedAt, accounts: views, picked: picked.map(({ id }) => id),
     runs, next: { analysis: nextAnalysis(board, runs.analysis?.at ?? now), reports: Object.fromEntries(settings.reports.map((plan) => [plan.id, nextReport(board, plan)])) },
@@ -108,7 +124,7 @@ export function costBoard(db: DatabaseSync, board: Board, { accounts, period }: 
     forecast: known.forecast, live: known.live && liveView(known.live), samples: points(sumSamples(shown.map(({ id }) => readSamples(db, id, now - 7 * DAY_MS)))),
     anomalies: ofAll(picked, (id) => currentAnomalies(db, id, now)).filter((item) => isShown("anomaly", item)), suspicions: ofAll(picked, (id) => recentSuspicions(db, id, now, SUSPICION_DAYS)).filter((item) => isShown("suspicion", item, item.last)).map((item) => ({ ...item, count: item.events.length, events: item.events.slice(-EVENTS_SHOWN) })),
     changes: ofAll(picked, (id) => readEntries<ResourceChange>(db, id, "change", { since: now - 7 * DAY_MS, limit: 200 })).filter((item) => isShown("change", item)).sort((left, right) => right.at - left.at).slice(0, 20),
-    alerts: readEntries<Alert>(db, projectId, "alert", { limit: ALERTS_SHOWN }).filter(inPicked).filter((alert) => isShown("alert", alert, alert.sentAt)).map((alert) => may.write ? alert : { ...alert, deliveries: [] }), analyses: readEntries<Analysis | Answer>(db, projectId, "analysis", { limit: 30 }).flatMap((item) => shownOf(item, isShown) ?? []), dismissedNotices: dismissedNotices(db, projectId), reports: readEntries<ReportInfo>(db, projectId, "report"),
+    alerts: readEntries<Alert>(db, projectId, "alert", { limit: ALERTS_SHOWN }).filter(inPicked).filter((alert) => isShown("alert", alert, alert.sentAt) && !isOut(alert)).map((alert) => may.write ? alert : { ...alert, deliveries: [] }), analyses: readEntries<Analysis | Answer>(db, projectId, "analysis", { limit: 30 }).flatMap((item) => shownOf(item, isShown) ?? []), dismissedNotices: dismissedNotices(db, projectId), reports: readEntries<ReportInfo>(db, projectId, "report"),
   };
 }
 

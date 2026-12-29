@@ -171,11 +171,18 @@
 .aws-event :is(strong, small) { display: block; overflow-wrap: anywhere; }
 .aws-event strong { font-weight: 600; }
 .aws-event small { color: var(--muted); font-size: 12px; }
+.aws-event small time { color: var(--text); }
 .aws-event p { margin-top: 3px; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
 .aws-event details { margin-top: 5px; }
 .aws-event summary, .aws-looked summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .aws-event details ul { display: grid; gap: 3px; margin: 6px 0 0; padding: 0 0 0 10px; border-left: 2px solid var(--line-strong); list-style: none; overflow-wrap: anywhere; }
-.aws-event details time { color: var(--muted); }
+/* What to do about it, with a button for each step. */
+.aws-event .aws-advice { margin-top: 6px; }
+.aws-advice b { font-weight: 600; }
+.aws-event .aws-actions { gap: 6px; margin-top: 8px; }
+.aws-event .aws-actions .compact { min-height: 28px; padding: 3px 10px; font-size: 12px; }
+.aws-event .aws-actions .aws-link { align-self: center; padding-inline: 4px; font-size: 12px; }
+.aws-event .aws-actions + small { margin-top: 7px; }
 /* What a changed alert would have made of it. */
 .aws-event .aws-verdict { color: var(--text); font-weight: 600; }
 .aws-event.gone strong { color: var(--muted); text-decoration: line-through; }
@@ -206,6 +213,9 @@
 .aws-tune strong { font-weight: 600; }
 .aws-tune small { color: var(--muted); font-size: 12.5px; }
 .aws-tune > p:empty { display: none; }
+/* What it can leave out, with one press each. */
+.aws-quiet { display: grid; gap: 7px; }
+.aws-quiet .compact { padding-block: 5px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 
 /* ---------- the AI ---------- */
 .aws-analysis { display: grid; gap: 8px; font-size: 13.5px; line-height: 1.55; }

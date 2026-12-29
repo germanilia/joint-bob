@@ -122,6 +122,8 @@ function contextOf(mine) {
       }
       // After a refusal too: the page can be behind what is saved.
       if (!READS.has(action) && !TRIES.has(action)) { mine.awaits = true; await refresh(mine); }
+      // What is not told any more leaves the left bar at once, too.
+      if (action === "save" || action === "dismiss") loadControlPanel();
       return answer;
     },
     /** Saves what `edit(settings)` changes. One save follows the other, so each starts from what the one before it left. */

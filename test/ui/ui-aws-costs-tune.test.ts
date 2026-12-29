@@ -80,12 +80,13 @@ test("the pencil of a raised alert is about the alert that raised it, whatever i
 });
 
 test("what the person says is tried on the alerts it raised, and nothing is saved before they say so", async () => {
-  await row(HOUR).getByTestId("aws-tune").click();
+  const { rules } = (await app.costsOf()).settings;
+  await row(DAY).getByTestId("aws-tune").click();
   const asked = page.waitForRequest((request) => Boolean(request.postData()?.includes('"draft"')));
   await say("only from 5 dollars");
   const { rule, issue } = (await asked).postDataJSON();
   assert.deepEqual([rule.name, rule.condition], ["Unusual spending", { kind: "anomaly", minUsd: 0.01 }]);
-  assert.match(issue, /costs \$[\d.]+ an hour instead of about/, "the AI is told what “this” is");
+  assert.match(issue, /costs \$[\d.]+ a day instead of about/, "the AI is told what “this” is");
   await box().getByText(/^Changed: Unusual spending, once it has cost \$5\.00 more than usual\. .*Check it before you save\.$/).waitFor();
   await effect("With this change, 1 of the 2 alerts it raised would still have come.");
   assert.deepEqual(await verdicts(), { "a day": "It would still have come", "an hour": "It would not have come" });
@@ -108,8 +109,10 @@ test("what the person says is tried on the alerts it raised, and nothing is save
   await page.locator(".toast", { hasText: "The alert “Unusual spending” is changed." }).waitFor();
   assert.deepEqual((await ruleNamed("Unusual spending")).condition, { kind: "anomaly", minUsd: 7, except: ["experiment"] });
   await at("aws-rules").getByText("Unusual spending, once it has cost $7.00 more than usual, but not for experiment.").waitFor();
-  assert.ok(await isFocused(row(HOUR).getByTestId("aws-tune")), "the person goes on where they were");
-  assert.deepEqual(await verdicts(), {});
+  assert.ok(await isFocused(row(DAY).getByTestId("aws-tune")), "the person goes on where they were");
+  assert.deepEqual([await row(HOUR).count(), await row(DAY).count(), await verdicts()], [0, 1, {}], "what it would not tell any more is not listed");
+  await app.save({ rules });
+  await row(HOUR).waitFor();
 });
 
 test("it is the same beside what was found, and whoever changes nothing leaves everything as it was", async () => {
@@ -185,14 +188,14 @@ test("all its settings open with what was tried, over an editor in which nothing
   await effect("With this change, 1 of the 2 alerts it raised would still have come.");
   await at("aws-tune-settings").click();
   await becomes(() => name.inputValue(), "Unusual spending");
-  assert.deepEqual([await minimum.inputValue(), await at("aws-rule-except").inputValue(), await box().count()], ["3", "experiment", 0]);
+  assert.deepEqual([await minimum.inputValue(), await at("aws-rule-except").inputValue(), await box().count()], ["3", "", 0]);
   await row(/batch started/).getByTestId("aws-tune").click();
   await at("aws-tune-settings").click();
   await page.locator(".toast", { hasText: "Save or cancel what you are editing here first." }).waitFor();
   assert.deepEqual([await name.inputValue(), await minimum.inputValue()], ["Unusual spending", "3"]);
   await at("aws-rules-cancel").click();
   await at("aws-rules-editor").waitFor({ state: "detached" });
-  assert.equal((await ruleNamed("Unusual spending")).condition.minUsd, 7);
+  assert.equal((await ruleNamed("Unusual spending")).condition.minUsd, 0.01);
 });
 
 test("the box goes with its alert when that is deleted elsewhere", async () => {
@@ -211,6 +214,7 @@ test("on a phone the box fits, everything in it is large enough for a finger, an
   await words(phone).fill("from 500 dollars");
   await words(phone).press("Enter");
   await at("aws-tune-effect", phone).getByText("none of the 2 alerts it raised").waitFor();
+  await rested(phone);
   assert.deepEqual(await box(phone).evaluate((element) => [...element.querySelectorAll<HTMLElement>("button, input")].filter((control) => control.checkVisibility() && control.getBoundingClientRect().height < 43.5).map((control) => control.dataset.testid)), []);
   for (const [name, theme, palette] of THEMES) {
     await setTheme(phone, theme, palette);

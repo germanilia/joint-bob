@@ -237,7 +237,7 @@ test("alerts are put into words or chosen, and one that is raised reaches the op
 
 test("everything that is told has its date and time, and can be dismissed and put back", async () => {
   await tab("overview");
-  const TIME = /\b\d{1,2}\b.* \d{2}:\d{2}/, findings = page.locator(".aws-analysis .aws-event"), first = findings.first(), count = await findings.count(), title = await first.locator("strong").innerText();
+  const TIME = /\b\d{1,2}\b.* \d{2}:\d{2}:\d{2}.* \(.*\d{2}:\d{2}:\d{2}.* UTC\)/, findings = page.locator(".aws-analysis .aws-event"), first = findings.first(), count = await findings.count(), title = await first.locator("strong").innerText();
   assert.match(await first.locator("small").innerText(), /Jan 2|2 Jan/, "the AI found when it happened");
   for (const words of await page.locator(".aws-analysis .aws-event:not(:first-child) small, [data-testid=aws-changes] small, [data-testid=aws-last-alerts] .aws-event small:first-of-type").allInnerTexts()) assert.match(words, TIME);
   const items = page.locator(".aws-panel .aws-event:visible"), buttons = items.getByTestId("aws-dismiss");

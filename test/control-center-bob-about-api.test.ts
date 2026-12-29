@@ -128,6 +128,20 @@ test("nothing is started on a guess, on somebody else's words, or without a deci
   assert.equal(await started(), before);
 });
 
+test("what a button beside an item says is started at once, without anybody who finds out what is wanted", async () => {
+  asked.length = 0;
+  const order = "Lock them out.\nFirst find the key that was used there. Do it once I agree.", { body } = await say(order, { work: true });
+  assert.deepEqual([body.action, body.reply.via, body.user.text], ["started", "You chose this step · Internal Assistant · work", `About ${TITLE}: ${order}`], JSON.stringify(body));
+  assert.match(body.reply.text, / It has the keys of “Contigos-Prod”\.$/);
+  assert.match(body.reply.actions[0].data.open.title, /^Lock them out: the alert/);
+  // Other runs of the agent go on behind the earlier messages.
+  const started = async () => (await prompts()).filter((prompt) => prompt.includes(order) && prompt.includes(`This is about ${TITLE}`));
+  await becomes(async () => (await started()).length, 1, { timeout: 30_000 });
+  assert.ok((await started())[0].includes("Look first, and tell me what you found."));
+  assert.deepEqual(asked, []);
+  assert.equal((await say("What is this?", { work: false })).status, 400, "only a button says so");
+});
+
 test("an item that is too large, or says more than it may, is refused", async () => {
   assert.equal((await say("What is this?", { data: "x".repeat(60_001) })).status, 400);
   assert.equal((await say("What is this?", { command: "rm -rf /" })).status, 400);

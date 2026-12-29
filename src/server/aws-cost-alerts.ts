@@ -78,7 +78,7 @@ export async function raiseAlerts(db: DatabaseSync, board: Board, project: strin
   await Promise.all(rules.map(async (rule) => {
     const alerts = send.filter((alert) => alert.ruleId === rule.id);
     if (!alerts.length) return;
-    const deliveries = await deliverCostMessage(board, rule.channels, alertMessage(project, alerts));
+    const deliveries = await deliverCostMessage(board, rule.channels, alertMessage(project, rule, alerts));
     for (const alert of alerts) putEntry(db, projectId, "alert", alert.id, alert.at, { ...alert, deliveries });
   }));
 }

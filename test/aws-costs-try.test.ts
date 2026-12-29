@@ -12,6 +12,7 @@ import { raiseAlerts, type News } from "../src/server/aws-cost-alerts.js";
 import { costCommandSchema } from "../src/server/aws-cost-commands.js";
 import { NOT_UNDERSTOOD } from "../src/server/aws-cost-peers.js";
 import { tryAlert, tryOnBoard, type Tried } from "../src/server/aws-cost-try.js";
+import { waitingAlerts } from "../src/server/aws-cost-view.js";
 import { account, DAY, HOME, HOUR, machine, MINUTE, NOW, rule, SECOND, startBoard, type TestBoard } from "./aws-costs-board.js";
 import { EC2 } from "./aws-costs-sample.js";
 
@@ -63,6 +64,24 @@ test("what a change leaves out would not have come, and everything else would", 
   assert.deepEqual(await inPlace(board, "Unusual", { accounts: [build] }), all(false), "only about the other account");
   assert.deepEqual(await inPlace(board, "Unusual", { condition: { kind: "spend", period: "day", usd: 0.01, service: "" } }), all(false), "it waits for something else");
   assert.deepEqual(await inPlace(board, "Unusual", { channels: { inApp: false, push: true, ntfy: null, telegram: null }, repeatHours: 4 }), all(true), "where it is told and how often changes nothing about whether it comes");
+});
+
+test("what an alert would not tell any more is not listed once that is saved, and is there again when it is taken back", async () => {
+  const board = await boardWithNews(), { settings, save, db, saved } = board, { rules } = settings(), listed = (name: string) => board.alerts(name).map(({ subject }) => subject.split("/").at(-1)).sort(), all = () => rules.map(({ name }) => listed(name)), before = all();
+  const without = (name: string, words: string) => ({ rules: rules.map((item) => item.name === name ? { ...item, condition: { ...item.condition, except: [words] } as AlertRule["condition"] } : item) });
+  const waiting = new Map(rules.map(({ name }) => [name, board.alerts(name).map(({ id }) => id)]));
+  for (const [name, words, rest] of [["Unusual", "ci-runner", "jump|S3|2"], ["Suspicious", "ci-runner New users", "identity|dana|medium"], ["Started", "ci-runner", "started|web"], ["Done", "ci-runner CreateUser", "event-1"]] as const) {
+    assert.ok(await save(without(name, words)));
+    assert.deepEqual([listed(name), waitingAlerts(db, saved()).filter(({ id }) => waiting.get(name)!.includes(id)).length], [[rest], 1], `${name}, on the page and in the left bar`);
+  }
+  await save({ rules: rules.map((item) => item.name === "Unusual" ? { ...item, condition: { kind: "anomaly", minUsd: 10 } } : item) });
+  assert.deepEqual(listed("Unusual"), ["jump|EC2|1"], "less than it waits for now");
+  await save({ rules: rules.map((item) => ({ ...item, accounts: [board.ids[1]] })) });
+  assert.deepEqual(all(), [[], [], [], []], "it is about another account now");
+  await save({ rules: rules.map((item) => item.name === "Unusual" ? { ...item, condition: { kind: "rate", usdPerHour: 1000, service: "" } } : { ...item, enabled: false }) });
+  assert.deepEqual(all(), before, "one that is off, or waits for something else now, says nothing about what it told");
+  await save({ rules });
+  assert.deepEqual(all(), before);
 });
 
 test("what became worse is judged as it was when it was told", async () => {

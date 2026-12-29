@@ -1,7 +1,7 @@
 // Everything that happened in a project's accounts: what started, stopped and changed size, and what people and programs did
 // by CloudTrail and by OpenAI's audit log, the newest first.
 import { headTools, itemTools, named } from "./aws-costs-bob.js";
-import { accountName, el, moment, nothing, refill } from "./aws-costs-format.js";
+import { accountName, el, nothing, refill, timestamp } from "./aws-costs-format.js";
 import { changeItem, eventItem } from "./aws-costs-panels.js";
 import { segmented } from "./automation-trigger.js";
 import { makeButton } from "./relay-ui.js";
@@ -21,7 +21,7 @@ function byDay(items) {
 
 function recorded(ctx, event) {
   const { account, name, source, region, actor, from, resources, at } = event, title = `${actor}: ${name}`;
-  return eventItem("info", title, [moment(at), source, region, from && `from ${from}`, accountName(account)], resources.join(", "), itemTools(ctx, { title: named("event", title), accounts: [account], about: () => event }));
+  return eventItem("info", title, [timestamp(at), source, region, from && `from ${from}`, accountName(account)], resources.join(", "), itemTools(ctx, { title: named("event", title), accounts: [account], about: () => event }));
 }
 
 export function createActivity(ctx) {

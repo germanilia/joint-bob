@@ -1,6 +1,7 @@
 // The alerts a person set up, checked after every reading. A condition that holds is one alert until it stops holding,
 // not one for every check.
 import { dayLabel } from "../../public/app/aws-cost-charts.js";
+import { SUSPICIONS } from "../../public/app/aws-costs-advice.js";
 import type { Anomaly } from "./anomalies.js";
 import { SEVERITIES, type AlertRule, type Condition } from "./config.js";
 import type { CostDay, MonthForecast } from "./costs.js";
@@ -177,7 +178,7 @@ const EVENTS_TOLD = 5;
 const suspicionFinding = ({ id, severity, title, text, last, events, region, from }: Suspicion): Finding => ({ subject: `${id}|${severity}`, once: true, title, happenedAt: events.length ? last : undefined,
   text: [text, ...(events.length > 1 ? events.slice(-EVENTS_TOLD).map((event) => `• ${event.text}`) : []), [region && `In ${region}`, from && `${region ? "from" : "From"} ${from}`].filter(Boolean).join(", ")].filter(Boolean).join("\n") });
 const isWanted = ({ severity, kinds, except }: Kind<"suspicion">, item: Suspicion): boolean => SEVERITIES.indexOf(item.severity) >= SEVERITIES.indexOf(severity) && (!kinds.length || kinds.includes(item.kind))
-  && !leavesOut({ except }, item.title, item.text, item.actor, item.from, item.region, item.service);
+  && !leavesOut({ except }, SUSPICIONS[item.kind], item.title, item.text, item.actor, item.from, item.region, item.service);
 
 const isStart = ({ text, minUsdPerHour, except }: Kind<"resource">, change: ResourceChange): boolean => change.what === "started" && (addedHourly(change) ?? Infinity) >= minUsdPerHour
   && has(`${change.resource.name} ${change.resource.kind} ${change.resource.service} ${change.resource.detail} ${change.resource.region}`, text) && !leavesOut({ except }, ...knownOf(change));
