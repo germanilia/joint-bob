@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.434.1 — 2026-12-29
+
+- **The folded left bar starts with its Expand button.** When the bar is folded to its narrow rail of icons, the button that opens it again sat fourth, under the mark, New and search. It is now the first icon of the rail.
+
 ## 2.434.0 — 2026-12-29
 
 - **Every alert in the Control panel now says what to do about it, with buttons that get it done.** Below each alert, anomaly and finding stands a line of advice and a button for each step, such as “Find out who it was”, “Lock them out” or “Find what to save”. Press one and Bob begins at once, with everything the page knows about it. Before he changes anything in an account, he tells you what and waits for your yes. The messages that alerts send you begin with the same advice.
