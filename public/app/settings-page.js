@@ -28,7 +28,7 @@ export const SECTION_INFO = {
   commands: { kind: "form", scope: "machines", text: "Prompts that open and close a conversation, and commands you paste into chat." },
   workspaces: { kind: "list", scope: "machine", text: "Group your projects, and choose the folder Joint Bob keeps them in." },
   git: { kind: "form", scope: "machine", text: "Who reviews Git changes, and how large a pull request may be." },
-  "aws-costs": { kind: "list", scope: "machine", text: "What projects cost on AWS, read by this machine. Everything about a project's costs is on its own page." },
+  "aws-costs": { kind: "list", scope: "cluster", text: "What projects cost in AWS and at OpenAI, and which machine hosts each. Everything about a project's costs is on its own page." },
   story: { kind: "form", scope: "machine", text: "How the Activity overview writes, draws and speaks a change story." },
   "bob-master": { kind: "form", scope: "machine", text: "Configure the Mac companion for voice commands, models and saved workflows." },
   voice: { kind: "form", scope: "machine", text: "How this computer turns recordings into words and reads replies aloud." },

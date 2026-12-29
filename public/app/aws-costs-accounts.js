@@ -10,6 +10,7 @@ import { field, input, segmented, select, switchRow, textarea } from "./automati
 import { makeButton } from "./relay-ui.js";
 import { openSecretScope } from "./secrets.js";
 import { toast } from "./shell.js";
+import { state } from "./state.js";
 
 const instantSwitch = (on) => {
   const instant = switchRow("Tell me within seconds", "Makes a rule and a queue in every region of the AWS account, and a CloudTrail trail if none records everything yet. About $1 to $2 a month. Switched off, all of it is deleted again. Without it something is told one to three minutes after it happened.", "aws-security-instant", true);
@@ -90,7 +91,8 @@ function awsChoice(ctx, isMove) {
     none.textContent = local ? `No ${used.length ? "other " : ""}AWS account in Secrets is attached to this project, its workspace or its cluster.` : `${name} has no ${used.length ? "other " : ""}AWS account that is meant for this project. Share one with the project's cluster in Secrets, and it can be chosen here.`;
     base.replaceChildren(...ways.map((way) => new Option(wayWords(way), way.key)));
     if (ways.some(({ key }) => key === taker)) base.value = taker;
-    secrets.hidden = !local;
+    // Somebody who is at home on another machine has no Secrets here.
+    secrets.hidden = !local || state.isRemoteLogin;
   }
 
   function read() {

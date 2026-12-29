@@ -8,7 +8,6 @@ import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { webkit, type Browser, type Page } from "playwright-core";
-import { openNodeDatabase } from "../../src/node-database.js";
 import { buildAccount, sampleAccount, sampleOrganization } from "../aws-costs-sample.js";
 import { api, projectNamed, seedDevEnvironment, signIn, startDevNode, stopDevNode, type SignedIn } from "../dev-nodes.js";
 import { startFakeAws } from "../fake-aws.js";
@@ -81,21 +80,13 @@ export async function startCostsApp() {
     return { as, own, person: { username, password } };
   }
 
-  /** Makes a project's costs those of somebody else, whom this machine does not know. */
-  function giveAway(projectId: string): void {
-    const db = openNodeDatabase(path.join(node.dataDir, "node.db"));
-    db.exec("PRAGMA busy_timeout = 10000");
-    db.prepare("UPDATE aws_cost_boards SET owner_account_id=? WHERE project_id=?").run("11111111-1111-4111-8111-111111111111", projectId);
-    db.close();
-  }
-
   async function close(): Promise<void> {
     await browser.close();
     await stopDevNode(server);
     await Promise.all([fake.close(), openAi.close()]);
     await rm(root, { recursive: true, force: true });
   }
-  return { node, project, session, fake, openAi, errors, refusals, ask, save, costsOf, saveKey, attach, enter, member, giveAway, close };
+  return { node, project, session, fake, openAi, errors, refusals, ask, save, costsOf, saveKey, attach, enter, member, close };
 }
 
 /** Waits until something is as it should be, and says what it is when that takes too long. */
@@ -127,3 +118,15 @@ export async function openTab(page: Page, id: string): Promise<void> {
   await page.locator(`[data-testid="aws-tab-${id}"][aria-pressed="true"]`).waitFor();
   await page.waitForFunction(() => !document.querySelector("#awsCosts .aws-reading"));
 }
+
+/** What a button of Bob hands to his chat. */
+export interface Subject { title: string; data: string; secretAccountIds: string[]; projectId: string; tune: { label: string } | null }
+
+/** Presses every button of Bob in the view that is open, and gives what each hands over. */
+export const pressAll = (page: Page) => page.evaluate(() => {
+  const handed: any[] = [], pressed = new AbortController();
+  window.addEventListener("bob-subject-chosen", (event) => { const { open, tune, ...subject } = (event as CustomEvent).detail; handed.push({ ...subject, tune: tune && { label: tune.label } }); }, { signal: pressed.signal });
+  for (const button of document.querySelectorAll<HTMLElement>("#awsCosts [data-testid^=aws-ask-bob]")) if (button.checkVisibility()) button.click();
+  pressed.abort();
+  return handed;
+}) as Promise<Subject[]>;

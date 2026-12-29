@@ -9,7 +9,7 @@ import test, { after, before } from "node:test";
 import type { Page } from "playwright-core";
 import { makeCluster, saveKey, shareKey, shareProject, standIns, type Machine } from "../aws-costs-cluster.js";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "../dev-nodes.js";
-import { becomes, READING, rested, startCostsApp, type CostsApp } from "./aws-costs-app.js";
+import { becomes, openTab, pressAll, READING, rested, startCostsApp, type CostsApp } from "./aws-costs-app.js";
 
 let app: CostsApp, root: string, child: ChildProcess, laptop: Machine, server: Machine, page: Page;
 const at = (testid: string) => page.getByTestId(testid);
@@ -18,6 +18,8 @@ const costsOn = async (machine: Machine) => (await ask(machine, { action: "board
 /** The accounts that a machine reads: what they are called, which AWS accounts they are, what is wrong, and whether events come at once. */
 const accountsOn = async (machine: Machine) => (await costsOn(machine))?.accounts.map(({ name, awsId, check, instant }: any) => [name, awsId, check?.error, instant?.works]).sort() ?? null;
 const BOTH = [["Build", "777788889999", null, true], ["Shop", "111122223333", null, true]];
+/** Whether other people's machines may change something on the server. */
+const allow = async (automations: boolean) => assert.equal((await api(server.node, server.session, "PUT", "/settings", { runnerAccess: { conversations: true, automations } })).status, 200);
 /** What everything is called that Joint Bob has made in the first AWS account. */
 const made = () => [...new Set([...[...app.fake.made.rules.keys(), ...app.fake.made.queues.keys()].map((key) => key.split("/")[1]), ...app.fake.made.trails.map(({ name }) => name)])];
 /** Has somebody make a user, of which the page has to tell at once. */
@@ -55,7 +57,6 @@ test("the form asks which machine reads the costs, and offers every key that the
 });
 
 test("a machine that takes no work from others says what it needs", async () => {
-  const allow = async (automations: boolean) => assert.equal((await api(server.node, server.session, "PUT", "/settings", { runnerAccess: { conversations: true, automations } })).status, 200);
   await allow(false);
   await at("aws-start-machine").selectOption(server.node.nodeId);
   await page.getByText("Server does not follow the costs of Internal Assistant, and does not let you set them up from here.").waitFor(READING);
@@ -81,6 +82,44 @@ test("they are set up on the server from the laptop, which shows them and is tol
   assert.equal(await at("aws-machine").inputValue(), server.node.nodeId, "the page opens where the costs are");
 });
 
+test("the app's settings name the machine that hosts the costs of a project, and lead to the settings of the costs, which are changed from here", async () => {
+  await at("aws-close").click();
+  await at("settings-open-button").click();
+  await at("settings-tab-aws-costs").click();
+  await at("aws-cost-project-host").getByText("Host: Server", { exact: true }).waitFor();
+  await at("aws-cost-project-settings").click();
+  await at("aws-host").waitFor(READING);
+  assert.deepEqual([await at("aws-host").inputValue(), await at("aws-host").isEnabled()], [server.node.nodeId, true]);
+  await at("aws-budget").fill("640");
+  await at("aws-settings-save").click();
+  await page.locator(".toast").filter({ hasText: "Settings saved" }).waitFor();
+  assert.equal((await costsOn(server)).settings.monthlyBudgetUsd, 640);
+});
+
+test("a server that lets others only look is shown with everything it reads, with the reason, and with nothing to change", async () => {
+  await allow(false);
+  const reader = await app.enter(`/?projectId=${app.project.id}&awsCosts=settings`), on = (testid: string) => reader.getByTestId(testid);
+  await on("aws-host").waitFor(READING);
+  assert.deepEqual([await on("aws-host").inputValue(), await on("aws-host").isDisabled(), await on("aws-settings").locator("button, input, select, textarea").count()], [server.node.nodeId, true, 1]);
+  await reader.getByText("From here you can only look, because Server takes no changes from this machine.").waitFor();
+  for (const [view, shown, ...hidden] of [
+    ["overview", "aws-forecast-total", "aws-arrange", "aws-check", "aws-analyse", "aws-question", "aws-set-budget", "aws-change-accounts"],
+    ["alerts", "aws-rules-item", "aws-rules-add", "aws-rules-add-events", "aws-rules-edit"], ["reports", "aws-tab-reports", "aws-report-make", "aws-plans-add"], ["anomalies", "aws-found", "aws-tune", "aws-dismiss"],
+  ]) {
+    await openTab(reader, view);
+    await on(shown).first().waitFor(READING);
+    assert.deepEqual(await Promise.all(hidden.map((testid) => on(testid).first().isVisible())), hidden.map(() => false), view);
+  }
+  const handed = await pressAll(reader);
+  assert.ok(handed.length > 1);
+  for (const { title, projectId, data, secretAccountIds, tune } of handed) {
+    assert.deepEqual([projectId, secretAccountIds, tune], [app.project.id, [], null], title);
+    assert.ok(!data.includes("get_in"), title);
+  }
+  await reader.context().close();
+  await allow(true);
+});
+
 test("costs whose keys were deleted move from the laptop to the server with everything that was set up, and leave nothing behind", async () => {
   await ask(server, { action: "remove" });
   assert.deepEqual(made(), []);
@@ -95,11 +134,15 @@ test("costs whose keys were deleted move from the laptop to the server with ever
   await at("aws-fix-access").nth(1).waitFor(READING);
   assert.equal(await at("aws-machine").inputValue(), laptop.node.nodeId);
 
-  await at("aws-machine").selectOption(server.node.nodeId);
+  await openTab(page, "settings");
+  await at("aws-host").selectOption(server.node.nodeId);
   await page.getByRole("heading", { name: "Move these costs to Server" }).waitFor(READING);
   await rested(page);
   await tickBoth();
   await page.getByRole("button", { name: "Move to Server" }).click();
+  await at("aws-followed-item").filter({ hasText: "Build" }).waitFor(READING);
+  assert.equal(await at("aws-host").inputValue(), server.node.nodeId, "the settings stay open, those on the server now");
+  await openTab(page, "overview");
   await at("aws-account-row").filter({ hasText: "Build" }).waitFor(READING);
   await becomes(() => accountsOn(server), BOTH, READING);
   assert.equal(await costsOn(laptop), null);
@@ -107,7 +150,7 @@ test("costs whose keys were deleted move from the laptop to the server with ever
   assert.deepEqual([settings.monthlyBudgetUsd, settings.rules.map(({ name, accounts: about }: any) => [name, about]), settings.accounts.map(({ id }: any) => id)], [900, [["In the shop", [accounts[0].id]]], accounts.map(({ id }) => id)]);
   assert.deepEqual([made().length, made().includes(before)], [1, false], "what the laptop made is gone, and the server has its own");
   assert.equal(await page.locator(".toast").filter({ hasText: "This is still in AWS" }).count(), 0);
-  const listed = page.waitForResponse((response) => response.url().endsWith("/api/aws-costs/projects?everywhere=1"));
+  const listed = page.waitForResponse((response) => response.url().endsWith("/api/aws-costs/projects"));
   await at("aws-close").click();
   assert.deepEqual((await (await listed).json()).projects.map(({ projectId }: any) => projectId), [app.project.id]);
   await at("workspace-projects-button").click();

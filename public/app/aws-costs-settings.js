@@ -1,5 +1,5 @@
-// The settings of a project's Control panel: the accounts that are followed, the budget and what counts as unusual, how a bill is
-// counted, and what the AI does. Alerts, reports and the panels are changed where they are shown.
+// The settings of a project's Control panel: the machine that hosts it, the accounts that are followed, the budget and what counts
+// as unusual, how a bill is counted, and what the AI does. Alerts, reports and the panels are changed where they are shown.
 import { dollars } from "./aws-cost-charts.js";
 import { accountChoice, createAccounts } from "./aws-costs-accounts.js";
 import { headTools } from "./aws-costs-bob.js";
@@ -10,19 +10,47 @@ import { card, field, input, select, switchRow, textarea } from "./automation-tr
 import { makeButton, makeTwoStepButton } from "./relay-ui.js";
 import { toast } from "./shell.js";
 
-/** What sets the costs up: the machine that reads them, where there are several, and the accounts. The rest begins as most people want it, or comes along from the machine that they run on now. */
+/** What a machine needs to take changes from another one. */
+export const TAKES_CHANGES = "It needs this version of Joint Bob or a newer one, with “Let other people's machines create, change and run automations here” on in its Settings → Node.";
+
+/** The field that says which machine hosts the costs, and lets the person choose another one. It is only there where there are several. */
+function hostField(ctx, label, testid, words = "") {
+  const machines = select(), element = field(label, machines, testid, words);
+  machines.addEventListener("change", () => void ctx.choose(machines.value));
+  return {
+    element, machines,
+    update() {
+      ctx.fillMachines(machines);
+      element.hidden = machines.length < 2;
+    },
+  };
+}
+
+/** What sets the costs up: the machine that hosts them, where there are several, and the accounts. The rest begins as most people want it, or comes along from the machine that they are on now. */
 export function createStart(ctx) {
-  const from = ctx.from(), { name } = ctx.machine(), machines = select(), runsOn = field("Runs on", machines, "aws-start-machine", "The machine that reads the costs of this project. Choose one that is always on, and it goes on while yours is off. You see the costs and get the alerts here all the same.");
+  const from = ctx.from(), { name } = ctx.machine(), host = hostField(ctx, "Host", "aws-start-machine", "The machine that reads the costs of this project. Choose one that is always on, and it goes on while yours is off. You see the costs and get the alerts here all the same.");
   const choice = from ? accountChoice(ctx, { label: `Move to ${name}`, from, take: (put) => moveHere(ctx, from, put) }) : accountChoice(ctx, { label: "Start", take: (put) => ctx.save(() => ({ accounts: put() })) });
   const [title, words] = from ? [`Move these costs to ${name}`, `${from.machine().name} reads them now. The accounts with their settings, the alerts and the planned reports move. What was read and told so far is forgotten, and so are the reports that were made.`]
     : ["Follow this project's costs", "What runs and what it costs right now, what is done in the accounts, and an alert as soon as something is unusual. Choose the accounts, of AWS or of OpenAI; more can be added and everything can be changed later."];
-  machines.addEventListener("change", () => void ctx.choose(machines.value));
   function update() {
-    ctx.fillMachines(machines);
-    runsOn.hidden = machines.length < 2;
+    host.update();
     choice.offer();
   }
-  return { element: el("div", { className: "aws-view atab aws-settings", testid: "aws-start" }, el("section", { className: "atab-card aws-intro" }, el("h3", {}, title), hint(words), runsOn, choice.element)), tools: [], offer: choice.offer, show() {}, update };
+  return { element: el("div", { className: "aws-view atab aws-settings", testid: "aws-start" }, el("section", { className: "atab-card aws-intro" }, el("h3", {}, title), hint(words), host.element, choice.element)), tools: [], offer: choice.offer, show() {}, update };
+}
+
+/** Which machine hosts the costs. Choosing another one leads to the form that moves them there (createStart). */
+function hostCard(ctx) {
+  const host = hostField(ctx, "Machine", "aws-host"), words = hint(), element = card("Host", "The machine that reads the accounts, keeps what was read and sends the alerts.", host.element, words);
+  return {
+    element,
+    update() {
+      host.update();
+      element.hidden = host.element.hidden;
+      host.machines.disabled = !ctx.canChange();
+      words.textContent = ctx.canChange() ? "Every machine that has this project shows these costs, and they can be changed on each of them." : `From here you can only look, because ${ctx.machine().name} takes no changes from this machine. ${TAKES_CHANGES}`;
+    },
+  };
 }
 
 function limitsCard() {
@@ -65,6 +93,9 @@ function analysisCard(ctx) {
 }
 
 export function createCostSettings(ctx) {
+  const host = hostCard(ctx), about = (...parts) => el("div", { className: "aws-view atab aws-settings", testid: "aws-settings" }, host.element, parts);
+  // Someone who may only look sees where the costs are, and nothing to change them with.
+  if (!ctx.canChange()) return { element: about(), tools: [], show() {}, update: host.update };
   const limits = limitsCard(), ai = analysisCard(ctx), cards = [limits, billCard(), ai], accounts = createAccounts(ctx), followed = card("Accounts", "As many as you want, of AWS and of OpenAI, each with an access of its own and, if you want, a kill switch.", accounts.element);
   const enabled = switchRow("Follow these costs", "Off keeps what was read and reads nothing more.", "aws-enabled"), problem = el("p", { className: "aws-error", attrs: { role: "alert" }, testid: "aws-settings-problem" }), save = makeButton("Save", "aws-settings-save", () => store(), "primary");
   const stop = makeTwoStepButton({ label: "Stop and forget everything read", armedLabel: "Forget it all?", testid: "aws-remove", onConfirm: () => ctx.remove() }), paid = hint();
@@ -99,6 +130,7 @@ export function createCostSettings(ctx) {
   }
 
   function update() {
+    host.update();
     const { settings, paid: spent } = ctx.costs();
     if (JSON.stringify(settings) !== filledFrom && (!filledFrom || !unsaved())) fill(settings);
     accounts.update();
@@ -118,7 +150,7 @@ export function createCostSettings(ctx) {
     });
   }
   return {
-    element: el("div", { className: "aws-view atab aws-settings", testid: "aws-settings" }, el("section", { className: "atab-card" }, enabled.row, paid), followed, cards.map((item) => item.element),
+    element: about(el("section", { className: "atab-card" }, enabled.row, paid), followed, cards.map((item) => item.element),
       el("section", { className: "atab-card" }, el("div", { className: "aws-actions" }, stop)), el("div", { className: "aws-save" }, problem, save)),
     tools: headTools(ctx, { title: "the settings of these costs", accounts: [], about: facts }), offer: accounts.offer, show, update,
   };

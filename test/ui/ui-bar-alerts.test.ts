@@ -7,7 +7,7 @@ test("the left bar lists the alerts of the Control panel and the teams, with a r
   const { page, environment, node } = await nativeUiFixture(t);
   const project = node.projects[0], now = Date.now();
   const alert = (id: string, title: string, minutes: number, going: boolean) => ({ id, title, at: now - minutes * 60_000, going });
-  await page.route("**/api/aws-costs/projects?**", (route) => route.fulfill({ json: { complete: true, projects: [{
+  await page.route("**/api/aws-costs/projects", (route) => route.fulfill({ json: { complete: true, projects: [{
     projectId: project.id, name: project.name, enabled: true, account: null, accounts: 1, checkedAt: now, error: null, spent: 12, forecast: 40, budget: null,
     alerts: [alert("a1", "worker-gpu started: +$3.10 an hour", 4, false), alert("a2", "The month is on its way to $900", 90, true)],
   }] } }));

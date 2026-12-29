@@ -68,7 +68,7 @@ async function readAgain(minutes: number, change: (costs: any) => void = () => u
 }
 
 test("the costs of two machines are never mixed up, even when an answer comes late or not at all", async () => {
-  const other = { id: "22222222-2222-4222-8222-222222222222", name: "Homeserver", local: false, twin: true, costs: {}, error: null }, budget = at("aws-budget-state"), machine = at("aws-machine");
+  const other = { id: "22222222-2222-4222-8222-222222222222", name: "Homeserver", local: false, via: "33333333-3333-4333-8333-333333333333", costs: {}, error: null }, budget = at("aws-budget-state"), machine = at("aws-machine"), through = new Set<string | null>();
   await page.route("**/api/aws-costs/machines?*", async (route) => {
     const response = await route.fetch(), { machines } = await response.json();
     await route.fulfill({ response, json: { machines: [...machines, other] } });
@@ -76,6 +76,7 @@ test("the costs of two machines are never mixed up, even when an answer comes la
   // The other machine is this one too, with the costs of another project.
   await page.route(`**/api/aws-costs?*nodeId=${other.id}*`, async (route) => {
     const url = new URL(route.request().url()), { nodeId, ...command } = asked(route.request()), body = JSON.stringify({ ...command, projectId: second }), reads = url.searchParams.has("command");
+    through.add(url.searchParams.get("via"));
     url.searchParams.delete("nodeId");
     if (reads) url.searchParams.set("command", body);
     await route.continue(reads ? { url: url.href } : { url: url.href, postData: body });
@@ -97,6 +98,7 @@ test("the costs of two machines are never mixed up, even when an answer comes la
   await becomes(async () => (await settingsOf(second)).rules[0].enabled, false);
   const { rules, monthlyBudgetUsd } = await settingsOf();
   assert.deepEqual([rules[0].enabled, monthlyBudgetUsd, (await settingsOf(second)).monthlyBudgetUsd], [true, 1500, 900]);
+  assert.deepEqual([...through], [other.via], "a machine without a line of its own is asked through the one that knows it");
 
   await machine.selectOption(local);
   await openTab(page, "overview");
@@ -303,13 +305,11 @@ test("a phone that is turned upright with the page open shows the page alone", a
   await phone.context().close();
 });
 
-test("a link to the settings shows the costs to someone who may not change them, and to nobody those of the person before", async () => {
+test("nobody sees the costs of the person before them", async () => {
   const { as, own, person } = await app.member("bea");
   await app.save({}, { projectId: own, key: await app.saveKey(as, "The shop's key"), as });
-  app.giveAway(own);
-  const reader = await app.enter(`/?projectId=${own}&awsCosts=settings`, undefined, person), total = reader.getByTestId("aws-forecast-total");
+  const reader = await app.enter(`/?projectId=${own}&awsCosts=overview`, undefined, person), total = reader.getByTestId("aws-forecast-total");
   await total.filter({ hasText: "$" }).waitFor(READING);
-  assert.equal(await reader.getByTestId("aws-tab-overview").getAttribute("aria-pressed"), "true");
   await reader.getByTestId("aws-close").click();
   // Somebody else signs in on this page and opens the same project; nothing is answered yet.
   await reader.route("**/api/aws-costs**", () => undefined);

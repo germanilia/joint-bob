@@ -79,13 +79,14 @@ const knownOf = ({ resource: { id, name, kind, service, region, detail }, actor 
 type Spend = Kind<"spend">;
 
 const monday = (day: string): string => addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
-const FIRST_DAY: Record<Spend["period"], (day: string) => string> = { day: (day) => day, week: monday, month: firstOfMonth };
+/** The first day of the week or month that a day belongs to, or the day itself. */
+const firstDayOf = (period: Spend["period"], day: string): string => period === "week" ? monday(day) : period === "month" ? firstOfMonth(day) : day;
 
 /** What each day, week or month cost, by its first day. */
 function spentBy({ period, service }: Spend, days: CostDay[]): Map<string, number> {
   const totals = new Map<string, number>();
   for (const day of days) {
-    const first = FIRST_DAY[period](day.day);
+    const first = firstDayOf(period, day.day);
     totals.set(first, (totals.get(first) ?? 0) + costOf(day, service));
   }
   return totals;
@@ -96,7 +97,7 @@ const EARLIER: Record<Spend["period"], string> = { day: "on", week: "in the week
 
 /** The current day, week or month over its limit, and earlier ones that went over it only since the reading before: by their last hour, or by their bill. */
 function spendFindings(condition: Spend, { days, before, now }: RuleInput): Finding[] {
-  const { period, service, usd: limit } = condition, current = FIRST_DAY[period](dayOf(now)), known = spentBy(condition, before), over = `Over your limit of ${usd(limit)} a ${period}.`;
+  const { period, service, usd: limit } = condition, current = firstDayOf(period, dayOf(now)), known = spentBy(condition, before), over = `Over your limit of ${usd(limit)} a ${period}.`;
   return [...spentBy(condition, days)].filter(([, spent]) => spent >= limit).flatMap(([first, spent]): Finding[] => {
     const subject = `${period} ${first}`, title = (when: string): string => `${about(service)} ${when}: ${usd(spent)}`, earlier = known.get(first);
     if (first === current) return [{ subject, title: title(CURRENT[period]), text: `${over} What is not billed yet is measured.` }];

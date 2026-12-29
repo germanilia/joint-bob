@@ -13,7 +13,7 @@ import { drawKill } from "./aws-costs-kill.js";
 import { openProjectCosts } from "./aws-costs-open.js";
 import { createOverview } from "./aws-costs-overview.js";
 import { createReports } from "./aws-costs-reports.js";
-import { createCostSettings, createStart } from "./aws-costs-settings.js";
+import { createCostSettings, createStart, TAKES_CHANGES } from "./aws-costs-settings.js";
 import { checkRow, followedProjects, loadControlPanel } from "./control-panel.js";
 import { elements } from "./elements.js";
 import { onPageWake, pageActive } from "./paced.js";
@@ -60,7 +60,7 @@ const status = el("span", { className: "aws-status", testid: "aws-status" }), ma
 const title = el("h2", { id: "awsCostsTitle", className: "sr-only", attrs: { tabindex: "-1", autofocus: "" } }), projects = createSearchableSelect({ id: "awsCostsProject", testid: "aws-project", label: "Project", placeholder: "Search projects", emptyText: "No projects found" });
 projects.root.classList.add("aws-project");
 projects.onChange((id) => void openProjectCosts(id, view.tab));
-const runsOn = el("label", { className: "aws-runs-on", title: "The machine that reads the costs of this project" }, "Runs on", machines);
+const runsOn = el("label", { className: "aws-runs-on", title: "The machine that reads the costs of this project" }, "Host", machines);
 machines.dataset.testid = "aws-machine";
 const check = iconButton("Read everything now", "aws-check", "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7", () => void view.ctx.ask("check", { accounts: view.ctx.picked() }));
 const periods = select(PERIODS), pace = select(REFRESHES), filter = el("div", { className: "aws-filter", testid: "aws-filter", attrs: { role: "group", "aria-label": "Accounts" } });
@@ -78,7 +78,8 @@ dialog.append(el("div", { className: "aws-card" },
 
 // ---- asking ----
 
-const address = ({ project, machine }) => ({ projectId: project.id, ...(machine.local ? {} : { nodeId: machine.id }) });
+/** `via` is the machine that passes on what the host is asked, when this one has no line to it. */
+const address = ({ project, machine: { local, id, via } }) => ({ projectId: project.id, ...(local ? {} : { nodeId: id }), ...(via ? { via } : {}) });
 function command(of, action, params) {
   const { projectId, ...machine } = address(of), body = JSON.stringify({ action, projectId, ...params });
   if (READS.has(action)) return api(`/api/aws-costs?${new URLSearchParams({ ...machine, command: body })}`, { background: true, quietStatuses: TOLD });
@@ -172,8 +173,11 @@ function refresh(mine) {
 
 /** An untouched page shows what the schedule reads. Only one that is used makes the machine read AWS every minute. */
 async function readCosts(mine) {
+  const { canChange } = mine;
   try { Object.assign(mine, await command(mine, "board", { accounts: mine.accounts, period, watching: pageActive() }), { problem: null }); }
   catch (error) { mine.problem = whyNot(error); }
+  // The views have other things in them for someone who may only look.
+  if (mine.canChange !== canChange) forget(mine);
   if (mine.costs) checkRow(mine.project.id, mine.costs);
   if (mine === view) draw();
 }
@@ -266,7 +270,7 @@ function drawMachines(inForm) {
 }
 
 /** Why there is nothing to see and nothing to start. A person can always start the costs on the machine they sit at. */
-const refusal = ({ project, machine: { name } }) => `${name} does not follow the costs of ${project.name}, and does not let you set them up from here. It needs this version of Joint Bob or a newer one, with “Let other people's machines create, change and run automations here” on in its Settings → Node, and you have to be the admin of your own machine.`;
+const refusal = ({ project, machine: { name } }) => `${name} does not follow the costs of ${project.name}, and does not let you set them up from here. ${TAKES_CHANGES}`;
 
 /** What is there before the first answer. */
 function blank() {
@@ -277,7 +281,7 @@ function blank() {
 }
 
 function draw() {
-  const { costs, canChange, problem, tab } = view, setUp = costs !== null, next = !setUp ? "start" : tab === "settings" && !canChange ? "overview" : tab;
+  const { costs, canChange, problem, tab } = view, setUp = costs !== null, next = setUp ? tab : "start";
   drawMachines(!setUp && canChange);
   if (setUp) nameAccounts(costs.accounts);
   status.replaceChildren(...(setUp ? statusWords(costs) : []));
@@ -286,7 +290,6 @@ function draw() {
   tabRow.hidden = pace.hidden = !setUp;
   check.hidden = !setUp || !canChange;
   check.disabled = setUp && costs.working.check;
-  tabs.get("settings").hidden = !canChange;
   if (problem && !setUp) {
     // The form to set them up stays, with what was typed in it.
     if (!view.shown) content.replaceChildren();
