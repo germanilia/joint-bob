@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.432.0 — 2026-12-29
+
+- **See which machine hosts a project's costs, and work on them from every machine.** **Settings → Control panel** now lists every project whose costs are followed, on this machine or another one, with its host. A project's own settings begin with the host too, and another machine can be chosen there. Everybody who has the project sees its costs and can change what is followed, the alerts, the reports and the settings, on each of its machines and whether or not they own the project. A machine that has the project but no line to the host gets there through the machine that shares it with both.
+- A kill switch stays for the person who set the costs up and for the admins of the machines that have the project. A host with **Let other people's machines create, change and run automations here** off only lets them look, and the page says so.
+- Costs stay with whoever set them up, with their keys, also after somebody else changed something.
+
 ## 2.431.2 — 2026-12-29
 - When you leave the page while taking over a conversation and the other machine does not answer, Joint Bob no longer sends an error report. The next takeover settles the transfer.
 
