@@ -3,6 +3,7 @@
 ## 2.438.0 — 2026-12-31
 
 - **Settings → AI-DLC.** Choose the model that reads your words and what new setups start with: roles, types of work, depth, merge rules and automatic updates. Shared with your own machines.
+- **`ws` updated to 8.23.4**, closing two high-severity denial-of-service advisories in the WebSocket library.
 - **Syncing to another machine no longer freezes the server for ten seconds at a time.** A machine that had never recorded a private conversation could lock itself on every attempt, and the events stayed unsent.
 - **AI-DLC uses Full Auto by default**, for reading what you write and for the automations it creates.
 - **No new conversation opens on a model the machine cannot run.** An unavailable Pi default gives way to one that runs, shown in Settings → Harnesses, and saved choices move only to models this machine can run.
