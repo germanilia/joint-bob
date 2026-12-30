@@ -45,7 +45,7 @@ import {
 } from "../../aidlc/schema.js";
 import { hasAssessment } from "../../aidlc/assessment.js";
 import { getClusterNode } from "../../cluster.js";
-import { intakeState, readIntake, startIntake } from "../aidlc-intake.js";
+import { automaticReader, readerModelSchema, intakeState, readIntake, startIntake } from "../aidlc-intake.js";
 import { FRAMEWORK_VERSION, frameworkStatus, frameworkWorking, pinFramework, updateFramework } from "../aidlc-framework.js";
 import { connectAutomation, connectSavedAutomations, planWebhooks, removeHooks, whyNotConnectable, gitlabServer, serverProblems, suggestedCodeHost } from "../aidlc-hooks.js";
 import { listProjectAutomations } from "../automation-peers.js";
@@ -288,7 +288,26 @@ app.get("/api/projects/:projectId/aidlc/existing", async (request, response, nex
   }
 });
 
-const intakeSchema = z.object({ text: z.string().trim().min(1, "Write something to read first").max(20_000) }).strict();
+const intakeSchema = z.object({ text: z.string().trim().min(1, "Write something to read first").max(20_000), model: readerModelSchema.optional() }).strict();
+
+/** Who would read the person's text if they pick nobody, for the picker to show. */
+app.get("/api/projects/:projectId/aidlc/reader", async (request, response, next) => {
+  try {
+    const project = await getProject(request.params.projectId);
+    if (!project) { sendError(response, 404, "Project not found"); return; }
+    if (!await mayConfigure(project, request, response)) return;
+    try {
+      const { harnessId, provider, modelId } = await automaticReader(project);
+      response.json({ automatic: { harnessId, provider, modelId } });
+    } catch (error) {
+      // A summary writer that cannot run here must not take the picker away with it.
+      console.warn("AI-DLC has no automatic model to read with", error instanceof Error ? error.message : error);
+      response.json({ automatic: null });
+    }
+  } catch (error) {
+    next(error);
+  }
+});
 
 /** Starts reading the person's intake into wizard answers; the result is read with GET. */
 app.post("/api/projects/:projectId/aidlc/intake", async (request, response, next) => {
@@ -296,8 +315,8 @@ app.post("/api/projects/:projectId/aidlc/intake", async (request, response, next
     const project = await getProject(request.params.projectId);
     if (!project) { sendError(response, 404, "Project not found"); return; }
     if (!await mayConfigure(project, request, response)) return;
-    const { text } = intakeSchema.parse(request.body);
-    startIntake(project.id, async () => readIntake(project, text, (await otherAutomations(project)).others, await firstConfig(project)));
+    const { text, model } = intakeSchema.parse(request.body);
+    startIntake(project.id, async () => readIntake(project, text, (await otherAutomations(project)).others, await firstConfig(project), model));
     response.status(202).json({ working: true });
   } catch (error) {
     if (refusedSettings(error, response)) return;

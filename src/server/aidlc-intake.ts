@@ -15,7 +15,7 @@ import {
   type AidlcConfig,
 } from "../aidlc/schema.js";
 import { getSettings } from "../settings.js";
-import { systemAiSettings } from "../system-ai-config.js";
+import { systemAgentSchema, systemAiSettings } from "../system-ai-config.js";
 import { withSystemAiProfile } from "../system-ai.js";
 import type { ProjectRecord } from "../types.js";
 import type { Webhook } from "../webhooks.js";
@@ -107,10 +107,19 @@ function material(text: string, automations: IntakeAutomation[]): string {
   return `THE PERSON'S TEXT:\n${text}\n\nEXISTING AUTOMATIONS:\n${described.join("\n\n") || "none"}`;
 }
 
-export async function runModel(prompt: string, input: string, project: ProjectRecord): Promise<string> {
+/** A model the person picked for one reading; its effort is the model's own default. */
+export const readerModelSchema = systemAgentSchema.pick({ harnessId: true, provider: true, modelId: true }).strict();
+export type ReaderModel = z.infer<typeof readerModelSchema>;
+
+/** Who reads when nobody picked: the System AI choice, else the summary writer. */
+export async function automaticReader(project: ProjectRecord, input = "") {
+  return systemAiSettings().operations.feedback ?? await summaryRun(await summaryPolicyNow(project.id), project, undefined, [], "", input);
+}
+
+export async function runModel(prompt: string, input: string, project: ProjectRecord, chosen?: ReaderModel): Promise<string> {
   const override = process.env.JOINT_BOB_AIDLC_INTAKE_GENERATOR;
-  if (override) return (await import(override) as { default: (given: { instructions: string; material: string }) => Promise<string> }).default({ instructions: prompt, material: input });
-  const run = systemAiSettings().operations.feedback ?? await summaryRun(await summaryPolicyNow(project.id), project, undefined, [], "", input);
+  if (override) return (await import(override) as { default: (given: { instructions: string; material: string; model?: ReaderModel }) => Promise<string> }).default({ instructions: prompt, material: input, model: chosen });
+  const run = chosen ? { ...chosen, thinkingLevel: "" } : await automaticReader(project, input);
   const result = await withSystemAiProfile(run.harnessId, run.provider, () => runGitReview({
     projectId: project.id,
     conversationId: `aidlc-intake-${Date.now()}`,
@@ -127,8 +136,8 @@ export async function runModel(prompt: string, input: string, project: ProjectRe
   return result.answer;
 }
 
-export async function readIntake(project: ProjectRecord, text: string, automations: IntakeAutomation[], current: AidlcConfig): Promise<IntakeAnswers> {
-  const raw = await runModel(instructions(current), material(text, automations), project);
+export async function readIntake(project: ProjectRecord, text: string, automations: IntakeAutomation[], current: AidlcConfig, chosen?: ReaderModel): Promise<IntakeAnswers> {
+  const raw = await runModel(instructions(current), material(text, automations), project, chosen);
   const json = raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1);
   const answer = answerSchema.parse(JSON.parse(json, (_key, value) => value === null ? undefined : value));
   // An address or channel is where messages and tokens may go, so only one the person typed is taken.
@@ -157,6 +166,6 @@ export function startIntake(projectId: string, read: () => Promise<IntakeAnswers
   read().then((answers) => finish({ answers })).catch((error) => {
     console.warn("AI-DLC could not read the intake", error instanceof Error ? error.message : error);
     const unusable = error instanceof SyntaxError || error instanceof z.ZodError;
-    finish({ error: unusable ? "The model's answer could not be used. Try again." : `The model could not read it: ${error instanceof Error ? error.message : "unknown error"} Check Settings → System AI.` });
+    finish({ error: unusable ? "The model's answer could not be used. Try again." : `The model could not read it: ${error instanceof Error ? error.message : "unknown error"}. Pick another model and read again.` });
   });
 }

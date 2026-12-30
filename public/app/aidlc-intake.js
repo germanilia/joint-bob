@@ -3,6 +3,7 @@
 // ones. Everything stays a wizard answer: the person can change it, and nothing is saved before the plan is approved.
 import { changeJob, jobName, linksOf, preselectExisting, tagged } from "./aidlc-import.js";
 import { api } from "./api.js";
+import { chosenReader, readerPicker } from "./aidlc-reader.js";
 import { makeButton, makeNode } from "./relay-ui.js";
 import { toast } from "./shell.js";
 
@@ -11,16 +12,19 @@ const CHANNEL_NAMES = { none: "nowhere", ntfy: "ntfy", telegram: "Telegram", sla
 const CATEGORY_NAMES = { hotfix: "hotfixes", small_fix: "small fixes", non_user_facing: "non-user-facing changes", non_security: "non-security changes" };
 const GUARDS = [["requireHumanSignoffForUserFacing", "user-facing changes"], ["requireHumanSignoffForSecurity", "security changes"], ["requireHumanSignoffOnAmbiguous", "ambiguous or large changes"]];
 
-export const newIntake = () => ({ text: "", read: null, running: null, ready: null, notes: "", changes: [], reviews: [] });
+export const newIntake = () => ({ text: "", read: null, readWith: "", reader: {}, running: null, ready: null, notes: "", changes: [], reviews: [] });
+
+/** Whether what is filled in came from this text and this model. */
+const isRead = (intake) => intake.text === intake.read && intake.readWith === (intake.reader.chosen ?? "");
 
 /** The wizard's Next button on this step: skipping, reading what was written, or going on. */
 export function intakeNextLabel({ intake }) {
   if (!intake.text.trim()) return "Skip, use the recommended answers";
   if (intake.running) return "Continue without waiting";
-  return intake.text === intake.read ? "Next" : "Read and fill in";
+  return isRead(intake) ? "Next" : "Read and fill in";
 }
 
-export const intakeNeedsReading = ({ intake }) => Boolean(intake.text.trim()) && !intake.running && intake.text !== intake.read;
+export const intakeNeedsReading = ({ intake }) => Boolean(intake.text.trim()) && !intake.running && !isRead(intake);
 
 /** Sends the text and waits for the answers. A person who moved on gets them when they come back to this step. */
 export async function readIntake(ctx) {
@@ -31,7 +35,9 @@ export async function readIntake(ctx) {
   intake.running = run;
   ctx.rerender();
   try {
-    let state = await api(url, { method: "POST", body: JSON.stringify({ text: run.text }) });
+    await intake.reader.loading;
+    const readWith = intake.reader.chosen ?? "";
+    let state = await api(url, { method: "POST", body: JSON.stringify({ text: run.text, model: chosenReader(intake.reader) }) });
     while (state.working && ctx.wizard === wizard) {
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
       state = await api(url);
@@ -40,7 +46,7 @@ export async function readIntake(ctx) {
     if (ctx.wizard !== wizard) return;
     intake.running = null;
     if (state.error) { toast.error(state.error); }
-    else intake.ready = { answers: state.answers, text: run.text };
+    else intake.ready = { answers: state.answers, text: run.text, readWith };
   } catch (error) {
     intake.running = null;
     toast.error(error.message);
@@ -149,9 +155,9 @@ function changedAnswers(wizard) {
 
 function takeAnswers(wizard) {
   const { intake } = wizard;
-  const { answers, text } = intake.ready;
+  const { answers, text, readWith } = intake.ready;
   apply(wizard, answers);
-  Object.assign(intake, { ready: null, read: text, notes: answers.notes, changes: changedAnswers(wizard), reviews: answers.existing });
+  Object.assign(intake, { ready: null, read: text, readWith, notes: answers.notes, changes: changedAnswers(wizard), reviews: answers.existing });
 }
 
 function results(ctx) {
@@ -190,7 +196,8 @@ export function renderIntakeStep(container, ctx) {
   input.addEventListener("input", () => { intake.text = input.value; ctx.paintNext(); });
   const label = makeNode("label", "aidlc-control", "The product and its state, how you see the process, your roles in the company, and anything else (optional)");
   label.append(input);
-  container.append(label, makeNode("p", "compact-copy", "The model set in Settings → System AI reads this together with your automations and fills in the next steps. The text is not saved or committed. Do not include passwords or tokens. Reading again starts over from the recommended answers."));
+  const picker = readerPicker(intake.reader, wizard.project.id, { disabled: Boolean(intake.running), onChange: () => ctx.paintNext() });
+  container.append(label, picker, makeNode("p", "compact-copy", "This model reads your text together with your automations and fills in the next steps. The text is not saved or committed. Do not include passwords or tokens. Reading again starts over from the recommended answers."));
   if (intake.running) container.append(tagged(makeNode("p", "aidlc-suggestion-banner", "Reading your text and reviewing your automations. This can take a minute or two."), "aidlc-intake-working"));
   else if (intake.read !== null) container.append(results(ctx));
 }

@@ -1,6 +1,7 @@
 // AI-DLC "Assessment": setting up the people and flows of a company, and saying who is in the room when a session
 // starts. The sessions write the plan; nothing is built.
 import { tagged } from "./aidlc-import.js";
+import { chosenReader, readerPicker } from "./aidlc-reader.js";
 import { api } from "./api.js";
 import { elements } from "./elements.js";
 import { refreshProjectsQuietly } from "./project-selection.js";
@@ -37,7 +38,7 @@ const steps = () => STEPS.filter((step) => !setup.enabled || step.key !== "about
 
 export async function openAssessmentSetup(project, data = null) {
   const status = data ?? await assessmentStatus(project.id);
-  setup = { ...status, project, config: structuredClone(status.config), step: status.enabled ? "people" : "about", text: "", read: "", working: false, notes: "" };
+  setup = { ...status, project, config: structuredClone(status.config), step: status.enabled ? "people" : "about", text: "", read: "", readWith: "", reader: {}, working: false, notes: "" };
   label.textContent = `AI-DLC assessment · ${project.name}`;
   kind.hidden = status.enabled;
   dialog.showModal();
@@ -57,7 +58,8 @@ function input(value, placeholder, testid, set, multiline = false) {
 function renderAbout() {
   const box = input(setup.text, "We import kitchen equipment. Orders, stock and purchasing live in different spreadsheets…", "assessment-about-text", (value) => { setup.text = value; }, true);
   box.rows = 8;
-  body.append(box, makeNode("p", "compact-copy", "Read by the System AI model. This text itself is not saved; what is taken from it is shown in the next steps."));
+  const picker = readerPicker(setup.reader, setup.project.id, { disabled: setup.working, onChange: paintNext });
+  body.append(box, picker, makeNode("p", "compact-copy", "This model reads your text. The text itself is not saved; what is taken from it is shown in the next steps."));
   if (setup.working) body.append(makeNode("p", "aidlc-suggestion-banner", "Reading…"));
   if (setup.notes) body.append(tagged(makeNode("p", "aidlc-suggestion-banner", setup.notes), "assessment-intake-notes"));
 }
@@ -141,10 +143,13 @@ function renderReview() {
 
 const RENDERERS = { about: renderAbout, people: renderPeople, flows: renderFlows, documents: renderDocuments, review: renderReview };
 
+/** Whether what is filled in came from this text and this model. */
+const isRead = () => setup.text.trim() === setup.read && setup.readWith === (setup.reader.chosen ?? "");
+
 function paintNext() {
   if (setup.step !== "about") { nextButton.textContent = "Next"; return; }
   const text = setup.text.trim();
-  nextButton.textContent = !text ? "Skip" : setup.working ? "Continue without waiting" : text === setup.read ? "Next" : "Read and fill in";
+  nextButton.textContent = !text ? "Skip" : setup.working ? "Continue without waiting" : isRead() ? "Next" : "Read and fill in";
 }
 
 function render() {
@@ -176,7 +181,9 @@ async function readAbout() {
   render();
   try {
     const url = `${base(current.project.id)}/intake`;
-    let result = await api(url, { method: "POST", body: JSON.stringify({ text, current: current.config }) });
+    await current.reader.loading;
+    const readWith = current.reader.chosen ?? "";
+    let result = await api(url, { method: "POST", body: JSON.stringify({ text, current: current.config, model: chosenReader(current.reader) }) });
     while (result.working && setup === current) {
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
       result = await api(url);
@@ -189,6 +196,7 @@ async function readAbout() {
       const known = new Set(current.config.personas.map((persona) => persona.id));
       for (const flow of current.config.flows) flow.personas = flow.personas.filter((id) => known.has(id));
       current.read = text;
+      current.readWith = readWith;
       current.notes = `${notes} Check the next steps.`.trim();
     }
   } catch (error) {
@@ -206,7 +214,7 @@ function move(offset) {
 
 nextButton.addEventListener("click", () => {
   const text = setup.text.trim();
-  if (setup.step === "about" && text && !setup.working && text !== setup.read) void readAbout();
+  if (setup.step === "about" && text && !setup.working && !isRead()) void readAbout();
   else move(1);
 });
 backButton.addEventListener("click", () => move(-1));

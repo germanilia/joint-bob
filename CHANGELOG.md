@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.436.0 — 2026-12-30
+
+- **You choose the model that reads your words.** AI-DLC's **About you** and **About the company** steps have a **Model that reads it** picker. Automatic stays the default.
+- **A model that is gone no longer stops the reading.** When the automatic model is not available on this machine, the step says which one it is and selects one that is.
+
 ## 2.435.0 — 2026-12-30
 
 - **AI-DLC can assess a company instead of building software.** Choose **Assessment** in **AI-DLC**, add the people taking part and their flows, and start a conversation saying who is in the room. It interviews them, finds which processes depend on each other and which stand alone, asks about data, permissions and how they communicate, and writes a plan with milestones.

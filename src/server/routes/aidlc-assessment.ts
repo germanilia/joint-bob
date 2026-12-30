@@ -7,6 +7,7 @@ import { hasProjectAidlcConfig } from "../../aidlc/repo-files.js";
 import { getProject } from "../../store.js";
 import type { ProjectRecord } from "../../types.js";
 import { liveQuestions, readAssessmentIntake } from "../aidlc-assessment.js";
+import { readerModelSchema } from "../aidlc-intake.js";
 import { sendError } from "../http-auth.js";
 import { assertProjectEditable } from "../projects.js";
 import { broadcastToProject, projectAudience } from "../realtime.js";
@@ -23,7 +24,7 @@ const recording = (max: number) => z.object({
   mimeType: z.string().min(1).max(100),
 }).strict();
 
-const intakeSchema = z.object({ text: z.string().trim().min(1).max(20_000), current: assessmentSchema }).strict();
+const intakeSchema = z.object({ text: z.string().trim().min(1).max(20_000), current: assessmentSchema, model: readerModelSchema.optional() }).strict();
 const launchSchema = z.object({
   present: z.array(z.object({ id: z.string().max(40), name: z.string().trim().max(80).default("") }).strict()).max(20).default([]),
   flows: z.array(z.string().max(40)).max(60).default([]),
@@ -80,14 +81,14 @@ const readings = new Map<string, object>();
 
 app.post("/api/projects/:projectId/assessment/intake", route(async (project, request, response) => {
   if (!await mayConfigure(project, request, response)) return;
-  const { text, current } = intakeSchema.parse(request.body);
+  const { text, current, model } = intakeSchema.parse(request.body);
   const working = { working: true };
   readings.set(project.id, working);
   const finish = (state: object) => { if (readings.get(project.id) === working) readings.set(project.id, state); };
-  readAssessmentIntake(project, text, current).then((answers) => finish({ answers })).catch((error) => {
+  readAssessmentIntake(project, text, current, model).then((answers) => finish({ answers })).catch((error) => {
     console.warn("The assessment could not read the intake", error instanceof Error ? error.message : error);
     const unusable = error instanceof SyntaxError || error instanceof z.ZodError;
-    finish({ error: unusable ? "The model's answer could not be used. Try again." : `The model could not read it: ${error instanceof Error ? error.message : "unknown error"} Check Settings → System AI.` });
+    finish({ error: unusable ? "The model's answer could not be used. Try again." : `The model could not read it: ${error instanceof Error ? error.message : "unknown error"}. Pick another model and read again.` });
   });
   response.status(202).json(working);
 }));

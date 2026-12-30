@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Assessment } from "../aidlc/assessment.js";
 import type { ProjectRecord } from "../types.js";
-import { runModel } from "./aidlc-intake.js";
+import { runModel, type ReaderModel } from "./aidlc-intake.js";
 
 const words = (max: number) => z.string().trim().max(max);
 
@@ -38,8 +38,8 @@ function instructions(current: Assessment): string {
 const idOf = (items: Array<{ id: string }>, name: string, nameOf: (item: never) => string): string =>
   items.find((item) => nameOf(item as never).toLowerCase() === name.toLowerCase())?.id ?? randomUUID().slice(0, 8);
 
-export async function readAssessmentIntake(project: ProjectRecord, text: string, current: Assessment): Promise<AssessmentAnswers> {
-  const answer = jsonOf(answerSchema, await runModel(instructions(current), `THE PERSON'S TEXT:\n${text}`, project));
+export async function readAssessmentIntake(project: ProjectRecord, text: string, current: Assessment, chosen?: ReaderModel): Promise<AssessmentAnswers> {
+  const answer = jsonOf(answerSchema, await runModel(instructions(current), `THE PERSON'S TEXT:\n${text}`, project, chosen));
   const personas = answer.personas?.length
     ? answer.personas.map((persona) => ({ id: idOf(current.personas, persona.title, (item: { title: string }) => item.title), ...persona }))
     : undefined;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -25,7 +25,12 @@ test("AI-DLC intake: what the person writes fills the wizard instead of the reco
     return { JOINT_BOB_AIDLC_INTAKE_GENERATOR: generator };
   });
   // Text that says "garbled" gets an answer that is no JSON.
-  await writeFile(generator, `export default async ({ material }) => material.includes("garbled") ? "I cannot say" : ${JSON.stringify(JSON.stringify(ANSWER))};`);
+  await writeFile(generator, `import { writeFileSync } from "node:fs";
+export default async ({ material, model }) => {
+  writeFileSync(${JSON.stringify(path.join(path.dirname(generator), "model.json"))}, JSON.stringify(model ?? null));
+  return material.includes("garbled") ? "I cannot say" : ${JSON.stringify(JSON.stringify(ANSWER))};
+};`);
+  const readBy = async () => JSON.parse(await readFile(path.join(path.dirname(generator), "model.json"), "utf8"));
   await page.setViewportSize({ width: 1740, height: 1200 });
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -39,6 +44,12 @@ test("AI-DLC intake: what the person writes fills the wizard instead of the reco
   // An automation can be created once the app has started and its agents are ready.
   await page.waitForFunction(async () => (await import("/app/state.js" as string)).state.preferencesLoaded);
   const project = node.projects[1];
+  const setPiDefault = (modelId: string) => page.evaluate(async (model) => {
+    const { api } = await import("/app/api.js" as string);
+    const { conversationDefaults } = await api("/api/settings");
+    await api("/api/settings", { method: "PUT", body: JSON.stringify({ conversationDefaults: { ...conversationDefaults, pi: { provider: "dev-environment", modelId: model, thinkingLevel: "medium" } } }) });
+  }, modelId);
+  await setPiDefault("dev-model");
   await page.evaluate(async (projectId) => {
     const { api } = await import("/app/api.js" as string);
     await api("/api/automations", { method: "POST", body: JSON.stringify({ name: "Morning look", target: { kind: "project", projectId }, context: "Review every open pull request and comment.", trigger: "schedule", schedule: { frequency: "daily", hour: 9, minute: 0, weekday: 1, timezone: "UTC" } }) });
@@ -56,11 +67,24 @@ test("AI-DLC intake: what the person writes fills the wizard instead of the reco
   await next.click();
   await page.getByText("The model's answer could not be used. Try again.").waitFor({ state: "visible" });
 
+  // The automatic model is offered first; the person can pick one for the reading.
+  const picker = page.getByTestId("aidlc-reader-model");
+  await picker.waitFor({ state: "visible" });
+  assert.match(await picker.locator("option").first().innerText(), /^Automatic: /);
+  assert.equal(await readBy(), null, "nothing picked means the automatic model reads");
+  await picker.selectOption({ index: 1 });
+  const picked = JSON.parse(await picker.inputValue()) as string[];
   await text.fill(TEXT);
   await shot("intake");
   await next.click();
   const results = page.getByTestId("aidlc-intake-results");
   await results.waitFor({ state: "visible" });
+  assert.equal(await next.innerText(), "Next");
+  assert.deepEqual(await readBy(), { harnessId: picked[0], provider: picked[1], modelId: picked[2] });
+  // Another model means the text can be read again.
+  await picker.selectOption("");
+  assert.equal(await next.innerText(), "Read and fill in");
+  await picker.selectOption(JSON.stringify(picked));
   assert.equal(await next.innerText(), "Next");
   const changes = await page.getByTestId("aidlc-intake-changes").innerText();
   for (const expected of [/Roles: Tech Lead \/ Dev, Product \/ PM/, /Kinds of work: Feature, Bugfix/, /Depth: comprehensive/, /Releases: on/, /Tasks: Jira, PAY, taken up by status “Ready for AI”/, /Merges by itself: nothing/, /Notifications: Slack #releases/, /Imported as PR Reviewer: Morning look/, /Not created: Stale PR Cleanup/]) assert.match(changes, expected);
@@ -88,5 +112,17 @@ test("AI-DLC intake: what the person writes fills the wizard instead of the reco
   await page.getByTestId("aidlc-step-intake").click();
   await text.fill("garbled after all");
   assert.equal(await next.innerText(), "Read and fill in");
+
+  // A saved default the agent no longer has: the page says so and selects a model that is there.
+  await setPiDefault("a-model-that-is-gone");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator(".project-card").first().waitFor({ state: "visible" });
+  await page.locator(`.list-row[data-project-id="${project.id}"]`).getByTestId("project-menu-button").click();
+  await page.getByTestId("project-aidlc-button").click();
+  const missing = page.getByTestId("aidlc-reader-missing");
+  await missing.waitFor({ state: "visible" });
+  assert.match(await missing.innerText(), /a-model-that-is-gone, is not available on this machine\. .+ is selected instead\./);
+  assert.notEqual(await picker.inputValue(), "");
+  await shot("intake-missing-model");
   assert.deepEqual(pageErrors, []);
 });
