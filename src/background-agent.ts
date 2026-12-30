@@ -1,13 +1,14 @@
-import { forgetReadyHarnesses, knownReadyHarnesses, rememberReadyHarnesses } from "./harness-readiness.js";
-import { getHarnessRuntime } from "./harnesses.js";
+import { forgetReadyHarnesses, knownReadyHarnesses, rememberReadyHarnesses, type AutomaticPick } from "./harness-readiness.js";
+import { getHarnessRuntime, listHarnessModels } from "./harnesses.js";
 import { listDiscoveredHarnesses } from "./harnesses/registry.js";
+import { rankAutomaticModels, readRoutingDefaults } from "./routing-policy.js";
 import { backgroundAgentNow, type ResolvedBackgroundAgent } from "./settings.js";
 import type { HarnessId } from "./types.js";
 
 /**
  * Joint Bob's own background work (Bob, summaries' fallback, titles, icons, knowledge
  * cleanup, the sync check and dashboards by default) runs on the background agent chosen in
- * Settings → Conversations, or automatically on the first agent that is installed and
+ * Settings → Conversations, or automatically on the model Full Auto picks among the agents
  * signed in here. Whether an agent is signed in is answered by its command-line tool, so
  * the answer is kept for ten minutes and refreshed in the background when someone asks
  * after that; nothing polls.
@@ -25,6 +26,25 @@ async function harnessReady(id: string): Promise<boolean> {
   }
 }
 
+/** Background work is routine: the middle of routing's ten levels. */
+const BACKGROUND_LEVEL = "5";
+
+/** Full Auto's pick among the ready agents' models; none when routing supports none of them. */
+async function automaticPick(ready: string[]): Promise<AutomaticPick | undefined> {
+  const models = await Promise.all(ready.map(async (id) => {
+    try {
+      return (await listHarnessModels(id as HarnessId)).map((model) => ({ ...model, harness: id, billing: "subscription" as const }));
+    } catch (error) {
+      console.warn(`Full Auto cannot list ${id} models`, error instanceof Error ? error.message : error);
+      return [];
+    }
+  }));
+  const [best] = rankAutomaticModels(readRoutingDefaults(), BACKGROUND_LEVEL, models.flat(), null);
+  if (!best) return undefined;
+  const thinkingLevel = [best.thinkingLevel, "medium"].find((level) => level && best.thinkingLevels.includes(level)) ?? best.thinkingLevels[0];
+  return { harnessId: best.harness, provider: best.provider, modelId: best.id, thinkingLevel };
+}
+
 /** Asks every agent that can run here whether it is installed and signed in; one check at a time. */
 export function refreshHarnessReadiness(): Promise<string[]> {
   refreshing ??= (async () => {
@@ -32,7 +52,7 @@ export function refreshHarnessReadiness(): Promise<string[]> {
       const candidates = listDiscoveredHarnesses().filter((adapter) => adapter.runtime);
       const answers = await Promise.all(candidates.map(async (adapter) => (await harnessReady(adapter.id)) ? adapter.id : undefined));
       const ready = answers.filter((id): id is string => Boolean(id));
-      rememberReadyHarnesses(ready);
+      rememberReadyHarnesses(ready, Date.now(), await automaticPick(ready));
       return ready;
     } finally {
       refreshing = undefined;

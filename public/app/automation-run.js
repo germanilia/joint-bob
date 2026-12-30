@@ -367,7 +367,9 @@ export function createRunTab(ctx) {
       conversation.replaceChildren();
       renderMachine();
       machineField.lastChild.textContent = item ? "Use Transfer in the ⋯ menu to move it." : "The machine that stores and runs it.";
-      const engine = item?.routingScope === "all" ? bobAuto : target?.kind === "assistant" ? "" : target?.engine ?? "";
+      // A new automation starts on Full Auto wherever that is allowed.
+      const fullAuto = item?.routingScope === "all" || !item && !target?.engine && target?.kind !== "assistant" && autoAllowed();
+      const engine = fullAuto ? bobAuto : target?.kind === "assistant" ? "" : target?.engine ?? "";
       const modelKey = item?.routingScope ? bobAuto : item?.model ? `${item.model.provider}|${item.model.modelId}` : "";
       void refreshSources(item);
       fillHarnesses(engine, modelKey, item?.reasoning ?? "", Boolean(item));

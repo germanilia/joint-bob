@@ -142,7 +142,7 @@ export async function projectPoolLaunch(accountId: string, project: ProjectRecor
     }
   } catch { /* fall through */ }
 
-  return { harnessId: iconHarnessId() as HarnessId };
+  return { harnessId: iconHarnessId() as HarnessId, routingScope: "all" };
 }
 
 /**

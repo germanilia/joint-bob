@@ -20,7 +20,7 @@ test("new Pi sessions ignore last-used SDK model and thinking, and honor node ov
     const { createPiSession } = await import("../src/pi-service.js");
     const first = await createPiSession({ cwd: root, projectId: project.id });
     try {
-      assert.equal(first.session.model?.id, "gpt-6-sol");
+      assert.equal(first.session.model?.id, "gpt-6.2-sol");
       assert.equal(first.session.thinkingLevel, "medium");
     } finally { first.dispose(); }
     updateSettings({ ...getSettings(), conversationDefaults: { pi: { provider: "zai", modelId: "glm-5.4", thinkingLevel: "low" }, claude: { provider: "claude", modelId: "sonnet", thinkingLevel: "high" } } });

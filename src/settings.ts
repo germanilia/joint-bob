@@ -109,7 +109,11 @@ function resolveBackgroundAgent(choice: BackgroundAgentSettings, defaults: Recor
   };
   // Keep explicit twin choices visible even when this machine cannot execute them.
   if (choice.harnessId) return fill(choice.harnessId, "setting", choice);
-  const ready = knownReadyHarnesses()?.ready;
+  const known = knownReadyHarnesses();
+  // Automatic is Full Auto: routing's pick, not the agent's saved default, which can go stale.
+  const pick = known?.automatic;
+  if (pick && defaults[pick.harnessId]) return { ...pick, thinkingLevel: pick.thinkingLevel as ConversationDefault["thinkingLevel"], source: "automatic" };
+  const ready = known?.ready;
   const harnessId = runnable.find((adapter) => ready?.includes(adapter.id))?.id ?? runnable[0]?.id ?? "pi";
   return fill(harnessId, "automatic");
 }

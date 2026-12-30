@@ -291,12 +291,11 @@ function configuredPreferredModel(): AvailableModel | undefined {
 function preferredModel(available: readonly AvailableModel[]): AvailableModel | undefined {
   return (
     configuredPreferredModel() ??
-    available.find((model) => model.provider === "openai-codex" && model.id === "gpt-6-sol") ??
+    available.find((model) => model.provider === "openai-codex" && model.id === "gpt-6.2-sol") ??
     available.find((model) => model.provider === "openai-codex" && model.id === "gpt-6-luna") ??
     available.find((model) => model.provider === "zai" && model.id === "glm-5.5") ??
     available.find((model) => model.provider === "zai" && model.id === "glm-5.4") ??
-    available.find((model) => model.provider === "google" && model.id === "gemini-3.1-pro-preview") ??
-    available.find((model) => model.provider === "google" && model.id === "gemini-2.5-pro") ??
+    available.find((model) => model.provider === "google" && model.id === "gemini-4-neon") ??
     available.find((model) => !isDeprecatedDefault(model)) ??
     available[0]
   );
@@ -392,7 +391,7 @@ async function availableModelsWithProfiles(target?: { provider: string; modelId:
 export async function remotePoolPiModels(provider: "openai-codex" | "anthropic"): Promise<Array<ModelSummary & { thinkingLevels: string[] }>> {
   await ensurePiProviderCatalog();
   return modelRuntime.getModels(provider)
-    .filter((model) => !isDeprecatedDefault(model) && !isSupersededGlm(model) && piModelAllowed(provider, model.id) && !model.id.startsWith("gpt-5.6-"))
+    .filter((model) => !isDeprecatedDefault(model) && !isSupersededGlm(model) && piModelAllowed(provider, model.id) && !isRetiredModel(model.provider, model.id))
     .map((model) => ({ ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model) }));
 }
 

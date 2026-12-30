@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.437.0 — 2026-12-30
+
+- **Retired models are replaced everywhere.** Saved defaults, pools, automations, routing and existing conversations move to the replacement, for example `gpt-6-astra` to `gpt-6.3-astra` and `gpt-6.1-sol` to `gpt-6.2-sol`. A choice moves only when this machine lists the replacement.
+- **Full Auto by default.** New automations and conversations Bob starts use Full Auto, and Joint Bob's own work set to Automatic uses the model Full Auto picks.
+
 ## 2.436.0 — 2026-12-30
 
 - **You choose the model that reads your words.** AI-DLC's **About you** and **About the company** steps have a **Model that reads it** picker. Automatic stays the default.

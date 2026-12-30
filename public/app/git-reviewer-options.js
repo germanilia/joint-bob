@@ -5,7 +5,7 @@ import { state } from "./state.js";
 import { toast } from "./shell.js";
 
 const DEFAULT_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-const PREFERRED_MODEL = { pi: "gpt-6-sol", claude: "opus" };
+const PREFERRED_MODEL = { pi: "gpt-6.2-sol", claude: "opus" };
 const DEFAULT_LEVEL = "medium";
 
 /** The provider and model behind the picked option; values are provider-qualified so equal IDs stay apart. */

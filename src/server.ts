@@ -155,6 +155,8 @@ import "./server/routes/aidlc-workspace.js";
 import { answerRouteError } from "./server/routes/updates.js";
 import "./server/routes/not-found.js";
 import { closeManagedMcpClients } from "./server/routes/managed-mcp.js";
+import { catalogueKnows, migrateRetiredModels } from "./model-migration.js";
+import { routingPolicyDatabase } from "./routing-policy.js";
 export { app, createApp, server } from "./server/state.js";
 
 // Last, so that it covers every route. This cannot depend on the import order: a route module that waits for
@@ -209,6 +211,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     .then(async () => { await getClusterNode(); await syncLocalAccountIds(); })
     .then(() => {
   activateManagedHarnesses();
+  // A release that retired a model restarted us: move the saved choices over. Turns are covered meanwhile (current-models.ts).
+  void catalogueKnows()
+    .then((knows) => {
+      const moved = migrateRetiredModels(routingPolicyDatabase(), knows);
+      if (moved) console.log(`Moved ${moved} saved model choice(s) off retired models`);
+    })
+    .catch((error) => console.error("Saved model choices could not be moved off retired models", error));
   const bindHost = process.env.JOINT_BOB_BIND_HOST || "0.0.0.0";
   server.listen(port, bindHost, () => {
     const address = server.address();
