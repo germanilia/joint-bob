@@ -6,6 +6,7 @@ import { ensureClusterIdentitySchema } from "./cluster-identity.js";
 import { ensureClusterProtocolSchema } from "./cluster-protocol.js";
 import { ensureClusterSharingPolicySchema } from "./cluster-sharing-policy.js";
 import { ensureTwinSchema } from "./cluster-twins.js";
+import { ensureConversationPrivacySchema } from "./conversation-privacy.js";
 import { resolveDataDirectory } from "./data-directory.js";
 
 let databasePromise: Promise<DatabaseSync> | undefined;
@@ -20,6 +21,7 @@ export async function clusterV2Database(): Promise<DatabaseSync> {
     ensureClusterProtocolSchema(database);
     ensureClusterSharingPolicySchema(database);
     ensureTwinSchema(database);
+    ensureConversationPrivacySchema(database);
     return database;
   })();
   return databasePromise;

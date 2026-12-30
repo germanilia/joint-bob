@@ -22,7 +22,11 @@ export interface PrivateConversation {
 
 // Kept after deletion so a delayed title, usage event, or tombstone never becomes public.
 const ready = new WeakSet<DatabaseSync>();
-function ensureSchema(db: DatabaseSync): void {
+/**
+ * The table must exist before the first transaction that asks about privacy: replication asks while another of this
+ * process's connections holds the write lock, where creating it could only wait out that lock and fail.
+ */
+export function ensureConversationPrivacySchema(db: DatabaseSync): void {
   if (ready.has(db)) return;
   db.exec(`CREATE TABLE IF NOT EXISTS private_conversations (
     session_id TEXT PRIMARY KEY, home_node_id TEXT NOT NULL, account_id TEXT
@@ -31,14 +35,14 @@ function ensureSchema(db: DatabaseSync): void {
 }
 
 export function conversationPrivacy(sessionId: string, db: DatabaseSync = nodeDatabase()): PrivateConversation | undefined {
-  ensureSchema(db);
+  ensureConversationPrivacySchema(db);
   // Claude subagent transcripts use the parent session ID as the first path component.
   return db.prepare("SELECT session_id sessionId, home_node_id homeNodeId, account_id accountId FROM private_conversations WHERE session_id = ?")
     .get(sessionId.split("/", 1)[0]) as PrivateConversation | undefined;
 }
 
 export function keepConversationPrivate(privacy: PrivateConversation, db: DatabaseSync = nodeDatabase()): void {
-  ensureSchema(db);
+  ensureConversationPrivacySchema(db);
   const previous = conversationPrivacy(privacy.sessionId, db);
   if (previous && (previous.homeNodeId !== privacy.homeNodeId || previous.accountId !== privacy.accountId)) throw new Error("Private conversation owner does not match");
   if (!previous) db.prepare("INSERT INTO private_conversations VALUES (?, ?, ?)").run(privacy.sessionId, privacy.homeNodeId, privacy.accountId);
