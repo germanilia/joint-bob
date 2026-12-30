@@ -10,7 +10,7 @@ import { clusterV2Database } from "../../cluster-v2-store.js";
 import { isActiveUpdateTwin } from "../../twin-updates.js";
 import { isTrustedTwin } from "../../cluster-sharing-policy.js";
 import { startHarnessUpdates } from "../../harness-updater.js";
-import { checkForLatestRelease, installLocalRelease, latestFleetRun, ReleaseFeedError, releaseForVersion, selfUpdateSupported, setAutoUpdate, startFleetUpdate, UpdateRefusalError, updateInventoryView, updateStatusView } from "../../updater.js";
+import { answerAutomaticUpdatePrompt, automaticUpdatePrompt, checkForLatestRelease, installLocalRelease, latestFleetRun, ReleaseFeedError, releaseForVersion, selfUpdateSupported, setAutoUpdate, startFleetUpdate, UpdateRefusalError, updateInventoryView, updateStatusView } from "../../updater.js";
 import { WorkspaceError } from "../../store.js";
 import { TaskWorkspaceError } from "../../task-workspaces.js";
 import { sendError } from "../http-auth.js";
@@ -51,6 +51,27 @@ const updateStatusResponse = (response: Response): void => {
 
 app.get("/api/update/status", (_request, response) => {
   updateStatusResponse(response);
+});
+
+app.get("/api/update/prompt", (_request, response) => {
+  response.setHeader("Cache-Control", "no-store");
+  response.json({ prompt: automaticUpdatePrompt() });
+});
+
+const updatePromptSchema = z.object({
+  id: z.string().uuid(),
+  postponeHours: z.union([z.literal(0), z.literal(1), z.literal(4), z.literal(24)]),
+}).strict();
+
+app.post("/api/update/prompt", (request, response, next) => {
+  try {
+    const { id, postponeHours } = updatePromptSchema.parse(request.body);
+    answerAutomaticUpdatePrompt(id, postponeHours);
+    response.json({ accepted: true });
+  } catch (error) {
+    if (error instanceof UpdateRefusalError) { sendError(response, 409, error.message); return; }
+    next(error);
+  }
 });
 
 app.post("/api/update/check", async (_request, response, next) => {

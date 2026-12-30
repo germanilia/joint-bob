@@ -38,3 +38,43 @@ test("updates UI enables peer updates, refreshes peer versions, and reloads afte
   await page.waitForFunction(() => typeof window.updateFixture === "undefined");
   assert.equal(await page.evaluate('location.pathname'), "/", "reload stays on the current page");
 });
+
+test("automatic update prompt appears outside Settings and can be postponed or dismissed", { timeout: 90_000 }, async (t) => {
+  const { page, node, environment } = await nativeUiFixture(t);
+  let prompt: { id: string; remainingMs: number } | null = { id: "first", remainingMs: 60_000 };
+  const answers: Array<{ id: string; postponeHours: number }> = [];
+  await page.route("**/api/update/prompt", async (route) => {
+    if (route.request().method() === "POST") {
+      answers.push(route.request().postDataJSON());
+      prompt = null;
+      await route.fulfill({ json: { accepted: true } });
+    } else {
+      await route.fulfill({ json: { prompt } });
+    }
+  });
+  await page.goto(node.url);
+  await page.getByTestId("login-username-input").fill(environment.username);
+  await page.getByTestId("login-password-input").fill(environment.password);
+  await page.getByTestId("login-submit-button").click();
+
+  const dialog = page.getByRole("dialog", { name: "Joint Bob will update" });
+  await dialog.waitFor({ state: "visible" });
+  assert.equal(await page.locator("#settingsDialog").isVisible(), false);
+  await dialog.getByLabel("Postpone for").selectOption("24");
+  await dialog.getByRole("button", { name: "Postpone", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(answers, [{ id: "first", postponeHours: 24 }]);
+
+  prompt = { id: "second", remainingMs: 60_000 };
+  await page.reload();
+  await dialog.waitFor({ state: "visible" });
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(answers, [{ id: "first", postponeHours: 24 }, { id: "second", postponeHours: 1 }]);
+
+  prompt = { id: "third", remainingMs: 2_000 };
+  await page.reload();
+  await dialog.waitFor({ state: "visible" });
+  await dialog.waitFor({ state: "hidden", timeout: 5_000 });
+  assert.equal(answers.length, 2, "the server owns the unanswered countdown");
+});

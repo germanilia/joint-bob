@@ -55,6 +55,7 @@ import "./app/attachments.js";
 import "./app/project-forms.js";
 import "./app/cluster-panel.js";
 import "./app/updates.js";
+import "./app/automatic-update.js";
 import "./app/workspaces.js";
 import "./app/session-identity.js";
 import "./app/session-rows.js";
