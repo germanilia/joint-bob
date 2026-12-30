@@ -44,12 +44,13 @@ export default async ({ material, model }) => {
   // An automation can be created once the app has started and its agents are ready.
   await page.waitForFunction(async () => (await import("/app/state.js" as string)).state.preferencesLoaded);
   const project = node.projects[1];
-  const setPiDefault = (modelId: string) => page.evaluate(async (model) => {
+  // The shipped Pi default is an OpenAI model this node cannot run, so another one is named as the one used here.
+  const piDefault = await page.evaluate(async () => {
     const { api } = await import("/app/api.js" as string);
-    const { conversationDefaults } = await api("/api/settings");
-    await api("/api/settings", { method: "PUT", body: JSON.stringify({ conversationDefaults: { ...conversationDefaults, pi: { provider: "dev-environment", modelId: model, thinkingLevel: "medium" } } }) });
-  }, modelId);
-  await setPiDefault("dev-model");
+    return api("/api/settings/pi-default");
+  });
+  assert.equal(piDefault.provider, "dev-environment");
+  assert.equal(piDefault.replaces.provider, "openai-codex");
   await page.evaluate(async (projectId) => {
     const { api } = await import("/app/api.js" as string);
     await api("/api/automations", { method: "POST", body: JSON.stringify({ name: "Morning look", target: { kind: "project", projectId }, context: "Review every open pull request and comment.", trigger: "schedule", schedule: { frequency: "daily", hour: 9, minute: 0, weekday: 1, timezone: "UTC" } }) });
@@ -70,7 +71,7 @@ export default async ({ material, model }) => {
   // The automatic model is offered first; the person can pick one for the reading.
   const picker = page.getByTestId("aidlc-reader-model");
   await picker.waitFor({ state: "visible" });
-  assert.match(await picker.locator("option").first().innerText(), /^Automatic: /);
+  assert.match(await picker.locator("option").first().innerText(), /^Full Auto: /);
   assert.equal(await readBy(), null, "nothing picked means the automatic model reads");
   await picker.selectOption({ index: 1 });
   const picked = JSON.parse(await picker.inputValue()) as string[];
@@ -113,16 +114,42 @@ export default async ({ material, model }) => {
   await text.fill("garbled after all");
   assert.equal(await next.innerText(), "Read and fill in");
 
-  // A saved default the agent no longer has: the page says so and selects a model that is there.
-  await setPiDefault("a-model-that-is-gone");
+  // A model saved in Settings → AI-DLC that this machine does not offer is passed over for Full Auto.
+  await page.evaluate(async () => {
+    const { api } = await import("/app/api.js" as string);
+    await api("/api/aidlc/settings", { method: "PUT", body: JSON.stringify({ model: { harnessId: "claude", provider: "claude", modelId: "a-model-that-is-gone" }, defaults: null }) });
+  });
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator(".project-card").first().waitFor({ state: "visible" });
-  await page.locator(`.list-row[data-project-id="${project.id}"]`).getByTestId("project-menu-button").click();
-  await page.getByTestId("project-aidlc-button").click();
-  const missing = page.getByTestId("aidlc-reader-missing");
-  await missing.waitFor({ state: "visible" });
-  assert.match(await missing.innerText(), /a-model-that-is-gone, is not available on this machine\. .+ is selected instead\./);
-  assert.notEqual(await picker.inputValue(), "");
-  await shot("intake-missing-model");
+
+  // Settings → AI-DLC says so, and what is chosen there is what a new setup starts from.
+  await page.getByTestId("settings-open-button").click();
+  await page.getByTestId("settings-tab-aidlc").click();
+  const model = page.getByTestId("aidlc-settings-model");
+  await model.waitFor({ state: "visible" });
+  assert.match(await model.locator("option").first().innerText(), /^Full Auto/);
+  assert.match(await model.locator("option").last().innerText(), /a-model-that-is-gone \(not available here/);
+  await model.selectOption("");
+  await page.getByTestId("aidlc-settings-role-security").check();
+  await page.getByTestId("aidlc-settings-depth").selectOption("minimal");
+  await shot("settings");
+  await page.waitForFunction(async () => {
+    const { api } = await import("/app/api.js" as string);
+    const { settings } = await api("/api/aidlc/settings");
+    return settings.model === null && settings.defaults?.defaultDepth === "minimal" && settings.defaults.rolesPool.includes("security");
+  });
+  const fresh = await page.evaluate(async (projectId) => {
+    const { api } = await import("/app/api.js" as string);
+    return (await api(`/api/projects/${projectId}/aidlc`)).config;
+  }, node.projects[1].id);
+  assert.equal(fresh.defaultDepth, "minimal");
+  assert.ok(fresh.rolesPool.includes("security"));
+
+  // Settings → Harnesses pre-selects the Pi model that runs here, and says which saved one it replaces.
+  await page.getByTestId("settings-tab-engines").click();
+  await page.getByTestId("harness-tab-pi").click();
+  const replaced = page.getByTestId("settings-pi-default-replaced");
+  await replaced.waitFor({ state: "visible" });
+  assert.match(await replaced.innerText(), /openai-codex\/.+ cannot run on this machine\. New conversations use dev-environment\/dev-model here\./);
   assert.deepEqual(pageErrors, []);
 });

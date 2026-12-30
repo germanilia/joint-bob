@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.438.0 — 2026-12-31
+
+- **Settings → AI-DLC.** Choose the model that reads your words and what new setups start with: roles, types of work, depth, merge rules and automatic updates. Shared with your own machines.
+- **Syncing to another machine no longer freezes the server for ten seconds at a time.** A machine that had never recorded a private conversation could lock itself on every attempt, and the events stayed unsent.
+- **AI-DLC uses Full Auto by default**, for reading what you write and for the automations it creates.
+- **No new conversation opens on a model the machine cannot run.** An unavailable Pi default gives way to one that runs, shown in Settings → Harnesses, and saved choices move only to models this machine can run.
+
 ## 2.437.1 — 2026-12-30
 
 - **Bob and quick notes no longer give up on a busy machine after 30 seconds.** A new conversation now has up to two minutes to open, as scheduled runs do. If it still does not open, the message says that nothing was sent, so you can safely try again.

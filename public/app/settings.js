@@ -40,6 +40,7 @@ import { createSettingsSearch } from "./settings-search.js";
 import { loadFileSyncSettings } from "./file-sync-settings.js";
 import { loadWorkspaceCleanupSettings } from "./workspace-cleanup-settings.js";
 import { loadGuardianSettings } from "./guardian-settings.js";
+import { loadAidlcSettings } from "./aidlc-settings.js";
 import { loadSystemAiSettings, saveSystemAiSettings } from "./system-ai-settings.js";
 import { loadConversationChatSettings } from "./conversation-chat.js";
 import { buildSectionHeads, drawSectionIcons, installSettingsPage, showSection } from "./settings-page.js";
@@ -131,7 +132,7 @@ function renderClientLogs() {
 }
 
 // These panels guard their own loading and do not depend on Save settings.
-const ownLoading = (panel) => ["settingsPanel-cluster", "settingsPanel-relay", "settingsPanel-browser", "settingsPanel-node", "settingsPanel-users", "settingsPanel-file-sync", "settingsPanel-workspace-cleanup", "settingsPanel-automation-tags", "settingsPanel-story", "settingsPanel-voice", "settingsPanel-guardian", "settingsPanel-alerts","settingsPanel-system-ai","settingsPanel-aws-costs"].includes(panel.id);
+const ownLoading = (panel) => ["settingsPanel-aidlc", "settingsPanel-cluster", "settingsPanel-relay", "settingsPanel-browser", "settingsPanel-node", "settingsPanel-users", "settingsPanel-file-sync", "settingsPanel-workspace-cleanup", "settingsPanel-automation-tags", "settingsPanel-story", "settingsPanel-voice", "settingsPanel-guardian", "settingsPanel-alerts","settingsPanel-system-ai","settingsPanel-aws-costs"].includes(panel.id);
 
 /** Shows one settings panel and hides the rest, keeping the tablist's roving tabindex correct. */
 function selectSettingsTab(requested) {
@@ -162,6 +163,7 @@ function selectSettingsTab(requested) {
   if (name === "learning") void loadLearning(() => selectSettingsTab("classifiers"));
   if (name === "classifiers") void loadRoutingConfigs().catch((error) => { elements.routingConfigStatus.textContent = error.message; });
   if (name === "guardian" || name === "classifiers") void loadGuardianSettings().catch((error) => toast.error(error.message));
+  if (name === "aidlc") void loadAidlcSettings().catch((error) => toast.error(error.message));
   if (name === "alerts") void import("./delivery-alerts.js").then(m=>m.showAlerts()).catch(error=>toast.error(error.message));
   if (name === "system-ai") {
     void loadSystemAiSettings({ controls: (descriptor, settings, prefix, options) => createConversationControls(descriptor, settings, prefix, { ...options, preserveUnavailableThinking: true }), render: (settings, descriptors) => {
@@ -239,6 +241,15 @@ const UNAVAILABLE = " (not available on this node)";
 /** Keeps a saved choice listed even when the harness no longer offers it, so saving leaves it unchanged. */
 function withSaved(options, value) {
   return !value || options.some((option) => option.value === value) ? options : [{ value, label: `${value}${UNAVAILABLE}` }, ...options];
+}
+
+/** The Pi default as it runs here: a saved model this machine cannot run is never the one selected. */
+function piDefaultNote({ replaces, modelId, provider }) {
+  const note = document.createElement("p");
+  note.className = "settings-hint";
+  note.dataset.testid = "settings-pi-default-replaced";
+  note.textContent = `The saved default, ${replaces.provider}/${replaces.modelId}, cannot run on this machine. New conversations use ${provider}/${modelId} here.`;
+  return note;
 }
 
 function createConversationControls(descriptor, settings, prefix, options = {}) {
@@ -322,7 +333,9 @@ function createHarnessPanel(descriptor, settings, defaults) {
   }
   const output = document.createElement("output"); output.className = "engine-defaults"; output.id = `settings${prefix}Defaults`; output.dataset.testid = `settings-${descriptor.id}-defaults`;
   output.textContent = `Node defaults — executable: ${defaults[descriptor.id].executable}; config: ${defaults[descriptor.id].configPath}; sessions: ${defaults[descriptor.id].sessionPath}.`;
-  const conversation = createConversationControls(descriptor, settings, prefix);
+  const here = descriptor.id === "pi" ? settings.piDefaultHere : null;
+  const conversation = createConversationControls(descriptor, settings, prefix, here ? { current: here } : {});
+  if (here) panel.append(piDefaultNote(here));
   const runtime = createRuntimeControls(descriptor, settings, defaults, prefix);
   conversationFields[descriptor.id] = conversation.fields; runtimeFields[descriptor.id] = runtime.fields; defaultsOutputs[descriptor.id] = output;
   runtimeLabels[descriptor.id] = { executable: `${descriptor.label} executable`, configPath: `${descriptor.label} config path`, sessionPath: `${descriptor.label} session path` };
@@ -593,7 +606,8 @@ export function closeSettings() {
 
 async function loadSettings() {
   const admin = isNodeAdmin();
-  const [settings, defaults, harnessBody] = await Promise.all([api("/api/settings"), admin ? api("/api/settings/runtime-defaults") : null, api("/api/harnesses?checks=0")]);
+  const [settings, defaults, harnessBody, piHere] = await Promise.all([api("/api/settings"), admin ? api("/api/settings/runtime-defaults") : null, api("/api/harnesses?checks=0"), api("/api/settings/pi-default")]);
+  settings.piDefaultHere = piHere.replaces ? piHere : null;
   runtimeDefaults = defaults;
   harnessDescriptors = harnessBody.harnesses.filter(({ configuration }) => configuration);
   clearedHarnessesOnSave.clear();

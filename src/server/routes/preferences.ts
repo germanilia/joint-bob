@@ -18,7 +18,7 @@ import { clearHarnessSessionCache, harnessForSessionPath, listHarnessSessions } 
 import { ensureManagedHome } from "../../managed-home.js";
 import { getUserPreferences, normalizeKeymapPreference, readLegacyRecentSessions, type RecentSession, updateUserPreferences, type UserPreferences } from "../../preferences.js";
 import { listUserRecentSessions, migrateLegacyRecentSessions, removeUserRecentSession, setUserRecentSession, type SyncedRecentSession } from "../../recent-sessions.js";
-import { checkRuntimeSettings, getProjectResourcePaths, getRuntimeDefaults, getSettings, MachineFolderSettingError, updateProjectResourcePaths, updateSettings } from "../../settings.js";
+import { type SettingsResponse, checkRuntimeSettings, getProjectResourcePaths, getRuntimeDefaults, getSettings, MachineFolderSettingError, updateProjectResourcePaths, updateSettings } from "../../settings.js";
 import { getProject, listWorkspaces } from "../../store.js";
 import { isHarnessId } from "../../types.js";
 import { listUserPins, setUserPin } from "../../user-pins.js";
@@ -201,6 +201,19 @@ app.post("/api/settings/skills/sync", async (request, response, next) => {
 
 app.post("/api/settings/skills/reload", async (_request, response, next) => {
   try { response.json(await reloadSharedSkills()); } catch (error) { next(error); }
+});
+
+/** The Pi default that runs on this machine, and the saved one it replaces when that cannot. */
+app.get("/api/settings/pi-default", async (_request, response, next) => {
+  try {
+    const view = isNodeAdmin(response.locals.authSession as AuthSession) ? getSettings() : personalSettingsView();
+    const saved = (view as Pick<SettingsResponse, "conversationDefaults">).conversationDefaults.pi;
+    const { runnablePiDefault } = await import("../../pi-service.js");
+    const here = await runnablePiDefault(saved);
+    response.json(here === saved ? { ...saved, replaces: null } : { ...here, replaces: saved });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.get("/api/settings", (_request, response) => {

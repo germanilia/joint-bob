@@ -1,5 +1,5 @@
-// Which model reads what a person writes on AI-DLC's first step. The automatic choice is the System AI one; when that
-// is not available on this machine, a model that is gets selected instead and the page says so.
+// Which model reads what a person writes on AI-DLC's first step. The default is the one from Settings → AI-DLC, else
+// Full Auto; when it is not available on this machine, a model that is gets selected instead and the page says so.
 import { api } from "./api.js";
 import { tagged } from "./aidlc-import.js";
 import { makeNode } from "./relay-ui.js";
@@ -8,7 +8,7 @@ import { toast } from "./shell.js";
 const keyOf = ({ harnessId, provider, modelId }) => JSON.stringify([harnessId, provider, modelId]);
 
 async function loadReader(projectId) {
-  const [{ harnesses }, { models }, { automatic }] = await Promise.all([
+  const [{ harnesses }, { models }, { automatic, fullAuto }] = await Promise.all([
     api("/api/harnesses"), api("/api/models"), api(`/api/projects/${encodeURIComponent(projectId)}/aidlc/reader`),
   ]);
   const labels = new Map(harnesses.filter((harness) => harness.runtimeConfigured && harness.ready).map((harness) => [harness.id, harness.label]));
@@ -24,7 +24,7 @@ async function loadReader(projectId) {
     && option.modelId === automatic.modelId && (!automatic.provider || option.provider === automatic.provider)));
   const fallback = available ? null : options.find((option) => option.harnessId === automatic?.harnessId) ?? options[0] ?? null;
   return {
-    options, missing: !available,
+    options, missing: !available, kind: fullAuto ? "Full Auto" : "Default",
     automaticName: automatic ? nameOf(automatic.harnessId, automatic.provider, automatic.modelId) : "",
     chosen: fallback ? keyOf(fallback) : "",
   };
@@ -40,7 +40,7 @@ function fill(box, reader, disabled, onChange) {
   const select = tagged(document.createElement("select"), "aidlc-reader-model");
   select.disabled = disabled;
   const name = reader.automaticName ? `: ${reader.automaticName}` : "";
-  const automatic = new Option(`Automatic${name}${reader.missing ? " (not available here)" : ""}`, "");
+  const automatic = new Option(`${reader.kind}${name}${reader.missing ? " (not available here)" : ""}`, "");
   automatic.disabled = reader.missing;
   select.append(automatic, ...reader.options.map((option) => new Option(option.name, keyOf(option))));
   select.value = reader.chosen;
@@ -51,7 +51,7 @@ function fill(box, reader, disabled, onChange) {
   const picked = reader.options.find((option) => keyOf(option) === reader.chosen);
   if (!reader.missing) return;
   const instead = picked ? `${picked.name} is selected instead.` : "No other model is available on this machine.";
-  box.append(tagged(makeNode("p", "compact-copy", `The automatic choice${name ? `, ${reader.automaticName},` : ""} is not available on this machine. ${instead}`), "aidlc-reader-missing"));
+  box.append(tagged(makeNode("p", "compact-copy", `The default choice${name ? `, ${reader.automaticName},` : ""} is not available on this machine. ${instead}`), "aidlc-reader-missing"));
 }
 
 /** The picker on a first step. `reader` is an empty object the dialog keeps, so the choice survives a redraw. */

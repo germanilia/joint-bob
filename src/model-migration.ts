@@ -12,17 +12,16 @@ const JSON_CHOICES: Array<[table: string, column: string]> = [
 /** Tables holding a choice in plain columns, beside its provider. */
 const COLUMN_CHOICES = ["quick_notes", "git_review_threads"];
 
-/** Whether this machine's model lists have a model, so a saved choice never moves to one nothing here knows. */
+/** Whether this machine can run a model, so a saved choice never moves to one that is unavailable here. */
 export type Knows = (provider: string, modelId: string) => boolean;
 
-/** Providers whose lists can lag a release; the others name an alias or their own default. */
-const LISTED_PROVIDERS = ["anthropic", "openai-codex", "openai", "github-copilot", "google", "google-vertex", "zai"];
+/** Pi's providers, checked against what is signed in here; the others name an alias or their own default. */
+const CHECKED_PROVIDERS = ["anthropic", "openai-codex", "openai", "github-copilot", "google", "google-vertex", "zai"];
 
-export async function catalogueKnows(): Promise<Knows> {
-  const { catalogProviderModels } = await import("./pi-service.js");
-  const listed = new Map(await Promise.all(LISTED_PROVIDERS.map(async (provider) =>
-    [provider, new Set((await catalogProviderModels(provider)).map((model) => model.id))] as const)));
-  return (provider, modelId) => listed.get(provider)?.has(modelId) ?? true;
+export async function runnableHere(): Promise<Knows> {
+  const { listAvailableModels } = await import("./pi-service.js");
+  const runnable = new Set((await listAvailableModels()).map((model) => `${model.provider}/${model.id}`));
+  return (provider, modelId) => !CHECKED_PROVIDERS.includes(provider) || runnable.has(`${provider}/${modelId}`);
 }
 
 /** The replacement to save instead, when there is one this machine knows. */
@@ -101,7 +100,7 @@ function migrateFallbackModels(db: DatabaseSync, knows: Knows): number {
 /**
  * Moves every saved choice of a retired model to its replacement. A release that retires a model restarts the app, so
  * running this at startup updates the whole system; each machine does its own rows. One whose replacement this machine
- * does not list yet stays, and moves at a later start.
+ * cannot run yet stays, and moves at a later start.
  */
 export function migrateRetiredModels(db: DatabaseSync, knows: Knows): number {
   db.exec("BEGIN IMMEDIATE");

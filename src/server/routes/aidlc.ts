@@ -45,6 +45,11 @@ import {
 } from "../../aidlc/schema.js";
 import { hasAssessment } from "../../aidlc/assessment.js";
 import { getClusterNode } from "../../cluster.js";
+import { requireAdmin } from "../admin.js";
+import { aidlcSettings, aidlcSettingsSchema, recommendedDefaults } from "../../aidlc/settings.js";
+import { fullAutoAgent } from "../../background-agent.js";
+import { save, settingsDatabase } from "../../settings-store.js";
+import { publishSystemAiSettings } from "../../system-ai-replication.js";
 import { automaticReader, readerModelSchema, intakeState, readIntake, startIntake } from "../aidlc-intake.js";
 import { FRAMEWORK_VERSION, frameworkStatus, frameworkWorking, pinFramework, updateFramework } from "../aidlc-framework.js";
 import { connectAutomation, connectSavedAutomations, planWebhooks, removeHooks, whyNotConnectable, gitlabServer, serverProblems, suggestedCodeHost } from "../aidlc-hooks.js";
@@ -180,6 +185,27 @@ async function saveAutomations(project: ProjectRecord, config: z.infer<typeof ai
   };
 }
 
+app.get("/api/aidlc/settings", requireAdmin, async (_request, response, next) => {
+  try {
+    const { harnessId, provider, modelId } = await fullAutoAgent();
+    response.json({ settings: aidlcSettings(), recommended: recommendedDefaults(), fullAuto: { harnessId, provider, modelId } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put("/api/aidlc/settings", requireAdmin, async (request, response, next) => {
+  try {
+    const parsed = aidlcSettingsSchema.safeParse(request.body);
+    if (!parsed.success) { sendError(response, 400, parsed.error.issues.map((issue) => issue.message).join(", ")); return; }
+    save(settingsDatabase(), "aidlc", JSON.stringify(parsed.data));
+    await publishSystemAiSettings(["aidlc"]);
+    response.json({ settings: parsed.data });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get("/api/aidlc/catalog", (_request, response) => {
   response.json(aidlcCatalog());
 });
@@ -187,6 +213,11 @@ app.get("/api/aidlc/catalog", (_request, response) => {
 /** The recommended settings, with code and tasks where the project's own remote is. */
 async function firstConfig(project: ProjectRecord) {
   let recommended = recommendedAidlcConfig();
+  const { defaults } = aidlcSettings();
+  if (defaults) {
+    const { autoUpdate, ...rest } = defaults;
+    recommended = { ...recommended, ...rest, upstream: { ...recommended.upstream, autoUpdate } };
+  }
   // A project of a workspace's AI-DLC starts from how the workspace works; its tools and modules stay its own.
   const orchestrator = await workspaceOrchestrator(project.type ?? "personal");
   if (orchestrator && (await workspaceMembers(orchestrator)).some((member) => member.id === project.id)) {
@@ -297,8 +328,8 @@ app.get("/api/projects/:projectId/aidlc/reader", async (request, response, next)
     if (!project) { sendError(response, 404, "Project not found"); return; }
     if (!await mayConfigure(project, request, response)) return;
     try {
-      const { harnessId, provider, modelId } = await automaticReader(project);
-      response.json({ automatic: { harnessId, provider, modelId } });
+      const { harnessId, provider, modelId, fullAuto } = await automaticReader();
+      response.json({ automatic: { harnessId, provider, modelId }, fullAuto });
     } catch (error) {
       // A summary writer that cannot run here must not take the picker away with it.
       console.warn("AI-DLC has no automatic model to read with", error instanceof Error ? error.message : error);

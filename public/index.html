@@ -1144,6 +1144,7 @@
           <button class="settings-tab" type="button" data-settings-tab="classifiers" role="tab" id="settingsTab-classifiers" aria-controls="settingsPanel-classifiers" aria-selected="false" tabindex="-1" data-testid="settings-tab-classifiers"><span class="settings-tab-icon" style="--tile:#14b8a6" aria-hidden="true">🧭</span><span class="settings-tab-label">Classifiers</span></button>
           <button class="settings-tab" type="button" data-settings-tab="alerts" role="tab" id="settingsTab-alerts" aria-controls="settingsPanel-alerts" aria-selected="false" tabindex="-1" data-testid="settings-tab-alerts" data-admin-only><span class="settings-tab-icon" style="--tile:#6366f1" aria-hidden="true">🔔</span><span class="settings-tab-label">Alerts</span></button>
           <button class="settings-tab" type="button" data-settings-tab="system-ai" role="tab" id="settingsTab-system-ai" aria-controls="settingsPanel-system-ai" aria-selected="false" tabindex="-1" data-testid="settings-tab-system-ai" data-admin-only><span class="settings-tab-icon" style="--tile:#6366f1" aria-hidden="true">🧠</span><span class="settings-tab-label">System AI</span></button>
+          <button class="settings-tab" type="button" data-settings-tab="aidlc" role="tab" id="settingsTab-aidlc" aria-controls="settingsPanel-aidlc" aria-selected="false" tabindex="-1" data-testid="settings-tab-aidlc" data-admin-only><span class="settings-tab-icon" style="--tile:#0f766e" aria-hidden="true">🧭</span><span class="settings-tab-label">AI-DLC</span></button>
           <button class="settings-tab" type="button" data-settings-tab="guardian" role="tab" id="settingsTab-guardian" aria-controls="settingsPanel-guardian" aria-selected="false" tabindex="-1" data-testid="settings-tab-guardian" data-admin-only><span class="settings-tab-icon" style="--tile:#dc2626" aria-hidden="true">🛡️</span><span class="settings-tab-label">Guardian</span></button>
           <button class="settings-tab" type="button" data-settings-tab="story" role="tab" id="settingsTab-story" aria-controls="settingsPanel-story" aria-selected="false" tabindex="-1" data-testid="settings-tab-story"><span class="settings-tab-icon" style="--tile:#ec4899" aria-hidden="true">🎙</span><span class="settings-tab-label">Activity overview</span></button>
           <button class="settings-tab" type="button" data-settings-tab="voice" role="tab" id="settingsTab-voice" aria-controls="settingsPanel-voice" aria-selected="false" tabindex="-1" data-testid="settings-tab-voice" data-admin-only><span class="settings-tab-icon" style="--tile:#f97316" aria-hidden="true">🎤</span><span class="settings-tab-label">Voice</span></button>
@@ -2297,6 +2298,10 @@
           <output id="systemAiReadiness" data-testid="system-ai-readiness"></output>
           <div id="systemAiChoices"></div>
           <output id="systemAiStatus" role="status" data-testid="system-ai-status"></output>
+        </section>
+
+        <section class="settings-panel" id="settingsPanel-aidlc" role="tabpanel" aria-labelledby="settingsTab-aidlc" tabindex="0" data-testid="settings-panel-aidlc" data-admin-only hidden>
+          <div id="aidlcSettings"></div>
         </section>
 
         <section class="settings-panel" id="settingsPanel-guardian" role="tabpanel" aria-labelledby="settingsTab-guardian" tabindex="0" data-testid="settings-panel-guardian" data-admin-only hidden>

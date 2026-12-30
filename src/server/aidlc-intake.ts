@@ -1,6 +1,11 @@
 // The AI-DLC wizard's optional first step: the person writes about the product and how they work, and the System AI
 // agent reads it, with the project's existing automations, into answers that pre-fill the wizard. Nothing is saved
 // here; what the person writes is kept nowhere.
+import { aidlcSettings } from "../aidlc/settings.js";
+import { fullAutoAgent } from "../background-agent.js";
+import type { AutomaticPick } from "../harness-readiness.js";
+import { listHarnessModels } from "../harnesses.js";
+import type { HarnessId } from "../types.js";
 import { z } from "zod";
 import { CODE_HOSTS, DEPLOYMENT_TOOL_IDS, ERROR_TOOL_IDS, CODE_HOST_IDS, OTHER_SOURCES, PIPELINE_TOOL_IDS, TASK_TRACKER_IDS, TASK_TRACKERS } from "../aidlc/connectors.js";
 import {
@@ -111,15 +116,19 @@ function material(text: string, automations: IntakeAutomation[]): string {
 export const readerModelSchema = systemAgentSchema.pick({ harnessId: true, provider: true, modelId: true }).strict();
 export type ReaderModel = z.infer<typeof readerModelSchema>;
 
-/** Who reads when nobody picked: the System AI choice, else the summary writer. */
-export async function automaticReader(project: ProjectRecord, input = "") {
-  return systemAiSettings().operations.feedback ?? await summaryRun(await summaryPolicyNow(project.id), project, undefined, [], "", input);
+/** Who reads when nobody picked: the model set in Settings → AI-DLC while this machine offers it, else Full Auto. */
+export async function automaticReader(): Promise<AutomaticPick & { fullAuto: boolean }> {
+  const chosen = aidlcSettings().model;
+  const offered = chosen && (await listHarnessModels(chosen.harnessId as HarnessId))
+    .some((model) => model.id === chosen.modelId && model.provider === chosen.provider);
+  if (chosen && offered) return { ...chosen, thinkingLevel: "", fullAuto: false };
+  return { ...await fullAutoAgent(), fullAuto: true };
 }
 
 export async function runModel(prompt: string, input: string, project: ProjectRecord, chosen?: ReaderModel): Promise<string> {
   const override = process.env.JOINT_BOB_AIDLC_INTAKE_GENERATOR;
   if (override) return (await import(override) as { default: (given: { instructions: string; material: string; model?: ReaderModel }) => Promise<string> }).default({ instructions: prompt, material: input, model: chosen });
-  const run = chosen ? { ...chosen, thinkingLevel: "" } : await automaticReader(project, input);
+  const run = chosen ? { ...chosen, thinkingLevel: "" } : await automaticReader();
   const result = await withSystemAiProfile(run.harnessId, run.provider, () => runGitReview({
     projectId: project.id,
     conversationId: `aidlc-intake-${Date.now()}`,

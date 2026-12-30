@@ -78,6 +78,12 @@ export async function currentBackgroundAgent(): Promise<ResolvedBackgroundAgent>
   return backgroundAgentNow();
 }
 
+/** Full Auto's pick, whatever the background agent is set to; the background agent when routing supports no model here. */
+export async function fullAutoAgent(): Promise<AutomaticPick> {
+  if (readinessStale()) await refreshHarnessReadiness().catch(() => undefined);
+  return knownReadyHarnesses()?.automatic ?? backgroundAgentNow();
+}
+
 /** Settings changed what an agent can do (paths, sign-in, Kiro on or off): check again. */
 export function forgetHarnessReadiness(): void {
   forgetReadyHarnesses();

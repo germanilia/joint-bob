@@ -927,7 +927,8 @@ export async function createPiSession(options: PiSessionOptions): Promise<PiSess
     }
   };
   selected = await profiles.bootstrapPiProfile(options.projectId, conversationId);
-  const defaults = piSessionDefaults();
+  // A profile's own sign-ins decide its models, and a transcript keeps its own.
+  const defaults = selected || options.sessionPath ? piSessionDefaults() : await runnablePiDefault(piSessionDefaults());
   if (!selected && modelRuntime.getRegisteredProviderIds().some((id) => modelRuntime.getRegisteredNativeProvider(id)?.refreshModels)) {
     const initial = options.sessionPath ? SessionManager.open(options.sessionPath, piSessionPath(), options.cwd).buildSessionContext().model : defaults;
     if (initial && modelRuntime.getRegisteredNativeProvider(initial.provider)?.refreshModels && !await hooks.modelFromPool()) {
@@ -965,6 +966,16 @@ export async function createPiSession(options: PiSessionOptions): Promise<PiSess
 export function piSessionDefaults(): PiCoreInputs["defaults"] {
   const defaults = getSettings().conversationDefaults.pi;
   return { provider: defaults.provider, modelId: defaults.modelId, thinkingLevel: defaults.thinkingLevel as AgentSession["thinkingLevel"] };
+}
+
+/** The Pi default while it can run here, else Pi's best model that can: a new conversation never opens on an unavailable one. */
+export async function runnablePiDefault<T extends { provider: string; modelId: string; thinkingLevel: string }>(saved: T): Promise<T> {
+  if (await modelIsRunnable(saved.provider, saved.modelId)) return saved;
+  const best = preferredModel(await availableModelsWithProfiles());
+  if (!best) return saved;
+  const levels = thinkingLevels(best);
+  const thinkingLevel = levels.includes(saved.thinkingLevel) ? saved.thinkingLevel : levels.includes("medium") ? "medium" : levels[0];
+  return { ...saved, provider: String(best.provider), modelId: best.id, thinkingLevel };
 }
 
 export async function reloadPiAuth(): Promise<void> {

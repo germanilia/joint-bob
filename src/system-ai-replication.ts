@@ -4,12 +4,13 @@ import { z } from 'zod';
 import { backgroundAgentSchema, dashboardAgentSchema, syncCheckSchema } from './settings.js';
 import { summaryInstructionsSchema, summaryPolicySchema } from './conversation-summary-policy.js';
 import { systemAiSchema, withStoredRouting } from './system-ai-config.js';
+import { aidlcSettingsSchema } from './aidlc/settings.js';
 import { enqueueReplicationEvent, ensureReplicationSchema, type ReplicationEvent } from './replication.js';
 import { decrypt, encrypt, save, settingsDatabase } from './settings-store.js';
 import { parseErrorWebhookUrl } from './error-webhook.js';
 import { getClusterNode } from './cluster.js';
 
-export const SYSTEM_AI_KEYS = ['systemAI', 'backgroundAgent', 'syncCheck', 'dashboards', 'conversationSummary', 'conversationSummaryInstructions', 'workspaceCleanup', 'errorWebhook'] as const;
+export const SYSTEM_AI_KEYS = ['systemAI', 'backgroundAgent', 'syncCheck', 'dashboards', 'conversationSummary', 'conversationSummaryInstructions', 'workspaceCleanup', 'errorWebhook', 'aidlc'] as const;
 /** Its URL can grant access: stored encrypted, kept sealed in the outbox, opened only for the twin it is sent to. */
 const SECRET_KEY = 'errorWebhook';
 const errorWebhookSchema = z.object({ enabled: z.boolean(), url: z.string().max(4096).refine((url) => !url || parseErrorWebhookUrl(url), 'Invalid error webhook URL') }).strict();
@@ -17,7 +18,7 @@ type SharedKey = typeof SYSTEM_AI_KEYS[number];
 const eventSchema = z.object({ key: z.enum(SYSTEM_AI_KEYS), value: z.string().max(30000), revision: z.number().int().positive(), originNodeId: z.string().uuid() }).strict();
 function validate(key: string, value: string): SharedKey {
   const parsed = z.enum(SYSTEM_AI_KEYS).parse(key);
-  const schemas = { systemAI: systemAiSchema, backgroundAgent: backgroundAgentSchema, syncCheck: syncCheckSchema, dashboards: dashboardAgentSchema, conversationSummary: summaryPolicySchema };
+  const schemas = { systemAI: systemAiSchema, backgroundAgent: backgroundAgentSchema, syncCheck: syncCheckSchema, dashboards: dashboardAgentSchema, conversationSummary: summaryPolicySchema, aidlc: aidlcSettingsSchema };
   if (parsed === 'conversationSummaryInstructions') summaryInstructionsSchema.parse(value);
   else if (parsed === 'workspaceCleanup') z.boolean().parse(JSON.parse(value));
   else if (parsed === SECRET_KEY) errorWebhookSchema.parse(JSON.parse(value));

@@ -469,6 +469,8 @@ export function desiredAidlcAutomations(
           description: job.description,
           titleTemplate: job.titleTemplate,
           target: { kind: "project", projectId: project.id, ...(engine ? { engine } : {}) },
+          // With no agent picked, each run is routed by Full Auto.
+          ...(engine ? {} : { routingScope: "all" as const }),
           trigger,
           schedule: trigger === "schedule" ? settings?.schedule ?? job.schedule : null,
           runInWorktree: job.runInWorktree,
@@ -493,6 +495,8 @@ function updatedInput(spec: ManagedAutomationSpec, existing: Webhook, config: Ai
     ...saved,
     name, description, titleTemplate, context, trigger, schedule,
     target: engineBound ? target : existing.target,
+    // An agent picked in the wizard replaces Full Auto's routing.
+    ...(engineBound ? { routingScope: null } : {}),
     // These belong to calls, so an automation that moves to a schedule cannot keep them.
     ...(trigger === "schedule" ? { attachments: false, senders: null } : {}),
     // Accounts change only when the wizard's bindings did: the ones AI-DLC gave before go, ones added in Automations stay.

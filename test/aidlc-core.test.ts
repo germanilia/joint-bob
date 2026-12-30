@@ -343,7 +343,9 @@ test("a save keeps what was set in the Automations screen", async () => {
   const first = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
   const hook = first.automations.find((item) => item.slotKey === "core.pr_reviewer")!.webhook;
   const senders = { fields: ["sender.login"], allowed: [{ value: "me", label: "" }] };
-  db.prepare("UPDATE webhooks SET enabled=0, reasoning='high', engine='claude', senders=?, creator_account_id='person', execution_target='local', attachments=1 WHERE id=?").run(JSON.stringify(senders), hook.id);
+  assert.equal(hook.routingScope, "all", "with no agent picked, a job is routed by Full Auto");
+  // Picking an agent in the Automations screen takes the job off Full Auto.
+  db.prepare("UPDATE webhooks SET enabled=0, routing_scope=NULL, reasoning='high', engine='claude', senders=?, creator_account_id='person', execution_target='local', attachments=1 WHERE id=?").run(JSON.stringify(senders), hook.id);
   const second = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
   const kept = second.automations.find((item) => item.slotKey === "core.pr_reviewer")!.webhook;
   assert.equal(kept.enabled, false);
