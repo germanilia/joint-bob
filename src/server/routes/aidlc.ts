@@ -43,6 +43,7 @@ import {
   aidlcConfigSchema,
   recommendedAidlcConfig,
 } from "../../aidlc/schema.js";
+import { hasAssessment } from "../../aidlc/assessment.js";
 import { getClusterNode } from "../../cluster.js";
 import { intakeState, readIntake, startIntake } from "../aidlc-intake.js";
 import { FRAMEWORK_VERSION, frameworkStatus, frameworkWorking, pinFramework, updateFramework } from "../aidlc-framework.js";
@@ -419,6 +420,7 @@ app.post("/api/projects/:projectId/aidlc/apply", async (request, response, next)
     if (!project) { sendError(response, 404, "Project not found"); return; }
     if (!await mayConfigure(project, request, response)) return;
     const body = applySchema.parse(request.body);
+    if (hasAssessment(project.path)) { sendError(response, 409, "This project is an assessment. Set up software delivery in another project"); return; }
     const db = await clusterV2Database();
     // Everything that could refuse an automation is checked before the repository is touched.
     const requested = body.bindings ?? getProjectAidlcBindings(db, project.id);

@@ -3,6 +3,7 @@ import { renderFrameworkStep } from "./aidlc-framework.js";
 import { newSessionScope, syncNewSessionScope } from "./aidlc-workspace.js";
 import { keepImportedOn, preselectExisting, renderImportStep } from "./aidlc-import.js";
 import { intakeNeedsReading, intakeNextLabel, newIntake, readIntake, renderIntakeStep } from "./aidlc-intake.js";
+import { assessmentStatus, newSessionAssessmentPrompt, newSessionRunsAssessment, openAssessmentSetup, resetNewSessionAssessment, syncNewSessionAssessment } from "./aidlc-assessment.js";
 import { renderPlanStep } from "./aidlc-plan.js";
 import { accountSelect, card, field, helpText, renderSourcesStep } from "./aidlc-sources.js";
 import { api } from "./api.js";
@@ -502,7 +503,17 @@ async function loadExisting(wizard) {
   }
 }
 
+const wizardKind = document.querySelector("#aidlcWizardKind");
+
+document.querySelector("#aidlcWizardKindAssessment").addEventListener("click", () => {
+  const { project } = wizardState;
+  wizardDialog.close();
+  openAssessmentSetup(project).catch((error) => toast.error(error.message));
+});
+
 export async function openAidlcWizard(project, { slotKey = null, step = null } = {}) {
+  const assessment = await assessmentStatus(project.id);
+  if (assessment.enabled) return openAssessmentSetup(project, assessment);
   const [catalog, status, , ntfy] = await Promise.all([
     getCatalog(),
     api(`/api/projects/${encodeURIComponent(project.id)}/aidlc`),
@@ -536,6 +547,8 @@ export async function openAidlcWizard(project, { slotKey = null, step = null } =
   wizardState.existingReady = loadExisting(wizardState);
   wizardProjectLabel.textContent = `AI-DLC · ${project.name}`;
   wizardSyncRepoBtn.hidden = !status.enabled;
+  // A project is one or the other, chosen when it is first set up.
+  wizardKind.hidden = status.enabled || status.legacyDetected;
   // These folders can hold a current install and its specs, so deleting them is always the person's own choice.
   wizardReplaceLegacy.checked = false;
   wizardLegacyList.textContent = status.legacyPaths.join(", ");
@@ -761,7 +774,12 @@ export async function syncNewSessionAidlc(projectId) {
   newSessionProjectId = null;
   classified = null;
   newSessionSection.hidden = true;
+  resetNewSessionAssessment();
   if (syncNewSessionScope(projectId)) return;
+  if (state.projects.find((project) => project.id === projectId)?.aidlcAssessment) {
+    await syncNewSessionAssessment(projectId, () => generation === syncGeneration);
+    return;
+  }
   if (!state.projects.find((project) => project.id === projectId)?.aidlcEnabled) return;
   const [catalog, status] = await Promise.all([
     getCatalog(),
@@ -784,8 +802,11 @@ export async function syncNewSessionAidlc(projectId) {
   newSessionSection.hidden = false;
 }
 
+export { newSessionRunsAssessment };
+
 /** The first message of an AI-DLC conversation, or null when AI-DLC does not manage it. */
 export async function newSessionAidlcPrompt(projectId, conversation) {
+  if (newSessionRunsAssessment(projectId)) return newSessionAssessmentPrompt(projectId);
   if (newSessionProjectId !== projectId || !newSessionCheckbox.checked) return null;
   const initialSpecs = newSessionSpecsInput.value.trim();
   const people = [...newSessionRolesBox.querySelectorAll("input[data-role-id]:checked")].map((input) => input.dataset.roleId);

@@ -13,6 +13,7 @@ import { elevenLabsApi, localVoiceLoaderFile, localVoiceStatus, openAiApi, start
 // ElevenLabs key. Automatic takes the first of those that is ready.
 
 const ELEVEN_MODEL = "scribe_v2";
+const SPEAKERS_TIMEOUT_MS = 10 * 60_000;
 const ELEVEN_TIMEOUT_MS = 180_000;
 /** Whisper takes about as long as the audio on four cores, and it reads at most 10 minutes. The first use also downloads the model. */
 const LOCAL_TIMEOUT_MS = 20 * 60_000;
@@ -155,3 +156,26 @@ export async function transcribeAudio(projectId: string, audio: Buffer, name: st
   if (settings.listen === "local") startLocalVoiceInstall().catch(() => undefined);
   return null;
 }
+
+/** A whole meeting as turns, each with the voice that spoke it, or null without the project's ElevenLabs key. */
+export async function transcribeSpeakers(projectId: string, audio: Buffer, name: string, mimeType: string, fetchImpl: typeof fetch = fetch): Promise<Array<{ speaker: string; text: string }> | null> {
+  const apiKey = keyOf(elevenLabsKey(projectId));
+  if (!apiKey) return null;
+  const form = new FormData();
+  form.append("model_id", ELEVEN_MODEL);
+  form.append("diarize", "true");
+  form.append("file", new Blob([new Uint8Array(audio)], { type: mimeType }), name);
+  const response = await fetchImpl(`${elevenLabsApi()}/v1/speech-to-text`, { method: "POST", headers: { "xi-api-key": apiKey }, body: form, signal: AbortSignal.timeout(SPEAKERS_TIMEOUT_MS) });
+  if (!response.ok) throw new Error(`ElevenLabs refused the recording (${response.status})`);
+  const { words } = await response.json() as { words: Array<{ text: string; type: string; speaker_id?: string | null }> };
+  const turns: Array<{ speaker: string; text: string }> = [];
+  for (const word of words) {
+    if (word.type === "audio_event") continue;
+    const speaker = word.speaker_id ?? turns.at(-1)?.speaker ?? "speaker_0";
+    if (turns.at(-1)?.speaker === speaker) turns.at(-1)!.text += word.text;
+    else turns.push({ speaker, text: word.text });
+  }
+  return turns.map((turn) => ({ speaker: turn.speaker, text: turn.text.trim() })).filter((turn) => turn.text);
+}
+
+export const canSeparateSpeakers = (projectId: string): boolean => Boolean(keyOf(elevenLabsKey(projectId)));

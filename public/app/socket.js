@@ -1,4 +1,5 @@
 import { isOthers } from "./mine-filter.js";
+import { watchAssessmentListen } from "./aidlc-listen.js";
 import { askAidlcVersion, showAidlcVersion, watchAidlcVersion } from "./aidlc-version-notice.js";
 import { animate } from "./motion.js";
 import { reloadTravellingPreferences } from "./roaming.js";
@@ -461,6 +462,7 @@ export function handleSocketPayload(payload, scrollOnReady = false, replay = [])
     setComposerEnabled(true);
     renderConversationLock();
     watchAidlcVersion(payload.aidlc);
+    watchAssessmentListen(payload.assessment);
     if (!openingDraft && scrollOnReady && focusComposerWhenReady && matchMedia("(pointer: fine)").matches && !elements.messageInput.disabled) elements.messageInput.focus({ preventScroll: true });
     focusComposerWhenReady = false;
     state.activeSessionId = payload.sessionId || state.activeSessionId;

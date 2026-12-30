@@ -1,6 +1,6 @@
 import { FULL_AUTO, harnessIdFromPath, harnessOption } from "../harness-metadata.js";
 import { api, savePreferencesInBackground } from "./api.js";
-import { newSessionAidlcPrompt, syncNewSessionAidlc } from "./aidlc.js";
+import { newSessionAidlcPrompt, newSessionRunsAssessment, syncNewSessionAidlc } from "./aidlc.js";
 import { resetNewSessionScope } from "./aidlc-workspace.js";
 import { classificationPicker } from "./classification.js";
 import { loadHarnesses, sendSocket } from "./chat-controls.js";
@@ -456,6 +456,8 @@ elements.newSessionNameForm.addEventListener("submit", async (event) => {
       await selectProject(projectId);
       if (!elements.newSessionNameDialog.open || state.newSessionDraft !== draft || draft.projectId !== projectId) return;
     }
+    // An assessment session works in the project folder, where the earlier ones wrote.
+    if (newSessionRunsAssessment(projectId)) worktreeId = null;
     const worktree = state.worktrees.find((candidate) => candidate.id === worktreeId);
     if (worktreeId === NEW_WORKTREE && node.local && !privateConversation) {
       const pending = {

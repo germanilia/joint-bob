@@ -22,6 +22,7 @@ import { assistantIdForConversation } from "./assistant-resources.js";
 import { assistantCollaborationInstructions } from "./assistant-collaboration/bridge-tools.js";
 import { aidlcAgentInstructions } from "./aidlc/launch.js";
 import { hasProjectAidlcConfig } from "./aidlc/repo-files.js";
+import { assessmentAgentInstructions, hasAssessment } from "./aidlc/assessment.js";
 import { settingsDatabase } from "./settings-store.js";
 
 export interface AgentCapabilityIdentity {
@@ -257,7 +258,9 @@ function aidlcInstructionFiles(projectId?: string): Array<{ path: string; conten
   const db = settingsDatabase();
   if (!projectId || !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'projects'").get()) return [];
   const project = db.prepare("SELECT path FROM projects WHERE id = ?").get(projectId) as { path: string } | undefined;
-  return project && hasProjectAidlcConfig(project.path) ? [{ path: "/virtual/JOINT_BOB_AIDLC.md", content: aidlcAgentInstructions }] : [];
+  if (!project) return [];
+  const content = hasProjectAidlcConfig(project.path) ? aidlcAgentInstructions : hasAssessment(project.path) ? assessmentAgentInstructions : null;
+  return content ? [{ path: "/virtual/JOINT_BOB_AIDLC.md", content }] : [];
 }
 
 /** `sessionId` is the conversation's session here; an assistant's topics also get the instructions only they can use. */

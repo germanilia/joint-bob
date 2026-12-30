@@ -61,6 +61,8 @@ export interface ProjectView extends ProjectRecord {
   live?: { homeNodeId: string };
   /** True when `.aidlc/config.json` is committed in the project folder. */
   aidlcEnabled?: boolean;
+  /** True when the project is set up as an AI-DLC assessment (`.aidlc/assessment.json`). */
+  aidlcAssessment?: boolean;
 }
 
 export type HarnessId = string;

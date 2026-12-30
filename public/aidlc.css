@@ -424,3 +424,23 @@ body:not(.focus-ui) #projectList .project-group-dashboard + .project-group-aidlc
 .aidlc-members-label { margin: 8px 4px 0; color: var(--muted); font: 600 13px/1.3 var(--sans); }
 .aidlc-members-none { margin: 0; color: var(--text); font: 400 14.5px/1.45 var(--sans); }
 #aidlcWorkspaceTitle:focus { outline: none; }
+
+.aidlc-kind, .assessment-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.aidlc-kind[hidden] { display: none; }
+.aidlc-kind button[aria-pressed="true"], #assessmentWho button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.assessment-row { display: grid; gap: 6px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 10px; }
+.assessment-row > button { justify-self: end; }
+.assessment-attendee { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 8px; }
+#newSessionNameDialog.assessment-session #newSessionNewWorktreeLabel,
+#newSessionNameDialog.assessment-session #newSessionWorktreeLabel { display: none; }
+/* Inside the message box area, so every layout keeps it right above the field. */
+.assessment-listen { display: grid; gap: 8px; min-width: 0; padding: 0 2px 4px; max-height: 40vh; overflow-y: auto; }
+.assessment-listen[hidden], .assessment-voices[hidden] { display: none; }
+.assessment-listen-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+/* Everything to press sits on the left: Bob's button floats over the bottom right corner. */
+.assessment-listen-head .conversation-lock-copy { flex-basis: 100%; }
+.assessment-heard { margin: 6px 0; white-space: pre-wrap; }
+.assessment-questions { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.assessment-question { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 10px; }
+.assessment-voices { display: grid; gap: 8px; }
+.assessment-voice { display: flex; justify-content: space-between; gap: 10px; }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.435.0 — 2026-12-30
+
+- **AI-DLC can assess a company instead of building software.** Choose **Assessment** in **AI-DLC**, add the people taking part and their flows, and start a conversation saying who is in the room. It interviews them, finds which processes depend on each other and which stand alone, asks about data, permissions and how they communicate, and writes a plan with milestones.
+- **It can listen to the meeting, if you choose to.** Speech becomes text as people talk, and questions worth asking pop up. Stopping saves the transcript in the project.
+- **Update every machine that shares the project.** Older releases do not know about assessments.
+
 ## 2.434.0 — 2026-12-29
 
 - **Every alert in the Control panel now says what to do about it, with buttons that get it done.** Below each alert, anomaly and finding stands a line of advice and a button for each step, such as “Find out who it was”, “Lock them out” or “Find what to save”. Press one and Bob begins at once, with everything the page knows about it. Before he changes anything in an account, he tells you what and waits for your yes. The messages that alerts send you begin with the same advice.

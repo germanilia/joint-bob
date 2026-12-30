@@ -150,6 +150,7 @@ import "./file-sync/admin-routes.js";
 import "./file-sync/routes.js";
 import "./server/routes/webhooks.js";
 import "./server/routes/aidlc.js";
+import "./server/routes/aidlc-assessment.js";
 import "./server/routes/aidlc-workspace.js";
 import { answerRouteError } from "./server/routes/updates.js";
 import "./server/routes/not-found.js";

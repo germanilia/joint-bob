@@ -721,6 +721,24 @@
           </div>
         </div>
         <form class="composer" id="composer">
+          <div class="assessment-listen" id="assessmentListen" hidden data-testid="assessment-listen">
+            <div class="assessment-listen-head">
+              <div class="conversation-lock-copy">
+                <strong id="assessmentListenStatus" data-testid="assessment-listen-status">Recording is off</strong>
+                <span class="muted">Optional. Tell everyone in the room before you record.</span>
+              </div>
+              <label class="checkbox-row" id="assessmentSeparateLabel" hidden><input type="checkbox" id="assessmentSeparate" data-testid="assessment-separate" /> Separate voices afterwards (sends the whole recording to ElevenLabs)</label>
+              <button type="button" class="ghost compact" id="assessmentListenStart" data-testid="assessment-listen-start">Listen to the room</button>
+              <button type="button" class="primary compact" id="assessmentListenStop" data-testid="assessment-listen-stop" hidden>Stop and send</button>
+              <button type="button" class="ghost compact" id="assessmentListenDiscard" data-testid="assessment-listen-discard" hidden>Discard</button>
+            </div>
+            <div id="assessmentLive" hidden>
+              <div class="assessment-chips" id="assessmentWho"></div>
+              <p class="assessment-heard muted" id="assessmentHeard" data-testid="assessment-heard"></p>
+              <ul class="assessment-questions" id="assessmentQuestions" aria-label="Questions worth asking" data-testid="assessment-questions"></ul>
+            </div>
+            <div class="assessment-voices" id="assessmentVoices" hidden data-testid="assessment-voices"></div>
+          </div>
           <div class="conversation-wait" id="conversationWait" hidden>
             <span id="conversationWaitText" role="status" data-testid="chat-wait-status"></span>
             <button class="ghost compact" id="cancelConversationWait" type="button" data-testid="chat-cancel-wait">Cancel wait</button>
@@ -3125,6 +3143,27 @@
             Create in a new worktree
           </label>
           <div class="aidlc-new-session-section" id="newSessionAidlcScope" hidden data-testid="new-session-aidlc-scope"></div>
+          <div class="aidlc-new-session-section" id="newSessionAssessment" hidden data-testid="new-session-assessment">
+            <label class="checkbox-row">
+              <input id="newSessionAssessmentCheckbox" type="checkbox" data-testid="new-session-assessment-checkbox" />
+              Run this conversation as an assessment session
+            </label>
+            <div class="aidlc-new-session-fields" id="newSessionAssessmentFields">
+              <div class="field-group">
+                <span class="field-label">Who is in the room?</span>
+                <div id="newSessionAssessmentRoom"></div>
+              </div>
+              <div class="field-group">
+                <span class="field-label">Flows to cover today</span>
+                <div class="assessment-chips" id="newSessionAssessmentFlows"></div>
+              </div>
+              <label>
+                Anything to know first
+                <textarea id="newSessionAssessmentNotes" rows="2" data-testid="new-session-assessment-notes"></textarea>
+              </label>
+              <p class="muted compact-copy">Runs in the project folder. Once it starts you can also let it listen to the room.</p>
+            </div>
+          </div>
           <div class="aidlc-new-session-section" id="newSessionAidlcSection" hidden data-testid="new-session-aidlc-section">
             <label class="checkbox-row">
               <input id="newSessionAidlcCheckbox" type="checkbox" data-testid="new-session-aidlc-checkbox" />
@@ -3505,6 +3544,11 @@
             <button type="button" class="ghost" id="aidlcSelectRecommendedButton" data-testid="aidlc-select-recommended">Select all recommended</button>
           </div>
         </div>
+        <div class="aidlc-kind" id="aidlcWizardKind" role="group" aria-label="What is this project for?" data-testid="aidlc-kind" hidden>
+          <span class="muted">What is this project for?</span>
+          <button type="button" class="ghost compact" id="aidlcWizardKindSoftware" data-testid="aidlc-kind-software" aria-pressed="true">Build software</button>
+          <button type="button" class="ghost compact" id="aidlcWizardKindAssessment" data-testid="aidlc-kind-assessment" aria-pressed="false">Assessment</button>
+        </div>
         <ol class="wizard-steps" id="aidlcWizardSteps" data-testid="aidlc-wizard-steps"></ol>
         <div class="aidlc-legacy-banner" id="aidlcLegacyBanner" hidden data-testid="aidlc-legacy-banner">
           <strong>This project already has AI-DLC files</strong>
@@ -3522,6 +3566,29 @@
           <button type="button" class="ghost" id="aidlcWizardBackButton" data-testid="aidlc-wizard-back">Back</button>
           <button type="button" class="ghost" id="aidlcWizardNextButton" data-testid="aidlc-wizard-next">Next</button>
           <button type="submit" class="primary" id="aidlcWizardApplyButton" hidden data-testid="aidlc-apply-button">Review plan…</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="assessmentDialog" data-testid="assessment-dialog">
+      <form method="dialog" class="dialog-card aidlc-wizard-card" id="assessmentForm" novalidate>
+        <div>
+          <span class="eyebrow" id="assessmentProjectLabel">AI-DLC assessment</span>
+          <h2 id="assessmentStepTitle">Assessment</h2>
+          <p class="muted compact-copy" id="assessmentStepHint"></p>
+        </div>
+        <div class="aidlc-kind" id="assessmentKind" role="group" aria-label="What is this project for?" data-testid="assessment-kind" hidden>
+          <span class="muted">What is this project for?</span>
+          <button type="button" class="ghost compact" id="assessmentKindSoftware" data-testid="assessment-kind-software" aria-pressed="false">Build software</button>
+          <button type="button" class="ghost compact" id="assessmentKindAssessment" data-testid="assessment-kind-assessment" aria-pressed="true">Assessment</button>
+        </div>
+        <ol class="wizard-steps" id="assessmentSteps"></ol>
+        <div class="aidlc-wizard-body" id="assessmentBody"></div>
+        <div class="dialog-actions">
+          <button type="button" class="ghost" id="assessmentCloseButton" data-testid="assessment-close">Close</button>
+          <button type="button" class="ghost" id="assessmentBackButton" data-testid="assessment-back">Back</button>
+          <button type="button" class="ghost" id="assessmentNextButton" data-testid="assessment-next">Next</button>
+          <button type="submit" class="primary" id="assessmentSaveButton" hidden data-testid="assessment-save">Save</button>
         </div>
       </form>
     </dialog>

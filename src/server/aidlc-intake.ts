@@ -107,7 +107,7 @@ function material(text: string, automations: IntakeAutomation[]): string {
   return `THE PERSON'S TEXT:\n${text}\n\nEXISTING AUTOMATIONS:\n${described.join("\n\n") || "none"}`;
 }
 
-async function runModel(prompt: string, input: string, project: ProjectRecord): Promise<string> {
+export async function runModel(prompt: string, input: string, project: ProjectRecord): Promise<string> {
   const override = process.env.JOINT_BOB_AIDLC_INTAKE_GENERATOR;
   if (override) return (await import(override) as { default: (given: { instructions: string; material: string }) => Promise<string> }).default({ instructions: prompt, material: input });
   const run = systemAiSettings().operations.feedback ?? await summaryRun(await summaryPolicyNow(project.id), project, undefined, [], "", input);

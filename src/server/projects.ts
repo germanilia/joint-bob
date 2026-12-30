@@ -15,6 +15,7 @@ import { harnessSessionBusy, harnessSessions } from "./harness-sessions.js";
 import { projectUsage } from "../usage-ledger.js";
 import { workspaceSharingSchema } from "../workspace-sharing.js";
 import { aidlcWorkspaceProjectIds, hasProjectAidlcConfig } from "../aidlc/repo-files.js";
+import { hasAssessment } from "../aidlc/assessment.js";
 
 interface ProjectListOptions {
   includeSyncStatus?: boolean;
@@ -66,6 +67,7 @@ export async function projectsWithSharedNames(includeSyncStatusOrOptions?: boole
       ...(includeUsage ? { usage: usage.get(project.id) } : {}),
       ...(lock ? { lock, lockedElsewhere: lock.nodeId !== local.id } : {}),
       aidlcEnabled: hasProjectAidlcConfig(project.path),
+      aidlcAssessment: hasAssessment(project.path),
       aidlcWorkspace: aidlcWorkspaceProjectIds(project.path),
     };
   });

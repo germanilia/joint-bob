@@ -120,6 +120,7 @@ function fixture(overrides: Record<string, any> = {}) {
     // An ordinary public conversation: nothing about it is kept private.
     // An ordinary project, without AI-DLC.
     hasProjectAidlcConfig: () => false,
+    hasAssessment: () => false,
     conversationPrivacy: () => undefined, keepConversationPrivate: () => {}, privateAttachmentCwd: (sessionId: string) => `/private/${sessionId}`,
     ...overrides,
   };
