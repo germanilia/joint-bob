@@ -5,6 +5,7 @@
 - **AI-DLC can assess a company instead of building software.** Choose **Assessment** in **AI-DLC**, add the people taking part and their flows, and start a conversation saying who is in the room. It interviews them, finds which processes depend on each other and which stand alone, asks about data, permissions and how they communicate, and writes a plan with milestones.
 - **It can listen to the meeting, if you choose to.** Speech becomes text as people talk, and questions worth asking pop up. Stopping saves the transcript in the project.
 - **Update every machine that shares the project.** Older releases do not know about assessments.
+- **A security notice in a bundled package (`minimatch`) is fixed.**
 
 ## 2.434.0 — 2026-12-29
 
