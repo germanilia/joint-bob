@@ -31,6 +31,8 @@ const AUTO_FAILURE_BACKOFF_MS = 6 * 60 * 60_000;
 // briefing lost its final answer). So automatic updates wait for team work, but at most this long.
 const TEAM_WORK_MAX_WAIT_MS = 3 * 60 * 60_000;
 const BUSY_RECHECK_MS = 3 * 60_000;
+const UPDATE_WARNING_MS = 60_000;
+const HOUR_MS = 60 * 60_000;
 const JOB_STALE_MS = 30 * 60_000;
 const PEER_HEALTH_TIMEOUT_MS = 10 * 60_000;
 const ARCHIVE_ASSET = "joint-bob.tar.gz";
@@ -165,6 +167,13 @@ function updaterDatabase(): DatabaseSync {
       error TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS automatic_update_prompt (
+      slot INTEGER PRIMARY KEY CHECK (slot = 1),
+      id TEXT NOT NULL,
+      installed_version TEXT NOT NULL,
+      deadline INTEGER NOT NULL,
+      postponed INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS update_preferences (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -318,6 +327,7 @@ export function installLocalRelease(release: ReleaseInfo, options: { fromFleetRu
   if (active) throw new UpdateRefusalError(`An update to ${active.targetVersion} is already ${active.state}`);
   if (automationBlocksUpdate()) throw new UpdateRefusalError("An automation is still working. Wait for it to finish before updating.");
   const job = insertJob(release.version);
+  updaterDatabase().exec("DELETE FROM automatic_update_prompt");
   pauseAutomationsForInstall();
   const helperEnv = {
     ...process.env,
@@ -629,7 +639,42 @@ let busyRecheck: NodeJS.Timeout | undefined;
 let settledRecheck: NodeJS.Timeout | undefined;
 let teamWaitStartedAt: number | null = null;
 
-async function scheduledTick(): Promise<void> {
+type AutomaticUpdatePromptRow = { id: string; deadline: number; postponed: number };
+
+function readAutomaticUpdatePrompt(): AutomaticUpdatePromptRow | undefined {
+  return updaterDatabase().prepare("SELECT id, deadline, postponed FROM automatic_update_prompt WHERE slot = 1 AND installed_version = ?")
+    .get(appVersion()) as AutomaticUpdatePromptRow | undefined;
+}
+
+export function automaticUpdatePrompt(): { id: string; remainingMs: number } | null {
+  if (!selfUpdateSupported() || !getAutoUpdate() || fleetInProgress() || activeUpdateJob()) return null;
+  const prompt = readAutomaticUpdatePrompt();
+  const now = Date.now();
+  if (!prompt || prompt.postponed || prompt.deadline <= now) return null;
+  return { id: prompt.id, remainingMs: prompt.deadline - now };
+}
+
+export function answerAutomaticUpdatePrompt(id: string, postponeHours: 0 | 1 | 4 | 24): void {
+  if (automaticUpdatePrompt()?.id !== id) throw new UpdateRefusalError("This automatic update notice is no longer pending");
+  const deadline = Date.now() + postponeHours * HOUR_MS;
+  updaterDatabase().prepare("UPDATE automatic_update_prompt SET deadline = ?, postponed = 1 WHERE slot = 1 AND id = ?").run(deadline, id);
+  scheduleUpdateRecheck(postponeHours * HOUR_MS);
+}
+
+function scheduleUpdateRecheck(delay: number): void {
+  if (settledRecheck) clearTimeout(settledRecheck);
+  settledRecheck = setTimeout(() => {
+    settledRecheck = undefined;
+    if (schedulerTicking) {
+      scheduleUpdateRecheck(1_000);
+      return;
+    }
+    scheduledCheck?.();
+  }, delay);
+  settledRecheck.unref();
+}
+
+export async function scheduledTick(): Promise<void> {
   reconcileUpdateJobs();
   if (fleetInProgress()) return;
   if (!getAutoUpdate() || !selfUpdateSupported() || activeUpdateJob()) return;
@@ -641,15 +686,29 @@ async function scheduledTick(): Promise<void> {
   const turnsRecovering = newer ? (await listPendingUpdateRecoveries()).length : 0;
   const { runningTeamWorkCount } = await import("./assistant-teams/assignments.js");
   const teamWorkRunning = newer && !turnsRecovering ? await runningTeamWorkCount() : 0;
+  if (!getAutoUpdate() || fleetInProgress() || activeUpdateJob()) return;
   const now = Date.now();
   if (teamWorkRunning) teamWaitStartedAt ??= now; else teamWaitStartedAt = null;
   const step = scheduledUpdateStep({ last, now, newer, turnsRecovering, automationBusy: newer && automationBlocksUpdate(), teamWorkRunning, teamWaitedMs: teamWaitStartedAt === null ? 0 : now - teamWaitStartedAt, releasePublishedAt: release?.publishedAt, currentVersion: appVersion() });
-  if (step === "install") { teamWaitStartedAt = null; installLocalRelease(release!); }
-  else if (step === "settle") {
+  const prompt = readAutomaticUpdatePrompt();
+  if (step !== "install" && prompt && !prompt.postponed) {
+    updaterDatabase().prepare("DELETE FROM automatic_update_prompt WHERE slot = 1 AND id = ?").run(prompt.id);
+  }
+  if (step === "install") {
+    const deadline = prompt ? prompt.deadline : now + UPDATE_WARNING_MS;
+    if (!prompt) {
+      updaterDatabase().prepare("INSERT OR REPLACE INTO automatic_update_prompt (slot, id, installed_version, deadline) VALUES (1, ?, ?, ?)")
+        .run(randomUUID(), appVersion(), deadline);
+    }
+    if (deadline > now) {
+      scheduleUpdateRecheck(deadline - now);
+      return;
+    }
+    teamWaitStartedAt = null;
+    installLocalRelease(release!);
+  } else if (step === "settle") {
     // Looks again when this release has settled; a newer one seen then waits its own turn.
-    if (settledRecheck) clearTimeout(settledRecheck);
-    settledRecheck = setTimeout(() => { settledRecheck = undefined; scheduledCheck?.(); }, releaseSettlesIn(release!.publishedAt, now) + 5_000);
-    settledRecheck.unref?.();
+    scheduleUpdateRecheck(releaseSettlesIn(release!.publishedAt, now) + 5_000);
   }
   else if (step === "wait" && !busyRecheck) {
     busyRecheck = setTimeout(() => { busyRecheck = undefined; scheduledCheck?.(); }, BUSY_RECHECK_MS);
