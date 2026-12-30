@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.437.1 — 2026-12-30
+
+- **Bob and quick notes no longer give up on a busy machine after 30 seconds.** A new conversation now has up to two minutes to open, as scheduled runs do. If it still does not open, the message says that nothing was sent, so you can safely try again.
+
 ## 2.437.0 — 2026-12-30
 
 - **Retired models are replaced everywhere.** Saved defaults, pools, automations, routing and existing conversations move to the replacement, for example `gpt-6-astra` to `gpt-6.3-astra` and `gpt-6.1-sol` to `gpt-6.2-sol`. A choice moves only when this machine lists the replacement.

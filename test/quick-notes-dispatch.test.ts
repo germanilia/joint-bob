@@ -383,6 +383,37 @@ test("a stalled launch fails closed as uncertain and a late reply cannot resurre
   }
 });
 
+test("a conversation slow to open gets two minutes, then fails with nothing sent", async (context) => {
+  const endpoint = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(endpoint, "listening");
+  context.mock.method(server, "address", () => endpoint.address());
+  const project = await addProject("dispatch-slow-open", path.join(projectRoot, "dispatch-slow-open"));
+  const note = createQuickNote({ projectId: project.id, title: "Slow open", content: "Body", harnessId: "pi" });
+  const nativeSetTimeout = globalThis.setTimeout;
+  let expireOpening: (() => void) | undefined;
+  context.mock.method(globalThis, "setTimeout", ((callback: () => void, milliseconds?: number, ...args: unknown[]) => {
+    if (milliseconds === 120_000) expireOpening = () => callback(...args);
+    return nativeSetTimeout(callback, milliseconds, ...args);
+  }) as typeof setTimeout);
+  const connection = once(endpoint, "connection");
+  const received: unknown[] = [];
+  try {
+    const launch = launchQuickNote(note.id);
+    launch.catch(() => undefined);
+    const [socket] = await connection as [WebSocket];
+    socket.on("message", raw => received.push(raw));
+    assert.ok(expireOpening, "opening has its own two minute limit");
+    expireOpening();
+    await assert.rejects(launch, /did not open within 2 minutes, so nothing was sent$/);
+    const failed = getQuickNote(note.id)!;
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.dispatchedAt, null, "the note can be started again");
+    assert.equal(received.length, 0);
+  } finally {
+    await closeEndpoint(endpoint);
+  }
+});
+
 test("a lost monitor marks the launch failed-uncertain and disables the queue", async (context) => {
   const { endpoint, queue } = await syntheticPromptQueue();
   context.mock.method(server, "address", () => endpoint.address());

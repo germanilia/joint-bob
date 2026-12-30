@@ -47,7 +47,10 @@ export class QuickNoteLaunchError extends Error {
 }
 
 const REASONING_LEVELS = ["default", "off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-const LAUNCH_TIMEOUT_MS = 30_000;
+/** Opening the agent on a busy machine takes longer than acknowledging a prompt, as for scheduled runs (conversation-prompt.ts). */
+// fix: "Quick note did not start within 30 seconds" (Contigos EC2 2.434.0, 2026-12-30).
+const READY_TIMEOUT_MS = 120_000;
+const ACKNOWLEDGE_TIMEOUT_MS = 30_000;
 
 /** Claimed launches hold project queue slots until their turns settle. */
 const reservations = new Map<string, string>();
@@ -223,7 +226,7 @@ async function launchPromptOverSocket(note: QuickNote, sessionId: string, target
     outcomeResolve(outcome);
   };
   const failLaunch = (message: string): void => finishOutcome(promptSent ? "abandoned" : "failed", message);
-  const timer = setTimeout(() => failLaunch("Quick note did not start within 30 seconds"), LAUNCH_TIMEOUT_MS);
+  let timer = setTimeout(() => failLaunch("The conversation did not open within 2 minutes, so nothing was sent"), READY_TIMEOUT_MS);
 
   socket.on("error", error => {
     if (!acceptedSettled) failLaunch(error instanceof Error ? error.message : String(error));
@@ -246,6 +249,8 @@ async function launchPromptOverSocket(note: QuickNote, sessionId: string, target
       try { markQuickNoteDispatched(note.id); }
       catch (error) { failLaunch(error instanceof Error ? error.message : "Could not record quick note dispatch"); return; }
       promptSent = true;
+      clearTimeout(timer);
+      timer = setTimeout(() => failLaunch("The prompt was sent but not acknowledged within 30 seconds"), ACKNOWLEDGE_TIMEOUT_MS);
       socket.send(JSON.stringify({
         type: "prompt",
         message: note.content.trim() ? `${note.title}\n\n${note.content}` : note.title,
