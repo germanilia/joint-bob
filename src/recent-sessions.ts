@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { ensureConversationRecordSchema } from "./conversation-records.js";
 import { resolveDataDirectory } from "./data-directory.js";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -49,6 +50,7 @@ function recentDatabase(): DatabaseSync {
   database = openNodeDatabase(path.join(dataDir, "node.db"));
   database.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
   ensureUserRecentSessionSchema(database);
+  ensureConversationRecordSchema(database);
   ensureReplicationSchema(database);
   return database;
 }
@@ -65,14 +67,23 @@ function fromRow(row: RecentRow): SyncedRecentSession {
 }
 export function listUserRecentSessions(username: string): SyncedRecentSession[] {
   const db = recentDatabase();
-  const rows = db.prepare(`SELECT project_id, engine, session_id, session_path, title, opened_at, activity_updated_at, updated_at, origin_node_id
-    FROM user_recent_sessions WHERE username = ? ORDER BY opened_at DESC, updated_at DESC, origin_node_id DESC LIMIT 20`).all(username) as unknown as RecentRow[];
+  // Keep the most recently opened segment and the latest activity across its conversation.
+  const rows = db.prepare(`WITH ranked AS (
+    SELECT r.*,
+      ROW_NUMBER() OVER (conversation ORDER BY r.opened_at DESC, r.updated_at DESC, r.origin_node_id DESC) AS rank,
+      MAX(r.activity_updated_at) OVER conversation AS conversation_activity
+    FROM user_recent_sessions r
+    LEFT JOIN conversation_records c USING (project_id, engine, session_id)
+    WHERE r.username = ?
+    WINDOW conversation AS (PARTITION BY r.project_id, COALESCE(c.conversation_id, r.session_id))
+  )
+  SELECT * FROM ranked WHERE rank = 1 ORDER BY opened_at DESC, updated_at DESC, origin_node_id DESC LIMIT 20`).all(username) as unknown as Array<RecentRow & { conversation_activity: string | null }>;
   const repair = db.prepare("UPDATE user_recent_sessions SET session_path = ? WHERE username = ? AND project_id = ? AND engine = ? AND session_id = ?");
   for (const row of rows) {
     const portable = portableStoredPath(row.session_path);
     if (portable !== row.session_path) { repair.run(portable, username, row.project_id, row.engine, row.session_id); row.session_path = portable; }
   }
-  return rows.map(fromRow);
+  return rows.map((row) => fromRow({ ...row, activity_updated_at: row.conversation_activity }));
 }
 
 function currentStamp(db: DatabaseSync, username: string, target: Pick<SyncedRecentSession, "projectId" | "engine" | "sessionId">): { updated_at: string; origin_node_id: string } | undefined {
@@ -171,8 +182,24 @@ export function removeUserRecentSession(username: string, target: Pick<SyncedRec
   const db = recentDatabase(); db.exec("BEGIN IMMEDIATE");
   try {
     const canonical = { ...target, projectId: resolveProjectAlias(db, target.projectId) };
-    const payload: RecentPayload = { username, ...canonical, recent: null, updatedAt: nextUpdatedAt(db, username, canonical), originNodeId };
-    apply(db, payload); publish(db, "delete", payload); db.exec("COMMIT");
+    const record = db.prepare("SELECT conversation_id FROM conversation_records WHERE project_id = ? AND engine = ? AND session_id = ?")
+      .get(canonical.projectId, target.engine, target.sessionId) as { conversation_id: string | null } | undefined;
+    const conversationId = record?.conversation_id ?? target.sessionId;
+    const segments = db.prepare(`SELECT engine, session_id FROM conversation_records
+      WHERE project_id = ? AND COALESCE(conversation_id, session_id) = ?
+      UNION
+      SELECT r.engine, r.session_id FROM user_recent_sessions r
+      LEFT JOIN conversation_records c USING (project_id, engine, session_id)
+      WHERE r.username = ? AND r.project_id = ? AND COALESCE(c.conversation_id, r.session_id) = ?
+      UNION SELECT ?, ?`)
+      .all(canonical.projectId, conversationId, username, canonical.projectId, conversationId, target.engine, target.sessionId) as Array<{ engine: HarnessId; session_id: string }>;
+    const targets = segments.map((row) => ({ projectId: canonical.projectId, engine: row.engine, sessionId: row.session_id }));
+    for (const segment of targets) {
+      const payload: RecentPayload = { username, ...segment, recent: null, updatedAt: nextUpdatedAt(db, username, segment), originNodeId };
+      applyDelete(db, payload, segment);
+      publish(db, "delete", payload);
+    }
+    db.exec("COMMIT");
   } catch (error) { db.exec("ROLLBACK"); throw error; }
   return listUserRecentSessions(username);
 }
