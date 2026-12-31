@@ -6,9 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { defaultManagedHome, managedHomePaths } from '../managed-home.js';
 import type { GuardianRequest } from './rules.js';
 
-const cliVariables = new Set(['BROWSER', 'WORKTREE', 'TASK', 'SECRET', 'NTFY', 'WEBHOOK_TITLE', 'WEBHOOK_MEMORY', 'ASSISTANT_MEMORY', 'ASSISTANT_SETUP'].map(name => `JOINT_BOB_${name}_CLI`));
+const cliVariables = new Set(['BROWSER', 'WORKTREE', 'TASK', 'SECRET', 'NTFY', 'WEBHOOK_TITLE', 'WEBHOOK_MEMORY', 'ASSISTANT_MEMORY', 'ASSISTANT_SETUP', 'AIDLC'].map(name => `JOINT_BOB_${name}_CLI`));
 const trustedBinDir = fileURLToPath(new URL('../../bin', import.meta.url));
 const selfContainedCliFiles = new Set([
+  'joint-bob-aidlc.mjs',
   'joint-bob-assistant-memory.mjs',
   'joint-bob-assistant-setup.mjs',
   'joint-bob-browser.mjs',

@@ -10,6 +10,7 @@ import { ntfyAgentIdentity } from "../ntfy-agent.js";
 import { guardianAgentIdentity } from "../guardian/agent-token.js";
 import { worktreeAgentIdentity } from "../worktree-agent.js";
 import { webhookTitleAgentIdentity } from "../webhook-title.js";
+import { aidlcAgentIdentity } from "../aidlc/progress-agent.js";
 import { webhookMemoryAgentIdentity } from "../webhook-agent.js";
 import { assistantMemoryAgentAssistant } from "../assistant-resources.js";
 import { assistantSetupAgentAssistant } from "../assistant-setup.js";
@@ -198,6 +199,10 @@ export async function requireHttpAuth(request: Request, response: Response, next
     const identity = backgroundTaskAgentIdentity(token);
     if (identity) { response.locals.taskAgent = identity; response.locals.taskAgentToken = token; next(); return; }
   }
+  if (request.path === "/aidlc-progress/agent" && request.method === "POST" && token) {
+    const identity = aidlcAgentIdentity(token);
+    if (identity) { response.locals.aidlcAgent = identity; next(); return; }
+  }
   if (request.path === "/webhook-title/agent" && request.method === "POST" && token) {
     const identity = webhookTitleAgentIdentity(token);
     if (identity) { response.locals.webhookTitleAgent = identity; next(); return; }
@@ -259,7 +264,7 @@ export async function requireHttpAuth(request: Request, response: Response, next
 }
 
 export function requireCsrf(request: Request, response: Response, next: NextFunction): void {
-  if (["GET", "HEAD", "OPTIONS"].includes(request.method) || response.locals.machineAuth || response.locals.liveRelay || response.locals.browserAgent || response.locals.taskAgent || response.locals.ntfyAgent || response.locals.worktreeAgent || response.locals.webhookTitleAgent || response.locals.webhookMemoryAgent || response.locals.reportGrant || response.locals.secretRun || response.locals.assistantMemoryAgent || response.locals.assistantSetupAgent || response.locals.guardianAgent || response.locals.mcpAgent) {
+  if (["GET", "HEAD", "OPTIONS"].includes(request.method) || response.locals.machineAuth || response.locals.liveRelay || response.locals.browserAgent || response.locals.taskAgent || response.locals.ntfyAgent || response.locals.worktreeAgent || response.locals.webhookTitleAgent || response.locals.webhookMemoryAgent || response.locals.reportGrant || response.locals.secretRun || response.locals.assistantMemoryAgent || response.locals.assistantSetupAgent || response.locals.guardianAgent || response.locals.mcpAgent || response.locals.aidlcAgent) {
     next();
     return;
   }

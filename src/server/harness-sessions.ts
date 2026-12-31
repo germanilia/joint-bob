@@ -10,6 +10,7 @@ import { conversationWaitView, type WaitIdentity } from "../conversation-waits.j
 import { getHarness, getHarnessRuntime, refreshHarnessSessions } from "../harnesses.js";
 import type { HarnessEvent, HarnessOpenOptions, HarnessSession } from "../harnesses/runtime.js";
 import type { ChatMessage, HarnessId, SessionStatus } from "../types.js";
+import { pushAidlcProgress } from "./aidlc-progress.js";
 import { broadcastToProject, scheduleReviewNotifications, send } from "./realtime.js";
 import { idleSessionTimeoutMs, localWriteGraceMs } from "./state.js";
 
@@ -59,6 +60,11 @@ const pendingOpen = new Map<string, Promise<SharedHarnessSession>>();
 
 export function harnessSessionKey(projectId: string, engine: HarnessId, sessionId: string): string {
   return JSON.stringify([projectId, engine, sessionId]);
+}
+
+/** The folder an open conversation works in, which for a worktree conversation is not the project's. */
+export function findConversationFolder(projectId: string, conversationId: string): string | undefined {
+  return [...harnessSessions.values()].find((shared) => shared.projectId === projectId && shared.conversationId === conversationId)?.cwd;
 }
 
 export function findHarnessSession(projectId: string, engine: HarnessId, id: string): SharedHarnessSession | undefined {
@@ -149,6 +155,8 @@ function subscribe(shared: SharedHarnessSession): () => void {
       }).catch((error) => console.error("Could not refresh completed harness session", error));
     }
     if (["agent_start", "agent_end", "status", "configuration", "sessionFile", "conversationWorkChanged"].includes(String(event.type))) sendHarnessStatus(shared);
+    // AWS's engine writes its state from the agent's tool calls, so that is when it can have moved.
+    if (!internal && (event.type === "toolEnd" || event.type === "agent_end")) pushAidlcProgress(shared);
   });
 }
 

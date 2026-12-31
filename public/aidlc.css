@@ -444,3 +444,75 @@ body:not(.focus-ui) #projectList .project-group-dashboard + .project-group-aidlc
 .assessment-question { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 10px; }
 .assessment-voices { display: grid; gap: 8px; }
 .assessment-voice { display: flex; justify-content: space-between; gap: 10px; }
+
+/* The progress bar over an AI-DLC conversation (app/aidlc-progress.js). */
+.aidlc-progress {
+  flex: none;
+  min-width: 0;
+  margin: 8px 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.aidlc-progress[hidden] { display: none; }
+
+.aidlc-progress-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.aidlc-progress-track { flex: none; font-weight: 700; }
+.aidlc-progress-stage { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aidlc-progress-count, .aidlc-progress-chevron { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.aidlc-progress-bar { display: flex; gap: 6px; padding: 0 12px 8px; }
+.aidlc-progress-phase { display: flex; flex-basis: 0; gap: 2px; min-width: 0; }
+.aidlc-progress-segment { flex: 1; min-width: 0; height: 6px; border-radius: 3px; background: var(--line); }
+.aidlc-progress-segment[data-status="done"] { background: var(--accent); }
+.aidlc-progress-segment[data-status="active"] { background: color-mix(in srgb, var(--accent) 45%, var(--line)); animation: aidlc-progress-pulse 1.6s ease-in-out infinite; }
+.aidlc-progress-segment[data-status="waiting"] { background: var(--amber); }
+
+@keyframes aidlc-progress-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .aidlc-progress-segment[data-status="active"] { animation: none; } }
+
+.aidlc-progress-details {
+  max-height: min(48vh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 12px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.aidlc-progress-about p { margin: 6px 0 0; color: var(--muted); }
+.aidlc-progress-details h4 { margin: 12px 0 4px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.aidlc-progress-details ul, .aidlc-progress-details ol { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.aidlc-progress-row { display: flex; align-items: baseline; gap: 8px; }
+.aidlc-progress-mark { flex: none; width: 16px; text-align: center; color: var(--muted); }
+.aidlc-progress-name { flex: 1; min-width: 0; }
+.aidlc-progress-status { max-width: 55%; color: var(--muted); text-align: right; }
+.aidlc-progress-row[data-status="done"] .aidlc-progress-mark, .aidlc-progress-row[data-status="active"] .aidlc-progress-mark { color: var(--accent); }
+.aidlc-progress-row[data-status="active"] .aidlc-progress-name, .aidlc-progress-row[data-status="waiting"] .aidlc-progress-name { font-weight: 700; }
+.aidlc-progress-row[data-status="waiting"] .aidlc-progress-mark, .aidlc-progress-row[data-status="waiting"] .aidlc-progress-status { color: var(--amber); }
+.aidlc-progress-row[data-status="outside"] { opacity: 0.55; }
+.aidlc-progress-changes li { display: flex; gap: 8px; }
+.aidlc-progress-changes time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* On a phone the stage name gets a line of its own. */
+@media (max-width: 600px) {
+  .aidlc-progress-summary { flex-wrap: wrap; row-gap: 2px; }
+  .aidlc-progress-track { flex: 1; }
+  .aidlc-progress-stage { order: 1; flex-basis: 100%; }
+}

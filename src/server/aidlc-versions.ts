@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AIDLC_SESSION_HEADER } from "../aidlc/launch.js";
+import { startAidlcProgress } from "../aidlc/progress.js";
 import { hasProjectAidlcConfig } from "../aidlc/repo-files.js";
 import { listConversationSegments } from "../conversation-records.js";
 import type { HarnessOpenOptions, HarnessRuntime } from "../harnesses/runtime.js";
@@ -161,6 +162,11 @@ export function followAidlc(runtime: HarnessRuntime, engine: HarnessId): Harness
       const messages = session.messages.length;
       return prompt({ ...input, beforeStart: async () => {
         await input.beforeStart?.();
+        if (hasProjectAidlcConfig(options.cwd) && !isInternalSession(options.sessionId)) {
+          const conversationId = options.conversationId ?? options.sessionId;
+          startAidlcProgress(options.projectId, conversationId, options.cwd, input.text);
+          (await import("./aidlc-progress.js")).publishAidlcProgress(options.projectId, conversationId);
+        }
         try {
           await prepareFolder(options.cwd, engine, await isNewConversation(options, messages), input.text);
           problems.delete(options.cwd);

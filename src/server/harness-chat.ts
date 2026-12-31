@@ -74,6 +74,8 @@ import { isScheduledPromptText } from "../scheduled-prompt.js";
 import { isSilentWebhookRequest, silentScheduledReview } from "./scheduled-review.js";
 import { nearestReasoning } from "./git-review-run.js";
 import { socketMessageSchema } from "./schemas.js";
+import { pushAidlcProgress, sendAidlcProgress } from "./aidlc-progress.js";
+import { startAidlcProgress } from "../aidlc/progress.js";
 import { answerOffer, versionNotice } from "./aidlc-versions.js";
 import { hasProjectAidlcConfig } from "../aidlc/repo-files.js";
 import { hasAssessment } from "../aidlc/assessment.js";
@@ -806,6 +808,11 @@ async function enqueue(connection: HarnessChatConnection, message: string, image
   const displayText = [message.trim(), suffix].filter(Boolean).join("\n\n");
   const queued = enqueuePrompt(queueKey(connection), promptText, displayText, { bypassGuardian: connection.bypassGuardian, automationProfile: connection.automationProfile, scheduledAutoRespond, requestId, author: connection.author, messageText: message, promptSuffix: promptText.slice(message.trim().length).trim(), displaySuffix: suffix, attachmentPaths: absolute.map(({ path: file }) => file), images: imageAttachments.map(({ path: file, mimeType }) => ({ path: file, mimeType })), settings: settings === undefined ? null : settings });
   markHarnessInput(connection.shared);
+  // The progress bar shows once the message is accepted: its turn may wait in the queue.
+  if (hasProjectAidlcConfig(connection.cwd)) {
+    startAidlcProgress(connection.project.id, connection.conversationId, connection.cwd, message);
+    pushAidlcProgress(connection.shared);
+  }
   // Wake the drain only after the new message exists, or it can restart the same check.
   if (!scheduledAutoRespond) autoDecisions.get(queueKey(connection))?.controller.abort("person-typed");
   // A person's first message in a new conversation puts it under system control when their default in Bob's settings says so.
@@ -2654,6 +2661,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
     attachHarnessClient(shared, options.socket);
     send(options.socket, { type: "ready", aidlc: hasProjectAidlcConfig(shared.cwd), assessment: hasAssessment(shared.cwd), poolAttempts: latestPoolAttempts(options.project.id,conversationId), project: options.project, engine: options.engine, sessionId: shared.session.id, sessionFile: shared.session.file ?? null, messages: opening.messages, liveReplayCount: shared.liveEvents.length, ...(opening.earlier ? { earlierMessages: opening.earlier - (browserMessages[0]?.id === "transcript-trimmed" ? 1 : 0), earlierDurationMs: opening.earlierDurationMs } : {}), status: harnessStatus(shared), ownership: options.ownership, executionNodeId: local.id, executionNodeName: local.name, readOnly: options.readOnly, readOnlyReason: options.readOnly ? options.readOnlyReason ?? null : null, conversationId, conversationStartedAt, turnStartedAt: shared.turnStartedAt ?? null, turnConnection: shared.turnInFlight ? shared.turnConnection ?? null : null, scheduled, scheduledTurn: scheduled && shared.scheduledTurn, bobGoal: goal ?? null, autoRespond: autoRespond ?? null, autoRespondDecision: autoDecisionView(connection), autoRespondDefaults: { instructions: DEFAULT_AUTO_RESPOND_INSTRUCTIONS, stopInstructions: DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, maxResponses: 10 }, routing: routing ?? { active: false, mode: routingMode }, conversationCommands, diagnostics, digest: storedDigest(options.project.id, conversationId) ?? null, summaryPolicy: summaryPolicyView(summaryPolicy), guardianReviews: pendingGuardianReviews(options.project.id, conversationId), ...(transcript.segments.length > 1 ? { segments: transcript.segments } : {}) });
     for (const event of shared.liveEvents) send(options.socket, event);
+    sendAidlcProgress(shared, options.socket, transcript.messages);
     refreshHarnessPromptQueue(connection);
     // A summary that fell behind while nobody had this open catches up now; one is first written after the next answer.
     if (!options.peerReadOnly && summaryPolicy.updates === "each-message" && storedDigest(options.project.id, conversationId)) requestDigestQuietly(options.project, conversationId, conversationLiveModel(shared));

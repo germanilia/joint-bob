@@ -11,7 +11,31 @@ export const aidlcAgentInstructions = `# AI-DLC
 
 This project is set up for AI-DLC. Its settings are in \`.aidlc/config.json\` and \`.aidlc/workflows/README.md\`. Read both before you plan or build a feature, and follow them.
 
-AWS's \`/aidlc\` command comes from files that Joint Bob adds to the folder for Claude, Codex and Kiro when a conversation starts with AI-DLC or a message begins with \`/aidlc\`. When the user wants that command and the folder has no such files, ask them to send \`/aidlc\` followed by what they want. Do not install or update the files yourself. Without them, follow the stages in the README.`;
+AWS's \`/aidlc\` command comes from files that Joint Bob adds to the folder for Claude, Codex and Kiro when a conversation starts with AI-DLC or a message begins with \`/aidlc\`. When the user wants that command and the folder has no such files, ask them to send \`/aidlc\` followed by what they want. Do not install or update the files yourself. Without them, follow the stages in the README.
+
+## The progress the person sees
+
+The person watches a progress bar of AI-DLC's stages in this conversation. Whenever you work through AI-DLC, keep it true:
+
+- Before you start a stage: \`node "$JOINT_BOB_AIDLC_CLI" stage <stage> active\`
+- While you wait for their answers or approval: \`... stage <stage> waiting\`
+- When it is finished: \`... stage <stage> done\`, or \`skipped\` when you leave it out. \`--note "text"\` adds a few words, such as "handed to automation".
+- When the track changes: \`... track <feature|bugfix|hotfix|refactor|infra|security_patch|poc>\`
+- \`... status\` lists the stages with their names and where each one is.
+
+If the command is not available, carry on without it.`;
+
+const LAUNCH_HEADER = `${AIDLC_SESSION_HEADER} — awslabs/aidlc-workflows]`;
+
+/** What a launch message chose, read back from the text `buildAidlcConversationPrompt` wrote. Null for any other text. */
+export function parseAidlcLaunch(text: string): { workType: string; depth: string | null; roles: string[] } | null {
+  const start = text.indexOf(LAUNCH_HEADER);
+  const launch = start < 0 ? "" : text.slice(start);
+  const workType = /^Work type: ([a-z_]+) \(/m.exec(launch)?.[1];
+  if (!workType) return null;
+  const people = /^Taking part in this conversation:\n((?:- .*\n)+)/m.exec(launch)?.[1] ?? "";
+  return { workType, depth: /^Planning depth: ([a-z]+),/m.exec(launch)?.[1] ?? null, roles: [...people.matchAll(/^- ([^:]+):/gm)].map((match) => match[1]!) };
+}
 
 export interface AidlcSuggestion {
   workType: Exclude<AidlcWorkType, "auto">;
@@ -177,7 +201,7 @@ Check this against the specs. If another enabled type fits better (${config.enab
    - **Implement locally**: continue Construction here on this machine with user guidance.
 ${handOff}`}`;
 
-  return `${AIDLC_SESSION_HEADER} — awslabs/aidlc-workflows]
+  return `${LAUNCH_HEADER}
 Read \`.aidlc/config.json\` and \`.aidlc/workflows/README.md\` first.
 
 ${typeBlock}
@@ -192,7 +216,8 @@ Process instructions:
 1. Run the \`awslabs/aidlc-workflows\` Ideation, Inception, and Planning interview for this work type${poc ? ", with AWS's `poc` scope" : ""}. Joint Bob puts AWS's AI-DLC files for Claude, Codex and Kiro into the folder and keeps them current; do not install or update them yourself. Without them, follow the stages yourself.
 2. Fit the questions to the people taking part. Ask each one only about their own area, in their language, and say which role a question is for. For an area nobody covers, do not ask specialist questions: choose a sensible default, record it as an assumption in the spec, and have the people present confirm the assumptions before Construction.
 3. Save all generated AI-DLC specs and plans inside this workspace under \`.aidlc/intents/<slug>/\`.
-4. ${finish}`;
+4. ${finish}
+5. The person watches a progress bar of the stages. Report each one as you go, as your AI-DLC instructions say.`;
 }
 
 export function evaluateMergeClassification(

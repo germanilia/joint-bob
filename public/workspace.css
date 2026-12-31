@@ -494,8 +494,8 @@
   body:not(.focus-ui) #chatPanel {
     position: relative;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto auto minmax(0, 1fr) auto auto auto auto auto auto auto;
-    grid-template-areas: "popup" "head" "lease" "msgs" "reconnect" "routing" "strip" "lock" "done" "login" "composer";
+    grid-template-rows: auto auto auto auto minmax(0, 1fr) auto auto auto auto auto auto auto;
+    grid-template-areas: "popup" "head" "lease" "progress" "msgs" "reconnect" "routing" "strip" "lock" "done" "login" "composer";
     container: chatpanel / inline-size;
     column-gap: var(--ws-gap);
     border: 0; border-radius: 0; background: transparent; box-shadow: none; overflow: visible;
@@ -506,12 +506,13 @@
   }
   body:not(.focus-ui) #chatPanel:has(> .messages-wrap > #activityPanel:not([hidden])) {
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "popup details" "head details" "lease details" "msgs details" "reconnect details" "routing details" "strip details" "lock details" "done details" "login details" "composer details";
+    grid-template-areas: "popup details" "head details" "lease details" "progress details" "msgs details" "reconnect details" "routing details" "strip details" "lock details" "done details" "login details" "composer details";
   }
   body:not(.focus-ui) #chatPanel > .messages-wrap { display: contents; }
   body:not(.focus-ui) #chatPanel > .control-popup-bar { grid-area: popup; }
   body:not(.focus-ui) #chatPanel > .chat-topbar { grid-area: head; }
   body:not(.focus-ui) #chatPanel > .control-lease-banner { grid-area: lease; margin: 10px 28px 0; }
+  body:not(.focus-ui) #chatPanel > .aidlc-progress { grid-area: progress; margin: 10px 22px 0; }
   body:not(.focus-ui) #chatPanel > .messages-wrap > :is(.messages, .jump-to-bottom, .story-return) { grid-area: msgs; }
   body:not(.focus-ui) #chatPanel > .reconnect-banner { grid-area: reconnect; }
   body:not(.focus-ui) #chatPanel > .routing-warning { grid-area: routing; }

@@ -1,5 +1,6 @@
 import { isOthers } from "./mine-filter.js";
 import { watchAssessmentListen } from "./aidlc-listen.js";
+import { clearAidlcProgress, showAidlcProgress } from "./aidlc-progress.js";
 import { askAidlcVersion, showAidlcVersion, watchAidlcVersion } from "./aidlc-version-notice.js";
 import { animate } from "./motion.js";
 import { reloadTravellingPreferences } from "./roaming.js";
@@ -90,7 +91,10 @@ function clearOfflineTakeover() {
 }
 
 export function closeSocket(preserveChat = false) {
-  if (!preserveChat) clearOfflineTakeover();
+  if (!preserveChat) {
+    clearOfflineTakeover();
+    clearAidlcProgress();
+  }
   connectionGeneration += 1;
   if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
   state.reconnectTimer = null;
@@ -572,6 +576,10 @@ export function handleSocketPayload(payload, scrollOnReady = false, replay = [])
     }
     subscribeToPush({ background: true }).catch((error) => console.warn("Push subscription failed", error));
     refreshSessionsQuietly();
+    return;
+  }
+  if (payload.type === "aidlcProgress") {
+    showAidlcProgress(payload.progress);
     return;
   }
   if (payload.type === "aidlcVersion") {

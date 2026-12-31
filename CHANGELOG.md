@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.439.0 — 2026-12-31
+
+- **AI-DLC conversations show their progress.** A bar above the messages names the track, its depth, the current stage and how many are done. Open it to see every stage by phase, which ones wait for you, and what changed. It updates while you watch, including when the track changes. The agent reports each stage as it goes, and what AWS's AI-DLC writes in the folder is read too.
+
 ## 2.438.2 — 2026-12-31
 
 - **The list of automation runs no longer freezes the app.** For each run, it searched all of the project's saved usage for that run's tokens and cost. That search could never find anything, and with many runs and a long history it stopped a Mac for 52 seconds. The search is gone. The figures on the page stay as they were: tokens and cost were already always zero, with every run counted as missing.

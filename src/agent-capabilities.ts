@@ -21,6 +21,7 @@ import { mcpAgentEnvironment, revokeMcpAgentTokens } from "./mcp/agent.js";
 import { assistantIdForConversation } from "./assistant-resources.js";
 import { assistantCollaborationInstructions } from "./assistant-collaboration/bridge-tools.js";
 import { aidlcAgentInstructions } from "./aidlc/launch.js";
+import { aidlcAgentEnvironment, revokeAidlcAgentTokens } from "./aidlc/progress-agent.js";
 import { hasProjectAidlcConfig } from "./aidlc/repo-files.js";
 import { assessmentAgentInstructions, hasAssessment } from "./aidlc/assessment.js";
 import { settingsDatabase } from "./settings-store.js";
@@ -185,6 +186,12 @@ Attachments can change during a turn. New shell commands use current attached en
     environment: webhookTitleAgentEnvironment,
   },
   {
+    // Its instructions are the project's AI-DLC ones, told only where AI-DLC is set up.
+    id: "aidlc-progress",
+    instructions: { path: "/virtual/JOINT_BOB_AIDLC_PROGRESS.md", content: "" },
+    environment: aidlcAgentEnvironment,
+  },
+  {
     id: "webhook-memory",
     instructions: { path: "/virtual/JOINT_BOB_WEBHOOK_MEMORY.md", content: webhookMemoryAgentInstructions },
     environment: ({ projectId, conversationId }) => webhookMemoryAgentEnvironmentForConversation(projectId, conversationId),
@@ -245,6 +252,7 @@ export function revokeAgentCapabilities(projectId: string, conversationId?: stri
   revokeBrowserAgentTokens(projectId, conversationId);
   revokeNtfyAgentTokens(projectId, conversationId);
   revokeWebhookTitleAgentTokens(projectId, conversationId);
+  revokeAidlcAgentTokens(projectId, conversationId);
   revokeGuardianAgentTokens(projectId, conversationId);
   revokeMcpAgentTokens(projectId, conversationId);
   // The supervisor's own token stays valid until it expires; a deleted conversation's next agent, if any, gets a new one.
@@ -268,5 +276,5 @@ export function agentCapabilityInstructionFiles(projectId?: string, sessionId?: 
   const assistantTopic = assistantIdForConversation(projectId, sessionId) !== null;
   const files = agentCapabilities.filter((capability) => assistantTopic || !capability.assistantTopicsOnly)
     .map((capability) => capability.id === "browser" ? { ...capability.instructions, content: browserInstructionsForNode() } : capability.instructions);
-  return [...files, ...aidlcInstructionFiles(projectId)];
+  return [...files.filter((file) => file.content), ...aidlcInstructionFiles(projectId)];
 }
