@@ -3187,6 +3187,12 @@
                 <select id="newSessionAidlcType" data-testid="new-session-aidlc-type"></select>
               </label>
               <p class="aidlc-suggestion-banner" id="newSessionAidlcSuggestion" role="status" data-testid="new-session-aidlc-suggestion"></p>
+              <details class="aidlc-stage-picker" id="newSessionAidlcStages" data-testid="new-session-aidlc-stages" hidden>
+                <summary data-testid="new-session-aidlc-stages-summary"></summary>
+                <p class="muted compact-copy">AWS's Stage-by-Scope Matrix ticks them for the type of work. Change them if you need to.</p>
+                <div class="aidlc-stage-picker-list" id="newSessionAidlcStageList"></div>
+                <button class="ghost compact" id="newSessionAidlcStagesReset" type="button" data-testid="new-session-aidlc-stages-reset">Use the type's stages</button>
+              </details>
               <div class="field-group">
                 <span class="field-label">Who is taking part?</span>
                 <p class="muted compact-copy">Questions are fitted to these people.</p>

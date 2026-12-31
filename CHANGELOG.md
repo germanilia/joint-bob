@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.440.0 — 2026-12-31
+
+- **You can choose the stages of an AI-DLC conversation.** The new conversation dialog shows the stages AWS's matrix ticks for the type of work, and you can tick or untick them. While the work runs, **Change stages** in the progress bar does the same and tells the agent. Setup stages always run, and started or finished stages stay.
+
 ## 2.439.1 — 2026-12-31
 
 - **AI-DLC conversations follow AWS's Stage-by-Scope Matrix.** The first message now names AWS's track and lists the stages the matrix marks for it, so a bugfix no longer gets told to go through Ideation. The agent adds or drops a stage only when you agree. The list comes from the AI-DLC version in the project, so it follows AWS's updates, and the progress bar uses the same one.

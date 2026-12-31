@@ -39,6 +39,14 @@ test("an AI-DLC conversation shows its stages and follows the agent's reports wh
   await page.getByTestId("new-session-name-input").fill("Add CSV export");
   await page.getByTestId("new-session-aidlc-specs").fill("Add CSV export to the reports page");
   await page.getByTestId("new-session-aidlc-type").selectOption("feature");
+  // AWS's matrix ticks the stages; the person leaves one out.
+  const summary = page.getByTestId("new-session-aidlc-stages-summary");
+  assert.equal(await summary.innerText(), "Stages: 4 of 4, AWS's pick for Feature");
+  await summary.click();
+  assert.equal(await page.getByTestId("new-session-aidlc-stage-state-init").isDisabled(), true);
+  await page.getByTestId("new-session-aidlc-stage-intent-capture").uncheck();
+  assert.equal(await summary.innerText(), "Stages: 3 of 4, your choice");
+  await shot("stages-dialog");
   if (await page.getByTestId("new-session-new-worktree-checkbox").isVisible()) await page.getByTestId("new-session-new-worktree-checkbox").uncheck();
   await page.getByTestId("new-session-name-start-button").click();
 
@@ -47,9 +55,10 @@ test("an AI-DLC conversation shows its stages and follows the agent's reports wh
   const stage = page.getByTestId("aidlc-progress-stage");
   const count = page.getByTestId("aidlc-progress-count");
   await bar.waitFor({ state: "visible" });
-  assert.match(await track.innerText(), /^Feature/);
+  assert.equal(await track.innerText(), "Feature · standard depth · your stages");
   assert.equal(await stage.innerText(), "Next: Setup · State Initialization");
-  assert.equal(await count.innerText(), "0 of 4");
+  assert.equal(await count.innerText(), "0 of 3");
+  await page.locator("#messages").getByText(/Left out of it: intent-capture/).first().waitFor();
   await shot("progress-closed");
 
   // What the agent's command reports reaches the open page.
@@ -63,6 +72,17 @@ test("an AI-DLC conversation shows its stages and follows the agent's reports wh
   await page.getByTestId("aidlc-progress-summary").click();
   const details = page.getByTestId("aidlc-progress-details");
   await details.waitFor({ state: "visible" });
+
+  // And can change the stages while the work runs; the agent is told in the conversation.
+  await page.getByTestId("aidlc-progress-edit").click();
+  assert.equal(await page.getByTestId("aidlc-stage-check-state-init").isDisabled(), true);
+  await page.getByTestId("aidlc-stage-check-intent-capture").check();
+  await shot("stages-bar");
+  await page.getByTestId("aidlc-progress-save").click();
+  await count.filter({ hasText: "0 of 4" }).waitFor();
+  assert.equal(await track.innerText(), "Feature · standard depth");
+  await page.locator("#messages").getByText("I changed the AI-DLC stages of this work. Also run: intent-capture.", { exact: false }).waitFor();
+
   await agent("stage", "intent-capture", "active");
   await stage.filter({ hasText: "Ideation · Intent Capture" }).waitFor();
   await agent("stage", "requirements-analysis", "waiting", "--note", "two questions");

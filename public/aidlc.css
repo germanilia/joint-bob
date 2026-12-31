@@ -507,8 +507,17 @@ body:not(.focus-ui) #projectList .project-group-dashboard + .project-group-aidlc
 .aidlc-progress-row[data-status="active"] .aidlc-progress-name, .aidlc-progress-row[data-status="waiting"] .aidlc-progress-name { font-weight: 700; }
 .aidlc-progress-row[data-status="waiting"] .aidlc-progress-mark, .aidlc-progress-row[data-status="waiting"] .aidlc-progress-status { color: var(--amber); }
 .aidlc-progress-row[data-status="outside"] { opacity: 0.55; }
+/* A tick box that can be used is not dimmed. */
+.aidlc-progress-row[data-status="outside"]:has(input) { opacity: 1; }
 .aidlc-progress-changes li { display: flex; gap: 8px; }
 .aidlc-progress-changes time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.aidlc-progress-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+input.aidlc-progress-mark { align-self: center; height: 14px; margin: 0; }
+
+.aidlc-stage-picker > summary { cursor: pointer; }
+.aidlc-stage-picker-list { max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; margin: 4px 0 8px; }
+.aidlc-stage-picker-list h4 { margin: 10px 0 4px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 
 /* On a phone the stage name gets a line of its own. */
 @media (max-width: 600px) {

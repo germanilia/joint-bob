@@ -2,7 +2,7 @@ import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { describeTasks, pickupRule, taskTracker, describeCode } from "./connectors.js";
 import { AIDLC_ROLES, AIDLC_WORK_TYPES, type AidlcConfig, type AidlcMergePolicy, type AidlcRoleId, type AidlcWorkType } from "./schema.js";
-import { type Catalog, scopeOf, trackStageLines } from "./stages.js";
+import { type Catalog, scopeOf, stageLines, trackStages } from "./stages.js";
 
 /** Opens the first message of an AI-DLC conversation. */
 export const AIDLC_SESSION_HEADER = "[Joint Bob AI-DLC Session";
@@ -28,14 +28,25 @@ If the command is not available, carry on without it.`;
 
 const LAUNCH_HEADER = `${AIDLC_SESSION_HEADER} — awslabs/aidlc-workflows]`;
 
+/** Opens the list of stages a person chose themselves. */
+const CHOSEN_STAGES = "The user chose the stages themselves";
+
+/** The stages a launch message lists after saying the person chose them, or null when the track's own run. */
+function parseChosenStages(launch: string): string[] | null {
+  const at = launch.lastIndexOf(`   ${CHOSEN_STAGES}`);
+  if (at < 0) return null;
+  const list = /^.*\n((?: {3}- [a-z]+: .*\n)+)/.exec(launch.slice(at))?.[1] ?? "";
+  return [...list.matchAll(/`([a-z0-9-]+)`/g)].map((match) => match[1]!);
+}
+
 /** What a launch message chose, read back from the text `buildAidlcConversationPrompt` wrote. Null for any other text. */
-export function parseAidlcLaunch(text: string): { workType: string; depth: string | null; roles: string[] } | null {
+export function parseAidlcLaunch(text: string): { workType: string; depth: string | null; roles: string[]; stages: string[] | null } | null {
   const start = text.indexOf(LAUNCH_HEADER);
   const launch = start < 0 ? "" : text.slice(start);
   const workType = /^Work type: ([a-z_]+) \(/m.exec(launch)?.[1];
   if (!workType) return null;
   const people = /^Taking part in this conversation:\n((?:- .*\n)+)/m.exec(launch)?.[1] ?? "";
-  return { workType, depth: /^Planning depth: ([a-z]+),/m.exec(launch)?.[1] ?? null, roles: [...people.matchAll(/^- ([^:]+):/gm)].map((match) => match[1]!) };
+  return { workType, depth: /^Planning depth: ([a-z]+),/m.exec(launch)?.[1] ?? null, roles: [...people.matchAll(/^- ([^:]+):/gm)].map((match) => match[1]!), stages: parseChosenStages(launch) };
 }
 
 export interface AidlcSuggestion {
@@ -183,15 +194,24 @@ Finishing: each changed project is committed to its own repository, one by one. 
 `;
 }
 
-/** AWS's Stage-by-Scope Matrix decides which stages a track runs. Without its data here, the agent looks the column up. */
-function stageRule(track: string, stages: Catalog | null): string {
-  const which = stages?.grid[scopeOf(track)]
-    ? `Run these stages and no others, in this order:\n${trackStageLines(stages, track)}\n   Leave out a stage marked * when its condition does not hold, and report it as skipped.`
-    : "Run only the stages it marks for this scope, in its order.";
-  return `   AWS's Stage-by-Scope Matrix decides the stages. ${which} Add or drop any other stage only when the user agrees. If the work type changes, report the new track: the answer lists its stages, and those replace these.`;
+/** Which stages run: AWS's Stage-by-Scope Matrix, or the person's own choice. Without AWS's data here the agent looks the column up.
+ *  The stage list comes last: the chat drops a line that follows a nested list. */
+function stageRule(track: string, stages: Catalog | null, chosen: string[] | null): string {
+  const rules = "Leave out a stage marked * only when its condition does not hold, and report it as skipped. Add or drop any other stage only when the user agrees. If the work type changes, report the new track: the answer lists its stages, and those replace these.";
+  const run = "Run these stages and no others, in this order:";
+  if (stages && chosen) {
+    const matrix = trackStages(stages, track);
+    const changed = [["Added to the scope", chosen.filter((slug) => !matrix.includes(slug))], ["Left out of it", matrix.filter((slug) => !chosen.includes(slug))]] as const;
+    const differences = changed.filter(([, slugs]) => slugs.length).map(([label, slugs]) => `${label}: ${slugs.map((slug) => `\`${slug}\``).join(", ")}.`).join(" ");
+    return `   ${CHOSEN_STAGES}, starting from AWS's \`${scopeOf(track)}\` scope. ${differences} With AWS's engine, change its plan to match before you start. ${rules} ${run}\n${stageLines(stages, chosen)}`;
+  }
+  const matrix = "AWS's Stage-by-Scope Matrix decides the stages.";
+  return stages?.grid[scopeOf(track)]
+    ? `   ${matrix} ${rules} ${run}\n${stageLines(stages, trackStages(stages, track))}`
+    : `   ${matrix} Run only the stages it marks for this scope, in its order. ${rules}`;
 }
 
-export function buildAidlcConversationPrompt(launch: AidlcLaunchRequest, config: AidlcConfig, suggestion: AidlcSuggestion, projects: AidlcWorkspaceProject[] = [], local = false, stages: Catalog | null = null): string {
+export function buildAidlcConversationPrompt(launch: AidlcLaunchRequest, config: AidlcConfig, suggestion: AidlcSuggestion, projects: AidlcWorkspaceProject[] = [], local = false, stages: Catalog | null = null, chosen: string[] | null = null): string {
   const typeBlock = launch.workType === "auto"
     ? `Work type: ${suggestion.workType} (classified automatically). ${suggestion.reason}
 Check this against the specs. If another enabled type fits better (${config.enabledScopes.join(", ")}), say so and let the user decide.`
@@ -224,7 +244,7 @@ ${launch.initialSpecs.trim() || "(No initial specs provided yet — ask the user
 
 Process instructions:
 1. Run \`awslabs/aidlc-workflows\` with AWS's \`${scopeOf(track)}\` scope (\`--scope ${scopeOf(track)}\`). Joint Bob puts AWS's AI-DLC files for Claude, Codex and Kiro into the folder and keeps them current; do not install or update them yourself. Without them, follow the stages yourself.
-${stageRule(track, stages)}
+${stageRule(track, stages, chosen)}
 2. Fit the questions to the people taking part. Ask each one only about their own area, in their language, and say which role a question is for. For an area nobody covers, do not ask specialist questions: choose a sensible default, record it as an assumption in the spec, and have the people present confirm the assumptions before Construction.
 3. Save all generated AI-DLC specs and plans inside this workspace under \`.aidlc/intents/<slug>/\`.
 4. ${finish}

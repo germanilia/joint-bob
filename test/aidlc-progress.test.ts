@@ -4,9 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { buildAidlcConversationPrompt, parseAidlcLaunch, suggestAidlcSetup } from "../src/aidlc/launch.js";
-import { AidlcProgressError, readAidlcProgress, reportAidlcStage, setAidlcTrack, startAidlcProgress } from "../src/aidlc/progress.js";
+import { AidlcProgressError, chooseAidlcStages, readAidlcProgress, reportAidlcStage, setAidlcTrack, startAidlcProgress } from "../src/aidlc/progress.js";
 import { recommendedAidlcConfig } from "../src/aidlc/schema.js";
-import { catalog } from "../src/aidlc/stages.js";
+import { AidlcStageChoiceError, catalog, chosenStages, stageChoices } from "../src/aidlc/stages.js";
 import { writeAidlcCatalog, writeAwsState } from "./aidlc-catalog.js";
 
 const config = recommendedAidlcConfig();
@@ -25,7 +25,7 @@ function folder(t: { after: (work: () => void) => void }): string {
 const inTrack = (conversation: string) => readAidlcProgress("project", conversation)!.stages.filter((stage) => stage.inTrack).map((stage) => `${stage.slug}:${stage.status}`);
 
 test("the launch message is read back into the track, depth and people it chose", () => {
-  assert.deepEqual(parseAidlcLaunch(launchMessage(["tech_lead", "product_pm"])), { workType: "feature", depth: config.defaultDepth, roles: ["Tech Lead / Dev", "Product / PM"] });
+  assert.deepEqual(parseAidlcLaunch(launchMessage(["tech_lead", "product_pm"])), { workType: "feature", depth: config.defaultDepth, roles: ["Tech Lead / Dev", "Product / PM"], stages: null });
   assert.deepEqual(parseAidlcLaunch(launchMessage("auto"))?.roles, []);
   assert.equal(parseAidlcLaunch("Please add CSV export"), null);
 });
@@ -100,4 +100,52 @@ test("without AWS's stage data the bar says why it lists no stages", (t) => {
   const progress = readAidlcProgress("project", "bare")!;
   assert.deepEqual(progress.stages, []);
   assert.match(progress.problem!, /not installed on this machine/);
+});
+
+test("a person's own stages replace the track's in the launch message and on the bar", (t) => {
+  const project = folder(t);
+  const data = catalog(project)!;
+  assert.deepEqual(stageChoices(data).tracks.hotfix, ["state-init", "code-generation"]);
+  assert.equal(chosenStages(data, "bugfix", ["code-generation", "requirements-analysis"]), null, "the track's own stages are no choice");
+  assert.throws(() => chosenStages(data, "bugfix", ["nonsense"]), AidlcStageChoiceError);
+  assert.throws(() => chosenStages(data, "bugfix", ["state-init"]), AidlcStageChoiceError);
+
+  // Setup always runs, ticked or not.
+  const chosen = chosenStages(data, "bugfix", ["code-generation", "intent-capture"])!;
+  assert.deepEqual(chosen, ["state-init", "intent-capture", "code-generation"]);
+  const message = buildAidlcConversationPrompt({ workType: "bugfix", roles: "auto", initialSpecs: "- ideation: `user-said-this`" }, config, suggestAidlcSetup("x", config), [], false, data, chosen);
+  assert.match(message, /The user chose the stages themselves, starting from AWS's `bugfix` scope/);
+  assert.match(message, /Added to the scope: `intent-capture`\. Left out of it: `requirements-analysis`\./);
+  assert.deepEqual(parseAidlcLaunch(message)?.stages, chosen);
+  assert.equal(parseAidlcLaunch(launchMessage("auto"))?.stages, null);
+
+  startAidlcProgress("project", "own", project, message);
+  assert.equal(readAidlcProgress("project", "own")!.custom, true);
+  assert.deepEqual(inTrack("own"), ["state-init:pending", "intent-capture:pending", "code-generation:pending"]);
+});
+
+test("stages changed while the work runs keep what already started", (t) => {
+  const project = folder(t);
+  startAidlcProgress("project", "live", project, launchMessage("auto"));
+  reportAidlcStage("project", "live", project, "intent-capture", "active");
+
+  // The started stage stays although it was unticked.
+  assert.deepEqual(chooseAidlcStages("project", "live", ["code-generation"]), { added: [], removed: ["requirements-analysis"] });
+  assert.deepEqual(inTrack("live"), ["state-init:done", "intent-capture:active", "code-generation:pending"]);
+  assert.equal(readAidlcProgress("project", "live")!.history.at(-1)!.text, "You changed the stages: left out Requirements Analysis");
+  assert.equal(chooseAidlcStages("project", "live", ["intent-capture", "code-generation"]), null);
+
+  // A skipped stage that is ticked again is waiting to run.
+  reportAidlcStage("project", "live", project, "code-generation", "skipped");
+  assert.deepEqual(chooseAidlcStages("project", "live", ["code-generation", "requirements-analysis"]), { added: ["requirements-analysis", "code-generation"], removed: [] });
+  assert.deepEqual(inTrack("live"), ["state-init:done", "intent-capture:active", "requirements-analysis:pending", "code-generation:pending"]);
+  assert.equal(readAidlcProgress("project", "live")!.custom, false, "back on the track's stages");
+
+  chooseAidlcStages("project", "live", ["code-generation"]);
+  setAidlcTrack("project", "live", project, "bugfix");
+  assert.equal(readAidlcProgress("project", "live")!.custom, false, "a new track brings its own stages");
+  assert.ok(inTrack("live").includes("requirements-analysis:pending"));
+
+  startAidlcProgress("project", "trackless", project, "/aidlc add CSV export");
+  assert.throws(() => chooseAidlcStages("project", "trackless", ["code-generation"]), AidlcProgressError);
 });

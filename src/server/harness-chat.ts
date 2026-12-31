@@ -75,7 +75,8 @@ import { isSilentWebhookRequest, silentScheduledReview } from "./scheduled-revie
 import { nearestReasoning } from "./git-review-run.js";
 import { socketMessageSchema } from "./schemas.js";
 import { pushAidlcProgress, sendAidlcProgress } from "./aidlc-progress.js";
-import { startAidlcProgress } from "../aidlc/progress.js";
+import { AidlcProgressError, chooseAidlcStages, startAidlcProgress } from "../aidlc/progress.js";
+import { AidlcStageChoiceError } from "../aidlc/stages.js";
 import { answerOffer, versionNotice } from "./aidlc-versions.js";
 import { hasProjectAidlcConfig } from "../aidlc/repo-files.js";
 import { hasAssessment } from "../aidlc/assessment.js";
@@ -2486,6 +2487,16 @@ async function autoRespondCommand(connection: HarnessChatConnection, request: No
 }
 
 /** Which AI-DLC version the conversation's folder is on, and the person's answer when a newer one is offered. */
+/** The person changed the stages in the progress bar: record it, and tell the agent as a message of theirs. */
+async function aidlcStagesCommand(connection: HarnessChatConnection, ticked: string[]): Promise<void> {
+  await writable(connection);
+  const change = chooseAidlcStages(connection.project.id, connection.conversationId, ticked);
+  if (!change) return;
+  pushAidlcProgress(connection.shared);
+  const list = (label: string, slugs: string[]) => slugs.length ? `${label}: ${slugs.map((slug) => `\`${slug}\``).join(", ")}.` : "";
+  await enqueue(connection, ["I changed the AI-DLC stages of this work.", list("Also run", change.added), list("Leave out", change.removed), "Follow that from here on; what is finished stays. With AWS's engine, change its plan to match."].filter(Boolean).join(" "), [], []);
+}
+
 async function aidlcVersionCommand(connection: HarnessChatConnection, upgrade: boolean | undefined): Promise<void> {
   const { cwd } = connection.shared;
   if (upgrade !== undefined) await serializeMutation(connection, async () => {
@@ -2517,6 +2528,10 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
     await serializeMutation(connection, () => queueCommand(connection, message));
     return;
   }
+  if (message.type === "aidlcStages") {
+    await serializeMutation(connection, () => aidlcStagesCommand(connection, message.stages ?? []));
+    return;
+  }
   if (message.type === "aidlcVersion") {
     await aidlcVersionCommand(connection, message.upgrade);
     return;
@@ -2536,7 +2551,7 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
  * fix: client report "You have hit your ChatGPT usage limit (pro plan)" (Ido's Mac, 2026-12-08).
  */
 function expectedChatFailure(error: unknown): boolean {
-  return error instanceof ConversationBusyError || error instanceof AssignmentStoppedError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || error instanceof UpdatePreparingError || error instanceof QueuedPromptChangedError || error instanceof StoppedForUpdateError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
+  return error instanceof ConversationBusyError || error instanceof AssignmentStoppedError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || error instanceof UpdatePreparingError || error instanceof QueuedPromptChangedError || error instanceof AidlcProgressError || error instanceof AidlcStageChoiceError || error instanceof StoppedForUpdateError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
 }
 
 function chatErrorFrame(error: unknown): { type: "error"; error: string; warning?: true } {

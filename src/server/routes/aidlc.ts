@@ -23,7 +23,7 @@ import {
 } from "../../aidlc/automations.js";
 import { classifyAidlcWork } from "../../aidlc/classify.js";
 import { matchJobs, type ExistingAutomation } from "../../aidlc/existing.js";
-import { catalog } from "../../aidlc/stages.js";
+import { AidlcStageChoiceError, catalog, chosenStages, stageChoices } from "../../aidlc/stages.js";
 import {
   buildAidlcConversationPrompt,
   buildHandoffIssuePayload,
@@ -96,6 +96,8 @@ const suggestSchema = z.object({
 const concreteWorkTypeSchema = z.enum(["feature", "bugfix", "hotfix", "refactor", "infra", "security_patch", "poc"]);
 
 const launchPromptSchema = z.object({
+  /** Stages the person ticked themselves, instead of the ones AWS's matrix marks for the work type. */
+  stages: z.array(z.string().min(1).max(60)).max(200).optional(),
   workType: z.enum(AIDLC_WORK_TYPE_IDS).default("auto"),
   roles: z.union([z.literal("auto"), z.array(z.enum(AIDLC_ROLE_IDS)).min(1)]).default("auto"),
   initialSpecs: z.string().max(40_000).default(""),
@@ -508,6 +510,17 @@ app.post("/api/projects/:projectId/aidlc/suggest", async (request, response, nex
   }
 });
 
+app.get("/api/projects/:projectId/aidlc/stages", async (request, response, next) => {
+  try {
+    const project = await getProject(request.params.projectId);
+    if (!project) { sendError(response, 404, "Project not found"); return; }
+    const data = catalog(project.path);
+    response.json(data ? stageChoices(data) : { stages: [], tracks: {} });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.post("/api/projects/:projectId/aidlc/launch-prompt", async (request, response, next) => {
   try {
     const project = await getProject(request.params.projectId);
@@ -519,10 +532,15 @@ app.post("/api/projects/:projectId/aidlc/launch-prompt", async (request, respons
     const suggestion = launch.suggestion ?? await classifyAidlcWork(launch.initialSpecs, config);
     const projects = launch.workspace ? await openWorkspaceConversation(project, launch.workspace.projectIds, { ...launch.workspace, engine: launch.workspace.engine as HarnessId }) : [];
     const { automate } = getProjectAidlcBindings(await clusterV2Database(), project.id);
-    const prompt = buildAidlcConversationPrompt(launch, config, suggestion, projects, !automate, catalog(project.path));
+    const data = catalog(project.path);
+    const track = launch.workType === "auto" ? suggestion.workType : launch.workType;
+    if (launch.stages && !data) { sendError(response, 409, "AWS's AI-DLC is not installed on this machine, so stages cannot be chosen"); return; }
+    const chosen = launch.stages ? chosenStages(data!, track, launch.stages) : null;
+    const prompt = buildAidlcConversationPrompt(launch, config, suggestion, projects, !automate, data, chosen);
     response.json({ prompt, suggestion });
   } catch (error) {
     if (error instanceof AidlcWorkspaceError || error instanceof ProjectWorktreeError) { sendError(response, 409, error.message); return; }
+    if (error instanceof AidlcStageChoiceError) { sendError(response, 400, error.message); return; }
     next(error);
   }
 });

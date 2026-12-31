@@ -1,3 +1,4 @@
+import { pickedStages, resetPickedStages, setStagePlan, showStagesOf } from "./aidlc-stage-picker.js";
 import { connectionResults, pickupText, renderAutomationsStep } from "./aidlc-flow.js";
 import { renderFrameworkStep } from "./aidlc-framework.js";
 import { newSessionScope, syncNewSessionScope } from "./aidlc-workspace.js";
@@ -690,6 +691,8 @@ function renderClassification(message = "") {
   else if (!classified) newSessionSuggestion.textContent = "Describe the work and it is classified automatically. You can change the type.";
   else if (newSessionTypeSelect.value === "auto") newSessionSuggestion.textContent = classified.suggestion.reason;
   else newSessionSuggestion.textContent = `You chose ${workTypeLabel(newSessionTypeSelect.value)}. Automatic suggestion: ${workTypeLabel(classified.suggestion.workType)}.`;
+  const workType = newSessionTypeSelect.value === "auto" ? classified?.suggestion.workType : newSessionTypeSelect.value;
+  if (workType) showStagesOf(workType, workTypeLabel(workType));
 }
 
 async function classifyNewSession() {
@@ -714,6 +717,7 @@ async function classifyNewSession() {
 newSessionCheckbox.addEventListener("change", () => { newSessionFields.hidden = !newSessionCheckbox.checked; });
 newSessionTypeSelect.addEventListener("change", () => {
   tickRolesOfPath(catalogCache.workTypes);
+  resetPickedStages();
   renderClassification();
 });
 newSessionSpecsInput.addEventListener("input", () => {
@@ -775,15 +779,17 @@ export async function syncNewSessionAidlc(projectId) {
   classified = null;
   newSessionSection.hidden = true;
   resetNewSessionAssessment();
+  setStagePlan({ stages: [], tracks: {} });
   if (syncNewSessionScope(projectId)) return;
   if (state.projects.find((project) => project.id === projectId)?.aidlcAssessment) {
     await syncNewSessionAssessment(projectId, () => generation === syncGeneration);
     return;
   }
   if (!state.projects.find((project) => project.id === projectId)?.aidlcEnabled) return;
-  const [catalog, status] = await Promise.all([
+  const [catalog, status, stagePlan] = await Promise.all([
     getCatalog(),
     api(`/api/projects/${encodeURIComponent(projectId)}/aidlc`),
+    api(`/api/projects/${encodeURIComponent(projectId)}/aidlc/stages`),
   ]);
   if (generation !== syncGeneration || !status.enabled) return;
   newSessionProjectId = projectId;
@@ -793,6 +799,7 @@ export async function syncNewSessionAidlc(projectId) {
     .map((item) => new Option(item.label, item.id)));
   newSessionTypeSelect.value = "auto";
   renderNewSessionRoles(catalog.roles);
+  setStagePlan(stagePlan);
   const required = !status.config.allowSkipPerConversation;
   newSessionCheckbox.checked = true;
   newSessionCheckbox.disabled = required;
@@ -816,6 +823,7 @@ export async function newSessionAidlcPrompt(projectId, conversation) {
       workType: newSessionTypeSelect.value,
       roles: people.length ? people : "auto",
       initialSpecs,
+      ...(pickedStages() ? { stages: pickedStages() } : {}),
       ...newSessionScope(projectId, conversation),
       ...(classified?.specs === initialSpecs ? { suggestion: classified.suggestion } : {}),
     }),

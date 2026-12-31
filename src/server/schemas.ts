@@ -483,6 +483,8 @@ export const socketMessageSchema = z.object({
   type: z.string().max(40),
   /** The answer to the offer of a newer AI-DLC in this conversation's folder. */
   upgrade: z.boolean().optional(),
+  /** The AI-DLC stages the person ticked in the progress bar. */
+  stages: z.array(z.string().min(1).max(60)).max(200).optional(),
   message: z.string().max(100_000).optional(),
   queueId: z.string().uuid().optional(),
   waitId: z.string().uuid().optional(),

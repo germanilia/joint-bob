@@ -6,7 +6,7 @@ import path from "node:path";
 import { settingsDatabase } from "../settings-store.js";
 import { parseAidlcLaunch } from "./launch.js";
 import { AIDLC_WORK_TYPES } from "./schema.js";
-import { type Catalog, catalog, scopeDescription, scopeOf } from "./stages.js";
+import { type Catalog, catalog, chosenStages, isSetupStage, scopeDescription, scopeOf, trackStages } from "./stages.js";
 
 export const AIDLC_STAGE_STATUSES = ["pending", "active", "waiting", "done", "skipped"] as const;
 export type AidlcStageStatus = (typeof AIDLC_STAGE_STATUSES)[number];
@@ -27,6 +27,8 @@ interface Progress {
   depth: string | null;
   roles: string[];
   stages: Record<string, Stage>;
+  /** The stages the person chose themselves, instead of the track's own. */
+  chosen: string[] | null;
   history: Array<{ at: string; text: string }>;
   startedAt: string;
   updatedAt: string;
@@ -41,6 +43,8 @@ export interface AidlcProgressView {
   description: string | null;
   depth: string | null;
   roles: string[];
+  /** The person chose the stages, so they differ from the track's. */
+  custom: boolean;
   stages: AidlcProgressStage[];
   history: Progress["history"];
   updatedAt: string;
@@ -123,7 +127,8 @@ function view(progress: Progress): AidlcProgressView {
   const underway = Object.keys(progress.stages).some((slug) => data?.stages.find((stage) => stage.slug === slug)?.phase !== "initialization");
   const stages = (data?.stages ?? []).map(({ slug, number, name, phase }): AidlcProgressStage => {
     const reported = progress.stages[slug];
-    const inTrack = reported?.inTrack ?? (grid?.[slug] === "EXECUTE" || Boolean(reported && reported.status !== "skipped"));
+    const runs = progress.chosen ? progress.chosen.includes(slug) : grid?.[slug] === "EXECUTE";
+    const inTrack = reported?.inTrack ?? (runs || Boolean(reported && reported.status !== "skipped"));
     const status = reported?.status ?? (inTrack && phase === "initialization" && underway ? "done" : "pending");
     return { slug, number, name, phase, status, inTrack, note: reported?.note ?? null };
   });
@@ -133,6 +138,7 @@ function view(progress: Progress): AidlcProgressView {
     description: data && progress.track ? scopeDescription(data, scope) : null,
     depth: progress.depth,
     roles: progress.roles,
+    custom: Boolean(progress.chosen),
     stages,
     history: progress.history,
     updatedAt: progress.updatedAt,
@@ -141,7 +147,7 @@ function view(progress: Progress): AidlcProgressView {
 }
 
 function begin(folder: string, at: string): Progress {
-  return { folder, track: "", depth: null, roles: [], stages: {}, history: [], startedAt: at, updatedAt: at, awsSeen: 0 };
+  return { folder, track: "", depth: null, roles: [], stages: {}, chosen: null, history: [], startedAt: at, updatedAt: at, awsSeen: 0 };
 }
 
 /** Starts a record when a message opens AI-DLC: Joint Bob's launch message, or AWS's `/aidlc` command. */
@@ -151,8 +157,8 @@ export function startAidlcProgress(projectId: string, conversationId: string, fo
   if (load(projectId, conversationId)) return;
   const progress = begin(folder, at);
   if (launch) {
-    Object.assign(progress, { track: launch.workType, depth: launch.depth, roles: launch.roles });
-    change(progress, at, `Started with the ${launch.workType} track`);
+    Object.assign(progress, { track: launch.workType, depth: launch.depth, roles: launch.roles, chosen: launch.stages });
+    change(progress, at, launch.stages ? `Started with stages you chose, from the ${launch.workType} track` : `Started with the ${launch.workType} track`);
   }
   store(projectId, conversationId, progress);
 }
@@ -191,11 +197,43 @@ export function setAidlcTrack(projectId: string, conversationId: string, folder:
   const { progress, data } = reported(projectId, conversationId, folder);
   if (!data.grid[scopeOf(track)]) throw new AidlcProgressError(`Unknown track ${track}. Tracks: ${Object.keys(data.grid).join(", ")}, hotfix, security_patch`);
   const at = new Date().toISOString();
-  if (track !== progress.track) change(progress, at, progress.track ? `Track changed from ${progress.track} to ${track}` : `Track: ${track}`);
+  if (track !== progress.track) {
+    change(progress, at, progress.track ? `Track changed from ${progress.track} to ${track}` : `Track: ${track}`);
+    // The person's own stages belonged to the track they chose them for.
+    progress.chosen = null;
+  }
   progress.track = track;
   if (depth) progress.depth = depth;
   // Which stages run is the new track's say; what already happened to them stays.
   for (const stage of Object.values(progress.stages)) if (stage.status === "pending") delete stage.inTrack;
   progress.updatedAt = at;
   store(projectId, conversationId, progress);
+}
+
+/** The person ticked other stages while the work runs. Returns what that added and removed, or null for no change. */
+export function chooseAidlcStages(projectId: string, conversationId: string, ticked: string[]): { added: string[]; removed: string[] } | null {
+  const progress = load(projectId, conversationId);
+  if (!progress?.track) throw new AidlcProgressError("AI-DLC has no track in this conversation yet, so there are no stages to change");
+  followAwsState(progress);
+  const data = catalog(progress.folder);
+  if (!data) throw new AidlcProgressError("AWS's AI-DLC is not installed on this machine, so its stages cannot be changed");
+  const stages = view(progress).stages;
+  const before = stages.filter((stage) => stage.inTrack && stage.status !== "skipped").map((stage) => stage.slug);
+  // What is running or finished happened, so it stays.
+  const started = stages.filter((stage) => stage.status === "active" || stage.status === "waiting" || stage.status === "done").map((stage) => stage.slug);
+  const chosen = chosenStages(data, progress.track, [...ticked, ...started]);
+  const run = chosen ?? trackStages(data, progress.track);
+  const setup = new Set(data.stages.filter(isSetupStage).map((stage) => stage.slug));
+  const added = run.filter((slug) => !before.includes(slug) && !setup.has(slug));
+  const removed = before.filter((slug) => !run.includes(slug));
+  if (!added.length && !removed.length) return null;
+  progress.chosen = chosen;
+  // Stages nobody started follow the new choice.
+  for (const [slug, stage] of Object.entries(progress.stages)) {
+    if (stage.status === "pending" || (stage.status === "skipped" && run.includes(slug))) delete progress.stages[slug];
+  }
+  const changes = [added.length ? `added ${added.map((slug) => stageName(data, slug)).join(", ")}` : "", removed.length ? `left out ${removed.map((slug) => stageName(data, slug)).join(", ")}` : ""].filter(Boolean).join("; ");
+  change(progress, new Date().toISOString(), `You changed the stages: ${changes}`);
+  store(projectId, conversationId, progress);
+  return { added, removed };
 }
