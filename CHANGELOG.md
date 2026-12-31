@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.438.1 — 2026-12-31
+
+- **A turn no longer stops at a passing "502 status code (no body)".** When a subscription is used through another of your machines and the web server in front of it answers 502, 503 or 504 with nothing in it, Joint Bob now waits and tries again for up to five minutes, the same as when that machine cannot be reached.
+- **Joint Bob continues an interrupted turn for you.** If a turn still fails with one of these errors, it tries again after one minute, and once more after three minutes if that fails too: it sends a short "continue" message, or your own message again when nothing had run yet. It does not do this once you write or press Stop, or for team, automation and auto respond turns, which retry on their own. A restart or update of Joint Bob in between drops the waiting message.
+
 ## 2.438.0 — 2026-12-31
 
 - **Settings → AI-DLC.** Choose the model that reads your words and what new setups start with: roles, types of work, depth, merge rules and automatic updates. Shared with your own machines.

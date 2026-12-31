@@ -137,7 +137,7 @@ function fixture(selection: Selection, failure?: string) {
     // The automatic responder wrote none of these prompts.
     autoReplyOf: () => undefined, isBobsOwnPrompt,
     isScheduledPromptText: () => false, internalTaskPrompt: (_event: string, text: string) => text,
-    send: (_socket: unknown, event: unknown) => { events.push(event); }, sendHarnessStatus: () => {}, broadcastToProject: () => {},
+    send: (_socket: unknown, event: unknown) => { events.push(event); }, sendHarnessStatus: () => {}, broadcastToProject: () => {}, pauseGatewayContinue: () => {}, forgetGatewayContinue: () => {}, scheduleGatewayContinue: () => {},
     chatErrorMessage: (error: Error) => error.message, recordTurnFailure: () => ({ id: "recorded-failure" }),
     getHarnessRuntime: async () => ({ validateSettings: async () => {} }),
     getConversationGoal: async () => ({ status: "active", createdAt: "2026-11-05T00:00:00Z" }),

@@ -36,6 +36,7 @@ function fixture(promptError: string, otherTurnRunning: boolean) {
     recordTurnFailure: (_engine: string, _session: string, error: string) => { calls.push(`failure: ${error}`); return { id: "failure" }; },
     publish: (_connection: unknown, frame: Record<string, unknown>) => published.push(frame),
     sendHarnessStatus: () => {},
+    pauseGatewayContinue: () => {}, forgetGatewayContinue: () => {}, scheduleGatewayContinue: () => {},
   };
   // Free names resolve to the stubs, then to the real globals; anything else is a boundary this test missed.
   const scope = new Proxy(stubs, {

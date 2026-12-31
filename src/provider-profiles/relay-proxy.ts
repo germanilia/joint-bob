@@ -190,6 +190,15 @@ async function restartRefusal(answer: Response): Promise<string | undefined> {
   return [PEER_STARTING, PEER_UPDATING].find((refusal) => body === JSON.stringify({ error: refusal }));
 }
 
+/**
+ * A 502, 503 or 504 with no body, or undefined. The relay always says why it refuses, so an empty one comes from a web
+ * server in front of it, or further upstream, while the service behind is away. A turn failed on an empty 502 (Mac, 2026-12-28).
+ */
+async function emptyGatewayError(answer: Response): Promise<string | undefined> {
+  if (![502, 503, 504].includes(answer.status) || await answer.clone().text()) return undefined;
+  return `answered ${answer.status} with no body`;
+}
+
 /** `sendToRelay`, retried while the relay cannot be reached or is restarting (see `timing`). `attemptMs` limits each try. */
 async function relayAnswer(context: PoolProfileContext, request: RelayProxiedRequest | undefined, signal: AbortSignal, attemptMs?: number): Promise<Response> {
   const relay = context.poolOwnerNodeId!;
@@ -197,7 +206,7 @@ async function relayAnswer(context: PoolProfileContext, request: RelayProxiedReq
   for (let attempt = 0; ; attempt += 1) {
     try {
       const answer = await sendToRelay(context, request, attemptMs ? AbortSignal.any([signal, AbortSignal.timeout(attemptMs)]) : signal);
-      const refusal = await restartRefusal(answer);
+      const refusal = await restartRefusal(answer) ?? await emptyGatewayError(answer);
       if (refusal) throw new PeerUnreachableError(relay, refusal);
       if (outages.delete(relay)) console.log(`The relay holding ${context.label} answers again`);
       return answer;

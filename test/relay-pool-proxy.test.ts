@@ -220,6 +220,26 @@ function describeMemberProxy(): void {
     } finally { undo(); restore(); await updating.close(); }
   });
 
+  test("an empty 502, 503 or 504 from in front of the relay is waited out", async () => {
+    const { profile, context } = member("claude");
+    const restore = relayOutageTimingForTests({ firstRetryMs: 50, maxRetryMs: 50 });
+    const statuses: number[] = [];
+    const down = await serve((seen, response) => {
+      const status = statuses.shift();
+      if (status) { response.writeHead(status).end(); return; }
+      answerAsRelay(seen, response);
+    });
+    const undo = await pointRelayAt(down.url);
+    try {
+      const credential = await relayProxyCredential(profile, context);
+      statuses.push(502, 503, 504);
+      const answer = await fetch(`${credential.proxyBaseUrl}/v1/messages`, { method: "POST", body: "{}",
+        headers: { authorization: `Bearer ${credential.access}`, "content-type": "application/json" } });
+      assert.equal(answer.status, 200, "the harness never saw the gateway errors");
+      assert.equal(down.seen.length, 5);
+    } finally { undo(); restore(); await down.close(); }
+  });
+
   test("a relay still starting after the whole wait fails the turn as a relay that gave no answer", async () => {
     const { profile, context } = member("claude");
     const restore = relayOutageTimingForTests({ waitMs: 200, firstRetryMs: 50, maxRetryMs: 50 });

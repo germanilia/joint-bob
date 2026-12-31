@@ -376,6 +376,7 @@ function selectedHarness(settings: QueuedSettings): HarnessId { return settings.
 
 import { queuePauseReason } from "../prompt-queue.js";
 import { runOrderedPool, fixedPrompt, retryDelivery } from "./ordered-pool.js";
+import { forgetGatewayContinue, pauseGatewayContinue, scheduleGatewayContinue } from "./gateway-continue.js";
 import { alertEpisode, reliabilityDatabase, turnAttempts, latestPoolAttempts, limitUntil } from "../provider-profiles/pool-health.js";
 import type { PreferredModel } from "../provider-profiles/preferred-models.js";
 export interface RoutedPoolModel extends PreferredModel {
@@ -792,6 +793,7 @@ async function enqueue(connection: HarnessChatConnection, message: string, image
     heldCompletions.delete(queueKey(connection));
   }
   if (!scheduledAutoRespond) await resetAutoRespondCount(connection.project.id, connection.conversationId);
+  if (!scheduledAutoRespond && !connection.automationProfile && !isScheduledPromptText(message)) forgetGatewayContinue(queueKey(connection));
   if (!scheduledAutoRespond && connection.author && !connection.automationProfile) await releaseCompletionCheck(connection);
   if (settings && !settings.providerPoolId && !settings.preferredModels?.length) await (await getHarnessRuntime(selectedHarness(settings))).validateSettings(runtimeSettings(settings));
   const cwd = attachmentCwd(connection);
@@ -1297,6 +1299,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
     let outcome: "completed" | "failed" = "failed";
     let claimed = false;
     let promptSent = false;
+    pauseGatewayContinue(queueKey(connection));
     let checkpointProcess: HarnessPrompt["onProcess"];
     let observedProcess = false;
     let checkpointTool: (() => void) | undefined;
@@ -1454,6 +1457,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       if (finishSilentReview) await finishSilentReview(connection.engine, connection.shared.session.id);
       outcome = "completed";
       completed = true;
+      forgetGatewayContinue(queueKey(connection));
       if (!queued.systemEventId) nameAfterTurn(connection);
     } catch (error) {
       // Another turn (an update recovery, a compaction) started on the harness while this prompt was being
@@ -1481,6 +1485,11 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
           turnFailure: { id: failure.id, engine: connection.engine, sessionId: connection.shared.session.id } });
         // A message Guardian withheld ends an automation run: pushing the run on would be pushing past the block.
         if (guardianRefused(error)) await stopWithheldRun(connection, chatErrorMessage(error));
+        // Team, automation and auto-respond turns retry on their own.
+        if (!teamTurn && !queued.automationProfile && (await getAutoRespond(connection.project.id, connection.conversationId))?.status !== "active") {
+          scheduleGatewayContinue(queueKey(connection), chatErrorMessage(error), status => void serializeMutation(connection, () => continueAfterGatewayError(connection, queued, claimed, status))
+            .catch(promptQueueFailed(connection)));
+        }
         throw error;
       }
     } finally {
@@ -1788,6 +1797,27 @@ async function runAutoResponse(connection: HarnessChatConnection): Promise<boole
     publishAutoRespond(connection, await getAutoRespond(projectId, connection.conversationId));
     broadcastToProject(projectId, { type: "sessionsChanged" });
   }
+}
+
+/**
+ * A gateway error before Claude produced anything leaves the prompt queued, so it is sent again. After the turn had
+ * started, "continue" is written for the person, on the model that turn ran.
+ */
+async function continueAfterGatewayError(connection: HarnessChatConnection, failed: QueuedPrompt, started: boolean, status: string): Promise<void> {
+  const key = queueKey(connection);
+  if (flags.updatePreparing || deletedUnderConnection(connection) || promptQueuePaused(key) || harnessTurnBusy(connection.shared)) return;
+  const waiting = listQueuedPrompts(key);
+  // Anything else waiting was written by the person and runs by itself; a removed prompt is not sent.
+  if (started ? waiting.length : waiting[0]?.id !== failed.id) return;
+  await writable(connection);
+  if (started) {
+    const text = `The model connection failed with HTTP ${status} and cut the last turn short. Continue where you left off, and check what already ran before you repeat anything that changes something.`;
+    const queued = enqueuePrompt(key, text, text, { bypassGuardian: failed.bypassGuardian, author: failed.author, messageText: text, promptSuffix: "", displaySuffix: "", attachmentPaths: [], images: [], settings: failed.settings ?? currentSettings(connection) });
+    markHarnessInput(connection.shared);
+    publish(connection, { type: "userMessage", text, timestamp: queued.createdAt, queued: true, queueId: queued.id, revision: queued.revision, editableText: queued.messageText, settings: queued.settings });
+    refreshHarnessPromptQueue(connection);
+  }
+  void drainHarnessPromptQueue(connection).catch(promptQueueFailed(connection));
 }
 
 function wakeWhenHarnessIdle(connection: HarnessChatConnection): void {
@@ -2104,6 +2134,7 @@ async function stopConversation(connection: HarnessChatConnection): Promise<void
   const key = queueKey(connection);
   const existing = stops.get(key);
   if (existing) return existing;
+  forgetGatewayContinue(key);
   setPromptQueuePaused(key, true);
   idleWakes.get(key)?.();
   autoDecisions.get(key)?.controller.abort("user-stop");
