@@ -29,7 +29,7 @@ function transcriptKey(sessionPath) {
 }
 
 export function recentSessionKey(entry) {
-  return entry.engine && entry.sessionId ? `${entry.engine}:${entry.sessionId}` : transcriptKey(entry.sessionPath);
+  return `${entry.projectId}:${entry.engine && entry.sessionId ? `${entry.engine}:${entry.sessionId}` : transcriptKey(entry.sessionPath)}`;
 }
 
 export function sessionMatchesRecent(session, entry) {
@@ -88,7 +88,9 @@ export function rememberRecentSession(session) {
     engine: sessionEngine(session),
     sessionId: session.id,
   };
-  const others = state.recentSessions.filter((candidate) => recentSessionKey(candidate) !== recentSessionKey(entry));
+  const key = recentSessionKey(entry);
+  const others = state.recentSessions.filter((candidate) => recentSessionKey(candidate) !== key
+    && (candidate.projectId !== entry.projectId || !sessionMatchesRecent(session, candidate)));
   state.recentSessions = [entry, ...others].slice(0, RECENT_SESSIONS_LIMIT);
   changes++;
   announce();

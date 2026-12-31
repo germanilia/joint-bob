@@ -176,3 +176,34 @@ test("different recents merge and legacy migration publishes stable rows once", 
     assert.deepEqual(replicationInvalidations([{ entityType: "user.recent" } as never]), ["recentsChanged"]);
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
+
+test("recents group harness handoffs by conversation and remove the whole group", async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "joint-bob-recents-handoff-"));
+  try {
+    createNode(dataDir);
+    const recents = await freshRecents(dataDir);
+    const db = openNodeDatabase(path.join(dataDir, "node.db"));
+    const { ensureConversationRecordSchema } = await import("../src/conversation-records.js");
+    ensureConversationRecordSchema(db);
+    db.exec(`INSERT INTO conversation_records (project_id, engine, session_id, conversation_id, segment_index, created_at, updated_at)
+      VALUES ('project-1', 'pi', 'original', NULL, 0, '', ''),
+             ('project-1', 'codex', 'handoff', 'original', 1, '', ''),
+             ('project-1', 'claude', 'latest', 'original', 2, '', '')`);
+    db.close();
+
+    const original = { ...recent("project-1", "original"), title: "Homepage redesign", updatedAt: "2026-09-12T14:00:00.000Z" };
+    const handoff = { ...original, engine: "codex" as const, sessionId: "handoff", openedAt: "2026-09-12T12:15:00.000Z" };
+    const latest = { ...original, engine: "claude" as const, sessionId: "latest", openedAt: "2026-09-12T12:30:00.000Z", updatedAt: null };
+    const separate = { ...original, sessionId: "another" };
+    const otherProject = { ...original, projectId: "project-2" };
+    for (const entry of [original, handoff, latest, separate, otherProject]) recents.setUserRecentSession(ILIA, entry, "node-a");
+
+    const listed = recents.listUserRecentSessions(ILIA);
+    assert.equal(listed.length, 3);
+    assert.equal(listed[0].sessionId, latest.sessionId);
+    assert.equal(listed[0].updatedAt, original.updatedAt);
+    const remaining = recents.removeUserRecentSession(ILIA, latest, "node-a");
+    assert.deepEqual(new Set(remaining.map(({ projectId, sessionId }) => `${projectId}:${sessionId}`)),
+      new Set(["project-1:another", "project-2:original"]));
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});
