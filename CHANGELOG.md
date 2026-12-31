@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.438.2 — 2026-12-31
+
+- **The list of automation runs no longer freezes the app.** For each run, it searched all of the project's saved usage for that run's tokens and cost. That search could never find anything, and with many runs and a long history it stopped a Mac for 52 seconds. The search is gone. The figures on the page stay as they were: tokens and cost were already always zero, with every run counted as missing.
+
 ## 2.438.1 — 2026-12-31
 
 - **A turn no longer stops at a passing "502 status code (no body)".** When a subscription is used through another of your machines and the web server in front of it answers 502, 503 or 504 with nothing in it, Joint Bob now waits and tries again for up to five minutes, the same as when that machine cannot be reached.

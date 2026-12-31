@@ -24,3 +24,21 @@ test("execution report filters inaccessible projects and computes totals over al
     assert.equal(report.trend.length, 2);
   } finally { db.close(); }
 });
+
+test("execution report does not read a project's saved usage", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    ensureUsageSchema(db);
+    for (let index = 0; index < 3; index++) {
+      const id = randomUUID();
+      createAutomationExecution(db, { id, sourceKind: "scheduled", sourceId: "task", sourceName: "Nightly", workspaceId: "w", projectId: "visible", ownerNodeId: "node", engine: "claude", requestId: id, sessionId: "session", tags: [], status: "succeeded", error: null, acceptedAt: "2026-10-10T10:00:00.000Z", startedAt: "2026-10-10T10:01:00.000Z", finishedAt: "2026-10-10T10:02:00.000Z" });
+    }
+    const read: string[] = [], prepare = db.prepare.bind(db);
+    db.prepare = (sql: string) => { read.push(sql); return prepare(sql); };
+    const report = queryAutomationExecutions(db, { workspaceId: "w", from: "2026-10-10T00:00:00.000Z", to: "2026-10-11T00:00:00.000Z", timeZone: "UTC", page: 1, pageSize: 25 }, ["visible"]);
+    assert.ok(read.some(sql => sql.includes("automation_executions")));
+    assert.deepEqual(read.filter(sql => sql.includes("model_usage_events")), []);
+    const { executions, tokens, costUsd, pricedExecutions, missingUsage } = report.statistics;
+    assert.deepEqual({ executions, tokens, costUsd, pricedExecutions, missingUsage }, { executions: 3, tokens: 0, costUsd: 0, pricedExecutions: 0, missingUsage: 3 });
+  } finally { db.close(); }
+});

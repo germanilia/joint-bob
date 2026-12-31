@@ -1,6 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
 import { automationExecutions, ensureAutomationExecutionSchema, type AutomationExecution } from "./automation-executions.js";
-import { usageEventSchema } from "./usage-types.js";
 
 export interface ExecutionFilters {
   workspaceId: string; tagKey?: string; sourceKind?: "scheduled" | "webhook"; sourceId?: string;
@@ -29,24 +28,7 @@ export function queryAutomationExecutions(db: DatabaseSync, filters: ExecutionFi
     && (!filters.sourceKind || item.sourceKind === filters.sourceKind)
     && (!filters.sourceId || item.sourceId === filters.sourceId)
     && (!filters.status || item.status === filters.status));
-  const usageDb = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='model_usage_events'").get() ? db : undefined;
-  const costs: number[] = [], durations: number[] = [], trend = new Map<string, number>();
-  let tokens = 0, missingUsage = 0, pricedExecutions = 0;
-  if (usageDb) {
-    const usageQuery = usageDb.prepare("SELECT payload FROM model_usage_events WHERE project_id=? AND json_extract(payload,'$.requestId')=?");
-    for (const execution of matches) {
-      const rows = usageQuery.all(execution.projectId, execution.requestId) as Array<{ payload: string }>;
-      if (!rows.length) { missingUsage++; continue; }
-      let hasCost = false;
-      for (const row of rows) {
-        const event = usageEventSchema.parse(JSON.parse(row.payload));
-        for (const value of [event.input, event.output, event.cacheRead, event.cacheWrite5m, event.cacheWrite1h]) if (value !== null) tokens += value;
-        if (event.apiCostUsd !== null) { costs.push(event.apiCostUsd); hasCost = true; }
-      }
-      if (hasCost) pricedExecutions++;
-      else missingUsage++;
-    }
-  } else missingUsage = matches.length;
+  const durations: number[] = [], trend = new Map<string, number>();
   for (const execution of matches) {
     const day = dayKey(execution.acceptedAt, filters.timeZone);
     trend.set(day, (trend.get(day) ?? 0) + 1);
@@ -58,7 +40,9 @@ export function queryAutomationExecutions(db: DatabaseSync, filters: ExecutionFi
     executions: matches.length, conversations: new Set(matches.map(item => item.sessionId).filter((id): id is string => Boolean(id))).size,
     queued: count("queued"), running: count("running"), succeeded: successes, failed: failures, cancelled: count("cancelled"), interrupted: count("interrupted"),
     successRate: settled ? successes / settled : null, averageDurationMs: durations.length ? durations.reduce((sum, value) => sum + value, 0) / durations.length : null,
-    tokens, costUsd: costs.reduce((sum, value) => sum + value, 0), pricedExecutions, missingUsage,
+    // Saved usage names the model provider's response, never the run, so no usage can be told for a run. Looking for it
+    // anyway read a project's whole usage once per run and stopped a Mac for 52 seconds.
+    tokens: 0, costUsd: 0, pricedExecutions: 0, missingUsage: matches.length,
   };
   const tagCounts = new Map<string, TagExecutionSummary>();
   for (const execution of matches) for (const tag of execution.tags) {
