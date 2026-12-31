@@ -2,6 +2,7 @@ import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { describeTasks, pickupRule, taskTracker, describeCode } from "./connectors.js";
 import { AIDLC_ROLES, AIDLC_WORK_TYPES, type AidlcConfig, type AidlcMergePolicy, type AidlcRoleId, type AidlcWorkType } from "./schema.js";
+import { type Catalog, scopeOf, trackStageLines } from "./stages.js";
 
 /** Opens the first message of an AI-DLC conversation. */
 export const AIDLC_SESSION_HEADER = "[Joint Bob AI-DLC Session";
@@ -20,7 +21,7 @@ The person watches a progress bar of AI-DLC's stages in this conversation. Whene
 - Before you start a stage: \`node "$JOINT_BOB_AIDLC_CLI" stage <stage> active\`
 - While you wait for their answers or approval: \`... stage <stage> waiting\`
 - When it is finished: \`... stage <stage> done\`, or \`skipped\` when you leave it out. \`--note "text"\` adds a few words, such as "handed to automation".
-- When the track changes: \`... track <feature|bugfix|hotfix|refactor|infra|security_patch|poc>\`
+- The track decides the stages, by AWS's Stage-by-Scope Matrix. When the track changes, report it and run the stages the answer lists: \`... track <feature|bugfix|hotfix|refactor|infra|security_patch|poc>\`
 - \`... status\` lists the stages with their names and where each one is.
 
 If the command is not available, carry on without it.`;
@@ -182,7 +183,15 @@ Finishing: each changed project is committed to its own repository, one by one. 
 `;
 }
 
-export function buildAidlcConversationPrompt(launch: AidlcLaunchRequest, config: AidlcConfig, suggestion: AidlcSuggestion, projects: AidlcWorkspaceProject[] = [], local = false): string {
+/** AWS's Stage-by-Scope Matrix decides which stages a track runs. Without its data here, the agent looks the column up. */
+function stageRule(track: string, stages: Catalog | null): string {
+  const which = stages?.grid[scopeOf(track)]
+    ? `Run these stages and no others, in this order:\n${trackStageLines(stages, track)}\n   Leave out a stage marked * when its condition does not hold, and report it as skipped.`
+    : "Run only the stages it marks for this scope, in its order.";
+  return `   AWS's Stage-by-Scope Matrix decides the stages. ${which} Add or drop any other stage only when the user agrees. If the work type changes, report the new track: the answer lists its stages, and those replace these.`;
+}
+
+export function buildAidlcConversationPrompt(launch: AidlcLaunchRequest, config: AidlcConfig, suggestion: AidlcSuggestion, projects: AidlcWorkspaceProject[] = [], local = false, stages: Catalog | null = null): string {
   const typeBlock = launch.workType === "auto"
     ? `Work type: ${suggestion.workType} (classified automatically). ${suggestion.reason}
 Check this against the specs. If another enabled type fits better (${config.enabledScopes.join(", ")}), say so and let the user decide.`
@@ -193,7 +202,8 @@ Check this against the specs. If another enabled type fits better (${config.enab
     ? "   - **Hand off to automation**: create one parent task for the whole feature where the orchestrator project keeps its tasks (ask where when that is not set), then one task per project that needs changes, in that project's own task tool, with its part of the spec, a link to the parent and the order the tasks must be done in. Start each project's task as its rules above say, and list the child tasks in the parent. The orchestrator's own settings for the parent task: " + describeTasks(config.connections)
     : `   - **Hand off to automation**: package the workspace AI-DLC artifacts onto a ${taskTracker(config.connections).item} with the label \`${config.labels.handoff}\`, then ${pickupRule(config).apply} so the Part 2 delivery automation implements, tests, reviews, and applies merge classification. ${describeTasks(config.connections)} If this conversation has no account for it, ask the user to attach one.`;
 
-  const poc = (launch.workType === "auto" ? suggestion.workType : launch.workType) === "poc";
+  const track = launch.workType === "auto" ? suggestion.workType : launch.workType;
+  const poc = track === "poc";
   // A PoC is never handed off or merged: its code must not reach production.
   const finish = poc
     ? `This is a PoC: a demo that lets a customer get a feeling for the application, not a release. Keep the session short and settle what they should feel, the main screens and flow, the look and branding, what is only simulated, and realistic sample data. Set no time limit. STOP before building and wait for approval. Then build it here, apart from the product's code (in this conversation's worktree, or in a \`poc/\` folder when there is none): never merge or push it to a development or production branch, and do not hand it to automations. When the customer wants it built for real, that starts as a new feature. ${POC_DEMO_CHECKS}`
@@ -213,7 +223,8 @@ Initial specs from user:
 ${launch.initialSpecs.trim() || "(No initial specs provided yet — ask the user to describe the goal.)"}
 
 Process instructions:
-1. Run the \`awslabs/aidlc-workflows\` Ideation, Inception, and Planning interview for this work type${poc ? ", with AWS's `poc` scope" : ""}. Joint Bob puts AWS's AI-DLC files for Claude, Codex and Kiro into the folder and keeps them current; do not install or update them yourself. Without them, follow the stages yourself.
+1. Run \`awslabs/aidlc-workflows\` with AWS's \`${scopeOf(track)}\` scope (\`--scope ${scopeOf(track)}\`). Joint Bob puts AWS's AI-DLC files for Claude, Codex and Kiro into the folder and keeps them current; do not install or update them yourself. Without them, follow the stages yourself.
+${stageRule(track, stages)}
 2. Fit the questions to the people taking part. Ask each one only about their own area, in their language, and say which role a question is for. For an area nobody covers, do not ask specialist questions: choose a sensible default, record it as an assumption in the spec, and have the people present confirm the assumptions before Construction.
 3. Save all generated AI-DLC specs and plans inside this workspace under \`.aidlc/intents/<slug>/\`.
 4. ${finish}

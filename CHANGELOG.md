@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.439.1 — 2026-12-31
+
+- **AI-DLC conversations follow AWS's Stage-by-Scope Matrix.** The first message now names AWS's track and lists the stages the matrix marks for it, so a bugfix no longer gets told to go through Ideation. The agent adds or drops a stage only when you agree. The list comes from the AI-DLC version in the project, so it follows AWS's updates, and the progress bar uses the same one.
+
 ## 2.439.0 — 2026-12-31
 
 - **AI-DLC conversations show their progress.** A bar above the messages names the track, its depth, the current stage and how many are done. Open it to see every stage by phase, which ones wait for you, and what changed. It updates while you watch, including when the track changes. The agent reports each stage as it goes, and what AWS's AI-DLC writes in the folder is read too.

@@ -6,6 +6,7 @@ import test from "node:test";
 import { buildAidlcConversationPrompt, parseAidlcLaunch, suggestAidlcSetup } from "../src/aidlc/launch.js";
 import { AidlcProgressError, readAidlcProgress, reportAidlcStage, setAidlcTrack, startAidlcProgress } from "../src/aidlc/progress.js";
 import { recommendedAidlcConfig } from "../src/aidlc/schema.js";
+import { catalog } from "../src/aidlc/stages.js";
 import { writeAidlcCatalog, writeAwsState } from "./aidlc-catalog.js";
 
 const config = recommendedAidlcConfig();
@@ -27,6 +28,19 @@ test("the launch message is read back into the track, depth and people it chose"
   assert.deepEqual(parseAidlcLaunch(launchMessage(["tech_lead", "product_pm"])), { workType: "feature", depth: config.defaultDepth, roles: ["Tech Lead / Dev", "Product / PM"] });
   assert.deepEqual(parseAidlcLaunch(launchMessage("auto"))?.roles, []);
   assert.equal(parseAidlcLaunch("Please add CSV export"), null);
+});
+
+test("the launch message names the stages AWS's matrix marks for the track, and no others", (t) => {
+  const stages = catalog(folder(t));
+  const message = (workType: "bugfix" | "hotfix" | "feature", from = stages) => buildAidlcConversationPrompt({ workType, roles: "auto", initialSpecs: "x" }, config, suggestAidlcSetup("x", config), [], false, from);
+  const listed = (text: string) => [...text.matchAll(/^   - ([a-z]+): (.*)$/gm)].map((match) => `${match[1]}: ${match[2]}`);
+  assert.deepEqual(listed(message("bugfix")), ["initialization: `state-init`", "inception: `requirements-analysis`*", "construction: `code-generation`"]);
+  assert.match(message("bugfix"), /`--scope bugfix`/);
+  assert.deepEqual(listed(message("hotfix")), ["initialization: `state-init`", "construction: `code-generation`"]);
+  assert.match(message("hotfix"), /`--scope express`/);
+  assert.equal(listed(message("feature")).length, 4);
+  assert.match(message("bugfix", null), /Run only the stages it marks for this scope/);
+  assert.equal(parseAidlcLaunch(message("hotfix"))?.workType, "hotfix", "the bar still reads the message");
 });
 
 test("a launched conversation lists its track's stages, and reports move them", (t) => {

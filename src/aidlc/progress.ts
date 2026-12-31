@@ -2,11 +2,11 @@
 // data; what happened to each comes from the agent (`joint-bob-aidlc`) and, when AWS's engine runs in the folder, from
 // the state file that engine writes.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { settingsDatabase } from "../settings-store.js";
 import { parseAidlcLaunch } from "./launch.js";
 import { AIDLC_WORK_TYPES } from "./schema.js";
+import { type Catalog, catalog, scopeDescription, scopeOf } from "./stages.js";
 
 export const AIDLC_STAGE_STATUSES = ["pending", "active", "waiting", "done", "skipped"] as const;
 export type AidlcStageStatus = (typeof AIDLC_STAGE_STATUSES)[number];
@@ -14,9 +14,6 @@ export type AidlcStageStatus = (typeof AIDLC_STAGE_STATUSES)[number];
 /** Why a report was refused, told to the agent that made it. */
 export class AidlcProgressError extends Error {}
 
-/** AWS has no hotfix scope (its lightest run that still deploys is "express") and spells security patch with a dash. */
-const SCOPE_OF: Record<string, string> = { hotfix: "express", security_patch: "security-patch" };
-const scopeOf = (track: string) => SCOPE_OF[track] ?? track;
 const HISTORY_KEPT = 100;
 /** The marks AWS's state file puts in front of a stage. */
 const AWS_MARKS: Record<string, AidlcStageStatus> = { " ": "pending", "-": "active", "?": "waiting", R: "active", x: "done", S: "skipped" };
@@ -51,12 +48,6 @@ export interface AidlcProgressView {
   problem: string | null;
 }
 
-interface Catalog {
-  stages: Array<{ slug: string; number: string; name: string; phase: string }>;
-  grid: Record<string, { stages: Record<string, string> }>;
-  folder: string;
-}
-
 function database() {
   const db = settingsDatabase();
   db.exec(`CREATE TABLE IF NOT EXISTS aidlc_progress (
@@ -80,27 +71,6 @@ function store(projectId: string, conversationId: string, progress: Progress): v
 export function forgetAidlcProgress(projectId: string, conversationId?: string): void {
   if (conversationId) database().prepare("DELETE FROM aidlc_progress WHERE project_id=? AND conversation_id=?").run(projectId, conversationId);
   else database().prepare("DELETE FROM aidlc_progress WHERE project_id=?").run(projectId);
-}
-
-/** AWS's data as an agent's folder has it, else as the AWS tool installed on this machine has it. */
-function catalog(folder: string): Catalog | null {
-  const candidates = [".claude", ".codex", ".kiro"].map((agent) => path.join(folder, agent));
-  const installed = path.join(os.homedir(), ".local", "share", "aidlc");
-  const active = path.join(installed, "active-version");
-  if (existsSync(active)) candidates.push(path.join(installed, "versions", readFileSync(active, "utf8").trim(), "runtime", "claude", ".claude"));
-  for (const candidate of candidates) {
-    const graph = path.join(candidate, "tools", "data", "stage-graph.json");
-    const grid = path.join(candidate, "tools", "data", "scope-grid.json");
-    if (!existsSync(graph) || !existsSync(grid)) continue;
-    return { stages: JSON.parse(readFileSync(graph, "utf8")) as Catalog["stages"], grid: JSON.parse(readFileSync(grid, "utf8")) as Catalog["grid"], folder: candidate };
-  }
-  return null;
-}
-
-function scopeDescription(data: Catalog, scope: string): string | null {
-  const file = path.join(data.folder, "scopes", `aidlc-${scope}.md`);
-  if (!existsSync(file)) return null;
-  return /^description:\s*"?(.*?)"?\s*$/m.exec(readFileSync(file, "utf8"))?.[1] ?? null;
 }
 
 /** The state file AWS's engine wrote last in this folder. */

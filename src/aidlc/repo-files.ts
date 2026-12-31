@@ -113,7 +113,7 @@ Upstream methodology source: https://github.com/awslabs/aidlc-workflows (${confi
 ## Part 1: Structured intake and planning
 
 1. Start from the feature work type and available roles (if left on \`auto\`, suggest both from initial specs and confirm first).
-2. Run \`awslabs/aidlc-workflows\` Ideation, Inception, and Planning stages with human approval gates.
+2. Run the \`awslabs/aidlc-workflows\` stages that AWS's Stage-by-Scope Matrix marks for the work type, and no others, with human approval gates. \`hotfix\` uses AWS's \`express\` scope and \`security_patch\` its \`security-patch\` scope.
 3. Collapse missing roles onto \`tech_lead\` or automated QA rather than blocking progress.
 4. At the end of Planning, before Construction begins, stop and offer the per-feature implementation choice:
    - **Implement locally**: continue Construction guided in this session.

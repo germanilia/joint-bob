@@ -23,6 +23,7 @@ import {
 } from "../../aidlc/automations.js";
 import { classifyAidlcWork } from "../../aidlc/classify.js";
 import { matchJobs, type ExistingAutomation } from "../../aidlc/existing.js";
+import { catalog } from "../../aidlc/stages.js";
 import {
   buildAidlcConversationPrompt,
   buildHandoffIssuePayload,
@@ -518,7 +519,7 @@ app.post("/api/projects/:projectId/aidlc/launch-prompt", async (request, respons
     const suggestion = launch.suggestion ?? await classifyAidlcWork(launch.initialSpecs, config);
     const projects = launch.workspace ? await openWorkspaceConversation(project, launch.workspace.projectIds, { ...launch.workspace, engine: launch.workspace.engine as HarnessId }) : [];
     const { automate } = getProjectAidlcBindings(await clusterV2Database(), project.id);
-    const prompt = buildAidlcConversationPrompt(launch, config, suggestion, projects, !automate);
+    const prompt = buildAidlcConversationPrompt(launch, config, suggestion, projects, !automate, catalog(project.path));
     response.json({ prompt, suggestion });
   } catch (error) {
     if (error instanceof AidlcWorkspaceError || error instanceof ProjectWorktreeError) { sendError(response, 409, error.message); return; }

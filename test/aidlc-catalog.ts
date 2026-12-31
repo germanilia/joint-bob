@@ -16,7 +16,7 @@ export function writeAidlcCatalog(folder: string): void {
   const scopes = path.join(folder, ".claude", "scopes");
   mkdirSync(data, { recursive: true });
   mkdirSync(scopes, { recursive: true });
-  writeFileSync(path.join(data, "stage-graph.json"), JSON.stringify(STAGES.map(([number, slug, phase, name]) => ({ number, slug, phase, name }))));
+  writeFileSync(path.join(data, "stage-graph.json"), JSON.stringify(STAGES.map(([number, slug, phase, name]) => ({ number, slug, phase, name, execution: slug === "requirements-analysis" ? "CONDITIONAL" : "ALWAYS" }))));
   writeFileSync(path.join(data, "scope-grid.json"), JSON.stringify({
     feature: run(["state-init", "intent-capture", "requirements-analysis", "code-generation"]),
     bugfix: run(["state-init", "requirements-analysis", "code-generation"]),
