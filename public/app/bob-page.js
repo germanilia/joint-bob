@@ -15,6 +15,7 @@ import { initFloatingChat, initFloatingFab } from "./bob-float.js";
 import { currentScreen } from "./current-screen.js";
 import { elements } from "./elements.js";
 import { setMobileView } from "./layout.js";
+import { toast } from "./shell.js";
 import { state } from "./state.js";
 
 const wide = matchMedia("(min-width: 1024px)");
@@ -93,6 +94,39 @@ elements.controlCenterCloseButton.setAttribute("aria-label", "Exit the control c
 // Bob's settings live in Bob's chat header (#controlChatSettingsButton); the team context selector moves there too.
 const chatHead = elements.controlChat.querySelector(".control-chat-head");
 
+const onboardingBadge = element("i", "bob-onboarding-badge");
+onboardingBadge.hidden = true;
+const onboardingButton = button("ghost compact bob-onboarding-btn", "bob-open-onboarding-button", "Setup guide");
+onboardingButton.title = "Open the Joint Bob setup guide";
+onboardingButton.append(onboardingBadge);
+onboardingButton.addEventListener("click", () => {
+  if (body.classList.contains("bob-floating")) openChat(false);
+  void import("./onboarding.js").then(({ openOnboarding }) => openOnboarding({ force: true })).catch((error) => toast.error(error.message));
+});
+elements.controlChatSettingsButton.before(onboardingButton);
+
+export function updateBobOnboardingBadge(remainingCount) {
+  const count = Math.max(0, Number(remainingCount) || 0);
+  onboardingBadge.textContent = count > 0 ? String(count) : "";
+  onboardingBadge.hidden = count <= 0;
+}
+
+let fabHighlightTimer = null;
+export function highlightBobFab(message = "Reopen Setup guide anytime from Bob's icon.") {
+  const target = elements.openControlCenterButton;
+  if (target) {
+    target.classList.remove("bob-fab-highlight");
+    void target.offsetWidth;
+    target.classList.add("bob-fab-highlight");
+    clearTimeout(fabHighlightTimer);
+    fabHighlightTimer = setTimeout(() => {
+      target.classList.remove("bob-fab-highlight");
+      fabHighlightTimer = null;
+    }, 3600);
+  }
+  if (message) toast(message);
+}
+
 header.prepend(avatar);
 heading.after(tag, watching, pause);
 
@@ -105,7 +139,7 @@ chatFold.append(headIcon("minimize", "bob-head-btn-icon"));
 elements.controlChatSide.after(chatFold);
 
 /** An open dialog covers the page and takes every press, so Bob moves into it: he stays in reach in Settings too. */
-const BOB_DIALOGS = ["settingsDialog", "usageDialog", "awsCosts"].map((id) => document.getElementById(id));
+const BOB_DIALOGS = ["settingsDialog", "usageDialog", "awsCosts", "onboardingDialog"].map((id) => document.getElementById(id)).filter(Boolean);
 const layer = () => BOB_DIALOGS.filter((dialog) => dialog.open && dialog.matches(":modal")).at(-1) ?? body;
 for (const dialog of BOB_DIALOGS) new MutationObserver(() => {
   layer().append(elements.openControlCenterButton);

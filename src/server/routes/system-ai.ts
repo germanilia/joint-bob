@@ -55,7 +55,7 @@ app.put('/api/system-ai', requireAdmin, async (request, response, next) => {
     if (input.backgroundAgent && !isDeepStrictEqual(input.backgroundAgent, settings.backgroundAgent)) validateBackgroundAgent(input.backgroundAgent);
     if (input.syncCheck && !isDeepStrictEqual(input.syncCheck, settings.syncCheck)) validateSyncCheck(input.syncCheck);
     if (input.dashboards && !isDeepStrictEqual(input.dashboards, settings.dashboards)) validateDashboardAgent(input.dashboards);
-    for (const [field, name] of [['typesafeAccountId', 'TYPESAFE_AI_API_KEY'], ['layaAccountId', 'LAYA_API_KEY']] as const) {
+    for (const [field, name] of [['typesafeAccountId', 'TYPESAFE_AI_API_KEY'], ['layaAccountId', 'LAYA_API_KEY'], ['openaiAccountId', 'OPENAI_API_KEY']] as const) {
       const id = input.system.decision[field];
       // Preserve a saved choice while its twin copy is still arriving; never silently replace it.
       if (id && id !== previous.decision[field]) systemSecretVariable(id, name);

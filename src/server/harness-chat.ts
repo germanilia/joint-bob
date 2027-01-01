@@ -1052,7 +1052,7 @@ async function routePromptByDifficulty(connection: HarnessChatConnection, queued
     return result("unavailable", { ...configured, reason: "no configured mapping" });
   }
   const classifierId = policy.id === DEFAULT_ROUTING_CONFIG_ID ? systemAiSettings().decision.model : policy.policy.classifierId;
-  if (classifierId !== "typesafe" && classifierId !== "laya") return skip("unknown classifier", "unavailable");
+  if (classifierId !== "typesafe" && classifierId !== "laya" && classifierId !== "openai-decisions") return skip("unknown classifier", "unavailable");
   const decision = await classifyForRouting(classifierId, routingClassifierInput(connection, queued, policy.policy.contextMessages ?? 10), configuredOptions);
   const decided = { ...configured, classifierId, decisionSource: decision.source };
   const chooseAutomatic = async (level: number, confidence: number | null, reason?: string, status = "unavailable") => {

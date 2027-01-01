@@ -7,7 +7,7 @@ import { listSharingClusterMembers, listSharingMemberships } from "./cluster-sha
 import { clusterV2Database } from "./cluster-v2-store.js";
 import { listMemberships, relayMachine, servingSettings } from "./relay/store.js";
 import type { RelayClassify } from "./routing-decision.js";
-import { systemAiSettings, type SystemAiSettings } from "./system-ai-config.js";
+import { systemAiSettings, type DecisionModelId, type SystemAiSettings } from "./system-ai-config.js";
 import { systemDecisionKey } from "./system-ai.js";
 
 /** A member without its own decision credential asks the relay it uses; the relay classifies
@@ -16,7 +16,7 @@ export const DECISION_RELAY_PATH = "/api/cluster/v2/decision-model/classify";
 const MAX_DECISION_TEXT = 120_000;
 
 export const decisionRelayRequestSchema = z.object({
-  classifierId: z.enum(["typesafe", "laya"]),
+  classifierId: z.enum(["typesafe", "laya", "openai-decisions"]),
   text: z.string().min(1).max(MAX_DECISION_TEXT),
   options: z.array(z.object({ level: z.number().int().min(1).max(10), description: z.string().min(1).max(1000) }).strict()).max(10),
 }).strict();
@@ -30,7 +30,7 @@ export class RelayDecisionRefused extends Error {
 
 interface RelayAnswerDependencies {
   settings?: () => SystemAiSettings;
-  key?: (model: "typesafe" | "laya") => string;
+  key?: (model: DecisionModelId) => string;
   classifier?: (id: string) => DifficultyClassifier | undefined;
 }
 
@@ -78,7 +78,7 @@ async function sendToRelay(target: RelayTarget, body: DecisionRelayRequest): Pro
   return signedFetch(db, local.id, target.relayNodeId, target.clusterId, DECISION_RELAY_PATH, body, AbortSignal.timeout(RELAY_TIMEOUT_MS));
 }
 
-export const classifyThroughRelay = async (classifierId: "typesafe" | "laya", text: string, options: DecisionRelayRequest["options"], dependencies: RelayAskDependencies = {}): ReturnType<RelayClassify> => {
+export const classifyThroughRelay = async (classifierId: DecisionModelId, text: string, options: DecisionRelayRequest["options"], dependencies: RelayAskDependencies = {}): ReturnType<RelayClassify> => {
   // The newest part of a long conversation is what the classifier judges; the relay accepts at most this much.
   const body = { classifierId, text: text.slice(-MAX_DECISION_TEXT), options };
   for (const target of await (dependencies.targets ?? relayTargets)()) {

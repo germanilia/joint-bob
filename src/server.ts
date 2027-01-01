@@ -74,6 +74,7 @@ import "./server/routes/sharing.js";
 import "./server/routes/resource-policy.js";
 import "./server/routes/project-owner-transfer.js";
 import "./server/routes/preferences.js";
+import "./server/routes/onboarding.js";
 import "./server/routes/provider-profiles.js";
 import { startDeliveryAlerts } from "./server/delivery-alerts.js";
 import "./server/routes/automation-tags.js";

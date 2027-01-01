@@ -88,6 +88,13 @@ const CHAT_ACTIONS = {
 
 function actionResults() {
   const app = APP_ACTIONS.map(([title, selector]) => ({ kind: "action", title, subtitle: "Action", action: press(selector) }));
+  app.push({
+    kind: "action",
+    title: "Setup guide / Onboarding",
+    subtitle: "Open the first-time setup wizard",
+    tile: "Setup guide",
+    action: () => import("./onboarding.js").then(({ openOnboarding }) => openOnboarding({ force: true })),
+  });
   const chatShown = Boolean(state.activeSessionId || state.activeSessionPath) && document.getElementById("chatPanel").checkVisibility();
   const chat = !chatShown ? [] : Object.entries(CHAT_ACTIONS)
     .filter(([command]) => !document.getElementById(CHAT_SHORTCUT_CONTROLS[command]).disabled)

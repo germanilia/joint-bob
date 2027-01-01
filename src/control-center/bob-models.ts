@@ -69,7 +69,7 @@ const directProviderSchema: z.ZodType<ProviderConfig> = z.strictObject({
     if (!config.secretAccountId) fail("secretAccountId", "Choose a Google AI Studio secret");
     if (!config.model || !(GOOGLE_REALTIME_MODELS as readonly string[]).includes(config.model)) fail("model", "Choose a Google Realtime model");
     if (config.keyEnv || config.endpoint || config.source) fail("provider", "Google Realtime uses the selected secret");
-  } else if (config.secretAccountId && (config.provider !== "jev" || config.keyEnv)) {
+  } else if (config.secretAccountId && (!["jev", "openai-decisions"].includes(config.provider) || config.keyEnv)) {
     fail("secretAccountId", "Choose one credential source");
   }
   if (config.provider === "joint-bob" && !(config.source && config.harnessId && config.modelProvider && config.model)) {

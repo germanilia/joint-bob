@@ -22,6 +22,7 @@ await new Promise((resolve, reject) => {
 const decisionAddress = decisionStub.address();
 if (!decisionAddress || typeof decisionAddress === "string") throw new Error("Could not start the loopback decision-service stub");
 process.env.JOINT_BOB_TYPESAFE_ENDPOINT = `http://127.0.0.1:${decisionAddress.port}/v1/systemone`;
+process.env.JOINT_BOB_OPENAI_DECISIONS_ENDPOINT = `http://127.0.0.1:${decisionAddress.port}/v1/decisions`;
 decisionStub.unref();
 
 // V8 bytecode cache shared by every test process and the nodes they spawn; it only skips recompiling unchanged modules.

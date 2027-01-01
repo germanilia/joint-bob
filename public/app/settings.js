@@ -51,6 +51,24 @@ const settingsSaveState = document.querySelector("#settingsSaveState");
 buildSectionHeads(elements.settingsTabs);
 drawSectionIcons(elements.settingsTabs);
 installSettingsPage(elements.settingsForm);
+
+// Relaunch the first-time Setup guide from the Settings sidebar footer.
+const settingsSidebar = elements.settingsForm.querySelector(".settings-sidebar");
+if (settingsSidebar && !settingsSidebar.querySelector('[data-testid="settings-open-onboarding-button"]')) {
+  const footer = document.createElement("div");
+  footer.className = "settings-onboarding-footer";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "ghost settings-onboarding-btn";
+  button.dataset.testid = "settings-open-onboarding-button";
+  button.textContent = "Setup guide";
+  button.addEventListener("click", () => {
+    closeSettings();
+    void import("./onboarding.js").then(({ openOnboarding }) => openOnboarding({ force: true })).catch((error) => toast.error(error.message));
+  });
+  footer.append(button);
+  settingsSidebar.append(footer);
+}
 // Every change saves on its own; this line in the open section says how that went.
 const autosave = settingsAutosave();
 autosave.onError = (error) => toast.error(`Settings not saved: ${error.message}`);

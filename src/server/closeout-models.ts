@@ -54,7 +54,7 @@ async function decision(project: ProjectRecord, data: object, question: SystemOn
   let key: string;
   try { key = await systemDecisionKeyOrRelay(model); }
   catch (error) { throw new CloseoutUnavailableError((error as Error).message); }
-  const target = await decisionModelTarget(classifier.id as "typesafe" | "laya", key);
+  const target = await decisionModelTarget(model, key);
   // Laya can be unreachable for a while; that is worth another try later.
   if (!target) throw new Error("Decision model unavailable for conversation feedback");
   const state = JSON.stringify(data);

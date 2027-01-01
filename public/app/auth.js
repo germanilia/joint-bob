@@ -272,6 +272,16 @@ export async function initializeApplication() {
   connectMasterWindow();
   if (state.authenticated) void showTerminalNoticeOnce();
   if (state.authenticated) void showAdminTransferOffer();
+  const hasDeepLinkAction = Boolean(
+    state.masterDestination
+    || state.initialAction
+    || state.initialAwsCosts
+    || state.initialTeamId
+    || state.initialSessionId
+    || state.initialSessionPath
+    || state.initialProjectId
+    || state.teamsPage,
+  );
   if (state.authenticated && state.masterDestination) {
     const destination = state.masterDestination;
     state.masterDestination = null;
@@ -312,6 +322,11 @@ export async function initializeApplication() {
     state.initialTeamTab = null;
     setMobileView("control");
     window.dispatchEvent(new CustomEvent("open-team-workspace", { detail: { teamId, tab } }));
+  }
+  if (state.authenticated && !hasDeepLinkAction) {
+    void import("./onboarding.js")
+      .then(({ maybeOpenOnboardingOnBoot }) => maybeOpenOnboardingOnBoot())
+      .catch((error) => console.warn("Could not check onboarding status", error));
   }
 }
 

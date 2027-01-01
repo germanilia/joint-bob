@@ -46,7 +46,7 @@ async function defaultAskChoices(state: string, questions: Record<string, System
   if (!classifier) return null;
   let key: string;
   try { key = await systemDecisionKeyOrRelay(model); } catch { return null; }
-  const target = await decisionModelTarget(classifier.id as "typesafe" | "laya", key);
+  const target = await decisionModelTarget(model, key);
   if (!target) return null;
   const bounded = state.length > target.target.stateCharacters ? state.slice(-target.target.stateCharacters) : state;
   return askSystemOneChoices(target.target, bounded, questions, target.apiKey);

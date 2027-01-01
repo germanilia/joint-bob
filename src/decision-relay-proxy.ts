@@ -6,7 +6,7 @@ import { clusterV2Database } from "./cluster-v2-store.js";
 import { JEV_ENDPOINT } from "./guardian/model.js";
 import { relayMachine, servingSettings } from "./relay/store.js";
 import { RelayDecisionRefused, relayTargets } from "./routing-decision-relay.js";
-import { systemAiSettings, type SystemAiSettings } from "./system-ai-config.js";
+import { systemAiSettings, type DecisionModelId, type SystemAiSettings } from "./system-ai-config.js";
 import { systemDecisionKey } from "./system-ai.js";
 
 /**
@@ -18,7 +18,7 @@ export const DECISION_ASK_PATH = "/api/cluster/v2/decision-model/ask";
 export const decisionAskSchema = z.object({ body: z.string().max(1_000_000) }).strict();
 
 /** A machine's key for Jev: its own, else the stand-in for a relay that lends its decision model. Throws when neither exists. */
-export async function systemDecisionKeyOrRelay(model: "typesafe" | "laya"): Promise<string> {
+export async function systemDecisionKeyOrRelay(model: DecisionModelId): Promise<string> {
   try { return systemDecisionKey(model); }
   catch (error) {
     if (model === "typesafe" && (await relayTargets()).length) return RELAY_DECISION_KEY;

@@ -1,4 +1,5 @@
 import type { DifficultyClassification, DifficultyClassifier, DifficultyClassifierContext } from "./contract.js";
+import { askOpenAiDecisionsChoices } from "./openai-decisions.js";
 import { systemOneFetch } from "./relay-key.js";
 
 export const DIFFICULTY_LEVELS = 10;
@@ -93,14 +94,25 @@ function choiceFromAnswer(answer: ChoiceAnswer): DifficultyClassification | null
   return { level, score: level, confidence: Math.min(1, Math.max(0, confidence)) };
 }
 
-/** A System One server: Jev, or a Laya server, which answers the same requests. */
-export interface SystemOneTarget { endpoint: string; model: string; stateCharacters: number; timeoutMs: number }
+/** A System One server: Jev, or a Laya server, which answers the same requests, or OpenAI Decisions. */
+export interface SystemOneTarget { endpoint: string; model: string; stateCharacters: number; timeoutMs: number; protocol?: "systemone" | "openai-decisions" }
 
 export interface SystemOneChoice { choice: string; confidence: number }
+
+const CONVERSATION_CHOICE_INSTRUCTIONS = "Choose the single action that best handles the new user message. Select a topic option only when the message should resume that exact saved conversation. Choose new_topic only when the user starts a distinct subject. Choose recall_history when the user asks what happened or was decided in past conversations without asking to resume that work.";
 
 /** Selects one supplied option without coupling conversation routing to difficulty scoring. */
 export async function classifyConversationChoiceWithSystemOne(target: SystemOneTarget, state: string, questionId: string, criteria: Record<string, string>, apiKey: string, fetchImpl: typeof fetch = systemOneFetch): Promise<SystemOneChoice | null> {
   if (!state.trim() || !Object.keys(criteria).length) return null;
+  if (target.protocol === "openai-decisions") {
+    const answers = await askOpenAiDecisionsChoices(
+      state.slice(-target.stateCharacters),
+      { [questionId]: { instructions: CONVERSATION_CHOICE_INSTRUCTIONS, criteria } },
+      apiKey,
+      fetchImpl,
+    );
+    return answers?.[questionId] ?? null;
+  }
   let response: Response | undefined;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     try {
@@ -109,7 +121,7 @@ export async function classifyConversationChoiceWithSystemOne(target: SystemOneT
         headers: { ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}), "Content-Type": "application/json" },
         body: JSON.stringify({ state: state.slice(-target.stateCharacters), model: target.model, questions: { [questionId]: {
           type: "choice",
-          instructions: "Choose the single action that best handles the new user message. Select a topic option only when the message should resume that exact saved conversation. Choose new_topic only when the user starts a distinct subject. Choose recall_history when the user asks what happened or was decided in past conversations without asking to resume that work.",
+          instructions: CONVERSATION_CHOICE_INSTRUCTIONS,
           criteria,
         } } }),
         signal: AbortSignal.timeout(target.timeoutMs),
@@ -136,6 +148,9 @@ export async function askSystemOneChoices(target: SystemOneTarget, state: string
   const ids = Object.keys(questions);
   // The caller fits the state to the budget; a state that still doesn't fit is never truncated here.
   if (!state.trim() || state.length > target.stateCharacters || !ids.length || ids.some(id => !Object.keys(questions[id].criteria).length)) return null;
+  if (target.protocol === "openai-decisions") {
+    return askOpenAiDecisionsChoices(state, questions, apiKey, fetchImpl);
+  }
   let response: Response | undefined;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     try {

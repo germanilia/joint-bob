@@ -1,20 +1,23 @@
-import { systemAiSettings } from './system-ai-config.js';
+import { systemAiSettings, type DecisionModelId } from './system-ai-config.js';
 import { systemSecretAccounts, systemSecretVariable } from './secrets.js';
 import { adminAccountId } from './ownership.js';
 import { withAutomationProfile } from './provider-profiles/context.js';
 import { accessibleProviderProfile } from './provider-profiles/store.js';
 
 /** Never broadens agent credentials; only server-owned decision requests call this. */
-export function systemDecisionKey(model: 'typesafe' | 'laya'): string {
+export function systemDecisionKey(model: DecisionModelId): string {
   const choice = systemAiSettings().decision;
-  const name = model === 'typesafe' ? 'TYPESAFE_AI_API_KEY' : 'LAYA_API_KEY';
-  const selected = model === 'typesafe' ? choice.typesafeAccountId : choice.layaAccountId;
+  const name = model === 'typesafe' ? 'TYPESAFE_AI_API_KEY' : model === 'laya' ? 'LAYA_API_KEY' : 'OPENAI_API_KEY';
+  const selected = model === 'typesafe' ? choice.typesafeAccountId : model === 'laya' ? choice.layaAccountId : choice.openaiAccountId;
   if (selected) return systemSecretVariable(selected, name);
   if (model === 'laya') return '';
   const candidates = systemSecretAccounts().filter(account => account.variables.some(variable => variable.name === name && variable.kind === 'value'));
-  if (candidates.length !== 1) throw new Error(candidates.length
-    ? 'Several TypeSafe accounts are saved. Select the system secret in Settings → System AI.'
-    : 'No system TypeSafe key is available. Add a secret in Settings → Secrets, then select it in System AI.');
+  if (candidates.length !== 1) {
+    const label = model === 'openai-decisions' ? 'OpenAI' : 'TypeSafe';
+    throw new Error(candidates.length
+      ? `Several ${label} accounts are saved. Select the system secret in Settings → System AI.`
+      : `No system ${label} key is available. Add a secret in Settings → Secrets, then select it in System AI.`);
+  }
   return systemSecretVariable(candidates[0].id, name);
 }
 

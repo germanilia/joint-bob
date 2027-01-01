@@ -419,6 +419,21 @@ const keymapPreferenceSchema = z.object({
   base: chordSchema.optional(),
   commands: z.record(z.string().max(24), chordSchema.nullable()).optional(),
 });
+export const onboardingTrackSchema = z.enum(["solo-dev", "team-dev", "cloud-dashboards"]);
+export const onboardingStatePatchSchema = z.object({
+  track: onboardingTrackSchema.nullable().optional(),
+  completedAt: z.string().datetime().nullable().optional(),
+  dismissedAt: z.string().datetime().nullable().optional(),
+  lastStep: z.string().trim().min(1).max(64).nullable().optional(),
+  skippedSteps: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
+}).strict();
+export const onboardingPreferenceSchema = z.object({
+  track: onboardingTrackSchema.nullable(),
+  completedAt: z.string().datetime().nullable(),
+  dismissedAt: z.string().datetime().nullable(),
+  lastStep: z.string().trim().min(1).max(64).nullable(),
+  skippedSteps: z.array(z.string().trim().min(1).max(64)).max(30),
+}).strict();
 export const userPreferencesSchema = z.object({
   theme: z.enum(["light", "dark"]).nullable().optional(),
   notificationsEnabled: z.boolean().optional(),
@@ -471,6 +486,7 @@ export const userPreferencesSchema = z.object({
     modelId: z.string().trim().min(1).max(300),
     thinkingLevel: z.string().trim().min(1).max(40),
   }).strict().nullable().optional(),
+  onboarding: onboardingPreferenceSchema.nullable().optional(),
   // Accepted from 2.131–2.133 pages and roaming profiles, and ignored: summaries follow the node or relay policy now.
   summaryModel: z.object({
     harnessId: registeredHarnessIdSchema,
