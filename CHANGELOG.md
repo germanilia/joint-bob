@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.441.1 — 2027-01-01
 
 - A chat now scrolls only up and down. Long words, links, code lines, tool output and tables wrap inside it instead of letting you drag it sideways.
 - Conversation and project menus were put in order: related actions stand together, each has its own icon, Delete is last, and on a phone the menu says what it acts on.
