@@ -280,7 +280,7 @@ test("the AI that changes an alert is told how it is now, what is looked at as d
 test("the policy to give the credentials only reads", () => {
   const [{ Action }] = ACCESS_POLICY.Statement;
   assert.equal(new Set(Action).size, Action.length, "no action twice");
-  for (const action of Action) assert.match(action, /^[a-z0-9]+:(Get|List|Describe|Lookup)/, action);
+  for (const action of Action) assert.match(action, /^[a-z0-9-]+:(Get|List|Describe|Lookup)/, action);
 });
 
 function report(changes: Partial<Report> = {}): Report {

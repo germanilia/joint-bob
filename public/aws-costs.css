@@ -218,7 +218,7 @@
 .aws-suppressed .aws-chip { min-height: 26px; padding: 2px 10px; border-radius: 13px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 /* What it can leave out, with one press each. */
 .aws-quiet { display: grid; gap: 7px; }
-.aws-quiet .compact { padding-block: 5px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.aws-quiet .compact { max-width: 100%; padding-block: 5px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 
 /* ---------- the AI ---------- */
 .aws-analysis { display: grid; gap: 8px; font-size: 13.5px; line-height: 1.55; }
@@ -280,6 +280,20 @@ ul.aws-error { display: grid; gap: 4px; padding: 0; list-style: none; overflow-w
 .aws-channels .atab-switch:disabled { opacity: 0.5; }
 /* The editor names the next run itself; here the page says it, from what is saved. */
 .aws-schedule .atab-card > .atab-hint { display: none; }
+
+/* What a monitor looks for: sentences with their numbers in them. */
+.aws-watched { display: grid; grid-column: 1 / -1; gap: 14px; min-width: 0; }
+.aws-look { display: flex; align-items: baseline; gap: 9px; font-size: 13.5px; line-height: 1.5; }
+.aws-look > input { flex: none; width: 16px; height: 16px; min-width: 0; margin: 0; accent-color: var(--accent); transform: translateY(3px); }
+.aws-look > span { min-width: 0; }
+.aws-body .aws-look label { display: inline; }
+.aws-look input[type="number"] { display: inline-block; width: 76px; min-height: 30px; margin: 1px 3px; padding: 3px 8px; }
+.aws-look small { display: block; color: var(--muted); font-size: 12.5px; }
+.aws-looking { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; align-self: stretch; }
+.aws-look-outcome { display: grid; flex: 1 1 260px; gap: 7px; align-self: center; min-width: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.aws-look-outcome > div { display: grid; gap: 6px; }
+.aws-look-outcome p { margin: 0; }
+.aws-look-outcome small { color: var(--muted); font-size: 12.5px; }
 
 /* ---------- settings ---------- */
 .aws-settings { width: 100%; max-width: 940px; }
@@ -343,6 +357,7 @@ ul.aws-error { display: grid; gap: 4px; padding: 0; list-style: none; overflow-w
   .aws-panel { padding: 13px 14px 15px; }
   .aws-panel .aws-hero { font-size: 48px; }
   .aws-list > .aws-editor { padding: 12px; }
+  .aws-editor > .aws-actions { margin: 0 -12px -12px; padding-inline: 12px; }
   /* Save ends before Bob's button. */
   .aws-save { bottom: calc(-1 * var(--aws-under)); margin: 0 -12px calc(-20px - env(safe-area-inset-bottom)); padding: 10px 84px calc(10px + env(safe-area-inset-bottom)) 12px; }
   .aws-save .primary { flex: 1; }

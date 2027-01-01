@@ -17,7 +17,7 @@ import { readGuardDuty } from "./guardduty.js";
 import { byAws, forgetOld, isFamiliar, isMachine, isPerson, learn, newPerson, see, whoOf, type Habits } from "./habits.js";
 import { isOwnWork } from "./instant.js";
 import { isRightsTest } from "./kill.js";
-import type { LiveRate, PricedResource } from "./live.js";
+import type { LiveRate } from "./live.js";
 import { usd } from "./numbers.js";
 import { currentAnomalies } from "./snapshot.js";
 import { firstBilledDays, getMonitor, putEntry, readBilled, readEntries, readEntry, readLive, saveState, type Monitor } from "./store.js";
@@ -198,9 +198,9 @@ async function meet(watching: Watching, records: TrailRecord[]): Promise<void> {
 }
 
 /** What an hour of the GPU machines that somebody starts costs. */
-async function priceGpus(watching: Watching, records: TrailRecord[], listed: PricedResource[]): Promise<Machines> {
+async function priceGpus(watching: Watching, records: TrailRecord[], { resources: listed, groups = [] }: LiveRate): Promise<Machines> {
   const priceOf = publicPrices(watching), started = records.flatMap((record) => { const start = gpuStart(record, listed); return start ? [{ event: record.event, start }] : []; });
-  return { listed, hourly: new Map(await Promise.all(started.map(async ({ event, start }) => [event.id, await priceOf(event.region, gpuMeter(start.type))] as const))) };
+  return { listed, groups, hourly: new Map(await Promise.all(started.map(async ({ event, start }) => [event.id, await priceOf(event.region, gpuMeter(start.type))] as const))) };
 }
 
 /** What the events are signs of. What they show is usual from then on. */
@@ -229,7 +229,7 @@ export async function judgeEvents(db: DatabaseSync, monitor: Monitor, records: T
   const check = checkOf(db, monitor, now), { id, state } = check, watch = readWatch(db, id), watching: Watching = { ...check, watch };
   if (history) { Object.assign(watch.positions, history.positions); watch.unread = history.unread; }
   const others = records.filter((record) => !isOwnWork(record, monitor.runs.instant?.name) && !isRightsTest(record));
-  const [machines] = await Promise.all([priceGpus(watching, others, readLive(db, id)!.resources), meet(watching, others)]);
+  const [machines] = await Promise.all([priceGpus(watching, others, readLive(db, id)!), meet(watching, others)]);
   const signs = judge(watching, others, machines);
   // The credentials may belong to another account by now, whose people have other habits.
   if (getMonitor(db, id)?.state.account?.id !== state.account!.id) return [];
@@ -248,7 +248,7 @@ const onlyListed = ({ settings }: Check, kind: string): boolean => kind === "mac
 
 /** A GPU machine that is new on the list while no other runs. Answers what is new or has changed. */
 export function watchList(db: DatabaseSync, monitor: Monitor, { live, changes }: Reading, now: number): Suspicion[] {
-  const check = checkOf(db, monitor, now), started = changes.filter(({ what, resource }) => what === "started" && gpuIn(resource.detail) !== null && onlyListed(check, resource.kind));
+  const check = checkOf(db, monitor, now), started = changes.filter(({ what, resource, group }) => what === "started" && !group && gpuIn(resource.detail) !== null && onlyListed(check, resource.kind));
   if (!started.length || gpuRanBefore(live.resources, started.map(({ resource }) => resource.id), now)) return [];
   const [{ resource: { id: subject, name, detail, region, service }, after }] = started;
   return keep(check, (known) => known.some((item) => item.kind === "gpu" && item.subject === subject && item.last > now - DAY_MS) ? [] : [{ id: `gpu|${subject}|${now}`, kind: "gpu", subject, severity: gpuSeverity(after),
@@ -282,7 +282,7 @@ function watchBill({ db, id, state, now }: Check): Suspicion[] {
   if (!state.billedAt || !state.billedBy.usage) return [];
   const last = settledThrough(state.billedAt), since = state.billedBy.usage, from = addDays(last, -30), known = readEntries<Suspicion>(db, id, "suspicion", { since: now - 45 * DAY_MS });
   return billSuspicions({ services: firstBilledDays(db, id, "usage"), regions: firstBilledDays(db, id, "region"), since, rows: readBilled(db, id, "usage", from, addDays(dayOf(now), 1)),
-    days: daysBetween(from < since ? since : from, addDays(last, 1)), anomalies: currentAnomalies(db, id, now), known, now });
+    days: daysBetween(from < since ? since : from, addDays(last, 1)), anomalies: currentAnomalies(db, id, now), groups: readLive(db, id)?.groups ?? [], known, now });
 }
 
 /** What is suspicious about the bill and in what a check asks AWS for; `regions` are those it has just read. Answers what is new or has changed. */

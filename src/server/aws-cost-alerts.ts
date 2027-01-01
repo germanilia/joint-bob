@@ -6,7 +6,7 @@ import type { Anomaly } from "../aws-costs/anomalies.js";
 import { isAbout, SERVICE_NAMES, serviceOf, type AlertRule, type AwsCostSettings, type Channels } from "../aws-costs/config.js";
 import type { CostDay } from "../aws-costs/costs.js";
 import { addDays, DAY_MS, dayOf, HOUR_MS } from "../aws-costs/days.js";
-import { without, type ResourceChange } from "../aws-costs/live.js";
+import { without, withoutScaling, type ResourceChange } from "../aws-costs/live.js";
 import { applyRules, type Alert, type RuleInput } from "../aws-costs/rules.js";
 import { currentAnomalies, ofAll, snapshot, type AccountSnapshot } from "../aws-costs/snapshot.js";
 import { monitorsOf, NO_LIMIT, putEntry, rateAt, readEntries, readLive, readSamples, type Board, type Monitor, type Sample } from "../aws-costs/store.js";
@@ -42,10 +42,10 @@ export function courseOf(db: DatabaseSync, monitors: Monitor[], from: number, un
   return { rates, changes: ofAll(monitors, (id) => changedSince(db, id, rates[0].at)).filter((change) => change.at <= until) };
 }
 
-/** The least of it from one time to another, and what was started or changed after that. What it was at the first of them was read before it. */
+/** The least of it from one time to another, and what was started or changed after that, both without what scales by itself. What it was at the first of them was read before it. */
 export function lowestIn({ rates, changes }: Course, since: number, until: number): ReturnType<RuleInput["lowestSince"]> {
-  const first = Math.max(0, rates.filter(({ at }) => at <= since).length - 1), rate = rates.slice(first).filter(({ at }) => at <= until).reduce((lowest, sample) => sample.hourly <= lowest.hourly ? sample : lowest);
-  return { rate, changes: changes.filter(({ at }) => at > rate.at && at <= until) };
+  const first = Math.max(0, rates.filter(({ at }) => at <= since).length - 1), rate = rates.slice(first).filter(({ at }) => at <= until).map(withoutScaling).reduce((lowest, sample) => sample.hourly <= lowest.hourly ? sample : lowest);
+  return { rate, changes: changes.filter(({ at, group }) => !group && at > rate.at && at <= until) };
 }
 
 /** From when on an account's days can be compared: all that its bill has, or the whole days since it is read. */
@@ -58,6 +58,7 @@ export function inputFor(db: DatabaseSync, { settings }: Board, monitors: Monito
     now, days, forecast, live: live!, answers, changes: of(account, changes), events: of(account, events), suspicions: of(account, suspicions),
     before: before.length ? sumDays(accounts.map((item) => item.monitor.id === account ? before : item.days)) : [],
     knownFrom: accounts.map((item) => comparableFrom(db, item)).sort().at(-1)!, lowestSince: (at) => lowestIn(courseOf(db, monitors, at, now), at, now),
+    problems: monitors.flatMap(({ id, state }) => of(id, Object.values(state.health?.rules ?? {}).flatMap(({ problems }) => problems))),
     // What goes on in the accounts that were not read now still does.
     anomalies: [...of(account, anomalies), ...ofAll(others, (id) => currentAnomalies(db, id, now).filter((item) => item.to === null))],
     names: settings.accounts.length > 1 ? Object.fromEntries(settings.accounts.map(({ id, name }) => [id, name])) : {},

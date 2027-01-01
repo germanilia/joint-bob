@@ -16,12 +16,14 @@ import { assumedSamples } from "./costs.js";
 import { adminKeyFrom, baseOf, credentialsFrom } from "./credentials.js";
 import { addDays, DAY_MS, dayOf, daysBetween, dayStart, firstOfMonth, HOUR_MS, monthOf, monthStart, settledThrough } from "./days.js";
 import { byRegion, COLLECTORS, enabledRegions, everythingIn, readInventory, type Inventory, type InventoryFailure, type Listing, type Meter, type RegionFailure, type Resource } from "./inventory.js";
+import { readHealth } from "./health.js";
 import { liveRate, priceResources, resourceChanges, type LiveRate, type PricedResource, type ResourceChange } from "./live.js";
 import { sum } from "./numbers.js";
 import { isMetered, organizationBehind, readOpenAiBill, readOpenAiUsage } from "./openai.js";
 import { openAiClient, type OpenAiClient } from "./openai-client.js";
 import { billedUsage, priceKey, publicPrice, type BilledUsage } from "./prices.js";
 import { matchesEvent } from "./rules.js";
+import { daysWithout, isScaled, readLimits, scalingGroups, type Limits } from "./scaling.js";
 import { knownDays } from "./snapshot.js";
 import { addCalculated, forgetHistory, getBoard, getMonitor, monitorsOf, NO_LIMIT, putEntry, readBilled, readEntries, readEntry, readLive, readPrice, readPrices, readSamples, replaceBilled, saveLive, savePrice, saveSample, saveState, severalAccounts, tidyHistory, type Monitor, type MonitorState, type Source } from "./store.js";
 import { CHANGES_MADE, costEvents, eventBehind, readTrail, type TrailEvent, type TrailRecord } from "./trail.js";
@@ -62,7 +64,7 @@ export async function part<T>({ state, now }: Check, source: Source, work: () =>
   }
 }
 
-const notRead = (failures: RegionFailure[]): string | null => failures.length ? `${failures.length === 1 ? "One region" : `${failures.length} regions`} could not be read. ${failures[0].region}: ${failures[0].error}` : null;
+export const notRead = (failures: RegionFailure[]): string | null => failures.length ? `${failures.length === 1 ? "One region" : `${failures.length} regions`} could not be read. ${failures[0].region}: ${failures[0].error}` : null;
 
 /** Reads a source region by region. One that is refused or does not answer is told about until it is read again, and the others count. */
 async function acrossRegions<T>({ state, now }: Check, source: "usage" | "activity", regions: string[], read: (region: string) => Promise<T[]>): Promise<T[]> {
@@ -287,6 +289,15 @@ function listProblem({ settings: { regions }, state }: Check, billed: BilledUsag
   ].join(" ") || null;
 }
 
+/** The limits of what scales by itself, where something does. */
+async function limitsNow({ aws, state, now }: Check, resources: PricedResource[], previous: LiveRate | null): Promise<Map<string, Limits>> {
+  const groups = [...resources.flatMap(({ region, group }) => group ? [{ region, kind: group.kind }] : []), ...previous?.groups ?? []];
+  if (!groups.length) { delete state.sources.scaling; return new Map(); }
+  const { limits, failures } = await readLimits(aws, groups);
+  state.sources.scaling = { at: now, error: notRead(byRegion(failures)) };
+  return limits;
+}
+
 /** Lists what runs, meters what is used, and puts a price on both. */
 async function readLiveRate(check: Check, previous: LiveRate | null): Promise<{ live: LiveRate; regions: string[] }> {
   const { settings, state, aws, now } = check, { own, elsewhere } = recentUsage(check);
@@ -297,7 +308,7 @@ async function readLiveRate(check: Check, previous: LiveRate | null): Promise<{ 
   const failures = byRegion([...(previous?.failures ?? []).filter((failure) => known.includes(failure.region) && !read.includes(failure.region)), ...inventory.failures]);
   state.sources.resources = { at: now, error: listProblem(check, own, known, failures) };
   const usage = await readUsage(check, { ...chosen, known }, previous), resources = [...await priceResources(inventory.resources, own, publicPrices(check)), ...unreadBefore(check, inventory, previous)];
-  return { live: liveRate({ at: now, resources, regions: known, failures, usage, billed: own, elsewhere }), regions: read };
+  return { live: liveRate({ at: now, ...scalingGroups(resources, previous, now, await limitsNow(check, resources, previous)), regions: known, failures, usage, billed: own, elsewhere }), regions: read };
 }
 
 /** What a list that cannot be read now had before. A bill still has it; without one it would seem to cost nothing. */
@@ -336,7 +347,7 @@ async function readLists(check: Check, lists: Listing[], previous: LiveRate): Pr
   const { settings, aws, now } = check, { own, elsewhere } = recentUsage(check);
   const inventory = await readInventory(aws, lists, settings.tag, previous.resources), isRead = ({ kind, region }: { kind: string; region: string }): boolean => lists.some((list) => list.region === region && list.collector.id === kind);
   const resources = [...previous.resources.filter((resource) => !isRead(resource)), ...await priceResources(inventory.resources, own, publicPrices(check)), ...unreadBefore(check, inventory, previous)];
-  return liveRate({ at: now, resources, regions: previous.regions, failures: byRegion([...previous.failures.filter((failure) => !isRead(failure)), ...inventory.failures]), usage: previous.usage, billed: own, elsewhere });
+  return liveRate({ at: now, ...scalingGroups(resources, previous, now), regions: previous.regions, failures: byRegion([...previous.failures.filter((failure) => !isRead(failure)), ...inventory.failures]), usage: previous.usage, billed: own, elsewhere });
 }
 
 /** The events to keep: what moves the bill, and what a person wants to be told about, whatever service it is in. */
@@ -345,14 +356,17 @@ export function wantedEvents({ id, settings }: Pick<Monitor, "id" | "settings">,
   return records.filter(({ event, error }) => costly.has(event) || !error && asked.some((condition) => matchesEvent(condition, event))).map(({ event }) => event);
 }
 
-/** Keeps the events that were not known yet, and answers them. */
-export function keepEvents(db: DatabaseSync, { id, settings }: Pick<Monitor, "id" | "settings">, events: TrailEvent[], resources: Array<Pick<Resource, "id" | "name">>): TrailEvent[] {
+/** Keeps the events that were not known yet, and answers them. `resources` are those that run, or did a moment ago. */
+export function keepEvents(db: DatabaseSync, { id, settings }: Pick<Monitor, "id" | "settings">, events: TrailEvent[], resources: Array<Pick<Resource, "id" | "name" | "group">>): TrailEvent[] {
   // With a tag, only what was done to the project's own resources is its business.
   const names = new Set(resources.flatMap((resource) => [resource.id, resource.name])), concerns = (event: TrailEvent): boolean => !settings.tag || event.resources.some((name) => names.has(name));
-  return events.filter((event) => {
-    if (readEntry(db, id, "event", event.id) || !concerns(event)) return false;
-    putEntry(db, id, "event", event.id, event.at, event);
-    return true;
+  // Whoever takes a machine away names only that, and not its group.
+  const groups = new Map(resources.flatMap((resource) => resource.group ? [[resource.id, resource.group.id]] : [])), groupOf = ({ name, group, resources: named }: TrailEvent): string | undefined => group ?? (name === "TerminateInstances" ? named.map((one) => groups.get(one)).find(Boolean) : undefined);
+  return events.flatMap((event) => {
+    if (readEntry(db, id, "event", event.id) || !concerns(event)) return [];
+    const group = groupOf(event), kept = group ? { ...event, group } : event;
+    putEntry(db, id, "event", event.id, event.at, kept);
+    return [kept];
   });
 }
 
@@ -411,8 +425,8 @@ function findAnomalies(check: Check, live: LiveRate, reported: Anomaly[], billed
   const current = liveAnomalies(live, readSamples(db, id, now - LIVE_WEEK_MS), byPeaks ? null : usualDays(check), known.filter((item) => item.source === "live" && item.to === null), changes, limits, byPeaks);
   const daily: Anomaly[] = [];
   if (billedNow) {
-    const days = knownDays(db, { id, settings, state }, now), read = (dimension: string) => readBilled(db, id, dimension, days[0].day, addDays(dayOf(now), 1));
-    daily.push(...continueDaily(known, [...dailyAnomalies({ days, rows: read("usage"), basis, changes, limits }), ...newRegions(read("region"), basis, days.filter((day) => day.state === "billed").map((day) => day.day), limits)], now));
+    const days = knownDays(db, { id, settings, state }, now), read = (dimension: string) => readBilled(db, id, dimension, days[0].day, addDays(dayOf(now), 1)), rows = read("usage"), groups = live.groups ?? [], scaled = rows.filter((row) => isScaled(row, groups));
+    daily.push(...continueDaily(known, [...dailyAnomalies({ days: daysWithout(days, scaled, basis), rows: rows.filter((row) => !isScaled(row, groups)), basis, changes, limits, scaling: scaled.map(({ name }) => name) }), ...newRegions(read("region"), basis, days.filter((day) => day.state === "billed").map((day) => day.day), limits)], now));
   }
   const before = new Map(known.map((item) => [item.id, JSON.stringify(item)])), all = mergeAnomalies(known, [...current, ...daily, ...reported]);
   for (const item of all) if (before.get(item.id) !== JSON.stringify(item)) putEntry(db, id, "anomaly", item.id, item.from, item);
@@ -471,7 +485,9 @@ export async function readAwsCosts(db: DatabaseSync, monitor: Monitor, billing: 
     await identify(check);
     if (billing) lookEverywhere(check);
     const billedNow = settings.bill.enabled && (billing || billingDue(check)), reported = billedNow ? await reader.bill(check) : [];
-    const previous = readLive(db, id), { live, regions } = await reader.rate(check, previous), reading = await keepReading(check, live, previous, regions, reported, billedNow && !check.state.sources.billing!.error);
+    const previous = readLive(db, id), { live, regions } = await reader.rate(check, previous);
+    if (!settings.service) await readHealth(check, live);
+    const reading = await keepReading(check, live, previous, regions, reported, billedNow && !check.state.sources.billing!.error);
     tidyHistory(db, monitor, now);
     check.state.check = { at: now, ms: Date.now() - now, error: null };
     delete check.state.failing;

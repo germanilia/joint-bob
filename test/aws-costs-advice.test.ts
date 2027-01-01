@@ -13,7 +13,7 @@ import type { Of } from "../src/aws-costs/together.js";
 import type { TrailEvent } from "../src/aws-costs/trail.js";
 
 const SHOP = "shop", NOW = Date.parse("2026-12-23T12:00:00Z"), OFFICE = "203.0.113.7", STRANGE = "185.220.101.4";
-const CHANGES_SOMETHING = /^(Lock|Change the|Undo|Put|Close|Stop|Delete|Do) /, WAITS = "Do it once I agree.";
+const CHANGES_SOMETHING = /^(Lock|Change the|Undo|Put|Close|Stop|Delete|Do|Fix|Give) /, WAITS = "Do it once I agree.";
 const KINDS = conditionSchema.options.map((option) => option.shape.kind.value);
 
 test("everything that is told of comes with what to do and at least one step, and no step changes something without a yes", () => {

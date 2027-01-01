@@ -70,7 +70,7 @@ export const alertSubject = ({ settings: { rules }, anomalies, suspicions, chang
   };
 };
 
-export const ruleSubject = (costs, rule) => ({ title: named("alert", rule.name), accounts: rule.accounts, tune: alertNamed(rule), about: () => ({ name: rule.name, raised: costs.alerts.filter(({ ruleId }) => ruleId === rule.id).slice(0, 10) }) });
+export const ruleSubject = (costs, rule) => ({ title: named("alert", rule.name), accounts: rule.accounts, tune: alertNamed(rule), about: () => ({ name: rule.name, watches: costs.monitors?.[rule.id], raised: costs.alerts.filter(({ ruleId }) => ruleId === rule.id).slice(0, 10) }) });
 export const rulesFacts = ({ settings: { rules } }) => rules.map(definition);
 /** The alert that tells about an item, when there is one. */
 const behind = ({ settings: { rules } }, { place }) => { const rule = rules.find(({ id }) => id === place.rule); return rule ? { alert_behind_it: definition(rule) } : {}; };

@@ -3,6 +3,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { isMonitor } from "../../public/app/aws-costs-monitors.js";
 import { ACCESS_POLICY, testAccess, type AccessResult } from "../aws-costs/access.js";
 import { alertSchema } from "../aws-costs/analysis.js";
 import { dismiss, dismissedItemSchema, putBack } from "../aws-costs/dismissed.js";
@@ -27,7 +28,7 @@ import { deliverCostMessage } from "./aws-cost-delivery.js";
 import { previewKill, useKill } from "./aws-cost-kill.js";
 import { AwsCostError } from "./aws-cost-link.js";
 import { deleteReport, makeAskedReport, readReport, reportInWork } from "./aws-cost-reports.js";
-import { tryAlert } from "./aws-cost-try.js";
+import { tryAlert, tryMonitor } from "./aws-cost-try.js";
 import { costActivity, costBoard, costBreakdown, costStatus, withoutKills } from "./aws-cost-view.js";
 import { setUpInstant } from "./aws-cost-watch.js";
 import { checkAwsCosts, checkForViewer, removeAwsCosts, saveAwsCosts } from "./aws-costs.js";
@@ -53,6 +54,8 @@ export const costCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("draft"), projectId, what: z.enum(["schedule", "rule"]), words, timezone: timezoneSchema, rule: alertSchema.optional(), issue: z.string().trim().min(1).max(2000).optional() }).strict(),
   /** `rule`: an alert that is there, as it would be after a change. */
   z.object({ action: z.literal("try-alert"), projectId, id, rule: alertSchema }).strict(),
+  /** `rule`: a monitor that is being set up, to see what it would watch and what is wrong there now. */
+  z.object({ action: z.literal("look"), projectId, rule: alertSchema.refine(isMonitor, "Only a monitor can look at something") }).strict(),
   /** `replaces`: when the settings these are based on were saved, null for a project without any. */
   z.object({ action: z.literal("save"), projectId, settings: awsCostSettingsSchema, replaces: z.number().int().nullable() }).strict(),
   z.object({ action: z.literal("remove"), projectId }).strict(),
@@ -200,6 +203,7 @@ async function onBoard(command: CostCommand, db: DatabaseSync, board: Board, pro
       return report;
     }
     case "try-alert": return tryAlert(db, board, command.id, command.rule);
+    case "look": return tryMonitor(db, board, command.rule);
     case "remove": return { ok: true, left: await removeAwsCosts(project.id) };
     case "set-up-instant": putInOrder(db, board, command.account); break;
     case "kill-preview": return previewKill(db, board, command.account);

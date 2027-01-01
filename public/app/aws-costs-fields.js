@@ -22,7 +22,8 @@ export const short = (one) => el("div", { className: "aws-short" }, one);
 export const MONEY = { min: 0.01, max: 1_000_000_000, step: "any" }, FROM_ZERO = { min: 0, max: 1_000_000, step: "any" };
 export const wholeTo = (max) => ({ min: 1, max, step: 1 });
 
-const nameOf = (control) => `“${control.closest(".atab-field").firstElementChild.textContent}”`;
+/** What a field is called; one that stands in a sentence has that sentence. */
+const nameOf = (control) => `“${control.getAttribute("aria-label") ?? control.closest(".atab-field").firstElementChild.textContent}”`;
 const spoken = (amount) => Number(amount).toLocaleString("en-US");
 
 /** The number in a field, or null when it is empty. */

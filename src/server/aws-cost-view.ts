@@ -2,6 +2,7 @@
 // person picked.
 import type { DatabaseSync } from "node:sqlite";
 import { COLOURED } from "../../public/app/aws-cost-charts.js";
+import { isMonitor } from "../../public/app/aws-costs-monitors.js";
 import type { Analysis, Answer } from "../aws-costs/analysis.js";
 import type { Anomaly } from "../aws-costs/anomalies.js";
 import { COST_EXPLORER_REQUEST_USD } from "../aws-costs/billing.js";
@@ -13,8 +14,9 @@ import { CLOUDWATCH_METRIC_USD } from "../aws-costs/metrics.js";
 import { sum } from "../aws-costs/numbers.js";
 import type { ReportInfo } from "../aws-costs/report.js";
 import { sift, tellsOf, type Alert, type Things } from "../aws-costs/rules.js";
-import { accountSnapshot, breakdownOf, currentAnomalies, joined, knownAccounts, ofAll, pickedAccounts, rankedNames, recentSuspicions, snapshot, type AccountSnapshot } from "../aws-costs/snapshot.js";
-import { monitorsOf, readEntries, readEntry, readSamples, type AccountEntryKind, type Board, type Monitor, type Sample } from "../aws-costs/store.js";
+import { asListed, gathered } from "../aws-costs/scaling.js";
+import { accountSnapshot, breakdownOf, currentAnomalies, deedsOf, joined, knownAccounts, ofAll, pickedAccounts, rankedNames, recentSuspicions, snapshot, type AccountSnapshot } from "../aws-costs/snapshot.js";
+import { monitorsOf, NO_LIMIT, readEntries, readEntry, readSamples, type AccountEntryKind, type Board, type Monitor, type Sample } from "../aws-costs/store.js";
 import type { Suspicion } from "../aws-costs/suspicions.js";
 import { of, sumSamples, type Of, type SharedRate } from "../aws-costs/together.js";
 import type { TrailEvent } from "../aws-costs/trail.js";
@@ -42,9 +44,9 @@ export function toldOf(db: DatabaseSync, { kind }: Condition, account: string, s
 
 /** Tells whether an alert was raised by a rule that would not raise it any more, as it is set up now. That is what nobody wants to be told of, so it is not listed either. */
 function isUnwanted(db: DatabaseSync, { rules }: AwsCostSettings): (alert: Alert) => boolean {
-  return ({ ruleId, account, subject }) => {
-    const rule = rules.find(({ id }) => id === ruleId);
-    return rule !== undefined && account !== undefined && (!isAbout(rule, account) || tellsOf(rule, { subject }, toldOf(db, rule.condition, account, subject)) === false);
+  return (alert) => {
+    const { ruleId, account, subject } = alert, rule = rules.find(({ id }) => id === ruleId);
+    return rule !== undefined && account !== undefined && (!isAbout(rule, account) || tellsOf(rule, alert, toldOf(db, rule.condition, account, subject)) === false);
   };
 }
 
@@ -63,9 +65,17 @@ export function waitingAlerts(db: DatabaseSync, { projectId, settings }: Board, 
 /** Accounts can have thousands of resources; the page lists those that cost most. */
 const RESOURCES_SHOWN = 200;
 
-function liveView({ at, hourly, services, resources, usage }: SharedRate) {
-  const ranked = [...resources].sort((left, right) => (right.hourly ?? 0) - (left.hourly ?? 0));
-  return { at, hourly, services, usage, resourceCount: resources.length, resources: ranked.slice(0, RESOURCES_SHOWN), idle: ranked.filter((resource) => resource.idle).slice(0, RESOURCES_SHOWN) };
+function liveView(live: SharedRate) {
+  const { at, hourly, services, usage } = live, ranked = asListed(live).sort((left, right) => (right.hourly ?? 0) - (left.hourly ?? 0));
+  return { at, hourly, services, usage, resourceCount: ranked.length, resources: ranked.slice(0, RESOURCES_SHOWN), idle: ranked.filter((resource) => resource.idle).slice(0, RESOURCES_SHOWN) };
+}
+
+/** What each monitor watches in some accounts and how much is wrong there, by its id; null for one that was not read yet. */
+function watchedBy({ rules }: AwsCostSettings, monitors: Monitor[]): Record<string, { count: number; names: string[]; problems: number } | null> {
+  return Object.fromEntries(rules.filter(isMonitor).map((rule) => {
+    const known = monitors.flatMap(({ id, state }) => isAbout(rule, id) ? state.health?.rules[rule.id] ?? [] : []), watched = known.flatMap((item) => Object.values(item.watched));
+    return [rule.id, known.length ? { count: sum(watched.map(({ count }) => count)), names: watched.flatMap(({ names }) => names), problems: known.flatMap(({ problems }) => problems.filter(({ told }) => told)).length } : null];
+  }));
 }
 
 /** The line of the cost an hour needs no more than one point for every few minutes. */
@@ -124,10 +134,10 @@ export function costBoard(db: DatabaseSync, board: Board, { accounts, period }: 
     runs, next: { analysis: nextAnalysis(board, runs.analysis?.at ?? now), reports: Object.fromEntries(settings.reports.map((plan) => [plan.id, nextReport(board, plan)])) },
     working: { check: picked.some(({ id }) => checkRunning(id)), ...costAiWork(projectId), report: reportInWork(projectId) },
     paid: { costExplorer: sum(views.map(({ paid }) => paid.costExplorer)), metrics: sum(views.map(({ paid }) => paid.metrics)), usd: sum(views.map(({ paid }) => paid.usd)) },
-    period, services: by("usage"), regions: by("region"), byAccount: by("account"), ranked: coloured(rankedNames(db, of(knownAccounts(monitors)), "usage"), rankedNames(db, known, "usage")),
+    monitors: watchedBy(settings, picked), period, services: by("usage"), regions: by("region"), byAccount: by("account"), ranked: coloured(rankedNames(db, of(knownAccounts(monitors)), "usage"), rankedNames(db, known, "usage")),
     forecast: known.forecast, live: known.live && liveView(known.live), samples: points(sumSamples(shown.map(({ id }) => readSamples(db, id, now - 7 * DAY_MS)))),
     anomalies: listed.anomalies, suspicions: shortened(listed.suspicions), /** What the alerts leave out, for whoever looks for it. */ suppressed: { ...suppressed, suspicions: shortened(suppressed.suspicions) },
-    changes: ofAll(picked, (id) => readEntries<ResourceChange>(db, id, "change", { since: now - 7 * DAY_MS, limit: 200 })).filter((item) => isShown("change", item)).sort((left, right) => right.at - left.at).slice(0, 20),
+    changes: gathered(ofAll(picked, (id) => readEntries<ResourceChange>(db, id, "change", { since: now - 7 * DAY_MS, limit: NO_LIMIT }))).filter((item) => isShown("change", item)).sort((left, right) => right.at - left.at).slice(0, 20),
     alerts: readEntries<Alert>(db, projectId, "alert", { limit: ALERTS_SHOWN }).filter(inPicked).filter((alert) => isShown("alert", alert, alert.sentAt) && !isOut(alert)).map((alert) => may.write ? alert : { ...alert, deliveries: [] }), analyses: readEntries<Analysis | Answer>(db, projectId, "analysis", { limit: 30 }).flatMap((item) => shownOf(item, isShown) ?? []), dismissedNotices: dismissedNotices(db, projectId), reports: readEntries<ReportInfo>(db, projectId, "report"),
   };
 }
@@ -143,12 +153,12 @@ export function costBreakdown(db: DatabaseSync, board: Board, { accounts, period
 const ACTIVITY_PAGE = 50;
 export type ActivityItem = { type: "change"; at: number; change: Of<ResourceChange> } | { type: "event"; at: number; event: Of<TrailEvent> };
 
-/** What started, stopped and was changed, the newest first, one page at a time. */
+/** What started, stopped and was changed, the newest first, one page at a time. What scales by itself is one entry a day. */
 export function costActivity(db: DatabaseSync, board: Board, accounts: string[], only: "change" | "event" | null, page: number): { items: ActivityItem[]; more: boolean } {
   const limit = (page + 1) * ACTIVITY_PAGE + 1, picked = pickedAccounts(monitorsOf(db, board), accounts);
   const items: ActivityItem[] = [
-    ...(only === "event" ? [] : ofAll(picked, (id) => readEntries<ResourceChange>(db, id, "change", { limit })).map((change) => ({ type: "change" as const, at: change.at, change }))),
-    ...(only === "change" ? [] : ofAll(picked, (id) => readEntries<TrailEvent>(db, id, "event", { limit })).map((event) => ({ type: "event" as const, at: event.at, event }))),
+    ...(only === "event" ? [] : gathered(ofAll(picked, (id) => readEntries<ResourceChange>(db, id, "change", { limit: NO_LIMIT }))).map((change) => ({ type: "change" as const, at: change.at, change }))),
+    ...(only === "change" ? [] : ofAll(picked, (id) => deedsOf(db, id, limit)).map((event) => ({ type: "event" as const, at: event.at, event }))),
   ];
   const ranked = items.sort((left, right) => right.at - left.at);
   return { items: ranked.slice(page * ACTIVITY_PAGE, limit - 1), more: ranked.length >= limit };

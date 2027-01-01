@@ -18,7 +18,9 @@ export interface FakeAccount extends FakeUsers {
   role: { name: string; accessKeyId: string; token: string } | null;
   regions: string[];
   accountNames: Record<string, string>;
-  instances: Array<{ region: string; id: string; type: string; name?: string; state?: string; spot?: boolean; launched?: string; cpus?: number }>;
+  instances: Array<{ region: string; id: string; type: string; name?: string; state?: string; spot?: boolean; launched?: string; cpus?: number; tags?: Record<string, string> }>;
+  /** The Auto Scaling groups. A machine is in one by its tag; what a group wants is what it has, unless it says otherwise. `refusal`: why AWS starts no machine for it. */
+  groups: Array<{ region: string; name: string; min: number; max: number; desired?: number; tags?: Record<string, string>; refusal?: string }>;
   volumes: Array<{ region: string; id: string; type: string; size: number; name?: string; instance?: string; iops?: number; throughput?: number }>;
   addresses: Array<{ region: string; ip: string; instance?: string; allocation?: string }>;
   natGateways: Array<{ region: string; id: string; name?: string }>;
@@ -26,8 +28,12 @@ export interface FakeAccount extends FakeUsers {
   searchDomains: Array<{ region: string; name: string; type: string; count: number; warm?: { type: string; count: number } }>;
   endpoints: Array<{ region: string; name: string; type: string; count: number; status?: string }>;
   loadBalancers: Array<{ region: string; name: string; type: string }>;
-  kubernetes: Array<{ region: string; name: string; version: string }>;
-  fargate: Array<{ region: string; cluster: string; service: string; tasks: number; /** How many of them are on spot capacity. */ spot?: number; cpu: number; memory: number }>;
+  /** The clusters of EKS with the groups of their nodes, and what AWS says is wrong with each. */
+  kubernetes: Array<{ region: string; name: string; version: string; support?: "STANDARD" | "EXTENDED"; issues?: string[]; nodes?: Array<{ name: string; status?: string; issues?: string[] }> }>;
+  /** What AWS supports of Kubernetes, and until which day at no extra price. */
+  kubernetesVersions: Array<{ version: string; status: string; standardUntil: string; extendedUntil: string }>;
+  /** `wants`: how many tasks a service should have, when that is not what it has; `events`: what ECS says about it, the newest first; `failure`: why its deployment failed. */
+  fargate: Array<{ region: string; cluster: string; service: string; tasks: number; /** How many of them are on spot capacity. */ spot?: number; cpu: number; memory: number; /** Between how many it scales by itself. */ scales?: { min: number; max: number }; wants?: number; events?: string[]; failure?: string }>;
   lightsail: Array<{ region: string; name: string; bundle: string; memory: number; state?: string; created?: string }>;
   /** How many vCPUs were in use in an hour, as AWS counts them for a quota ("EC2 G/OnDemand"). */
   cpusInUse(region: string, quota: string, hour: number): number;
@@ -40,8 +46,8 @@ export interface FakeAccount extends FakeUsers {
   metrics(metric: string, region: string, hour: number): number;
   /** How many resources a search for a metric finds; they share what it counts. */
   series: number;
-  /** How much each database is used in an hour, such as the "AWS/RDS|DatabaseConnections" of orders. */
-  databaseUse: Array<{ region: string; name: string; metric: string; at(hour: number): number }>;
+  /** What a metric that is looked at by itself has from a time on, such as the "AWS/RDS|DatabaseConnections" of orders; nothing where it has no value. Of several dimensions the values are joined with "|". */
+  databaseUse: Array<{ region: string; name: string; metric: string; at(time: number): number | undefined }>;
   /** What GuardDuty found, by the regions it is switched on in. */
   guardDuty: Record<string, Array<{ id: string; updatedAt: string }>>;
   /** Public prices, by usage type as billed. */
@@ -57,8 +63,8 @@ export interface FakeAccount extends FakeUsers {
 }
 
 export const emptyAccount = (): FakeAccount => ({
-  id: "111122223333", arn: "arn:aws:iam::111122223333:user/costs", keys: { AKIATEST: {} }, role: null, regions: ["us-east-1", "eu-central-1"], accountNames: {}, instances: [], volumes: [], addresses: [], natGateways: [], databases: [], searchDomains: [], endpoints: [],
-  loadBalancers: [], kubernetes: [], fargate: [], lightsail: [], cpusInUse: () => 0, bill: () => [], forecast: null, anomalies: [], events: [], metrics: () => 0, series: 1, databaseUse: [], guardDuty: {}, prices: {}, tagged: [], roles: [], models: { "anthropic.claude-sonnet-5-6": 1 }, tokenPrices: [], users: [], looseDevices: [], lateLists: 0,
+  id: "111122223333", arn: "arn:aws:iam::111122223333:user/costs", keys: { AKIATEST: {} }, role: null, regions: ["us-east-1", "eu-central-1"], accountNames: {}, instances: [], groups: [], volumes: [], addresses: [], natGateways: [], databases: [], searchDomains: [], endpoints: [],
+  loadBalancers: [], kubernetes: [], kubernetesVersions: [], fargate: [], lightsail: [], cpusInUse: () => 0, bill: () => [], forecast: null, anomalies: [], events: [], metrics: () => 0, series: 1, databaseUse: [], guardDuty: {}, prices: {}, tagged: [], roles: [], models: { "anthropic.claude-sonnet-5-6": 1 }, tokenPrices: [], users: [], looseDevices: [], lateLists: 0,
 });
 
 export interface FakeRequest { service: string; region: string; action: string; key: string; body: any }
@@ -82,7 +88,9 @@ const escape = (value: unknown): string => String(value).replace(/&/g, "&amp;").
 const tag = (name: string, value: unknown): Xml => value === undefined ? "" : `<${name}>${escape(value)}</${name}>`;
 const box = (name: string, ...content: Xml[]): Xml => `<${name}>${content.join("")}</${name}>`;
 const items = (name: string, list: Xml[], entry = "item"): Xml => box(name, ...list.map((item) => box(entry, item)));
-const named = (name: string | undefined): Xml => name ? items("tagSet", [tag("key", "Name") + tag("value", name)]) : "";
+const tagged = (tags: Record<string, string>): Xml => Object.keys(tags).length ? items("tagSet", Object.entries(tags).map(([key, value]) => tag("key", key) + tag("value", value))) : "";
+const named = (name: string | undefined, tags: Record<string, string> = {}): Xml => tagged({ ...(name ? { Name: name } : {}), ...tags });
+export const GROUP_TAG = "aws:autoscaling:groupName";
 
 /** What the services that answer in XML say, by "service:Action". */
 const XML = new Map(Object.entries<(account: FakeAccount, region: string, form: URLSearchParams) => Xml>({
@@ -90,7 +98,7 @@ const XML = new Map(Object.entries<(account: FakeAccount, region: string, form: 
   "ec2:DescribeRegions": ({ regions }) => items("regionInfo", regions.map((region) => tag("regionName", region))),
   "ec2:DescribeInstances": ({ instances }, region) => items("reservationSet", instances.filter((item) => item.region === region).map((item) => items("instancesSet", [
     tag("instanceId", item.id) + tag("instanceType", item.type) + box("instanceState", tag("name", item.state ?? "running")) + tag("launchTime", item.launched ?? "2026-01-01T00:00:00Z") + box("placement", tag("tenancy", "default"))
-      + tag("platformDetails", "Linux/UNIX") + tag("usageOperation", "RunInstances") + (item.spot ? tag("instanceLifecycle", "spot") : "") + box("cpuOptions", tag("coreCount", (item.cpus ?? 2) / 2), tag("threadsPerCore", 2)) + named(item.name)]))),
+      + tag("platformDetails", "Linux/UNIX") + tag("usageOperation", "RunInstances") + (item.spot ? tag("instanceLifecycle", "spot") : "") + box("cpuOptions", tag("coreCount", (item.cpus ?? 2) / 2), tag("threadsPerCore", 2)) + named(item.name, item.tags)]))),
   "ec2:DescribeVolumes": ({ volumes }, region) => items("volumeSet", volumes.filter((item) => item.region === region).map((item) =>
     tag("volumeId", item.id) + tag("size", item.size) + tag("volumeType", item.type) + tag("status", item.instance ? "in-use" : "available") + tag("iops", item.iops ?? 3000) + tag("throughput", item.throughput ?? 125) + tag("createTime", "2026-01-01T00:00:00Z")
       + items("attachmentSet", item.instance ? [tag("instanceId", item.instance)] : []) + named(item.name))),
@@ -105,6 +113,11 @@ const XML = new Map(Object.entries<(account: FakeAccount, region: string, form: 
   "rds:DescribeDBInstances": ({ databases }, region) => box("DescribeDBInstancesResult", items("DBInstances", databases.filter((item) => item.region === region).map((item) =>
     tag("DBInstanceIdentifier", item.name) + tag("DBInstanceClass", item.type) + tag("Engine", item.engine) + tag("DBInstanceStatus", item.status ?? "available") + tag("MultiAZ", item.twoZones ?? false) + tag("StorageType", item.storageType ?? "gp3") + tag("DBClusterIdentifier", item.cluster) + tag("AllocatedStorage", item.storage)
       + tag("InstanceCreateTime", "2026-01-01T00:00:00Z")), "DBInstance")),
+  "autoscaling:DescribeAutoScalingGroups": ({ groups, instances }, region) => box("DescribeAutoScalingGroupsResult", items("AutoScalingGroups", groups.filter((item) => item.region === region).map(({ name, min, max, desired, tags = {} }) => {
+    const machines = instances.filter((item) => item.region === region && item.tags?.[GROUP_TAG] === name);
+    return tag("AutoScalingGroupName", name) + tag("MinSize", min) + tag("MaxSize", max) + tag("DesiredCapacity", desired ?? machines.length) + items("Instances", machines.map(({ id, state = "running" }) => tag("InstanceId", id) + tag("LifecycleState", state === "running" ? "InService" : "Pending") + tag("HealthStatus", "Healthy")), "member") + items("Tags", Object.entries(tags).map(([key, value]) => tag("Key", key) + tag("Value", value)), "member");
+  }), "member")),
+  "autoscaling:DescribeScalingActivities": ({ groups }, region, form) => box("DescribeScalingActivitiesResult", items("Activities", groups.filter((item) => item.region === region && item.name === form.get("AutoScalingGroupName")).flatMap(({ refusal }) => refusal ? [tag("StatusCode", "Failed") + tag("StatusMessage", refusal)] : [tag("StatusCode", "Successful")]), "member")),
   "elasticache:DescribeCacheClusters": () => box("DescribeCacheClustersResult", items("CacheClusters", [])),
   "redshift:DescribeClusters": () => box("DescribeClustersResult", items("Clusters", [])),
 }));
@@ -153,7 +166,7 @@ function metricData(account: FakeAccount, region: string, { StartTime, EndTime, 
       const { Service, Class } = Object.fromEntries(query.MetricStat.Metric.Dimensions.map(({ Name, Value }: { Name: string; Value: string }) => [Name, Value])), Timestamps = Array.from({ length: Math.ceil((EndTime - StartTime) / 3600) }, (_, index) => StartTime + index * 3600);
       return { Id: query.Id, Timestamps, Values: Timestamps.map((at) => account.cpusInUse(region, `${Service} ${Class}`, at * 1000)) };
     }
-    const [, namespace, name, seconds] = query.Expression ? /\{([^,]+),[^}]*\} MetricName="([\w-]+)"', '\w+', (\d+)\)/.exec(query.Expression)! : [, query.MetricStat.Metric.Namespace, query.MetricStat.Metric.MetricName, query.MetricStat.Period];
+    const [, namespace, name, seconds] = query.Expression ? /\{"?([^,"}]+)"?[^}]*\} MetricName="([^"]+)"', '\w+', (\d+)\)/.exec(query.Expression)! : [, query.MetricStat.Metric.Namespace, query.MetricStat.Metric.MetricName, query.MetricStat.Period];
     const period = Number(seconds), step = Math.min(period, 3600), values: number[] = [];
     for (let from = StartTime; from < EndTime; from += period) {
       let used = 0;
@@ -166,7 +179,11 @@ function metricData(account: FakeAccount, region: string, { StartTime, EndTime, 
       const used = Timestamps.flatMap((at, index) => values[index] > 0 ? [{ at, tokens: values[index] }] : []);
       return used.length ? Object.entries(account.models).map(([Label, part]) => ({ Id: query.Id, Label, Timestamps: used.map(({ at }) => at), Values: used.map(({ tokens }) => tokens * part) })) : [];
     }
-    if (query.Label) return account.databaseUse.filter((item) => item.region === region && item.metric === `${namespace}|${name}`).map((item) => series(item.name, Timestamps.map((at) => item.at(at * 1000))));
+    // One that is asked for by its dimensions is answered in any case, and those that are searched for only when they are there.
+    if (query.Label) {
+      const found = account.databaseUse.filter((item) => item.region === region && item.metric === `${namespace}|${name}` && (query.Expression || item.name === query.Label)), points = ({ at }: FakeAccount["databaseUse"][number]) => Timestamps.map((time) => ({ time, value: at(time * 1000) })).filter(({ value }) => value !== undefined);
+      return found.length || query.Expression ? found.map((item) => ({ Id: query.Id, Label: item.name, Timestamps: points(item).map(({ time }) => time), Values: points(item).map(({ value }) => value) })) : [{ Id: query.Id, Label: query.Label, Timestamps: [], Values: [] }];
+    }
     return Array.from({ length: query.Expression ? account.series : 1 }, () => series(undefined, values.map((value) => query.Expression ? value / account.series : value)));
   }) };
 }
@@ -204,8 +221,14 @@ const JSONS = new Map(Object.entries<(account: FakeAccount, region: string, body
     return { PriceList: usd === undefined ? [] : [product({ usagetype: asked.usagetype }, usd, "Hrs")] };
   },
   "tagging:GetResources": ({ tagged }, region) => ({ PaginationToken: "", ResourceTagMappingList: tagged.filter((arn) => arn.split(":")[3] === region).map((ResourceARN) => ({ ResourceARN })) }),
+  "application-autoscaling:DescribeScalableTargets": ({ fargate }, region) => ({ ScalableTargets: fargate.flatMap((item) => item.region === region && item.scales ? [{ ResourceId: `service/${item.cluster}/${item.service}`, MinCapacity: item.scales.min, MaxCapacity: item.scales.max }] : []) }),
   "ecs:ListClusters": ({ fargate }, region) => ({ clusterArns: [...new Set(fargate.filter((item) => item.region === region).map((item) => `arn:aws:ecs:${region}:111122223333:cluster/${item.cluster}`))] }),
   "ecs:ListTasks": ({ fargate }, region, { cluster }) => ({ taskArns: fargate.filter((item) => item.region === region && cluster.endsWith(`/${item.cluster}`)).flatMap((item) => Array.from({ length: item.tasks }, (_, index) => `${item.service}#${index}`)) }),
+  "ecs:ListServices": ({ fargate }, region, { cluster }) => ({ serviceArns: fargate.filter((item) => item.region === region && cluster.endsWith(`/${item.cluster}`)).map((item) => `arn:aws:ecs:${region}:111122223333:service/${item.cluster}/${item.service}`) }),
+  "ecs:DescribeServices": ({ fargate }, _region, { cluster, services }) => ({ services: services.map((serviceArn: string) => {
+    const { service, tasks, wants = tasks, events = [], failure } = fargate.find((item) => serviceArn.endsWith(`/${item.cluster}/${item.service}`))!;
+    return { serviceArn, serviceName: service, clusterArn: cluster, status: "ACTIVE", desiredCount: wants, runningCount: tasks, events: events.map((message) => ({ message })), deployments: [{ status: "PRIMARY", rolloutState: failure ? "FAILED" : "COMPLETED", rolloutStateReason: failure }] };
+  }) }),
   "ecs:DescribeTasks": ({ fargate }, _region, { tasks }) => ({ tasks: tasks.map((taskArn: string) => {
     const [service, index] = taskArn.split("#"), item = fargate.find((entry) => entry.service === service)!;
     return { taskArn, capacityProviderName: Number(index) < (item.spot ?? 0) ? "FARGATE_SPOT" : "FARGATE", group: `service:${item.service}`, cpu: String(item.cpu * 1024), memory: String(item.memory * 1024), startedAt: 1_767_225_600 };
@@ -230,8 +253,14 @@ function rest(account: FakeAccount, service: string, region: string, path: strin
     const domains = account.searchDomains.filter((item) => item.region === region);
     return path.endsWith("/domain") ? { DomainNames: domains.map((item) => ({ DomainName: item.name })) } : { DomainStatusList: domains.map(({ name, type, count, warm }) => ({ DomainName: name, ClusterConfig: { InstanceType: type, InstanceCount: count, WarmEnabled: Boolean(warm), WarmType: warm?.type, WarmCount: warm?.count } })) };
   }
-  const names = account.kubernetes.filter((item) => item.region === region), name = path.split("/")[2];
-  return name ? { cluster: { name, version: names.find((item) => item.name === name)!.version, createdAt: 1_767_225_600 } } : { clusters: names.map((item) => item.name) };
+  if (path.startsWith("/cluster-versions")) return { clusterVersions: account.kubernetesVersions.map(({ version, status, standardUntil, extendedUntil }) => ({ clusterVersion: version, versionStatus: status, endOfStandardSupportDate: Date.parse(standardUntil) / 1000, endOfExtendedSupportDate: Date.parse(extendedUntil) / 1000 })) };
+  const [, , name, list, group] = path.split("/"), clusters = account.kubernetes.filter((item) => item.region === region), health = (issues: string[] = []) => ({ issues: issues.map((message) => ({ code: "Other", message })) });
+  if (!name) return { clusters: clusters.map((item) => item.name) };
+  const { version, support = "EXTENDED", issues, nodes = [] } = clusters.find((item) => item.name === name)!;
+  if (!list) return { cluster: { name, version, status: "ACTIVE", createdAt: 1_767_225_600, upgradePolicy: { supportType: support }, health: health(issues) } };
+  if (!group) return { nodegroups: nodes.map((item) => item.name) };
+  const { status = "ACTIVE", issues: its } = nodes.find((item) => item.name === group)!;
+  return { nodegroup: { nodegroupName: group, status, health: health(its) } };
 }
 
 function metadata(account: FakeAccount, request: IncomingMessage, response: ServerResponse): void {

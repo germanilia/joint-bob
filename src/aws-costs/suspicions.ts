@@ -11,6 +11,7 @@ import { asksSecret, byAws, byHand, byNobody, isFamiliar, isPerson, learn, onIns
 import type { PricedResource } from "./live.js";
 import { usd } from "./numbers.js";
 import { HOURS_PER_MONTH } from "./prices.js";
+import type { ScalingGroup } from "./scaling.js";
 import { CHANGES, NAMELESS, type TrailEvent, type TrailRecord } from "./trail.js";
 
 export interface Suspicion {
@@ -84,16 +85,17 @@ function secretSigns({ record, who, person, habits }: Scene): Sign[] {
   });
 }
 
-/** What is known about the machines of the account: those that are listed, and what one of those that an event starts costs an hour, by the event. */
-export interface Machines { listed: PricedResource[]; hourly: Map<string, number | null> }
+/** What is known about the machines of the account: those that are listed, the groups that add and remove them, and what one of those that an event starts costs an hour, by the event. */
+export interface Machines { listed: PricedResource[]; groups: ScalingGroup[]; hourly: Map<string, number | null> }
 /** How long a machine that was started may not be on the list yet. */
 const LISTED_MS = 2 * 60_000;
 
-/** Somebody starts a GPU machine, or tried to, while none runs. AWS does it too, for a group of machines that grows. */
-function gpuSigns(record: TrailRecord, who: string, recent: Sign[], { listed, hourly }: Machines): Sign[] {
+/** Somebody starts a GPU machine, or tried to, while none runs. AWS does it too, for a group of machines that grows; that is only worth a word while the group is new, or when it goes beyond its limits. */
+function gpuSigns(record: TrailRecord, who: string, recent: Sign[], { listed, groups, hourly }: Machines): Sign[] {
   const { event, error } = record, start = gpuStart(record, listed);
   if (!start || gpuRanBefore(listed, start.ids, event.at) || recent.some((other) => other.kind === "gpu" && !other.detail.includes("refused") && other.event.at < event.at && other.event.at > event.at - LISTED_MS)) return [];
   const { type, count, ids } = start, one = hourly.get(event.id) ?? null, all = one === null ? null : one * count, what = count === 1 ? `a GPU machine, ${type}` : `${count} GPU machines, ${type}`;
+  if (!isPerson(record) && groups.some((group) => group.id === event.group && group.region === event.region && group.hourly + (all ?? 0) <= group.usual)) return [];
   const title = error ? `${who} tried to start ${what}` : `${who} started ${what}${all === null ? "" : `: ${usd(all)} an hour`}`;
   return [{ kind: "gpu", subject: who, each: byHand(record), levels: alone(error ? "medium" : gpuSeverity(all), title, byHand(record) ? ids[0] ?? event.id : who), detail: `${event.source}: ${event.name} ${type}${error ? ` (refused: ${error})` : ""}`, event,
     text: error ? `AWS refused it: ${error}. No GPU machine runs in this account.` : `No other GPU machine runs in this account.${all === null ? "" : ` That is ${usd(all * HOURS_PER_MONTH)} a month if it keeps running.`}` }];

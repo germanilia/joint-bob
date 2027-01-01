@@ -3,6 +3,7 @@ import { NO_RESPONSE } from "./api.js";
 import { dollars } from "./aws-cost-charts.js";
 import { SUSPICIONS } from "./aws-costs-advice.js";
 import { eventWords } from "./aws-costs-events.js";
+import { checkWords, manyOf, metricWords } from "./aws-costs-monitors.js";
 import { makeButton } from "./relay-ui.js";
 
 /** An element with its properties and children. `testid` and `attrs` become attributes; an absent child is left out. */
@@ -26,7 +27,9 @@ export const periodName = (period) => PERIODS.find(([value]) => value === period
 
 const KINDS = {
   instance: "EC2 instance", volume: "EBS volume", address: "Public IPv4 address", "nat-gateway": "NAT gateway", "vpc-endpoint": "VPC endpoint", "load-balancer": "Load balancer", database: "Database",
-  cache: "ElastiCache cluster", search: "OpenSearch domain", warehouse: "Redshift cluster", kubernetes: "EKS cluster", fargate: "Fargate service", "machine-learning": "SageMaker",
+  cache: "ElastiCache cluster", search: "OpenSearch domain", warehouse: "Redshift cluster", kubernetes: "EKS cluster", "kubernetes-support": "EKS extended support", fargate: "Fargate service", "machine-learning": "SageMaker",
+  // What adds and removes its machines by itself is listed as one.
+  machines: "Auto Scaling group", nodes: "EKS node group", pool: "Kubernetes node pool",
 };
 /** What the accounts of the board that is shown are called. */
 let called = new Map();
@@ -45,8 +48,8 @@ export const serviceOf = ({ service }) => service ?? "aws";
 export const whichAccount = (account) => serviceOf(account) === "openai" ? ["OpenAI", account.title].filter(Boolean).join(", ") : account.awsId;
 
 const SOURCE_NAMES = {
-  billing: "The bill (Cost Explorer)", forecast: "AWS's forecast", detector: "AWS Cost Anomaly Detection", resources: "Running resources", prices: "Public prices", usage: "Usage (CloudWatch)", activity: "Activity (CloudTrail)",
-  security: "What people and programs do (CloudTrail)", databases: "Use of the databases (CloudWatch)", guardduty: "GuardDuty",
+  billing: "The bill (Cost Explorer)", forecast: "AWS's forecast", detector: "AWS Cost Anomaly Detection", resources: "Running resources", scaling: "What may scale by itself (Auto Scaling)", prices: "Public prices", usage: "Usage (CloudWatch)", activity: "Activity (CloudTrail)",
+  security: "What people and programs do (CloudTrail)", databases: "Use of the databases (CloudWatch)", guardduty: "GuardDuty", health: "What the monitors look for (AWS's lists and CloudWatch)",
 };
 const OPENAI_SOURCES = { billing: "The bill", usage: "What the models are used for right now", prices: "Prices on the bill", activity: "The audit log", security: "The API keys" };
 /** What a part of what is read is called. */
@@ -69,6 +72,7 @@ export function changeWords(usd, previous) {
 /** Amounts that are not exact to the cent, such as a forecast. */
 export const roughly = (usd) => usd < 100 ? dollars(usd) : dollars(Math.round(usd)).replace(/\.00$/, "");
 
+export const capital = (words) => words && words[0].toUpperCase() + words.slice(1);
 export const count = (number, one, many = `${one}s`) => `${number} ${number === 1 ? one : many}`;
 
 // ---- times ----
@@ -139,9 +143,11 @@ export function scheduleWords(schedule) {
 const EVENTS_NAMED = 6;
 const eventsNamed = (names) => [...names.slice(0, EVENTS_NAMED).map(eventWords), ...(names.length > EVENTS_NAMED ? [`${names.length - EVENTS_NAMED} more`] : [])].join("; ");
 
+const listed = (words) => new Intl.ListFormat("en").format(words);
+
 /** What an alert waits for, as a sentence. */
 export function conditionWords(condition) {
-  const of = condition.service ? ` for ${condition.service}` : "", not = condition.except ? `, but not for ${new Intl.ListFormat("en").format(condition.except)}` : "";
+  const of = condition.service ? ` for ${condition.service}` : "", not = condition.except ? `, but not for ${listed(condition.except)}` : "", named = condition.names?.length ? ` named ${listed(condition.names)}` : "";
   switch (condition.kind) {
     case "spend": return `Spending${of} ${{ day: "today", week: "this week", month: "this month" }[condition.period]} reaches ${dollars(condition.usd)}`;
     case "forecast": return `The month is heading for ${condition.usd === null ? `${condition.percentOfBudget}% of the budget` : dollars(condition.usd)} or more`;
@@ -152,6 +158,8 @@ export function conditionWords(condition) {
     case "suspicion": return `${{ low: "Anything suspicious", medium: "Something suspicious that is worth a look", high: "Something suspicious that is serious" }[condition.severity]}${condition.kinds.length ? `, of these kinds: ${condition.kinds.map((kind) => SUSPICIONS[kind]).join(", ")}` : ""}${not}`;
     case "resource": return `Something new runs${condition.text ? ` that matches “${condition.text}”` : ""}${condition.minUsdPerHour ? `, for ${dollars(condition.minUsdPerHour)} an hour or more` : ""}${not}`;
     case "event": return `One of these is done${condition.actor ? ` by ${condition.actor}` : ""}${not}: ${eventsNamed(condition.names)}`;
+    case "health": return `Something is wrong with ${manyOf(condition.type)}${named}${not}: ${Object.entries(condition.checks).map(([id, chosen]) => checkWords(condition.type, id, chosen)).join("; ")}`;
+    case "metric": return `${capital(metricWords(condition))}${named && `, for those${named}`}${not}`;
     case "question": return `The AI answers yes to: “${condition.text}”`;
   }
 }
@@ -165,9 +173,9 @@ export const ruleLines = ({ condition, accounts = [], channels, repeatHours }) =
 export const ruleWords = (rule) => [...ruleLines(rule), ...(rule.enabled === false ? ["It is switched off."] : [])].join(" ");
 
 /** The same words as the alerts (src/aws-costs/rules.ts describeAnomaly). */
-export function anomalyWords({ service, region, per, first, actual, expected }) {
-  const what = service || region, each = per === "hour" ? "an hour" : "a day";
-  return first ? `${what} is new: ${dollars(actual)} ${each}` : `${what} costs ${dollars(actual)} ${each} instead of about ${dollars(expected)}`;
+export function anomalyWords({ service, region, per, first, actual, expected, scaled }) {
+  const what = service || region, each = per === "hour" ? "an hour" : "a day", besides = scaled ? ", besides what scales by itself" : "";
+  return `${first ? `${what} is new: ${dollars(actual)} ${each}` : `${what} costs ${dollars(actual)} ${each} instead of about ${dollars(expected)}`}${besides}`;
 }
 
 // ---- lists ----

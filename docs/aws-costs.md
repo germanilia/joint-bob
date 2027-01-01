@@ -1,6 +1,6 @@
 # Control panel: costs and security of the accounts
 
-A project can follow what it costs in AWS and at OpenAI, in one account or in several: what runs, what it costs right now, where the month is heading, what is unusual, and who changed what. It also tells you what looks suspicious, within seconds: a new user, role or key, the first GPU machine, a service nobody used before, an unknown IP address, secrets or a database used in an unusual way. Code reads all of it and calculates the costs, and an AI explains them. Alerts and reports go to the channels Joint Bob already has. Each account can have a kill switch for an emergency.
+A project can follow what it costs in AWS and at OpenAI, in one account or in several: what runs, what it costs right now, where the month is heading, what is unusual, and who changed what. It also tells you what looks suspicious, within seconds: a new user, role or key, the first GPU machine, a service nobody used before, an unknown IP address, secrets or a database used in an unusual way. It watches the resources you choose as well, such as EKS clusters, queues or databases, and tells you when one of them has a problem. Machines that come and go because something [scales by itself](#what-scales-by-itself) are no news. Code reads all of it and calculates the costs, and an AI explains them. Alerts and reports go to the channels Joint Bob already has. Each account can have a kill switch for an emergency.
 
 Most of this page is about AWS accounts. What is different for OpenAI is under [OpenAI](#openai).
 
@@ -21,6 +21,7 @@ AWS does not bill in real time: what somebody starts now is in Cost Explorer som
 | Who did what | CloudTrail's event history, or Amazon EventBridge | Twice a minute, or at once |
 | Jumps and unusual spending | The cost right now against some minutes ago, and against the last week | With every scan |
 | What looks suspicious | The same events, the use of each database in CloudWatch, and Amazon GuardDuty where it is on | Twice a minute, or at once; GuardDuty with every scan; the databases once an hour |
+| What is wrong with the resources that a [monitor](#monitors) watches | AWS's own lists, and CloudWatch | The lists with every scan, CloudWatch every 5 minutes |
 
 The first scan also fills the month so far as well as it can be told: from when everything was started that runs now, and from what CloudWatch counted. Machines and containers that have ended by then are in it too, because AWS counts the vCPUs in use for its quotas; their types are those that were started last. In a real account where hundreds of short-lived machines come and go this came to $708, and the bill to $723. What else was deleted before the first scan, such as a load balancer, a NAT gateway or a database, is not known. Hours in which nothing was read, because the machine was off, count at what was known to run then. Amounts are US dollars and days are UTC days, as on the AWS bill.
 
@@ -146,7 +147,7 @@ Joint Bob gets into an AWS account with one of these:
 - **The role of the machine.** The IAM role of the EC2 instance Joint Bob runs on. Nothing is stored.
 - **An IAM role** that one of these takes, in the same account or another one, with an external ID if the role asks for one. Paste several, one in each line, to add them together. Each role has to trust the user or the role that takes it.
 
-**The permissions this needs in AWS** holds an IAM policy to copy. It only reads: activity, metrics, prices, lists of what runs, and the bill if you want it. If you leave a part out, the page says what AWS refused and shows the rest. Only **Tell me within seconds** needs more, and has a policy of its own. If nobody has used Cost Explorer in the account yet and you want the bill, open it once in the AWS console, which switches it on; AWS then needs about a day to prepare it. Use credentials of the management account of an organization to see the bill of all of the organization's accounts.
+**The permissions this needs in AWS** holds an IAM policy to copy. It only reads: activity, metrics, prices, lists of what runs and how it is, and the bill if you want it. If you leave a part out, the page says what AWS refused and shows the rest. A newer version of Joint Bob can need more than an earlier one: monitors and the limits of what scales by itself do. Copy the policy again then. Only **Tell me within seconds** needs more, and has a policy of its own. If nobody has used Cost Explorer in the account yet and you want the bill, open it once in the AWS console, which switches it on; AWS then needs about a day to prepare it. Use credentials of the management account of an organization to see the bill of all of the organization's accounts.
 
 An organization of OpenAI is read with an admin key in Secrets, see [OpenAI](#openai).
 
@@ -184,23 +185,25 @@ An alert waits for one of these:
 | Something looks suspicious | Everything, what is worth a look, or only what is serious; of every kind or of some |
 | Something new runs | Anything matching `g5`, from $1 an hour or at a price that is not known |
 | Someone does something | A role is created, a machine is started, a secret is read, an API key of OpenAI is made, by anyone or by somebody you name |
+| A resource has a problem | Pods of an EKS cluster find no machine to run on for 15 minutes, see [Monitors](#monitors) |
+| A metric of CloudWatch passes a limit | Your shop counted no `OrdersPlaced` within an hour |
 | The AI answers yes to a question | “Is anything running that nobody used this week?” |
 
-A jump is counted from the lowest cost within its minutes, so what ends meanwhile does not hide it. Spending, the cost right now and a day's increase can be limited to one service. **In your own words** fills in the form of a new alert for you. A project starts with four alerts: something suspicious that is worth a look, a jump of $0.50 an hour and 20% within 15 minutes, unusual spending, and a forecast over the monthly budget, which waits until you enter a budget.
+A jump is counted from the lowest cost within its minutes, so what ends meanwhile does not hide it. Its percent is of everything that you spend at that moment. Spending, the cost right now and a day's increase can be limited to one service. **In your own words** fills in the form of a new alert for you. A project starts with four alerts: something suspicious that is worth a look, a jump of $0.50 an hour and 20% within 15 minutes, unusual spending, and a forecast over the monthly budget, which waits until you enter a budget.
 
 **Choose events to watch** lists what people commonly want to hear about, in groups: users, keys and rights, machines, AI, databases and storage, network, secrets and protection, what binds for long, and OpenAI. Tick what you want to be told of, and add anything else as CloudTrail calls it, such as `states:CreateStateMachine`, or as OpenAI's audit log does, such as `openai:project.archived`. A part of a name is enough: `rds:` is everything that is changed in RDS. Reading is not recorded, except that of secrets.
 
-**Suppress** leaves out what you expect: parts of the names of people, resources, services or regions, or an address, with commas between them, such as `github-runner`. A whole address stands for itself and not for a longer one, and the name of a kind of suspicion, such as `Unknown IP addresses`, for everything of that kind. A jump, unusual spending, something suspicious, something new and what somebody does can have it. A jump is then counted without what is left out.
+**Suppress** leaves out what you expect: parts of the names of people, resources, services or regions, or an address, with commas between them, such as `github-runner`. A whole address stands for itself and not for a longer one, and the name of a kind of suspicion, such as `Unknown IP addresses`, for everything of that kind. A jump, unusual spending, something suspicious, something new, what somebody does and a monitor can have it. A jump is then counted without what is left out.
 
 What an alert suppresses it does not tell you any more, and what it told of that leaves the list of alerts. Unless another alert still tells of it, it leaves **Anomalies** too, where **Suppressed** shows it by itself. The AI and the reports do not bring it up either; the AI answers when you ask about it. **Activity** goes on showing everything. Each alert has what it suppresses below it: press ✕ beside an entry, and you are told again.
 
 **What to do** stands below each alert and below everything under **Anomalies**, with a button for each step, such as **Find out who it was**, **Lock them out**, **Stop it** or **Undo it**. Press one and Bob opens a conversation of its own, which starts at once with the keys of that account (see [Asking Bob](#asking-bob)). Before he changes anything there he says exactly what, and waits for your yes. The message that goes to your channels begins with the same advice, so it is what you read first on a phone.
 
-**Suppress…** opens a box with what the alert can leave out from now on, each with one press, from this one thing to the whole alert. Of somebody who worked from an unknown address that is this address, every unknown address of this person, anything from this address, everything this person does, and everything of this kind. A program that runs in the cloud can have a new address every day: choose every unknown address of its user then. Of unusual costs it is the service, or whatever costs less than a round amount above this one. The last choice switches the alert off: it tells you nothing more, and what is found stays under **Anomalies**. It is saved at once, what was told about it leaves the list, and **Undo** takes it back. Later, **Tell me again…** does that below everything under **Suppressed**. The ✕ beside an item puts away only this one: when it happens again, you are told again.
+**Suppress…** opens a box with what the alert can leave out from now on, each with one press, from this one thing to the whole alert. Of somebody who worked from an unknown address that is this address, every unknown address of this person, anything from this address, everything this person does, and everything of this kind. A program that runs in the cloud can have a new address every day: choose every unknown address of its user then. Of unusual costs it is the service, or whatever costs less than a round amount above this one. Of what a monitor found it is anything about that resource, this problem for all of them, or whatever lasts less than some minutes more. The last choice switches the alert off: it tells you nothing more, and what is found stays under **Anomalies**. It is saved at once, what was told about it leaves the list, and **Undo** takes it back. Later, **Tell me again…** does that below everything under **Suppressed**. The ✕ beside an item puts away only this one: when it happens again, you are told again.
 
 **To change an alert** in another way, press the pencil beside anything it told you about. The same box opens right below, with what the alert says now. Say what should change in your own words, such as “not for the CI runners, and only from 2 dollars an hour”, and press **Try it**. The box then says what the alert would be, and the list around it shows which of the alerts it raised would still have come and which would not. Say more if that is not what you want: it adds to what you said before. Nothing is saved until you press **Save**. “This” in your words is the thing whose pencil you pressed. Without an alert for such a thing, the pencil begins a new one.
 
-A try checks the raised alerts again as the changed alert would, with what is kept of what they told about: a jump or a high cost on every reading while it went on, and spending on what it came to in the end. Where too little of that is kept, it says that an alert cannot be tried. That is so for the forecast of an earlier day and for what the AI answered. If the machine that reads the costs has version 2.430 or an earlier one, it is so for a jump and for what the accounts cost together too.
+A try checks the raised alerts again as the changed alert would, with what is kept of what they told about: a jump or a high cost on every reading while it went on, and spending on what it came to in the end. Where too little of that is kept, it says that an alert cannot be tried. That is so for the forecast of an earlier day, for what the AI answered, and for a monitor whose numbers you change: **Look now** says what it would find with them at this moment. If the machine that reads the costs has version 2.430 or an earlier one, it is so for a jump and for what the accounts cost together too.
 
 **All its settings** in that box, and **Edit** in the Alerts tab, open the form with everything the alert has. There you can change it by hand, or say what should change and press **Change it**. You can also tell Bob, see [Asking Bob](#asking-bob).
 
@@ -212,6 +215,62 @@ Each alert goes to the channels you choose for it, and **Send a test** tries the
 - **Telegram:** a group connected to an assistant team on that machine.
 
 A condition that goes on is one alert, repeated only if you ask for it every so many hours. When it stops and starts again, that is a new alert. Some costs only come with the bill and take a day, a week or a month over its amount after it has ended; you are told that too, once. What one alert finds in one check is one message. The Alerts tab shows how each channel took it. If an account cannot be read for an hour, all channels your alerts use get one message saying so, since no alert can come until it is fixed.
+
+## Monitors
+
+A monitor watches all resources of one type and tells you when one of them has a problem. Press **Add a monitor** in the **Alerts** tab and choose the type. What matters most is ticked already, each as a sentence whose numbers you can change:
+
+| What is watched | What you are told at first |
+| --- | --- |
+| EKS clusters | AWS reports a problem with a cluster or its nodes; pods find no machine to run on, or keep crashing; a node group has fewer machines than it wants; nodes have failed; AWS charges extra for the version of Kubernetes, or will within 30 days |
+| ECS services | A deployment fails, tasks keep stopping, or a service has fewer tasks than it wants |
+| Auto Scaling groups | A group has fewer machines than it wants |
+| EC2 machines | A machine fails AWS's own checks |
+| RDS databases | AWS reports a problem, little space is free, or the CPU is busy for half an hour |
+| Lambda functions | More than 10% of the calls fail, or calls are turned away because too many run at once |
+| Load balancers | A target fails its health check, no target is healthy, or more than 5% of the requests end in a server error |
+| SQS queues | The oldest message waits longer than an hour |
+| DynamoDB tables | Reads or writes are turned away |
+| API Gateway APIs, CloudFront distributions | More than 5% of the requests end in a server error |
+| Bedrock models | More than 5% of the calls fail on AWS's side, or calls are turned away because there are too many |
+| ElastiCache clusters | The memory is nearly full, or the CPU is busy for half an hour |
+| OpenSearch domains | A domain is red, nothing can be written to it, or little space is free |
+| NAT gateways | Connections fail because a gateway has no port left |
+| Step Functions workflows | A run fails |
+
+For some of them there is more to tick: what one costs an hour, how busy its CPU or how full its memory is, and that it has been at its maximum for an hour.
+
+A monitor watches everything of its type in the accounts you choose, also what is made later. **Only these** narrows it down to some of them by parts of their names, and **Suppress** leaves some out. If there is nothing of the type yet it says so, and begins by itself as soon as there is. **Look now** shows what it would find at this moment, before you save it. The list of alerts says for each monitor what it watches and whether something is wrong.
+
+A problem has to last as long as its sentence says before you are told, so nothing is raised while something starts, is updated or scales. A group that still gets more machines is on its way, however long it takes, and pods that wait only for moments are not stuck, so you are not told of either. The alert has what AWS says about it, such as why no machine could be started, and what to do. It is over when the problem is. A number has to stay on the right side of its limit for all of those minutes, and a share or a sum has to come down to half of the limit, so one that goes up and down around it does not tell you again and again.
+
+**Anything else that CloudWatch counts** can be watched too, also what your own programs send there. Press **Add an alert**, choose **A metric of CloudWatch passes a limit**, and enter the namespace, the name of the metric and all of its dimensions as CloudWatch has them. Each queue, table or whatever else a dimension names is then watched by itself. A metric has to come at least every five minutes, unless its sum counts, and CloudWatch only finds those that had a number in the last two weeks.
+
+What a monitor cannot see:
+
+- What happens inside a cluster, such as one deployment. Only what EKS and CloudWatch tell about it is read. Crashing pods and failed nodes are only known with Container Insights, an add-on that AWS charges for, and pods without a machine from Kubernetes 1.28 on.
+- A single machine of an Auto Scaling group, because its group replaces it. Watch the group.
+
+## What scales by itself
+
+Auto Scaling groups, the nodes of an EKS cluster and the services of ECS add and remove machines and tasks all day, within limits that somebody gave them. Joint Bob reads these limits. What such a group costs is no news as long as they allow it, and is left out of:
+
+- jumps and unusual spending;
+- something new that runs, and the first GPU machine;
+- unusual usage on the bill;
+- what is done in the account, when it is the scaling itself that starts and stops machines. What a person does with them is told as ever.
+
+So a group that grows from two machines to its maximum of ten, or replaces its machine every hour, raises no alert. On the page it is one line, such as “3 × t3.large, between 2 and 10”, and so is what it did in a day under the latest changes. You are still told when:
+
+- **a group is new**, its limits are raised, or its machines cost far more than before. That counts like anything else for two days, and is usual after them. A group that takes the place of a deleted one is not new if its name begins the same, as with those that Terraform and CodeDeploy make again for every change;
+- **it costs more than its limits allow.** One machine or a tenth more than the maximum is fine, because AWS starts new machines before it takes the old ones away, and so are twice the tasks of an ECS service while a new version replaces the old one;
+- **it is not well**, if a [monitor](#monitors) watches it: it has fewer machines than it wants or, if you tick that, has been at its maximum for an hour.
+
+An alert with an amount of its own counts everything, also what scales: spending, the forecast, the cost right now, and a day that costs more than the week before it. With the bill, what AWS Cost Anomaly Detection finds has it in it too, because AWS does not tell it apart.
+
+Some limits cannot be read: those of Karpenter and of EKS Auto Mode stand inside the cluster, and an ECS service without scaling has none. There, up to twice what usually runs is usual. What is billed by its use, such as Aurora Serverless or Lambda, is no such group: when that suddenly costs far more, you are told. While EKS updates a node group it raises the group's maximum itself, so the machines it adds for that count as more than usual.
+
+The bill has one line for all machines of a type in a region. If a group uses that type, an unusual day on the bill leaves out the whole line, also other machines of the type. The cost right now does tell them apart.
 
 ## Reports
 
@@ -246,6 +305,7 @@ Reading OpenAI is free. This is for each AWS account:
 
 - **What runs, who did what, GuardDuty's findings and the price list** are free, however often they are read.
 - **What is used** costs $0.01 for every 1,000 metrics that CloudWatch is asked for. An account with 40 of them costs about $3.50 a month at the default 5 minutes, and five times that at 1 minute. In an account with hundreds of tables or load balancers use is measured less often, so that this stays under about $11. The use of the databases, asked for once an hour, adds a few cents for each of them.
+- **Monitors** ask CloudWatch at the same price. The free space and the CPU of ten databases are 20 metrics, or about $1.75 a month. Where there are hundreds they are asked for less often, so that this stays under about $9. What AWS's lists tell, such as how a cluster, its nodes or a service stands, is free.
 - **Tell me within seconds** costs about $1 to $2 a month, for asking the queues and for the files of its trail. If the account has a trail already that records only a part, AWS also charges $2 for every 100,000 events that both trails record.
 - **The bill** costs $0.01 for each request to Cost Explorer. Every 8 hours that is about 13 requests a day, or $4 a month. Each extra tag adds a request to every reading of it, and an organization with several accounts adds two.
 
@@ -282,6 +342,8 @@ Both machines need a version of Joint Bob that has the Control panel. The host d
 Another service to follow needs what `openai.ts` answers, its name in `config.ts`, and an entry in the tables of `public/app/aws-costs-access.js`, `aws-costs-accounts.js` and `aws-costs-kill.js`.
 
 A new kind of resource is one more collector in `src/aws-costs/inventory.ts`, with the usage types it accounts for on the bill and the permissions it needs. A service measured by its use is one more driver in `src/aws-costs/usage.ts`. What looks suspicious starts in `src/aws-costs/watch.ts`; a rare thing worth a word is one more line in `src/aws-costs/deeds.ts`.
+
+A new type to watch is one more entry in `public/app/aws-costs-monitors.js`, which the page and the server share: what counts as a problem, in words, and the metrics of CloudWatch that tell it. What only AWS's lists tell is read in `src/aws-costs/standing.ts`. `src/aws-costs/health.ts` judges both, and says nothing before it has lasted long enough. What a group may cost by its limits, and which part of the costs is within that, is in `src/aws-costs/scaling.ts`; whatever looks for something unusual leaves that part out.
 
 `public/app/aws-costs-bob.js` says for each kind of item what Bob is told about it and which alert is behind it. It hands that to `public/app/bob-subject.js`, which any page can use to have Bob asked about one thing. `src/server/bob-about.ts` finds out what the person wants with it. What to do about each kind of thing, with the steps and what Bob is told for each, is in `public/app/aws-costs-advice.js`, for the page and for the messages. What an alert can leave out with one press is in `public/app/aws-costs-quiet.js`; what it suppresses is sorted out once, by `sift` in `src/aws-costs/rules.ts`, for the page, the AI and the reports. The box of the pencil is `public/app/aws-costs-tune.js`, and `src/server/aws-cost-try.ts` tries what is said there with the rules themselves (`src/aws-costs/rules.ts`), so a try and an alert cannot disagree.
 

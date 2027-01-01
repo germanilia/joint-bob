@@ -17,6 +17,8 @@ const STEPS = {
   "Find out who needs it": "Who started this, what for, and is it used right now?",
   "Find out who uses it": "Who started to use this, what was made there, and what does it cost?",
   "Find the cause": "Which resources are behind this, since when, who started them, and does anybody use them?",
+  "Find out what is wrong": "What is behind this, since when, what stands still because of it, and what has to be done first? Change nothing yet.",
+  "Plan the upgrade": "Which version should it go to, what of ours has to be changed or tried out before that, and in which order? Change nothing yet.",
   "Find what to save": "What costs most here, and what of it can be stopped, made smaller or bought cheaper? Say for each how much that saves in a month. Change nothing yet.",
   "See who got in": "Did anybody from outside use this since it was opened, and what could they get at?",
   "See what they did": "List everything this user did then, and say whether any of it has to be undone.",
@@ -31,6 +33,8 @@ const STEPS = {
   "Close it": `First tell me exactly what you would close, and who gets in that way and should. ${THEN_WAIT}`,
   "Stop it": `First tell me exactly what you would stop, and what is lost or stands still then. ${THEN_WAIT}`,
   "Delete what was made": `First list what was made there and what uses it. ${THEN_WAIT}`,
+  "Fix it": `First tell me exactly what you would change, and what stands still meanwhile. ${THEN_WAIT}`,
+  "Give it more room": `First tell me exactly what you would make larger or allow more of, and what that costs in a month. ${THEN_WAIT}`,
   "Do this": `First tell me exactly what you would change for this suggestion, and what else that touches. ${THEN_WAIT}`,
 };
 /** A step by the words on its button. */
@@ -76,13 +80,21 @@ const CASES = {
     [/budget ran out/, "Nothing is left of the budget. Stop or shrink what nobody needs, or raise it in Settings.", "Find what to save"],
     [ANY, "There is still time: stop or shrink what nobody needs, or raise the budget in Settings.", "Find what to save"],
   ],
+  health: [
+    [/find no machine|wants \d/, "What waits for a machine does not run. Mostly a limit is in the way, or AWS has none of that type left.", "Find out what is wrong", "Fix it"],
+    [/standard support/, "Upgrade it while you can still choose the day. Until then AWS charges extra for the old version, or upgrades it by itself.", "Plan the upgrade"],
+    [/ costs \$/, "See what can be stopped or made smaller.", "Find what to save"],
+    [/at its maximum|Free space of|no port left|turned away|^(CPU|Memory|Messages waiting) /, "It is at its limit. Find out what takes so much first: often that is a mistake, and more room only costs more.", "Find the cause", "Give it more room"],
+    [ANY, "Something does not work as it should, and people may notice. Find out what is behind it before anything is changed.", "Find out what is wrong", "Fix it"],
+  ],
+  metric: [[ANY, "Find out what is behind it, and whether it needs somebody now.", "Find out what is wrong", "Fix it"]],
   over: [[ANY, "This is over, so there is nothing to do now.", "Find the cause"]],
 };
 const COSTS = [[ANY, "See what can be stopped or made smaller.", "Find what to save"]], OTHER = [[ANY, "Find out whether this matters.", "Look into it"]];
 Object.assign(CASES, { spend: COSTS, rate: COSTS, increase: COSTS });
 
 /** What an alert that waits for this told of has an end, and then nothing is left to do. A jump has none: what it jumped to stays. */
-const ENDS = new Set(["anomaly", "spend", "rate", "forecast", "question"]);
+const ENDS = new Set(["anomaly", "spend", "rate", "forecast", "question", "health", "metric"]);
 
 /** What kind of thing an alert told of, by what it waits for. What looked suspicious has a kind of its own, with which its subject begins (src/aws-costs/rules.ts). */
 export function kindOf({ account = "", subject, resolvedAt }, waitsFor) {

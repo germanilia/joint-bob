@@ -11,7 +11,8 @@ import { breakdown, costDays, monthForecast, unbilledRows, type Breakdown, type 
 import { addDays, DAY_MS, dayOf, daysBetween, dayStart, monthStart, settledThrough } from "./days.js";
 import type { LiveRate, ResourceChange } from "./live.js";
 import { sift } from "./rules.js";
-import { readBilled, readBilledTotals, readEntries, readLive, readSamples, severalAccounts, type Board, type Monitor } from "./store.js";
+import { gathered, isScaling } from "./scaling.js";
+import { NO_LIMIT, readBilled, readBilledTotals, readEntries, readLive, readSamples, severalAccounts, type Board, type Monitor } from "./store.js";
 import type { Suspicion } from "./suspicions.js";
 import { of, sumDays, sumForecasts, sumRates, type Of, type SharedRate } from "./together.js";
 import type { TrailEvent } from "./trail.js";
@@ -97,6 +98,15 @@ export const recentSuspicions = (db: DatabaseSync, id: string, now: number, days
 /** What is kept about each of some accounts, all of it together. */
 export const ofAll = <T extends object>(monitors: Array<Pick<Monitor, "id">>, read: (id: string) => T[]): Array<Of<T>> => monitors.flatMap(({ id }) => of(id, read(id)));
 
+/** The newest things that people and programs did, without what scales by itself. */
+export function deedsOf(db: DatabaseSync, id: string, wanted: number, since = 0): TrailEvent[] {
+  const groups = readLive(db, id)?.groups ?? [];
+  for (let limit = wanted; ; limit *= 4) {
+    const events = readEntries<TrailEvent>(db, id, "event", { since, limit }), deeds = events.filter((event) => !isScaling(event, groups));
+    if (deeds.length >= wanted || events.length < limit) return deeds;
+  }
+}
+
 /** Everything the AI is told. */
 export function factsFor(db: DatabaseSync, { projectId, settings }: Board, monitors: Monitor[], project: string, now: number): FactsInput {
   const known = snapshot(db, monitors, settings.monthlyBudgetUsd, now), today = dayOf(now), from = addDays(today, -7), to = addDays(today, -1), since = now - 7 * DAY_MS;
@@ -104,6 +114,6 @@ export function factsFor(db: DatabaseSync, { projectId, settings }: Board, monit
   return { now, project, settings, monitors, days: known.days, live: known.live, forecast: known.forecast,
     usageBreakdown: breakdownOf(db, known, "usage", from, to), regionBreakdown: breakdownOf(db, known, "region", from, to),
     accountBreakdown: monitors.length > 1 || severalAccounts(monitors[0].state) ? breakdownOf(db, known, "account", from, to) : null,
-    ...found.listed, suppressed: found.suppressed, changes: ofAll(monitors, (id) => readEntries<ResourceChange>(db, id, "change", { since })), events: ofAll(monitors, (id) => readEntries<TrailEvent>(db, id, "event", { since })).sort((left, right) => right.at - left.at),
+    ...found.listed, suppressed: found.suppressed, changes: gathered(ofAll(monitors, (id) => readEntries<ResourceChange>(db, id, "change", { since, limit: NO_LIMIT }))), events: ofAll(monitors, (id) => deedsOf(db, id, 1000, since)).sort((left, right) => right.at - left.at),
     dismissed: dismissedFindings(db, projectId, now) };
 }

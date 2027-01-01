@@ -5,6 +5,7 @@ import type { Anomaly } from "./anomalies.js";
 import { EVERY_REGION, NO_REGION, type BilledRow } from "./billing.js";
 import { addDays, DAY_MS, dayOf, daysBetween, dayStart } from "./days.js";
 import { median, sum, usd } from "./numbers.js";
+import { isScaled, type ScalingGroup } from "./scaling.js";
 import type { Suspicion } from "./suspicions.js";
 
 /** Not something that is used, and what this feature itself causes. */
@@ -25,6 +26,8 @@ export interface BillInput {
   /** What was used in the last weeks, and the days whose bill is complete. */
   rows: BilledRow[]; days: string[];
   anomalies: Anomaly[];
+  /** What scales by itself. */
+  groups: ScalingGroup[];
   /** What was told already: CloudTrail knows of a first use a day before the bill does. */
   known: Suspicion[];
   now: number;
@@ -48,9 +51,9 @@ function appeared({ services, regions, since, rows, anomalies, known, now }: Bil
 const TIMES_MOST = 3, TIMES_USUAL = 5, LEAST_USD = 0.25, DAYS_JUDGED = 3;
 
 /** Use far above the two weeks before, where the cost of its service is not already told as unusual. */
-function usedMore({ rows, days, anomalies }: BillInput): Suspicion[] {
+function usedMore({ rows, days, anomalies, groups }: BillInput): Suspicion[] {
   const judged = days.slice(-DAYS_JUDGED), uses = new Map<string, Map<string, BilledRow>>();
-  for (const row of rows) uses.set(`${row.name}|${row.detail}`, (uses.get(`${row.name}|${row.detail}`) ?? new Map<string, BilledRow>()).set(row.day, row));
+  for (const row of rows) if (!isScaled(row, groups)) uses.set(`${row.name}|${row.detail}`, (uses.get(`${row.name}|${row.detail}`) ?? new Map<string, BilledRow>()).set(row.day, row));
   return [...uses].flatMap(([subject, byDay]) => judged.flatMap((day): Suspicion[] => {
     const row = byDay.get(day), at = days.indexOf(day), before = days.slice(at - DAYS_BEFORE, at).map((earlier) => byDay.get(earlier)?.quantity ?? 0), most = Math.max(...before);
     if (!row || at < DAYS_BEFORE || most <= 0 || row.unblended < LEAST_USD || row.quantity <= most * TIMES_MOST || row.quantity <= median(before) * TIMES_USUAL) return [];

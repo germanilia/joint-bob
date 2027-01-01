@@ -1,6 +1,7 @@
 // The settings of a project's cost board, as its page saves them: the accounts on it, of AWS or of OpenAI, and what is said about all of them.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { MONITORS } from "../../public/app/aws-costs-monitors.js";
 import { scheduleSchema, type Schedule } from "../schedule.js";
 import { credentialSourceSchema } from "./credentials.js";
 import { addDays, HOUR_MS, monthStart } from "./days.js";
@@ -32,6 +33,13 @@ export type Severity = typeof SEVERITIES[number];
 /** What an alert leaves out: names, or parts of them, of users, roles, resources, services, regions and addresses. An alert that leaves nothing out has no list, which a machine with an earlier version takes too. */
 const except = z.array(z.string().trim().min(2, "What an alert leaves out needs at least two characters").max(200)).max(50).optional();
 
+/** Which resources a monitor means: names, or parts of them; all when there is none. */
+const names = z.array(z.string().trim().min(1).max(200)).max(50).default([]);
+/** The numbers of one check of a monitor. */
+const checkNumbers = z.object({ limit: z.number().min(0).max(1_000_000_000_000).optional(), minutes: z.number().int().min(1).max(1440).optional() }).strict();
+/** A name of CloudWatch's. It goes into a search, so nothing in it may end that. */
+const metricName = z.string().trim().min(1).max(255).regex(/^[\w .:/#-]+$/, "CloudWatch's names have letters, digits, spaces and . : / # _ -");
+
 export const conditionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("spend"), period: z.enum(["day", "week", "month"]), usd: money, service }).strict(),
   /** Over an amount, or over a share of the project's monthly budget. */
@@ -49,6 +57,11 @@ export const conditionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("resource"), text: z.string().trim().max(200).default(""), minUsdPerHour: z.number().min(0).max(1_000_000), except }).strict(),
   /** Someone made a change CloudTrail recorded. */
   z.object({ kind: z.literal("event"), names: z.array(z.string().trim().min(1).max(100)).min(1).max(40), actor: z.string().trim().max(200).default(""), except }).strict(),
+  /** Something is wrong with a resource of a type (public/app/aws-costs-monitors.js): what to look for, by its id, with its numbers. */
+  z.object({ kind: z.literal("health"), type: z.string(), checks: z.record(z.string(), checkNumbers), names, except }).strict()
+    .refine(({ type, checks }) => Object.hasOwn(MONITORS, type) && Object.keys(checks).length > 0 && Object.keys(checks).every((id) => Object.hasOwn(MONITORS[type].checks, id)), "Choose what to watch, and at least one thing to look for"),
+  /** A metric of CloudWatch is over a limit, or below it, for some minutes; a sum within them. `by` are its dimensions, and each of their values is watched by itself. */
+  z.object({ kind: z.literal("metric"), namespace: metricName, metric: metricName, by: z.array(metricName).max(10), stat: z.enum(["Average", "Maximum", "Minimum", "Sum"]), above: z.boolean(), limit: z.number().min(-1_000_000_000_000).max(1_000_000_000_000_000), minutes: z.number().int().min(5).max(1440), names, except }).strict(),
   /** The AI answers it from the collected numbers, each time it analyses them. */
   z.object({ kind: z.literal("question"), text: z.string().trim().min(5).max(1000) }).strict(),
 ]);

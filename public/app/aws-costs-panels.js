@@ -267,7 +267,7 @@ export const allFound = ({ anomalies, suspicions }) => [...anomalies.map((anomal
 const CHANGED = { started: "started", stopped: "stopped", changed: "changed size" };
 /** `dismiss` is false in the record of everything that happened. */
 export function changeItem(ctx, change, dismiss = true) {
-  const { account, what, resource, before, after, actor, at } = change, title = `${resource.name} ${CHANGED[what]}`, more = after - before, unknown = before === null || after === null;
+  const { account, what, resource, before, after, actor, at, group } = change, title = `${resource.name} ${group ? "scaled by itself" : CHANGED[what]}`, more = after - before, unknown = before === null || after === null;
   return eventItem(what === "started" ? "warning" : "info", title, [timestamp(at), unknown ? "price not known" : `${more < 0 ? "−" : "+"}${anHour(Math.abs(more))}`, resourceWords({ ...resource, account }), actor && `by ${actor}`], "", itemTools(ctx, { title: named("change", title), dismiss: dismiss && { what: "change", account, id: change.id, title }, accounts: [account], about: () => change }));
 }
 

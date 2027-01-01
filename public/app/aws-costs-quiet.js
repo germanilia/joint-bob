@@ -3,13 +3,14 @@
 // (aws-costs-tune.js).
 import { dollars } from "./aws-cost-charts.js";
 import { kindOf, SUSPICIONS } from "./aws-costs-advice.js";
+import { checkWords, MONITORS, numbersOf } from "./aws-costs-monitors.js";
 
 // ---- how an alert changes ----
 
 /** It also leaves out whatever has all of these words, or is of the kind of suspicion that is called so (src/aws-costs/rules.ts). */
 const without = (words) => (rule) => ({ ...rule, condition: { ...rule.condition, except: [...new Set([...(rule.condition.except ?? []), words])] } });
-/** It waits for another amount. */
-const upFrom = (key, usd) => (rule) => ({ ...rule, condition: { ...rule.condition, [key]: usd } });
+/** It waits for another amount, or longer. */
+const upFrom = (key, amount) => (rule) => ({ ...rule, condition: { ...rule.condition, [key]: amount } });
 const switchedOff = ({ name }) => ["anything: switch this alert off", (rule) => ({ ...rule, enabled: false }), `The alert “${name}” is switched off.`];
 
 // ---- what looked suspicious ----
@@ -78,19 +79,39 @@ function ofAmount(kind, thing, alert) {
   return usd > 0 && [says(dollars(roundAbove(usd))), upFrom(key, roundAbove(usd))];
 }
 
+// ---- what a monitor found ----
+
+const MOST_MINUTES = 1440;
+/** Only what lasts twice as long, where it has to last at all: `change(minutes)` is how the alert is then. */
+const ifItLasts = (minutes, change) => { const longer = Math.min(MOST_MINUTES, minutes * 2); return [`whatever lasts less than ${longer} minutes`, change(longer)]; };
+const withChecks = (change) => (rule) => ({ ...rule, condition: { ...rule.condition, checks: change(rule.condition.checks) } });
+
+/** What it looks for stands in the subject, as in "eks.pending|eu-central-1|shop" (src/aws-costs/health.ts). */
+function ofHealth({ account, subject, resource }, { type, checks }) {
+  const id = subject.slice(account.length + 1).split("|")[0].slice(type.length + 1), check = MONITORS[type].checks[id], chosen = checks[id];
+  return [
+    [`anything about ${resource}`, without(resource)],
+    Object.keys(checks).length > 1 && [`“${checkWords(type, id, chosen)}”, for all of them`, withChecks(({ [id]: gone, ...others }) => others)],
+    !check.total && check.says.includes("{minutes}") && ifItLasts(numbersOf(check, chosen).minutes, (minutes) => withChecks((all) => ({ ...all, [id]: { ...chosen, minutes } }))),
+  ];
+}
+const ofMetric = ({ resource }, { by, stat, minutes }) => [by.length > 0 && [`anything about ${resource}`, without(resource)], stat !== "Sum" && ifItLasts(minutes, (longer) => upFrom("minutes", longer))];
+
 // ---- all of it ----
 
 /** What an alert told about can be gone from the page by now. Of what looked suspicious its kind is still known then. */
 const OF = {
   suspicion: (thing, alert) => ofSuspicion(thing ?? { kind: kindOf(alert, "suspicion"), title: "", text: "", actor: "", from: "" }),
   anomaly: (thing) => thing ? ofAnomaly(thing) : [], resource: (thing) => thing ? ofChange(thing) : [], event: (thing, alert) => ofEvent(alert),
+  // An alert can be made a monitor, and what it told before that is about no resource.
+  health: (thing, alert, condition) => alert.resource ? ofHealth(alert, condition) : [], metric: (thing, alert, condition) => alert.resource ? ofMetric(alert, condition) : [],
 };
 /**
  * What `rule` can leave out, as `[words, change(rule), done]`: `alert` is what it told, when that is known, and `thing` what it
  * told about, when that is still on the page. `done` is what is said afterwards, where that is not made from the words.
  */
 export function quietings(rule, thing, alert) {
-  const { kind } = rule.condition, choices = [...(OF[kind]?.(thing, alert) ?? []), ofAmount(kind, thing, alert), switchedOff(rule)].filter(Boolean);
+  const { kind } = rule.condition, choices = [...(OF[kind]?.(thing, alert, rule.condition) ?? []), ofAmount(kind, thing, alert), switchedOff(rule)].filter(Boolean);
   // What it leaves out already is no choice.
   return choices.filter(([, change]) => JSON.stringify(change(rule)) !== JSON.stringify(rule));
 }
