@@ -412,12 +412,12 @@ async function whileBusy(message, words, run) {
   }
 }
 
-/** Bob's acknowledgement: he has the message and is working on it, for how long so far. */
-function renderPending({ text, startedAt }) {
+/** Bob's acknowledgement: he has the message and is working on it, for how long so far. What a button `ordered` always becomes a conversation, which can take a minute to open. */
+function renderPending({ text, startedAt, ordered }) {
   const wrap = element("div", "control-entry bob control-pending");
   wrap.dataset.testid = "control-chat-pending";
   const line = element("div", "control-msg bob");
-  line.append(element("span", "control-pulse running"), element("span", "", `Got it. Working on “${text.length > 80 ? `${text.slice(0, 77)}…` : text}”`));
+  line.append(element("span", "control-pulse running"), element("span", "", ordered ? `Opening a conversation: ${text.split("\n")[0]}` : `Got it. Working on “${text.length > 80 ? `${text.slice(0, 77)}…` : text}”`));
   const time = element("span", "control-pending-time", elapsed(startedAt));
   time.dataset.since = String(startedAt);
   line.append(time);
@@ -660,7 +660,7 @@ async function send(text, sent, answerOnly, spoken = false, about = answerOnly ?
   elements.controlChatSend.disabled = true;
   document.body.classList.add("bob-answering"); // he stays in view when his answer opens another page (bob-page.js)
   const key = crypto.randomUUID();
-  pending.set(key, { text, startedAt: Date.now() });
+  pending.set(key, { text, startedAt: Date.now(), ordered });
   sendError = null;
   renderMessages();
   const files = sent.length ? { images: ofKind(sent, "image"), files: ofKind(sent, "file") } : {};
@@ -681,7 +681,8 @@ async function send(text, sent, answerOnly, spoken = false, about = answerOnly ?
     }
     return result.reply.text;
   } catch (error) {
-    sendError = error.message;
+    // The app says in plain words what it refused. Behind a proxy that did not wait for it, what became of the message is not known.
+    sendError = error.status >= 400 && error.status !== 504 ? error.cause.message : error.message;
     // Nothing reached Bob, so what was sent comes back to the box unless the person already wrote something new.
     if (!elements.controlChatInput.value) elements.controlChatInput.value = text;
     if (!attachments.length) { attachments = sent; renderChatAttachments(); }
@@ -689,6 +690,8 @@ async function send(text, sent, answerOnly, spoken = false, about = answerOnly ?
   } finally {
     pending.delete(key);
     renderMessages();
+    // The server's list was read while Bob still worked on this one.
+    if (working.length) void loadMessages().catch(() => undefined);
     elements.controlChatSend.disabled = false;
     document.body.classList.remove("bob-answering");
   }

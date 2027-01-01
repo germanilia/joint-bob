@@ -10,7 +10,7 @@ import { breakdown, monthForecast, type CostDay } from "../src/aws-costs/costs.j
 import { daysBetween } from "../src/aws-costs/days.js";
 import { reportCsv, reportHtml, reportText } from "../src/aws-costs/report-page.js";
 import type { Report } from "../src/aws-costs/report.js";
-import { applyRules, type Alert, type RuleInput } from "../src/aws-costs/rules.js";
+import { applyRules, sift, type Alert, type RuleInput } from "../src/aws-costs/rules.js";
 import type { Suspicion } from "../src/aws-costs/suspicions.js";
 import type { Of } from "../src/aws-costs/together.js";
 
@@ -150,6 +150,36 @@ test("an alert leaves out people, resources, services, regions and addresses by 
   }
 });
 
+test("what an alert leaves out is suppressed, unless another one tells of it, and with the alert that does so", () => {
+  const strange = (from: string, changes: Partial<Of<Suspicion>> = {}): Of<Suspicion> => ({ ...spied, id: `address|ci|${from}`, kind: "address", title: `ci acts from an unknown address, ${from}`, text: "", actor: "ci", from, events: [], ...changes });
+  const jump = (service: string, changes: Partial<Of<Anomaly>> = {}): Of<Anomaly> => ({ account: SHOP, id: service, source: "live", service, region: "", from: NOW, to: null, actual: 60, expected: 1, per: "hour", impact: 9, first: false, causes: [], explanation: null, ...changes } as Of<Anomaly>);
+  const watching = (...except: string[]): AlertRule => rule({ kind: "suspicion", kinds: [], severity: "medium", except }), costs = (...except: string[]): AlertRule => rule({ kind: "anomaly", minUsd: 5, except });
+  const suppressed = (rules: AlertRule[], suspicions: Array<Of<Suspicion>>, anomalies: Array<Of<Anomaly>> = []): Array<[id: string, by: string]> => {
+    const sifted = sift(rules, { suspicions, anomalies }), all = [...sifted.listed.suspicions, ...sifted.listed.anomalies, ...sifted.suppressed.suspicions, ...sifted.suppressed.anomalies];
+    assert.equal(all.length, suspicions.length + anomalies.length, "nothing is lost, and nothing is there twice");
+    return [...sifted.suppressed.suspicions, ...sifted.suppressed.anomalies].map(({ id, suppressedBy }) => [id, suppressedBy]);
+  };
+  const here = strange("10.0.0.1"), there = strange("10.0.0.12"), address = watching("unknown address 10.0.0.1");
+  assert.deepEqual(suppressed([address], [here, there]), [[here.id, address.id]]);
+  assert.deepEqual(suppressed([watching()], [here, there]), []);
+  assert.deepEqual(suppressed([], [here]), [], "without any alert everything is listed");
+  assert.deepEqual(suppressed([address], [{ ...here, severity: "low" }]), [[here.id, address.id]], "also what is too harmless for the alert");
+  assert.deepEqual(suppressed([address, watching()], [here]), [], "the other alert still tells of it");
+  const strict = rule({ kind: "suspicion", kinds: [], severity: "high" });
+  assert.deepEqual(suppressed([strict, address], [here]), [[here.id, address.id]], "the other one waits for worse");
+  assert.deepEqual(suppressed([{ ...address, enabled: false }], [here]), [], "an alert that is off suppresses nothing");
+  assert.deepEqual(suppressed([{ ...address, accounts: [BUILD] }], [here, { ...here, account: BUILD }]), [[here.id, address.id]], "it is about the other account alone");
+
+  // The name of a kind stands for that kind, and not for whatever has its words.
+  const kinds = watching("New users, keys and rights"), named = strange("10.0.0.3", { text: "New users, keys and rights were added there." });
+  assert.deepEqual(suppressed([kinds], [named, { ...named, id: "identity|ci", kind: "identity" }]), [["identity|ci", kinds.id]]);
+
+  const storage = costs("Simple Storage");
+  assert.deepEqual(suppressed([storage], [], [jump("Amazon EC2"), jump("Amazon Simple Storage Service"), jump("Amazon Simple Storage Service", { id: "cheap", impact: 1 })]), [["Amazon Simple Storage Service", storage.id], ["cheap", storage.id]]);
+  assert.deepEqual(suppressed([costs()], [], [jump("Amazon EC2", { impact: 1 })]), [], "what costs too little for an alert was not asked to be left out");
+  assert.deepEqual(suppressed([costs("ci")], [here]), [], "an alert about costs says nothing about who does what");
+});
+
 test("a jump does not count what its alert leaves out, and tells the rest of it", () => {
   const started = (name: string, after: number) => ({ account: SHOP, id: name, at: NOW - 5 * MINUTE, what: "started" as const, resource: { id: `i-${name}`, name, kind: "instance", service: "Amazon EC2", region: "us-west-2", detail: "c7i.8xlarge" }, before: 0, after, actor: "dana" });
   const runner = started("github-runner-9", 1.4), training = started("training", 1.5), jump: Condition = { kind: "spike", usdPerHour: 0.5, percent: 20, minutes: 15 }, quiet: Condition = { ...jump, except: ["github-runner"] };
@@ -250,7 +280,7 @@ test("the AI that changes an alert is told how it is now, what is looked at as d
 test("the policy to give the credentials only reads", () => {
   const [{ Action }] = ACCESS_POLICY.Statement;
   assert.equal(new Set(Action).size, Action.length, "no action twice");
-  for (const action of Action) assert.match(action, /^[a-z0-9]+:(Get|List|Describe|Lookup)/, action);
+  for (const action of Action) assert.match(action, /^[a-z0-9-]+:(Get|List|Describe|Lookup)/, action);
 });
 
 function report(changes: Partial<Report> = {}): Report {

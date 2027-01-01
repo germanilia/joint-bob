@@ -9,7 +9,9 @@ import { isAbout } from "../aws-costs/config.js";
 import { DAY_MS, HOUR_MS } from "../aws-costs/days.js";
 import { makeRipple, needsTrail, newInstantName, receive, removeInstant, rippleSentAt, setUpRegions, setUpTrail, takeOff, type Arrived } from "../aws-costs/instant.js";
 import type { RegionFailure } from "../aws-costs/inventory.js";
-import { getBoard, getMonitor, readLive, saveRun, type Instant, type Monitor } from "../aws-costs/store.js";
+import type { ResourceChange } from "../aws-costs/live.js";
+import { isScaling } from "../aws-costs/scaling.js";
+import { getBoard, getMonitor, readEntries, readLive, saveRun, type Instant, type Monitor } from "../aws-costs/store.js";
 import type { Suspicion } from "../aws-costs/suspicions.js";
 import type { TrailEvent } from "../aws-costs/trail.js";
 import { judgeEvents, keepFound, readHistory, type History } from "../aws-costs/watch.js";
@@ -63,9 +65,9 @@ export const costsRead = (id: string): void => { delete watcherOf(id).movedAt; }
 
 // ---- what comes is judged and told ----
 
-/** Raises the alerts that wait for what was found just now. What was done before the account was followed, or is long over, is only shown. */
+/** Raises the alerts that wait for what was found just now. What was done before the account was followed, or is long over, is only shown, and so is what scales by itself. */
 export async function tellFound(db: DatabaseSync, { id, projectId, settings, state }: Monitor, project: string, found: { events?: TrailEvent[]; suspicions?: Suspicion[] }): Promise<void> {
-  const { followedAt = 0 } = state, events = (found.events ?? []).filter((event) => event.at >= followedAt), suspicions = (found.suspicions ?? []).filter((item) => item.last >= Math.max(followedAt, Date.now() - 3 * DAY_MS));
+  const { followedAt = 0 } = state, groups = readLive(db, id)?.groups ?? [], events = (found.events ?? []).filter((event) => event.at >= followedAt && !isScaling(event, groups)), suspicions = (found.suspicions ?? []).filter((item) => item.last >= Math.max(followedAt, Date.now() - 3 * DAY_MS));
   const rules = settings.rules.filter((rule) => isAbout(rule, id) && (rule.condition.kind === "event" && events.length || rule.condition.kind === "suspicion" && suspicions.length)), board = getBoard(db, projectId);
   if (rules.length && board) await raiseAlerts(db, board, project, rules, { account: id, events, suspicions });
 }
@@ -79,7 +81,7 @@ export function analyseUnusual(db: DatabaseSync, projectId: string): void {
 /** Keeps, judges and tells what was done in the account. */
 async function take(id: string, { records, findings }: Pick<Arrived, "records" | "findings">, history?: History): Promise<void> {
   await asCostOwner(id, async (db, monitor, project) => {
-    const watcher = watcherOf(id), now = Date.now(), live = readLive(db, id)!, events = keepEvents(db, monitor, wantedEvents(monitor, records), live.resources), unseen = events.filter(({ at }) => at > live.at - LISTED_MS);
+    const watcher = watcherOf(id), now = Date.now(), live = readLive(db, id)!, changed = readEntries<ResourceChange>(db, id, "change", { since: now - HOUR_MS }).map(({ resource, group }) => ({ ...resource, group })), events = keepEvents(db, monitor, wantedEvents(monitor, records), [...live.resources, ...changed]), unseen = events.filter(({ at }) => at > live.at - LISTED_MS);
     if (unseen.length) { costsMoved(id); void lookAt(id, unseen); }
     const judged = watcher.turn.then(async () => {
       const current = getMonitor(db, id);

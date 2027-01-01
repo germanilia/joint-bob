@@ -106,7 +106,7 @@ test("what a project that is set up spent is beside its name in the left bar, on
     assert.equal(await page.getByTestId("aws-forecast-total").isVisible(), true);
   }
   await page.getByTestId("aws-project").click();
-  assert.match(await choice.first().innerText(), /^Internal Assistant\s+\$[\d,]+ this month$/);
+  assert.match(await choice.first().innerText(), /^Internal Assistant\s+\$[\d,.]+ this month$/);
   await choice.filter({ hasText: "Infra Scripts" }).click();
   await isAbout("Infra Scripts");
   await page.getByTestId("aws-choice").waitFor();

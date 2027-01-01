@@ -17,7 +17,7 @@ import { readGuardDuty } from "./guardduty.js";
 import { byAws, forgetOld, isFamiliar, isMachine, isPerson, learn, newPerson, see, whoOf, type Habits } from "./habits.js";
 import { isOwnWork } from "./instant.js";
 import { isRightsTest } from "./kill.js";
-import type { LiveRate, PricedResource } from "./live.js";
+import type { LiveRate } from "./live.js";
 import { usd } from "./numbers.js";
 import { currentAnomalies } from "./snapshot.js";
 import { firstBilledDays, getMonitor, putEntry, readBilled, readEntries, readEntry, readLive, saveState, type Monitor } from "./store.js";
@@ -141,8 +141,13 @@ async function meetPeople(watching: Watching, regions: string[], records: TrailR
 
 /** What Joint Bob did for its instant events does not make a region or a service one that is used. */
 const isChange = (record: TrailRecord): boolean => !record.error && !byAws(record) && CHANGES.test(record.event.name) && !isOwnWork(record, undefined);
-/** The bill knows it from well before: its days begin at midnight and can be corrected. */
-const billedBefore = (billed: Appeared[], is: (name: string) => boolean, at: number): Appeared | undefined => billed.find(({ name, day }) => is(name) && dayStart(day) < at - 2 * DAY_MS);
+/** From which day on each service or region was in use, by the bill and by what runs there. Costs that are calculated without a bill only begin with a month, but the list knows since when something runs. */
+function inUseSince({ db, id }: Watching, dimension: "service" | "region"): Appeared[] {
+  const running = readLive(db, id)!.resources.flatMap((resource) => resource.startedAt ? [{ name: resource[dimension], day: dayOf(Date.parse(resource.startedAt)) }] : []);
+  return [...firstBilledDays(db, id, dimension === "service" ? "usage" : dimension), ...running];
+}
+/** That was well before: days begin at midnight, and the bill can be corrected. */
+const longInUse = (since: Appeared[], is: (name: string) => boolean, at: number): Appeared | undefined => since.find(({ name, day }) => is(name) && dayStart(day) < at - 2 * DAY_MS);
 const NAMES_ASKED = 3, SOURCE_PAGES = 3;
 
 /** When something was changed before, in a service when one is given; null when it never was. What is asked for more than can be read is in use. */
@@ -151,12 +156,12 @@ async function usedBefore(aws: AwsClient, region: string, lookup: Lookup, from: 
   return used ? used.event.at : reached > from ? reached : null;
 }
 
-/** Finds out whether the services that turned up were used before: by the bill, by the same thing done before, or by any change in them. */
+/** Finds out whether the services that turned up were used before: by the bill and what runs, by the same thing done before, or by any change in them. */
 async function meetServices(watching: Watching, regions: string[], records: TrailRecord[]): Promise<void> {
-  const { aws, db, id, now, watch } = watching, billed = firstBilledDays(db, id, "usage"), unknown = new Map<string, TrailRecord[]>();
+  const { aws, now, watch } = watching, since = inUseSince(watching, "service"), unknown = new Map<string, TrailRecord[]>();
   for (const record of records.filter(beginsUse)) if (!watch.services[record.event.source]) unknown.set(record.event.source, [...(unknown.get(record.event.source) ?? []), record]);
   for (const [source, found] of unknown) {
-    const known = billedBefore(billed, (name) => sameService(source, name), Math.min(...found.map(({ event }) => event.at)));
+    const known = longInUse(since, (name) => sameService(source, name), Math.min(...found.map(({ event }) => event.at)));
     if (known) { see(watch.services, source, dayStart(known.day)); unknown.delete(source); }
   }
   const lookups = [...unknown].flatMap(([source, found]): Array<{ source: string; until: number; lookup: Lookup; pages: number }> => {
@@ -173,9 +178,9 @@ async function meetServices(watching: Watching, regions: string[], records: Trai
 
 /** The same for the regions something was changed in. */
 async function meetRegions(watching: Watching, records: TrailRecord[]): Promise<void> {
-  const { aws, db, id, now, watch } = watching, billed = firstBilledDays(db, id, "region"), changes = records.filter(beginsUse);
+  const { aws, now, watch } = watching, since = inUseSince(watching, "region"), changes = records.filter(beginsUse);
   await Promise.all([...new Set(changes.map(({ event }) => event.region))].filter((region) => !watch.regions[region]).map(async (region) => {
-    const first = Math.min(...changes.filter(({ event }) => event.region === region).map(({ event }) => event.at)), known = billedBefore(billed, (name) => name === region, first);
+    const first = Math.min(...changes.filter(({ event }) => event.region === region).map(({ event }) => event.at)), known = longInUse(since, (name) => name === region, first);
     if (known) { see(watch.regions, region, dayStart(known.day)); return; }
     const used = await usedBefore(aws, region, CHANGES_MADE, now - MEMORY_MS, pastUntil(watching, first), 2);
     if (used) see(watch.regions, region, used);
@@ -193,9 +198,9 @@ async function meet(watching: Watching, records: TrailRecord[]): Promise<void> {
 }
 
 /** What an hour of the GPU machines that somebody starts costs. */
-async function priceGpus(watching: Watching, records: TrailRecord[], listed: PricedResource[]): Promise<Machines> {
+async function priceGpus(watching: Watching, records: TrailRecord[], { resources: listed, groups = [] }: LiveRate): Promise<Machines> {
   const priceOf = publicPrices(watching), started = records.flatMap((record) => { const start = gpuStart(record, listed); return start ? [{ event: record.event, start }] : []; });
-  return { listed, hourly: new Map(await Promise.all(started.map(async ({ event, start }) => [event.id, await priceOf(event.region, gpuMeter(start.type))] as const))) };
+  return { listed, groups, hourly: new Map(await Promise.all(started.map(async ({ event, start }) => [event.id, await priceOf(event.region, gpuMeter(start.type))] as const))) };
 }
 
 /** What the events are signs of. What they show is usual from then on. */
@@ -224,7 +229,7 @@ export async function judgeEvents(db: DatabaseSync, monitor: Monitor, records: T
   const check = checkOf(db, monitor, now), { id, state } = check, watch = readWatch(db, id), watching: Watching = { ...check, watch };
   if (history) { Object.assign(watch.positions, history.positions); watch.unread = history.unread; }
   const others = records.filter((record) => !isOwnWork(record, monitor.runs.instant?.name) && !isRightsTest(record));
-  const [machines] = await Promise.all([priceGpus(watching, others, readLive(db, id)!.resources), meet(watching, others)]);
+  const [machines] = await Promise.all([priceGpus(watching, others, readLive(db, id)!), meet(watching, others)]);
   const signs = judge(watching, others, machines);
   // The credentials may belong to another account by now, whose people have other habits.
   if (getMonitor(db, id)?.state.account?.id !== state.account!.id) return [];
@@ -243,7 +248,7 @@ const onlyListed = ({ settings }: Check, kind: string): boolean => kind === "mac
 
 /** A GPU machine that is new on the list while no other runs. Answers what is new or has changed. */
 export function watchList(db: DatabaseSync, monitor: Monitor, { live, changes }: Reading, now: number): Suspicion[] {
-  const check = checkOf(db, monitor, now), started = changes.filter(({ what, resource }) => what === "started" && gpuIn(resource.detail) !== null && onlyListed(check, resource.kind));
+  const check = checkOf(db, monitor, now), started = changes.filter(({ what, resource, group }) => what === "started" && !group && gpuIn(resource.detail) !== null && onlyListed(check, resource.kind));
   if (!started.length || gpuRanBefore(live.resources, started.map(({ resource }) => resource.id), now)) return [];
   const [{ resource: { id: subject, name, detail, region, service }, after }] = started;
   return keep(check, (known) => known.some((item) => item.kind === "gpu" && item.subject === subject && item.last > now - DAY_MS) ? [] : [{ id: `gpu|${subject}|${now}`, kind: "gpu", subject, severity: gpuSeverity(after),
@@ -277,7 +282,7 @@ function watchBill({ db, id, state, now }: Check): Suspicion[] {
   if (!state.billedAt || !state.billedBy.usage) return [];
   const last = settledThrough(state.billedAt), since = state.billedBy.usage, from = addDays(last, -30), known = readEntries<Suspicion>(db, id, "suspicion", { since: now - 45 * DAY_MS });
   return billSuspicions({ services: firstBilledDays(db, id, "usage"), regions: firstBilledDays(db, id, "region"), since, rows: readBilled(db, id, "usage", from, addDays(dayOf(now), 1)),
-    days: daysBetween(from < since ? since : from, addDays(last, 1)), anomalies: currentAnomalies(db, id, now), known, now });
+    days: daysBetween(from < since ? since : from, addDays(last, 1)), anomalies: currentAnomalies(db, id, now), groups: readLive(db, id)?.groups ?? [], known, now });
 }
 
 /** What is suspicious about the bill and in what a check asks AWS for; `regions` are those it has just read. Answers what is new or has changed. */

@@ -7,13 +7,14 @@ import { costAbove, type Anomaly } from "./anomalies.js";
 import type { BilledRow, ForecastDay } from "./billing.js";
 import { accountSettings, type AccountSettings, type AlertRule, type AwsCostSettings, type Followed, type ReportPlan } from "./config.js";
 import { DAY_MS, HOUR_MS } from "./days.js";
+import type { Health } from "./health.js";
 import type { RegionFailure } from "./inventory.js";
-import type { LiveRate } from "./live.js";
+import { sampleOf, type LiveRate } from "./live.js";
 import type { TrailPosition } from "./trail.js";
 import type { UnitCost } from "./usage.js";
 
 /** The kinds of data a check reads. Each succeeds or fails on its own. */
-export const SOURCES = ["billing", "forecast", "detector", "resources", "prices", "usage", "activity", "security", "databases", "guardduty"] as const;
+export const SOURCES = ["billing", "forecast", "detector", "resources", "scaling", "prices", "usage", "health", "activity", "security", "databases", "guardduty"] as const;
 export type Source = typeof SOURCES[number];
 export interface SourceStatus { at: number; error: string | null }
 
@@ -44,6 +45,8 @@ export interface MonitorState {
   probed?: { at: number; metrics: number };
   /** The same of how much the databases are used. */
   databasesRead?: { at: number; metrics: number };
+  /** What the monitors watch, and what is wrong there (health.ts). */
+  health?: Health;
   /** When every region that is switched on was last listed, which those were, and why they could not be told. */
   sweptAt?: number;
   sweptRegions: string[];
@@ -110,7 +113,8 @@ export type AccountEntryKind = "change" | "event" | "anomaly" | "suspicion" | "w
 /** What is kept about the board. `analysis` holds the answers to questions too. A report's list entry and its content are kept apart, since lists are read often. */
 export type BoardEntryKind = "alert" | "analysis" | "report" | "report-data" | "dismissed";
 export type EntryKind = AccountEntryKind | BoardEntryKind;
-export interface Sample { at: number; hourly: number; services: Record<string, number> }
+/** `scaled`: how much of each service comes and goes by itself, within its limits (scaling.ts). */
+export interface Sample { at: number; hourly: number; services: Record<string, number>; scaled?: Record<string, number> }
 
 export function ensureAwsCostSchema(db: DatabaseSync): void {
   db.exec(`
@@ -150,6 +154,8 @@ export function ensureAwsCostSchema(db: DatabaseSync): void {
   `);
   // Up to 2.415 it was not kept from which machines a board was saved.
   if (!db.prepare("SELECT 1 FROM pragma_table_info('aws_cost_boards') WHERE name='node_ids'").get()) db.exec("ALTER TABLE aws_cost_boards ADD COLUMN node_ids TEXT NOT NULL DEFAULT '[]'");
+  // An earlier version did not tell apart what scales by itself.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('aws_cost_rates') WHERE name='scaled'").get()) db.exec("ALTER TABLE aws_cost_rates ADD COLUMN scaled TEXT");
   moveFirstMonitors(db);
   together(db, () => recountJumps(db));
 }
@@ -173,7 +179,7 @@ function moveFirstMonitors(db: DatabaseSync): void {
       db.prepare("INSERT INTO aws_cost_boards (project_id, owner_account_id, settings, runs, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(projectId, row.owner_account_id, JSON.stringify(settings), JSON.stringify(runs), row.created_at, row.updated_at);
       db.prepare("INSERT INTO aws_cost_accounts (id, project_id, state, runs, live) VALUES (?, ?, ?, ?, ?)").run(id, projectId, row.state, JSON.stringify({ watch, instant }), row.live);
       db.prepare("INSERT INTO aws_cost_days SELECT ?, dimension, day, name, detail, unblended, amortized, quantity, unit FROM aws_cost_daily WHERE project_id=?").run(id, projectId);
-      db.prepare("INSERT INTO aws_cost_rates SELECT ?, at, hourly, services, assumed FROM aws_cost_samples WHERE project_id=?").run(id, projectId);
+      db.prepare("INSERT INTO aws_cost_rates (account_id, at, hourly, services, assumed) SELECT ?, at, hourly, services, assumed FROM aws_cost_samples WHERE project_id=?").run(id, projectId);
       db.prepare("INSERT INTO aws_cost_board_entries SELECT project_id, kind, id, at, data FROM aws_cost_entries WHERE project_id=? AND kind IN ('alert', 'analysis', 'report', 'report-data')").run(projectId);
       db.prepare("INSERT INTO aws_cost_account_entries SELECT ?, kind, id, at, data FROM aws_cost_entries WHERE project_id=? AND kind IN ('change', 'event', 'anomaly', 'suspicion', 'watch')").run(id, projectId);
       // An alert about one account names it now, and has it in front of what it is about (rules.ts).
@@ -286,25 +292,26 @@ export function saveLive(db: DatabaseSync, id: string, live: LiveRate): void {
   db.prepare("UPDATE aws_cost_accounts SET live=? WHERE id=?").run(JSON.stringify(live), id);
   db.prepare(`DELETE FROM aws_cost_rates AS one WHERE account_id=? AND assumed=0 AND at<? AND EXISTS (
     SELECT 1 FROM aws_cost_rates WHERE account_id=one.account_id AND assumed=0 AND at>one.at AND at/${MINUTE_MS}=one.at/${MINUTE_MS})`).run(id, live.at - HOUR_MS);
-  saveSample(db, id, { at: live.at, hourly: live.hourly, services: Object.fromEntries(live.services.map((rate) => [rate.service, rate.hourly])) });
+  saveSample(db, id, sampleOf(live));
 }
 
 /** `assumed`: nobody read then; it is what is known about that time (costs.ts). */
-export function saveSample(db: DatabaseSync, id: string, { at, hourly, services }: Sample, { assumed = false } = {}): void {
-  db.prepare("INSERT OR REPLACE INTO aws_cost_rates (account_id, at, hourly, services, assumed) VALUES (?, ?, ?, ?, ?)").run(id, at, hourly, JSON.stringify(services), Number(assumed));
+export function saveSample(db: DatabaseSync, id: string, { at, hourly, services, scaled = {} }: Sample, { assumed = false } = {}): void {
+  db.prepare("INSERT OR REPLACE INTO aws_cost_rates (account_id, at, hourly, services, assumed, scaled) VALUES (?, ?, ?, ?, ?, ?)").run(id, at, hourly, JSON.stringify(services), Number(assumed), Object.keys(scaled).length ? JSON.stringify(scaled) : null);
 }
+
+interface RateRow { at: number; hourly: number; services: string; scaled: string | null }
+const sampleFrom = ({ at, hourly, services, scaled }: RateRow): Sample => ({ at, hourly, services: JSON.parse(services) as Record<string, number>, ...(scaled ? { scaled: JSON.parse(scaled) as Record<string, number> } : {}) });
 
 /** What an account cost an hour at a time: by the last reading until then, or by the first one after it. */
 export function rateAt(db: DatabaseSync, id: string, at: number): Sample {
-  const nearest = (side: string) => db.prepare(`SELECT at, hourly, services FROM aws_cost_rates WHERE account_id=? AND assumed=0 AND ${side} LIMIT 1`).get(id, at) as { at: number; hourly: number; services: string } | undefined;
-  const row = (nearest("at<=? ORDER BY at DESC") ?? nearest("at>? ORDER BY at"))!;
-  return { at: row.at, hourly: row.hourly, services: JSON.parse(row.services) as Record<string, number> };
+  const nearest = (side: string) => db.prepare(`SELECT at, hourly, services, scaled FROM aws_cost_rates WHERE account_id=? AND assumed=0 AND ${side} LIMIT 1`).get(id, at) as unknown as RateRow | undefined;
+  return sampleFrom((nearest("at<=? ORDER BY at DESC") ?? nearest("at>? ORDER BY at"))!);
 }
 
 /** What was measured, and with `assumed` also what stands in for the hours nobody read. */
 export function readSamples(db: DatabaseSync, id: string, from: number, { assumed = false, until = NO_LIMIT } = {}): Sample[] {
-  return (db.prepare("SELECT at, hourly, services FROM aws_cost_rates WHERE account_id=? AND at>=? AND at<=? AND assumed<=? ORDER BY at").all(id, from, until, Number(assumed)) as Array<{ at: number; hourly: number; services: string }>)
-    .map((row) => ({ at: row.at, hourly: row.hourly, services: JSON.parse(row.services) as Record<string, number> }));
+  return (db.prepare("SELECT at, hourly, services, scaled FROM aws_cost_rates WHERE account_id=? AND at>=? AND at<=? AND assumed<=? ORDER BY at").all(id, from, until, Number(assumed)) as unknown as RateRow[]).map(sampleFrom);
 }
 
 const ROWS_PER_INSERT = 200;
@@ -402,6 +409,16 @@ export function savePrice(db: DatabaseSync, key: string, usd: number | null, now
 
 const KEEP_DAYS: Record<EntryKind, number> = { change: 120, event: 120, anomaly: 400, suspicion: 400, watch: 120, alert: 400, analysis: 120, report: 400, "report-data": 400, dismissed: 400 };
 
+/** What some readings of one hour have on average. */
+function averaged(at: number, samples: Sample[]): Sample {
+  const each = (parts: Array<Record<string, number>>): Record<string, number> => {
+    const totals: Record<string, number> = {};
+    for (const [name, hourly] of parts.flatMap((part) => Object.entries(part))) totals[name] = (totals[name] ?? 0) + hourly / samples.length;
+    return totals;
+  };
+  return { at, hourly: samples.reduce((total, sample) => total + sample.hourly, 0) / samples.length, services: each(samples.map(({ services }) => services)), scaled: each(samples.map(({ scaled = {} }) => scaled)) };
+}
+
 /** Thins readings older than two days to one an hour, and drops what is past keeping. */
 export function tidyHistory(db: DatabaseSync, { id, projectId }: Pick<Monitor, "id" | "projectId">, now: number): void {
   const hours = new Map<number, Sample[]>();
@@ -411,10 +428,8 @@ export function tidyHistory(db: DatabaseSync, { id, projectId }: Pick<Monitor, "
   }
   for (const [hour, samples] of hours) {
     if (samples.length < 2) continue;
-    const services: Record<string, number> = {};
-    for (const sample of samples) for (const [name, hourly] of Object.entries(sample.services)) services[name] = (services[name] ?? 0) + hourly / samples.length;
     db.prepare("DELETE FROM aws_cost_rates WHERE account_id=? AND assumed=0 AND at>=? AND at<?").run(id, hour, hour + HOUR_MS);
-    saveSample(db, id, { at: hour, hourly: samples.reduce((total, sample) => total + sample.hourly, 0) / samples.length, services });
+    saveSample(db, id, averaged(hour, samples));
   }
   // The bill of these days is complete by then.
   db.prepare("DELETE FROM aws_cost_rates WHERE account_id=? AND assumed=1 AND at<?").run(id, now - 5 * DAY_MS);

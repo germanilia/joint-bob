@@ -134,7 +134,7 @@ test("in the form with all its settings, the alert behind an item is changed in 
   await at("aws-rules-save").click();
   await editor.waitFor({ state: "detached" });
   assert.deepEqual((await ruleNamed("Something suspicious")).condition.except, ["ci-runner"]);
-  await at("aws-rules").getByText(/but not for ci-runner/).waitFor();
+  await at("aws-rules").getByRole("button", { name: "Tell me about “ci-runner” again" }).waitFor();
 });
 
 test("what the person tells Bob about an item is put into its alert, to be checked and saved", async () => {

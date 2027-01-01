@@ -2,6 +2,7 @@
 import { reachedOn, type CostDay, type MonthForecast } from "./costs.js";
 import type { LiveRate, PricedResource, ServiceRate } from "./live.js";
 import { sum } from "./numbers.js";
+import type { ScalingGroup } from "./scaling.js";
 import type { Sample } from "./store.js";
 import type { MeteredUsage } from "./usage.js";
 
@@ -32,6 +33,7 @@ export interface SharedRate {
   services: ServiceRate[];
   resources: Array<Of<PricedResource>>;
   usage: Array<Of<MeteredUsage>>;
+  groups: Array<Of<ScalingGroup>>;
 }
 
 /** What the accounts cost now; null while none of them was read. */
@@ -39,11 +41,11 @@ export function sumRates(accounts: Array<{ account: string; live: LiveRate }>): 
   if (!accounts.length) return null;
   const services = new Map<string, ServiceRate>();
   for (const rate of accounts.flatMap(({ live }) => live.services)) {
-    const known = services.get(rate.service) ?? { service: rate.service, hourly: 0, running: 0, metered: 0, steady: 0 };
-    services.set(rate.service, { service: rate.service, hourly: known.hourly + rate.hourly, running: known.running + rate.running, metered: known.metered + rate.metered, steady: known.steady + rate.steady });
+    const known = services.get(rate.service) ?? { service: rate.service, hourly: 0, running: 0, metered: 0, steady: 0 }, scaled = (known.scaled ?? 0) + (rate.scaled ?? 0);
+    services.set(rate.service, { service: rate.service, hourly: known.hourly + rate.hourly, running: known.running + rate.running, metered: known.metered + rate.metered, steady: known.steady + rate.steady, ...(scaled ? { scaled } : {}) });
   }
   return { at: Math.min(...accounts.map(({ live }) => live.at)), hourly: sum(accounts.map(({ live }) => live.hourly)), services: [...services.values()].sort((left, right) => right.hourly - left.hourly),
-    resources: accounts.flatMap(({ account, live }) => of(account, live.resources)), usage: accounts.flatMap(({ account, live }) => of(account, live.usage)) };
+    resources: accounts.flatMap(({ account, live }) => of(account, live.resources)), usage: accounts.flatMap(({ account, live }) => of(account, live.usage)), groups: accounts.flatMap(({ account, live }) => of(account, live.groups ?? [])) };
 }
 
 /** What the accounts cost an hour whenever one of them was read. The rate of each holds until it is read again. With `complete` it begins when something is known of each of them. */
@@ -54,7 +56,7 @@ export function sumSamples(accounts: Sample[][], { complete = false } = {}): Sam
     latest.set(index, sample);
     if (complete && latest.size < accounts.length) return [];
     const now = [...latest.values()];
-    return [{ at: sample.at, hourly: sum(now.map(({ hourly }) => hourly)), services: added(...now.map(({ services }) => services)) }];
+    return [{ at: sample.at, hourly: sum(now.map(({ hourly }) => hourly)), services: added(...now.map(({ services }) => services)), scaled: added(...now.map(({ scaled = {} }) => scaled)) }];
   });
 }
 

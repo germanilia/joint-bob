@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.441.0 — 2027-01-01
+
+- **Monitors for EKS and fifteen other kinds of resources.** **Add a monitor** in the Control panel's **Alerts** watches every cluster, service, group, database, queue or whatever else you choose, and tells you when one has a problem: pods that find no machine, fewer machines than wanted, calls that fail, messages that wait too long. What matters most is ticked already, and you can change the numbers in each sentence. **Look now** shows what it would find before you save it. Any other metric of CloudWatch can have a limit too.
+- **Healthy scaling raises no alert.** What an Auto Scaling group, an EKS cluster or an ECS service adds and removes within its limits no longer counts as a jump, as unusual spending or as something suspicious, and is one line on the page. You are still told when a group is new, costs more than its limits allow or does not get the machines it wants, and when a person starts or deletes its machines.
+- **This needs more read rights in AWS.** Copy the policy again under **The permissions this needs in AWS**. Until then the page says what AWS refused, and a group whose limits cannot be read may double before you are told.
+- **Suppress an alert by its address, or by more.** “Suppress…” stands below every alert and anomaly in the Control panel. For somebody who worked from an unknown address it offers this address, every unknown address of this person, anything from this address, everything this person does, or everything of this kind. One press saves it, and you can undo it.
+- **Switch an alert off right where it told you something.** That is always the last choice. What is found stays under **Anomalies**.
+- **What you suppress now leaves Anomalies too.** It used to stay in that list. Reports and the AI's analysis leave it out as well. **Suppressed** shows it by itself, with “Tell me again…”. Each alert lists what it suppresses, and ✕ beside an entry has it told again.
+- **An address you leave out stands for itself.** Leaving out 10.0.0.1 used to leave out 10.0.0.12 as well.
+- **You see when Bob opens a conversation about a finding.** The buttons say that they open one, and Bob's window counts the time until it is there. If it cannot be opened, he says why in plain words, and “Working on…” no longer stays in his chat.
+- **Machines that have run for months are no “first use”.** An account that you added on the first or second day of a month could be told “First use of ec2” all the same.
+
 ## 2.440.0 — 2026-12-31
 
 - **You can choose the stages of an AI-DLC conversation.** The new conversation dialog shows the stages AWS's matrix ticks for the type of work, and you can tick or untick them. While the work runs, **Change stages** in the progress bar does the same and tells the agent. Setup stages always run, and started or finished stages stay.

@@ -1,11 +1,14 @@
 // An alert that a person wants to change is tried before it is saved: which of the alerts that it raised would still have come?
 import assert from "node:assert/strict";
 import test from "node:test";
+import { analysisFacts } from "../src/aws-costs/analysis.js";
 import type { Anomaly } from "../src/aws-costs/anomalies.js";
 import type { AlertRule } from "../src/aws-costs/config.js";
 import type { ResourceChange } from "../src/aws-costs/live.js";
+import { buildReport } from "../src/aws-costs/report.js";
 import type { Alert } from "../src/aws-costs/rules.js";
-import { putEntry } from "../src/aws-costs/store.js";
+import { factsFor, knownAccounts } from "../src/aws-costs/snapshot.js";
+import { monitorsOf, putEntry } from "../src/aws-costs/store.js";
 import type { Suspicion } from "../src/aws-costs/suspicions.js";
 import type { TrailEvent } from "../src/aws-costs/trail.js";
 import { raiseAlerts, type News } from "../src/server/aws-cost-alerts.js";
@@ -82,6 +85,23 @@ test("what an alert would not tell any more is not listed once that is saved, an
   assert.deepEqual(all(), before, "one that is off, or waits for something else now, says nothing about what it told");
   await save({ rules });
   assert.deepEqual(all(), before);
+});
+
+test("what an alert suppresses is listed by itself, neither the AI nor a report brings it up, and it is back once it may be told again", async () => {
+  const board = await boardWithNews(), { db, saved, save, settings } = board, { rules } = settings(), ids = (items: Array<{ id: string }>) => items.map(({ id }) => id).sort();
+  function found() {
+    const { anomalies, suspicions, suppressed } = board.view(), monitors = knownAccounts(monitorsOf(db, saved())), facts = analysisFacts(factsFor(db, saved(), monitors, "Shop", NOW)) as { anomalies: Array<{ id: string }>; suspicions: Array<{ id: string }>; suppressed: string[] };
+    const report = buildReport(db, saved(), monitors, "Shop", { name: "Report", accounts: [], period: "last-7-days", sections: ["anomalies"] }, { id: "report", at: NOW, by: "person", analysis: null, analysisError: null });
+    const listed = ids([...anomalies, ...suspicions]);
+    for (const items of [[...report.anomalies, ...report.suspicions], [...facts.anomalies, ...facts.suspicions].map(({ id }) => ({ id: id.slice(id.indexOf("/") + 1) }))]) assert.deepEqual(ids(items), listed, "everybody tells of the same");
+    return { listed, suppressed: [...suppressed.anomalies, ...suppressed.suspicions].map(({ id, suppressedBy }) => [id, rules.find((item) => item.id === suppressedBy)!.name]), known: facts.suppressed };
+  }
+  const everything = { listed: ["identity|ci", "identity|dana", "jump|EC2|1", "jump|S3|2"], suppressed: [], known: [] };
+  assert.deepEqual(found(), everything);
+  await save({ rules: rules.map((item) => ({ ...item, condition: { ...item.condition, except: ["ci-runner"] } as AlertRule["condition"] })) });
+  assert.deepEqual(found(), { listed: ["identity|dana", "jump|S3|2"], suppressed: [["jump|EC2|1", "Unusual"], ["identity|ci", "Suspicious"]], known: [`${EC2} costs $9.00 an hour instead of about $1.00`, "ci-runner created a user"] });
+  await save({ rules });
+  assert.deepEqual(found(), everything);
 });
 
 test("what became worse is judged as it was when it was told", async () => {

@@ -1,12 +1,14 @@
 // The alerts a person set up, checked after every reading. A condition that holds is one alert until it stops holding,
 // not one for every check.
+import { isIP } from "node:net";
 import { dayLabel } from "../../public/app/aws-cost-charts.js";
 import { SUSPICIONS } from "../../public/app/aws-costs-advice.js";
 import type { Anomaly } from "./anomalies.js";
-import { SEVERITIES, type AlertRule, type Condition } from "./config.js";
+import { isAbout, SEVERITIES, type AlertRule, type Condition } from "./config.js";
 import type { CostDay, MonthForecast } from "./costs.js";
+import type { Problem } from "./health.js";
 import { addDays, dayOf, daysBetween, firstOfMonth } from "./days.js";
-import { addedHourly, without, type ResourceChange } from "./live.js";
+import { addedHourly, sampleOf, without, withoutScaling, type ResourceChange } from "./live.js";
 import { sum, usd } from "./numbers.js";
 import type { Sample } from "./store.js";
 import type { Suspicion } from "./suspicions.js";
@@ -21,6 +23,8 @@ export interface Alert {
   subject: string;
   /** The account of the board it is about, when it is one of them. */
   account?: string;
+  /** What the resource is called that a monitor told of. */
+  resource?: string;
   title: string;
   text: string;
   at: number;
@@ -33,7 +37,7 @@ export interface Alert {
   /** How each channel took it. */
   deliveries: Array<{ channel: string; status: "sent" | "failed" | "uncertain"; error?: string }>;
 }
-export interface Finding extends Pick<Alert, "subject" | "account" | "title" | "text" | "happenedAt" | "hourly"> { /** It happened, so there is nothing to wait for the end of. */ once?: boolean; /** It is as much worse than when it was told. */ again?: boolean }
+export interface Finding extends Pick<Alert, "subject" | "account" | "resource" | "title" | "text" | "happenedAt" | "hourly"> { /** It happened, so there is nothing to wait for the end of. */ once?: boolean; /** It is as much worse than when it was told. */ again?: boolean }
 
 export interface RuleInput {
   days: CostDay[];
@@ -43,7 +47,7 @@ export interface RuleInput {
   knownFrom: string;
   forecast: MonthForecast;
   live: SharedRate;
-  /** The least that everything cost an hour since a time, and what was started or changed after that. */
+  /** The least that everything cost an hour since a time, and what was started or changed after that: without what scales by itself. */
   lowestSince(at: number): { rate: Sample; changes: Array<Of<ResourceChange>> };
   /** Still going on, or found just now. */
   anomalies: Array<Of<Anomaly>>;
@@ -53,6 +57,8 @@ export interface RuleInput {
   suspicions: Array<Of<Suspicion>>;
   /** What the accounts of the board are called, when there are several. */
   names: Record<string, string>;
+  /** What the monitors found wrong with the resources of the accounts. */
+  problems: Array<Of<Problem>>;
   /** What the AI answered to the rules that are questions, by rule. */
   answers: Record<string, { met: boolean; reason: string }>;
   now: number;
@@ -66,13 +72,17 @@ const about = (service: string): string => service ? `${service} cost` : "Cost";
 const signed = (value: number): string => `${value < 0 ? "-" : "+"}${usd(Math.abs(value))}`;
 
 export function describeAnomaly(anomaly: Anomaly): string {
-  const what = anomaly.service || anomaly.region, per = anomaly.per === "hour" ? "an hour" : "a day";
-  if (anomaly.first) return `${what} is new: ${usd(anomaly.actual)} ${per}`;
-  return `${what} costs ${usd(anomaly.actual)} ${per} instead of about ${usd(anomaly.expected)}`;
+  const what = anomaly.service || anomaly.region, per = anomaly.per === "hour" ? "an hour" : "a day", besides = anomaly.scaled ? ", besides what scales by itself" : "";
+  if (anomaly.first) return `${what} is new: ${usd(anomaly.actual)} ${per}${besides}`;
+  return `${what} costs ${usd(anomaly.actual)} ${per} instead of about ${usd(anomaly.expected)}${besides}`;
 }
 
+/** A part of a name is enough, but an address has to be there as a whole: 10.0.0.1 is not 10.0.0.12. */
+const isNamed = (known: string, word: string): boolean => isIP(word) ? known.toLowerCase().split(/[^\w.:]+|\.(?!\w)/).includes(word.toLowerCase()) : has(known, word);
 /** Whether an alert leaves something out: every word of one of its exceptions is in what is known about it. */
-const leavesOut = ({ except = [] }: { except?: string[] }, ...known: string[]): boolean => except.some((entry) => entry.split(/\s+/).every((word) => has(known.join(" "), word)));
+const leavesOut = ({ except = [] }: { except?: string[] }, ...known: string[]): boolean => except.some((entry) => entry.split(/\s+/).every((word) => isNamed(known.join(" "), word)));
+/** Whether a monitor means a resource, by what is known of it: its name, what AWS calls it, its region. It can be left out by what is told of it as well. */
+export const isMeant = ({ names, except }: Pick<Kind<"health">, "names" | "except">, known: string[], title: string): boolean => (!names.length || names.some((name) => isNamed(known.join(" "), name))) && !leavesOut({ except }, ...known, title);
 /** Unusual spending is left out by its service or its region, or when all that caused it is. */
 const isLeftOut = (condition: Kind<"anomaly">, { service, region, causes }: Anomaly): boolean => leavesOut(condition, service, region) || causes.length > 0 && causes.every((cause) => leavesOut(condition, cause));
 const knownOf = ({ resource: { id, name, kind, service, region, detail }, actor = "" }: ResourceChange): string[] => [name, id, kind, service, detail, region, actor];
@@ -128,16 +138,16 @@ function counted(condition: Kind<"spike">, sample: Sample, changes: ResourceChan
   return { at, hourly: hourly - sum(out.map(([, cost]) => cost)), services: Object.fromEntries(rest) };
 }
 
-/** What everything costs an hour went up within the last minutes. What ended in them hides nothing: it counts from the least it was. When it was `told` at one level, it is told again once it is as much above that. */
+/** What everything costs an hour went up within the last minutes. What ended in them hides nothing: it counts from the least it was. What scales by itself within its limits is no jump, but the percent is of all that it costs. When it was `told` at one level, it is told again once it is as much above that. */
 function spikeFindings(condition: Kind<"spike">, { live, lowestSince, names, now }: RuleInput, told: number | undefined): Finding[] {
   const { usdPerHour, percent, minutes } = condition, lowest = lowestSince(now - minutes * 60_000), isOut = (change: ResourceChange): boolean => leavesOut(condition, ...knownOf(change)), changes = lowest.changes.filter((change) => !isOut(change));
-  const rate = counted(condition, lowest.rate, []), current = counted(condition, { at: live.at, hourly: live.hourly, services: Object.fromEntries(live.services.map(({ service, hourly }) => [service, hourly])) }, lowest.changes.filter(isOut));
-  const more = current.hourly - rate.hourly, isMore = (than: number): boolean => current.hourly - than >= Math.max(usdPerHour, than * percent / 100);
+  const reading = sampleOf(live), rate = counted(condition, lowest.rate, []), current = counted(condition, withoutScaling(reading), lowest.changes.filter(isOut)), isScaled = Object.keys(reading.scaled ?? {}).length > 0;
+  const more = current.hourly - rate.hourly, scaling = counted(condition, reading, []).hourly - counted(condition, withoutScaling(reading), []).hourly, isMore = (than: number): boolean => current.hourly - than >= Math.max(usdPerHour, (than + scaling) * percent / 100);
   if (!isMore(rate.hourly)) return [];
   const grown = Object.entries(current.services).map(([service, hourly]) => ({ service, more: hourly - (rate.services[service] ?? 0) })).filter((item) => item.more > 0).sort((left, right) => right.more - left.more);
   const passed = Math.round((now - rate.at) / 60_000), started = changes.map((change) => ({ change, more: addedHourly(change) ?? 0 })).filter((item) => item.more > 0).sort((left, right) => right.more - left.more).slice(0, CAUSES_TOLD);
   return [{ subject: "spike", hourly: current.hourly, again: told !== undefined && isMore(told), title: `Costs jumped to ${usd(live.hourly)} an hour`, text: [
-    `${signed(more)} an hour within ${passed > 1 ? `${passed} minutes` : "a minute"}, which is ${usd(more * 24)} more a day. ${condition.except ? "What this alert leaves out is not counted in that." : `Before, it was ${usd(rate.hourly)} an hour.`}`,
+    `${signed(more)} an hour within ${passed > 1 ? `${passed} minutes` : "a minute"}, which is ${usd(more * 24)} more a day. ${condition.except ? "What this alert leaves out is not counted in that." : isScaled ? "What scales by itself within its limits is not counted in that." : `Before, it was ${usd(rate.hourly)} an hour.`}`,
     `What grew: ${grown.slice(0, CAUSES_TOLD).map((item) => `${item.service} ${signed(item.more)}`).join(", ")}.`,
     ...started.map(({ change: { resource, what, actor, account }, more: added }) => `• ${resource.name} (${resource.detail}) in ${resource.region} ${what}: ${signed(added)} an hour${actor ? `, by ${actor}` : ""}${names[account] ? `, in ${names[account]}` : ""}`),
   ].join("\n") }];
@@ -177,21 +187,27 @@ const EVENTS_TOLD = 5;
 /** It is told once, and again when it turns out to be worse. */
 const suspicionFinding = ({ id, severity, title, text, last, events, region, from }: Suspicion): Finding => ({ subject: `${id}|${severity}`, once: true, title, happenedAt: events.length ? last : undefined,
   text: [text, ...(events.length > 1 ? events.slice(-EVENTS_TOLD).map((event) => `• ${event.text}`) : []), [region && `In ${region}`, from && `${region ? "from" : "From"} ${from}`].filter(Boolean).join(", ")].filter(Boolean).join("\n") });
-const isWanted = ({ severity, kinds, except }: Kind<"suspicion">, item: Suspicion): boolean => SEVERITIES.indexOf(item.severity) >= SEVERITIES.indexOf(severity) && (!kinds.length || kinds.includes(item.kind))
-  && !leavesOut({ except }, SUSPICIONS[item.kind], item.title, item.text, item.actor, item.from, item.region, item.service);
+/** Something suspicious is left out by what is known of it. The name of a kind stands for that kind alone, and not for whatever has its words. */
+const KIND_NAMES = new Set<string>(Object.values(SUSPICIONS));
+const isExpected = ({ except = [] }: Kind<"suspicion">, { kind, title, text, actor, from, region, service }: Suspicion): boolean =>
+  except.some((entry) => KIND_NAMES.has(entry) ? entry === SUSPICIONS[kind] : leavesOut({ except: [entry] }, SUSPICIONS[kind], title, text, actor, from, region, service));
+const isWanted = (condition: Kind<"suspicion">, item: Suspicion): boolean => SEVERITIES.indexOf(item.severity) >= SEVERITIES.indexOf(condition.severity) && (!condition.kinds.length || condition.kinds.includes(item.kind)) && !isExpected(condition, item);
+const isUnusual = (condition: Kind<"anomaly">, anomaly: Anomaly): boolean => anomaly.impact >= condition.minUsd && !isLeftOut(condition, anomaly);
 
-const isStart = ({ text, minUsdPerHour, except }: Kind<"resource">, change: ResourceChange): boolean => change.what === "started" && (addedHourly(change) ?? Infinity) >= minUsdPerHour
+const isStart = ({ text, minUsdPerHour, except }: Kind<"resource">, change: ResourceChange): boolean => change.what === "started" && !change.group && (addedHourly(change) ?? Infinity) >= minUsdPerHour
   && has(`${change.resource.name} ${change.resource.kind} ${change.resource.service} ${change.resource.detail} ${change.resource.region}`, text) && !leavesOut({ except }, ...knownOf(change));
 
 /** The things in the accounts that an alert can be about, one by one. */
 export type Things = Pick<RuleInput, "anomalies" | "suspicions" | "changes" | "events" | "names">;
 
+/** What is found in an account. Things of two accounts can have the same id. */
+const inAccount = (names: Record<string, string>) => ({ account }: { account: string }, finding: Finding): Finding => ({ ...finding, account, subject: `${account}/${finding.subject}`, text: [finding.text, names[account] && `Account: ${names[account]}`].filter(Boolean).join("\n") });
+
 /** What an alert finds among them. One that waits for something else finds nothing. */
 function foundAmong(condition: Condition, { anomalies, suspicions, changes, events, names }: Things): Finding[] {
-  // Things of two accounts can have the same id.
-  const within = ({ account }: { account: string }, finding: Finding): Finding => ({ ...finding, account, subject: `${account}/${finding.subject}`, text: [finding.text, names[account] && `Account: ${names[account]}`].filter(Boolean).join("\n") });
+  const within = inAccount(names);
   switch (condition.kind) {
-    case "anomaly": return anomalies.filter((anomaly) => anomaly.impact >= condition.minUsd && !isLeftOut(condition, anomaly)).map((anomaly) => within(anomaly, { subject: anomaly.id, title: `${describeAnomaly(anomaly)}, ${usd(anomaly.impact)}${anomaly.first ? "" : " more"} so far`, text: anomaly.explanation ?? (anomaly.causes.join("\n") || "No single cause stands out.") }));
+    case "anomaly": return anomalies.filter((anomaly) => isUnusual(condition, anomaly)).map((anomaly) => within(anomaly, { subject: anomaly.id, title: `${describeAnomaly(anomaly)}, ${usd(anomaly.impact)}${anomaly.first ? "" : " more"} so far`, text: anomaly.explanation ?? (anomaly.causes.join("\n") || "No single cause stands out.") }));
     case "suspicion": return suspicions.filter((item) => isWanted(condition, item)).map((item) => within(item, suspicionFinding(item)));
     case "resource": return changes.filter((change) => isStart(condition, change)).map((change) => within(change, changeFinding(change)));
     case "event": return events.filter((event) => matchesEvent(condition, event)).map((event) => within(event, eventFinding(event)));
@@ -199,13 +215,45 @@ function foundAmong(condition: Condition, { anomalies, suspicions, changes, even
   }
 }
 
+/** Whether a monitor, as it is now, looks for what it once told of. That is about "eks.pending|eu-central-1|shop" in an account, or about "metric.QueueLength|…". */
+function looksFor(condition: Kind<"health"> | Kind<"metric">, { account = "", subject, title }: Pick<Alert, "account" | "subject" | "title">): boolean {
+  const [look, ...what] = subject.slice(account.length + 1).split("|"), isLookedFor = condition.kind === "metric" ? look === `metric.${condition.metric}` : Object.keys(condition.checks).some((id) => look === `${condition.type}.${id}`);
+  return isLookedFor && isMeant(condition, [title, ...what], title);
+}
+/** What a monitor found that has lasted long enough. */
+const problemFindings = (id: string, condition: Kind<"health"> | Kind<"metric">, { problems, names }: RuleInput): Finding[] =>
+  problems.filter((problem) => problem.rule === id && problem.told).map((problem) => inAccount(names)(problem, { subject: problem.id, resource: problem.name, happenedAt: problem.since, title: problem.title, text: [problem.text, problem.asked].filter(Boolean).join("\n") })).filter((finding) => looksFor(condition, finding));
+
 /** Whether an alert would tell of the thing that a raised one told of; null when that is not among them any more. What looked suspicious is as bad as it was then. */
-export function tellsOf({ condition }: Pick<AlertRule, "condition">, { subject }: Pick<Alert, "subject">, things: Things): boolean | null {
+export function tellsOf({ condition }: Pick<AlertRule, "condition">, alert: Pick<Alert, "account" | "subject" | "title">, things: Things): boolean | null {
+  if (condition.kind === "health" || condition.kind === "metric") return looksFor(condition, alert);
+  const { subject } = alert;
   const isIt = ({ account, id }: { account: string; id: string }): boolean => `${account}/${id}` === subject;
   const suspicions = SEVERITIES.flatMap((severity) => things.suspicions.filter(({ account, id }) => isIt({ account, id: `${id}|${severity}` })).map((item) => ({ ...item, severity })));
   const it = { names: things.names, anomalies: things.anomalies.filter(isIt), changes: things.changes.filter(isIt), events: things.events.filter(isIt), suspicions };
   if (!it.anomalies.length && !it.changes.length && !it.events.length && !suspicions.length) return null;
   return foundAmong(condition, it).length > 0;
+}
+
+/** What was found in the accounts by itself, without an alert that waits for it. */
+export type Found = Pick<Things, "anomalies" | "suspicions">;
+
+/** The alert that suppresses something: it leaves it out, and no other one about its account tells of it. */
+function suppressorOf<K extends Condition["kind"], T extends { account: string }>(rules: AlertRule[], kind: K, thing: T, leavesIt: (condition: Kind<K>, thing: T) => boolean, tellsIt: (condition: Kind<K>, thing: T) => boolean): string | undefined {
+  const those = rules.filter((rule) => rule.enabled && rule.condition.kind === kind && isAbout(rule, thing.account));
+  return those.some(({ condition }) => tellsIt(condition as Kind<K>, thing)) ? undefined : those.find(({ condition }) => leavesIt(condition as Kind<K>, thing))?.id;
+}
+
+/** Splits things into those that are listed, and those that an alert suppresses, which then have its id. */
+function split<T extends object>(things: T[], suppressor: (thing: T) => string | undefined): { listed: T[]; suppressed: Array<T & { suppressedBy: string }> } {
+  const each = things.map((thing) => ({ thing, by: suppressor(thing) }));
+  return { listed: each.filter(({ by }) => !by).map(({ thing }) => thing), suppressed: each.flatMap(({ thing, by }) => by ? [{ ...thing, suppressedBy: by }] : []) };
+}
+
+/** What was found, without what the alerts suppress, and that by itself. */
+export function sift(rules: AlertRule[], { anomalies, suspicions }: Found) {
+  const costs = split(anomalies, (item) => suppressorOf(rules, "anomaly", item, isLeftOut, isUnusual)), signs = split(suspicions, (item) => suppressorOf(rules, "suspicion", item, isExpected, isWanted));
+  return { listed: { anomalies: costs.listed, suspicions: signs.listed }, suppressed: { anomalies: costs.suppressed, suspicions: signs.suppressed } };
 }
 
 /** What a rule finds now; `open` is the alert that is still open for it. */
@@ -216,6 +264,7 @@ export function findingsOf({ id, condition }: Pick<AlertRule, "id" | "condition"
     case "increase": return increaseFindings(condition, input);
     case "rate": return rateFindings(condition, input, open !== undefined);
     case "spike": return spikeFindings(condition, input, open?.hourly);
+    case "health": case "metric": return problemFindings(id, condition, input);
     case "question": return input.answers[id]?.met ? [{ subject: "question", title: condition.text, text: input.answers[id].reason }] : [];
     default: return foundAmong(condition, input);
   }

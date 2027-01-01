@@ -364,7 +364,7 @@ test("a region that refuses what others allow is told about until it is read, an
   fake.refused.add("eks:* in us-east-1").add("ec2:DescribeVolumes in us-east-1");
   await check(NOW + 6 * MINUTE);
   assert.deepEqual(errors().slice(1), told.slice(1));
-  assert.match(errors()[0]!, /^3 lists could not be read \(EKS cluster, EBS volume, Database\), so something that runs there can be missing\. us-east-1: /, "always in the same order");
+  assert.match(errors()[0]!, /^4 lists could not be read \(EKS cluster, EKS extended support, EBS volume, Database\), so something that runs there can be missing\. us-east-1: /, "always in the same order");
   fake.refused.clear();
   await check(NOW + HOUR_MS);
   assert.deepEqual(errors(), [null, null, null]);

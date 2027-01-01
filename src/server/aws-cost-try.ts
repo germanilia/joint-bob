@@ -1,10 +1,15 @@
-// Tries a changed alert before it is saved: which of the alerts that it raised would still have come? Each of them is checked
-// again by the rules themselves (rules.ts), with what is kept of what it told about.
+// Tries an alert before it is saved. Of one that was changed: which of the alerts that it raised would still have come? Each of
+// them is checked again by the rules themselves (rules.ts), with what is kept of what it told about. Of a monitor: what does it
+// watch, and what is wrong there right now?
 import type { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import type { AlertContent } from "../aws-costs/analysis.js";
-import { isAbout, type AlertRule } from "../aws-costs/config.js";
+import { checkOf } from "../aws-costs/check.js";
+import { isAbout, type AlertRule, type Condition } from "../aws-costs/config.js";
 import { addDays, DAY_MS, dayStart } from "../aws-costs/days.js";
+import { readHealth, type Problem, type Watched } from "../aws-costs/health.js";
+import { sum } from "../aws-costs/numbers.js";
 import { findingsOf, tellsOf, type Alert, type RuleInput } from "../aws-costs/rules.js";
 import { monitorsOf, rateAt, readEntries, readLive, readSamples, type Board, type Monitor, type Sample } from "../aws-costs/store.js";
 import { sumSamples, type SharedRate } from "../aws-costs/together.js";
@@ -25,7 +30,7 @@ async function tryOn(raised: Alert[], rules: Array<Pick<AlertRule, "id" | "condi
   return tried;
 }
 
-const asLive = ({ at, hourly, services }: Sample): SharedRate => ({ at, hourly, resources: [], usage: [], services: Object.entries(services).map(([service, cost]) => ({ service, hourly: cost, running: cost, metered: 0, steady: 0 })) });
+const asLive = ({ at, hourly, services, scaled = {} }: Sample): SharedRate => ({ at, hourly, resources: [], usage: [], groups: [], services: Object.entries(services).map(([service, cost]) => ({ service, hourly: cost, running: cost, metered: 0, steady: 0, scaled: scaled[service] })) });
 
 /** How things stood at every reading while an alert about the cost an hour went on. */
 function whileItWentOn(db: DatabaseSync, monitors: Monitor[], { at, resolvedAt }: Alert, now: number): Array<Partial<RuleInput>> {
@@ -35,6 +40,12 @@ function whileItWentOn(db: DatabaseSync, monitors: Monitor[], { at, resolvedAt }
   return readings.map((reading) => ({ now: reading.at, live: asLive(reading), lowestSince: (since) => lowestIn(course ??= courseOf(db, monitors, since, until), since, reading.at) }));
 }
 
+/** The limits that an alert of a monitor came from. What it measured then is not kept, so with others nobody knows whether it would have come. */
+function limitsOf(condition: Condition | undefined, { account = "", subject }: Alert): unknown {
+  if (condition?.kind === "health") return condition.checks[subject.slice(account.length + 1).split("|")[0].slice(condition.type.length + 1)];
+  return condition?.kind === "metric" ? { ...condition, names: [], except: [] } : null;
+}
+
 /** After this only one reading of every hour is kept (store.ts). */
 const EXACT_MS = 2 * DAY_MS;
 
@@ -42,7 +53,11 @@ const EXACT_MS = 2 * DAY_MS;
 export async function tryAlert(db: DatabaseSync, board: Board, id: string, changed: AlertContent, now = Date.now()): Promise<Tried[]> {
   const rule = { id, condition: changed.condition }, monitors = monitorsOf(db, board).filter((monitor) => readLive(db, monitor.id) && isAbout(changed, monitor.id)), input = monitors.length ? inputFor(db, board, monitors, {}, now) : null;
   /** A jump that never cost enough to be unusual was not kept (store.ts recountJumps). */
-  const inAccount = ({ account = "", subject }: Alert): boolean | null => subject.startsWith(`${account}/live|`) ? false : tellsOf(changed, { subject }, toldOf(db, changed.condition, account, subject));
+  function inAccount(alert: Alert): boolean | null {
+    const { account = "", subject } = alert, before = board.settings.rules.find((known) => known.id === id)?.condition;
+    if (subject.startsWith(`${account}/live|`)) return false;
+    return tellsOf(changed, alert, toldOf(db, changed.condition, account, subject)) && (isDeepStrictEqual(limitsOf(before, alert), limitsOf(changed.condition, alert)) || null);
+  }
   /** About what the accounts cost. That it comes is certain; that it does not, only where all it was about is known. */
   function ofCosts(alert: Alert): boolean | null {
     if (!input) return false;
@@ -56,6 +71,22 @@ export async function tryAlert(db: DatabaseSync, board: Board, id: string, chang
     return tells({}) || null;
   }
   return tryOn(readEntries<Alert>(db, board.projectId, "alert", { limit: ALERTS_SHOWN }), board.settings.rules, id, changed, (alert) => alert.account ? inAccount(alert) : ofCosts(alert));
+}
+
+/** What a monitor would watch in an account, what is wrong there right now, and what could not be read. */
+export interface Look extends Watched { account: string; problems: Array<Pick<Problem, "title" | "text">>; error: string | null }
+
+/** Looks with a monitor that is not saved yet. Nothing of it is kept. */
+export async function tryMonitor(db: DatabaseSync, board: Board, rule: AlertContent, now = Date.now()): Promise<Look[]> {
+  const monitors = monitorsOf(db, board).filter(({ id, settings }) => settings.enabled && !settings.service && isAbout(rule, id));
+  return Promise.all(monitors.map(async (monitor): Promise<Look> => {
+    const { id: account, settings, state } = monitor, live = readLive(db, account), id = "look";
+    if (!live) return { account, count: 0, names: [], problems: [], error: "Nothing was read from this account yet. Wait for its first check." };
+    const check = checkOf(db, { ...monitor, settings: { ...settings, rules: [{ ...rule, id, enabled: true }] }, state: { ...state, health: undefined } }, now);
+    await readHealth(check, live, true);
+    const { watched, problems } = check.state.health!.rules[id], all = Object.values(watched);
+    return { account, count: sum(all.map(({ count }) => count)), names: all.flatMap(({ names }) => names), problems: problems.map(({ title, text }) => ({ title, text })), error: check.state.sources.health!.error };
+  }));
 }
 
 /** The same for a machine with an earlier version, which cannot do it: from what its page still shows of what the alerts told about. */

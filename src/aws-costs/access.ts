@@ -8,12 +8,14 @@ import { readGuardDuty } from "./guardduty.js";
 import { COLLECTORS, enabledRegions, everythingIn, readInventory } from "./inventory.js";
 import { publicPrice } from "./prices.js";
 import { regionSchema } from "./regions.js";
+import { machineGroups, serviceLimits } from "./scaling.js";
+import { ecsServices } from "./standing.js";
 import { SOURCES, type Source } from "./store.js";
 import { CHANGES_MADE, lookupEvents } from "./trail.js";
 import { DRIVERS, readUsed } from "./usage.js";
 import { xmlText } from "./xml.js";
 
-const READS = ["ce:GetCostAndUsage", "ce:GetCostForecast", "ce:GetAnomalies", "cloudtrail:LookupEvents", "cloudwatch:GetMetricData", "ec2:DescribeRegions", "guardduty:GetFindings", "guardduty:ListDetectors", "guardduty:ListFindings", "pricing:GetProducts", "tag:GetResources"];
+const READS = ["application-autoscaling:DescribeScalableTargets", "autoscaling:DescribeAutoScalingGroups", "autoscaling:DescribeScalingActivities", "ce:GetCostAndUsage", "ce:GetCostForecast", "ce:GetAnomalies", "cloudtrail:LookupEvents", "cloudwatch:GetMetricData", "ec2:DescribeRegions", "ecs:DescribeServices", "ecs:ListServices", "eks:DescribeNodegroup", "eks:ListNodegroups", "guardduty:GetFindings", "guardduty:ListDetectors", "guardduty:ListFindings", "pricing:GetProducts", "tag:GetResources"];
 
 /** Everything the feature asks AWS for. It only reads, and none of it is what the account stores. */
 export const ACCESS_POLICY = {
@@ -57,9 +59,12 @@ export async function testAccess(credentials: CredentialSource, chosen: string |
       if (closed.length) throw new Error(`Your organization keeps ${region} closed with a service control policy`);
       if (failures.length) throw new Error(failures.map((failure) => `${failure.kind}: ${failure.error}`).join("; "));
     },
+    scaling: () => Promise.all([machineGroups(aws, region), serviceLimits(aws, region)]),
     prices: () => publicPrice(aws, region, { usage: "NatGateway-Hours", offer: "AmazonEC2", quantity: 1, per: "hour" }),
     usage: () => readUsed(aws, region, [DRIVERS.find((driver) => driver.id === "lambda")!], now - HOUR_MS, now, 300),
     activity: () => lookupEvents(aws, region, CHANGES_MADE, now - HOUR_MS, now, undefined),
+    // What else the monitors ask for (standing.ts) is only asked where there is something to ask about.
+    health: () => Promise.all([ecsServices(aws, region), aws.query("autoscaling", region, "DescribeScalingActivities", "2011-01-01", { MaxRecords: "1" })]),
     databases: () => readDatabaseUse(aws, region, now),
     security: () => lookupEvents(aws, region, ["EventSource", "secretsmanager.amazonaws.com"], now - HOUR_MS, now, undefined),
     guardduty: () => readGuardDuty(aws, region, now - HOUR_MS),

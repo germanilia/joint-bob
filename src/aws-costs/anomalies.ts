@@ -4,7 +4,7 @@ import { EVERY_REGION, NO_REGION, type AwsAnomaly, type BilledRow } from "./bill
 import type { AwsCostSettings } from "./config.js";
 import type { CostDay } from "./costs.js";
 import { addDays, DAY_MS, dayStart, HOUR_MS, monthStart } from "./days.js";
-import { addedHourly, type LiveRate, type ResourceChange } from "./live.js";
+import { addedHourly, sampleOf, withoutScaling, type LiveRate, type ResourceChange } from "./live.js";
 import { median, spread, sum, usd } from "./numbers.js";
 import type { Sample } from "./store.js";
 
@@ -24,6 +24,8 @@ export interface Anomaly {
   impact: number;
   /** The service (or region) had never cost anything in the days it was compared with. */
   first: boolean;
+  /** A part of the service comes and goes by itself, and is not in these amounts (scaling.ts). */
+  scaled?: true;
   causes: string[];
   explanation?: string;
   /** What the bill, or AWS, said later about something the live rate found first. */
@@ -51,19 +53,20 @@ function grownUsage(rows: BilledRow[], basis: "unblended" | "amortized", service
 }
 
 const changesOf = (changes: ResourceChange[], service: string, from: number, to: number): string[] =>
-  changes.filter((change) => change.resource.service === service && change.at >= from && change.at < to).map((change) => ({ ...change, more: addedHourly(change) }))
+  changes.filter((change) => !change.group && change.resource.service === service && change.at >= from && change.at < to).map((change) => ({ ...change, more: addedHourly(change) }))
     .filter((change) => change.more === null || change.more > 0).sort((left, right) => (right.more ?? 0) - (left.more ?? 0)).slice(0, 3)
     .map(({ resource, what, more, actor }) => `${resource.name} (${resource.detail}) ${what}: ${more === null ? "its price is not known" : `+${usd(more)} an hour`}${actor ? `, by ${actor}` : ""}`);
 
-export interface DailyInput { days: CostDay[]; rows: BilledRow[]; basis: "unblended" | "amortized"; changes: ResourceChange[]; limits: Limits }
+/** `days` and `rows` are without what scales by itself, and `scaling` are the services in which something does. */
+export interface DailyInput { days: CostDay[]; rows: BilledRow[]; basis: "unblended" | "amortized"; changes: ResourceChange[]; limits: Limits; scaling?: string[] }
 
 /** Services whose billed days in the last month were unusual. Days in a row are one anomaly. */
-export function dailyAnomalies({ days, rows, basis, changes, limits }: DailyInput): Anomaly[] {
+export function dailyAnomalies({ days, rows, basis, changes, limits, scaling = [] }: DailyInput): Anomaly[] {
   const billed = days.filter((day) => day.state === "billed");
   const services = [...new Set(billed.flatMap((day) => Object.keys(day.services)))].filter((service) => !NOT_COMPARED.has(service));
   const found: Anomaly[] = [];
   for (const service of services) {
-    const costs = billed.map((day) => day.services[service] ?? 0);
+    const costs = billed.map((day) => day.services[service] ?? 0), scaled = scaling.includes(service);
     let current: Anomaly | undefined;
     billed.forEach(({ day }, index) => {
       if (index < BASELINE_DAYS || index < billed.length - 30) return;
@@ -73,7 +76,7 @@ export function dailyAnomalies({ days, rows, basis, changes, limits }: DailyInpu
       if (actual <= limitFor(expected, spread(before), limits.minUsdPerDay, limits.minPercent)) { current = undefined; return; }
       const end = dayStart(day) + DAY_MS;
       if (current) { current.to = end; current.impact += actual - expected; current.actual = Math.max(current.actual, actual); return; }
-      current = { id: `daily|${service}|${day}`, source: "daily", service, region: "", from: dayStart(day), to: end, actual, expected, per: "day", impact: actual - expected, first: before.every((cost) => cost < 0.01),
+      current = { id: `daily|${service}|${day}`, source: "daily", service, region: "", from: dayStart(day), to: end, actual, expected, per: "day", impact: actual - expected, first: !scaled && before.every((cost) => cost < 0.01), ...(scaled ? { scaled } : {}),
         causes: [...grownUsage(rows, basis, service, day), ...changesOf(changes, service, dayStart(day) - DAY_MS, end)] };
       found.push(current);
     });
@@ -109,9 +112,9 @@ export const costAbove = (readings: Sample[], service: string, expected: number,
   sum(readings.map(({ at, services }, index) => at < from ? 0 : ((services[service] ?? 0) - expected) * ((readings[index + 1]?.at ?? now) - at) / HOUR_MS));
 
 /** How the anomalies that go on stand now. One is over when the service costs about what it did before it, or when a week has made it usual. */
-function goingOn(live: LiveRate, before: Sample[], open: Anomaly[], limits: Limits): Anomaly[] {
+function goingOn(live: Sample, before: Sample[], open: Anomaly[], limits: Limits): Anomaly[] {
   return open.map((item) => {
-    const hourly = live.services.find((rate) => rate.service === item.service)?.hourly ?? 0;
+    const hourly = live.services[item.service] ?? 0;
     const isOver = hourly <= limitFor(item.expected, 0, limits.minUsdPerDay / 24, limits.minPercent) || live.at - item.from >= LIVE_WEEK_MS;
     return { ...item, to: isOver ? live.at : null, actual: Math.max(item.actual, hourly), impact: costAbove(before, item.service, item.expected, item.from, live.at) };
   });
@@ -122,25 +125,25 @@ function goingOn(live: LiveRate, before: Sample[], open: Anomaly[], limits: Limi
  * week of readings yet; without a bill nothing is unusual until then. A billed day does not say how it goes up and down, so
  * twice its average hour is still usual. Machines come and go within minutes, so it is unusual once it has really cost the
  * limit more without a break, and not when it would if it went on for a day. That takes a day at most, so the last day is
- * no part of what it is compared with.
+ * no part of what it is compared with. What scales by itself within its limits is in none of the amounts.
  * `byPeaks` is for what comes and goes with people's days, as the use of models does: only more than in the busiest hour of
  * that week is unusual then.
  */
 export function liveAnomalies(live: LiveRate, samples: Sample[], usualDay: Record<string, number> | null, open: Anomaly[], changes: ResourceChange[], limits: Limits, byPeaks = false): Anomaly[] {
-  const before = samples.filter((sample) => sample.at < live.at), earlier = before.filter((sample) => sample.at < live.at - DAY_MS), hours = byPeaks ? earlier : onceAnHour(earlier);
-  const known = earlier.length > 0 && live.at - earlier[0].at >= LIVE_HISTORY_MS, found = goingOn(live, before, open, limits);
+  const before = samples.filter((sample) => sample.at < live.at).map(withoutScaling), earlier = before.filter((sample) => sample.at < live.at - DAY_MS), hours = byPeaks ? earlier : onceAnHour(earlier), now = sampleOf(live), steady = withoutScaling(now);
+  const known = earlier.length > 0 && live.at - earlier[0].at >= LIVE_HISTORY_MS, found = goingOn(steady, before, open, limits);
   if (!known && !usualDay) return found;
-  for (const { service, hourly } of live.services) {
+  for (const [service, hourly] of Object.entries(steady.services)) {
     if (open.some((item) => item.service === service)) continue;
     const history = hours.map((sample) => sample.services[service] ?? 0);
     const expected = byPeaks ? Math.max(...history) : known ? median(history) : (usualDay![service] ?? 0) / 24;
     const limit = limitFor(expected, byPeaks ? 0 : known ? spread(history) : expected / 3, limits.minUsdPerDay / 24, limits.minPercent);
     if (hourly <= limit) continue;
     const lastUsual = before.filter((sample) => (sample.services[service] ?? 0) <= limit).at(-1)?.at ?? 0, from = before.find(({ at }) => at > lastUsual)?.at ?? live.at;
-    const impact = costAbove(before, service, expected, from, live.at);
+    const impact = costAbove(before, service, expected, from, live.at), scaled = Boolean(now.scaled?.[service]);
     // One high reading has cost nothing yet: it can be a glitch.
     if (!impact || impact < limits.minUsdPerDay) continue;
-    found.push({ id: `jump|${service}|${live.at}`, source: "live", service, region: "", from, to: null, actual: hourly, expected, per: "hour", impact, first: expected < 0.0005, causes: changesOf(changes, service, from, live.at + 1) });
+    found.push({ id: `jump|${service}|${live.at}`, source: "live", service, region: "", from, to: null, actual: hourly, expected, per: "hour", impact, first: !scaled && expected < 0.0005, ...(scaled ? { scaled } : {}), causes: changesOf(changes, service, from, live.at + 1) });
   }
   return found;
 }

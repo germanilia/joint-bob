@@ -5,8 +5,10 @@ import { askablePanel, itemTools, rulesFacts, ruleSubject } from "./aws-costs-bo
 import { EVENTS, isKnownEvent } from "./aws-costs-events.js";
 import { accountsField, channelsField, checklist, createEditList, FROM_ZERO, listIn, MONEY, needed, numberIn, tick, ticked, wholeTo, wordsBox } from "./aws-costs-fields.js";
 import { el, nothing, ruleLines, ruleWords } from "./aws-costs-format.js";
+import { lookNow, sightWords, typeName, watched } from "./aws-costs-monitor-fields.js";
+import { isMonitor, monitorOf } from "./aws-costs-monitors.js";
 import { alertItem, alertsFacts } from "./aws-costs-panels.js";
-import { createEvents } from "./aws-costs-tune.js";
+import { createEvents, suppressedBy, withoutSuppressed } from "./aws-costs-tune.js";
 import { field, input, select, switchRow, textarea } from "./automation-trigger.js";
 import { makeButton } from "./relay-ui.js";
 
@@ -44,13 +46,22 @@ const words = { make: () => Object.assign(textarea(3), { maxLength: 1000, dir: "
 } };
 const period = { make: () => select([["day", "A day"], ["week", "A week"], ["month", "A month"]]), fill: (control, value) => { control.value = value ?? "day"; }, read: (control) => control.value };
 
+/** Which of them a monitor watches. */
+const names = { ...text("Parts of their names, or of what AWS calls them. Commas separate several. Empty means all of them.", "prod"), fill: (control, value = []) => { control.value = value.join(", "); }, read: (control) => listIn(control, 50, 200) };
+const NAMES = ["names", "Only these", names];
+/** A name of CloudWatch's, which has to be there. */
+const metricName = (hint, placeholder) => ({ ...text(hint, placeholder), read: (control) => needed(control, ({ value }) => value.trim()) });
+const dimensions = { ...text("All that the metric is published with. Commas separate several. Each of their values is watched by itself. Empty when it has none.", "QueueName"), fill: names.fill, read: (control) => listIn(control, 10, 255) };
+const statistic = { make: () => select([["Average", "The average"], ["Maximum", "The highest value"], ["Minimum", "The lowest value"], ["Sum", "The sum"]]), fill: put, read: (control) => control.value, hint: "Of every five minutes, one after the other. The sum is of all the minutes together." };
+const direction = { make: () => select([["above", "Is above the limit"], ["below", "Is below the limit"]]), fill: (control, isAbove) => { control.value = isAbove ? "above" : "below"; }, read: (control) => control.value === "above" };
+
 /** What an alert leaves out. A machine with an earlier version does not know it, so it is only there when something is. */
 const except = { ...text("Parts of the names of people, resources, services or regions, or an address. Commas separate several.", "github-runner"), fill: (control, value = []) => { control.value = value.join(", "); }, read(control) {
   const parts = listIn(control, 50, 200);
-  if (parts.some((part) => part.length < 2)) throw new Error("“But not for” takes at least two letters of each");
+  if (parts.some((part) => part.length < 2)) throw new Error("“Suppress” takes at least two letters of each");
   return parts.length ? parts : undefined;
 } };
-const NOT_FOR = ["except", "But not for", except];
+const NOT_FOR = ["except", "Suppress", except];
 
 const severity = { make: () => select([["low", "Everything"], ["medium", "What is worth a look"], ["high", "Only what is serious"]]), fill: put, read: (control) => control.value };
 /** It has a heading of its own. */
@@ -67,27 +78,33 @@ const CONDITIONS = {
   suspicion: ["Something looks suspicious", [["severity", "Tell me", severity], NOT_FOR, ["kinds", "", kinds]]],
   resource: ["Something new runs", [["text", "That matches", text("Part of its name, type, service or region. Empty means anything.", "g5")], ["minUsdPerHour", "For at least (USD an hour)", number(FROM_ZERO)], NOT_FOR]],
   event: ["Someone does something", [["names", "", events], ["actor", "By", text("Part of the user's or the role's name. Empty means anyone.")], NOT_FOR]],
+  health: ["A resource has a problem", [["", "", watched], NAMES, NOT_FOR]],
+  metric: ["A metric of CloudWatch passes a limit", [["namespace", "Namespace", metricName("AWS's own begin with AWS/.", "AWS/SQS")], ["metric", "Metric", metricName("", "NumberOfMessagesSent")], ["by", "Dimensions", dimensions], ["stat", "What counts", statistic], ["above", "When it", direction],
+    ["limit", "The limit", number({ min: -1_000_000_000_000, max: 1_000_000_000_000_000, step: "any" })], ["minutes", "For so many minutes", number({ min: 5, max: 1440, step: 1 })], NAMES, NOT_FOR]],
   question: ["The AI answers yes to a question", [["text", "Question", words]]],
 };
-const START = { spend: { usd: 100 }, forecast: { percentOfBudget: 100 }, rate: { usdPerHour: 5 }, spike: { usdPerHour: 1, percent: 20, minutes: 15 }, increase: { percent: 50, minUsd: 10 }, anomaly: { minUsd: 5 }, suspicion: { severity: "medium", kinds: [] }, resource: { minUsdPerHour: 1 }, event: {}, question: {} };
+const START = { spend: { usd: 100 }, forecast: { percentOfBudget: 100 }, rate: { usdPerHour: 5 }, spike: { usdPerHour: 1, percent: 20, minutes: 15 }, increase: { percent: 50, minUsd: 10 }, anomaly: { minUsd: 5 }, suspicion: { severity: "medium", kinds: [] }, resource: { minUsdPerHour: 1 }, event: {}, health: monitorOf("eks"), metric: { stat: "Average", above: true, minutes: 15 }, question: {} };
 
-/** The condition of an alert: its kind, and the fields that kind has. */
-function conditionField() {
+/** The condition of an alert: its kind, and the fields that kind has. `look` is what a monitor has besides. */
+function conditionField(look) {
   const kind = select(Object.entries(CONDITIONS).map(([value, [label]]) => [value, label])), box = el("div", { className: "atab-grid" });
   let controls = [];
   function fill(condition) {
     kind.value = condition.kind;
     controls = CONDITIONS[condition.kind][1].map(([key, label, type]) => ({ key, label, type, control: type.make() }));
-    for (const { key, type, control } of controls) type.fill(control, condition[key]);
+    for (const { key, type, control } of controls) type.fill(control, type.several ? condition : condition[key]);
+    look.hidden = !isMonitor({ condition });
     box.replaceChildren(...controls.map(({ key, label, type, control }) => type.whole ? control : field(label, control, `aws-rule-${key}`, type.hint)));
   }
   kind.addEventListener("change", () => fill({ kind: kind.value, ...START[kind.value] }));
   function read() {
-    const found = Object.fromEntries(controls.map(({ key, type, control }) => [key, type.read(control)]));
+    const found = Object.assign({}, ...controls.map(({ key, type, control }) => type.several ? type.read(control) : { [key]: type.read(control) }));
     if (kind.value === "forecast" && found.usd === null && found.percentOfBudget === null) throw new Error("Enter a percent of the budget or an amount");
     return { kind: kind.value, ...found };
   }
-  return { element: el("div", { className: "atab-stack" }, field("Tell me when", kind, "aws-rule-kind"), box), fill, read };
+  /** A monitor needs no name: it is called like what it watches. */
+  const called = () => kind.value === "health" ? typeName(box.querySelector("select").value) : "";
+  return { element: el("div", { className: "atab-stack" }, field("Tell me when", kind, "aws-rule-kind"), box, look), fill, read, called };
 }
 
 const OUTCOMES = { sent: "sent", failed: "failed", uncertain: "may not have arrived" };
@@ -96,7 +113,7 @@ const CHANNELS = { inApp: "Joint Bob", push: "Push", ntfy: "ntfy", telegram: "Te
 const deliveryWords = (deliveries) => deliveries.map(({ channel, status, error }) => `${CHANNELS[channel]}: ${OUTCOMES[status]}${error ? ` (${error})` : ""}`).join(" · ");
 
 function ruleEditor(ctx, rule) {
-  const name = input("text", { maxLength: 120, value: rule.name, dir: "auto" }), condition = conditionField(), channels = channelsField(ctx, "aws-rule"), about = accountsField(ctx, "aws-rule", rule.accounts), repeat = input("number", { ...wholeTo(720), value: rule.repeatHours ?? "", placeholder: "once" });
+  const name = input("text", { maxLength: 120, value: rule.name, dir: "auto" }), condition = conditionField(lookNow(ctx, () => read())), channels = channelsField(ctx, "aws-rule"), about = accountsField(ctx, "aws-rule", rule.accounts), repeat = input("number", { ...wholeTo(720), value: rule.repeatHours ?? "", placeholder: "once" });
   const outcome = el("small", { attrs: { role: "status" }, testid: "aws-rule-test-outcome" });
   const test = makeButton("Send a test", "aws-rule-test", async () => {
     let chosen;
@@ -107,11 +124,14 @@ function ruleEditor(ctx, rule) {
     outcome.textContent = deliveries ? deliveryWords(deliveries) || "No channel is chosen." : "";
   });
   const isSaved = ctx.costs().settings.rules.some(({ id }) => id === rule.id), on = switchRow("This alert is on", "", "aws-rule-on", true);
+  const callIt = () => { name.placeholder = condition.called(); };
+  condition.element.addEventListener("change", callIt);
   /** What the words of a new alert say, and all that can be changed about one that is there. */
   function fillNew(draft) {
     name.value = draft.name;
     repeat.value = draft.repeatHours ?? "";
     condition.fill(draft.condition);
+    callIt();
   }
   function fill(draft) {
     fillNew(draft);
@@ -120,8 +140,9 @@ function ruleEditor(ctx, rule) {
     channels.fill(draft.channels);
   }
   function read() {
-    if (!name.value.trim()) throw new Error("Give the alert a name");
-    return { name: name.value.trim(), enabled: on.input.checked, accounts: about.read(), condition: condition.read(), channels: channels.read(), repeatHours: numberIn(repeat) };
+    const called = name.value.trim() || condition.called();
+    if (!called) throw new Error("Give the alert a name");
+    return { name: called, enabled: on.input.checked, accounts: about.read(), condition: condition.read(), channels: channels.read(), repeatHours: numberIn(repeat) };
   }
   fill(rule);
   /** Whether words change an alert, or describe a new one; and what the person looks at while they say them. */
@@ -174,8 +195,8 @@ export function createAlerts(ctx) {
   const needsBudget = ({ condition }) => condition.kind === "forecast" && condition.usd === null && ctx.costs().settings.monthlyBudgetUsd === null;
   const rules = createEditList({
     testid: "aws-rules", empty: "No alert is set up.",
-    adds: [["Add an alert", "aws-rules-add", () => newRule("", { kind: "spend", period: "day", ...START.spend })], ["Choose events to watch", "aws-rules-add-events", () => newRule("What is done", { kind: "event", actor: "" })]],
-    describe: (rule) => ({ lines: ruleLines(rule), problem: needsBudget(rule) && "It waits for a monthly budget, which is in Settings." }),
+    adds: [["Add an alert", "aws-rules-add", () => newRule("", { kind: "spend", period: "day", ...START.spend })], ["Add a monitor", "aws-rules-add-monitor", () => newRule("", START.health)], ["Choose events to watch", "aws-rules-add-events", () => newRule("What is done", { kind: "event", actor: "" })]],
+    describe: (rule) => ({ lines: [...ruleLines(withoutSuppressed(rule)), sightWords(ctx.costs(), rule), suppressedBy(ctx, rule)], problem: needsBudget(rule) && "It waits for a monthly budget, which is in Settings." }),
     createEditor: (rule) => ruleEditor(ctx, rule), tools: (rule) => itemTools(ctx, { ...ruleSubject(ctx.costs(), rule), pencil: false }), save: (edit) => ctx.save(({ rules: now }) => ({ rules: edit(now) })),
   });
   return {

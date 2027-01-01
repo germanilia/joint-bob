@@ -7,9 +7,10 @@ import { periodDays, type Period, type ReportContent } from "./config.js";
 import { UNBILLED, type Breakdown, type MonthForecast } from "./costs.js";
 import { DAY_MS, dayOf, dayStart } from "./days.js";
 import { addedHourly, type PricedResource, type ResourceChange } from "./live.js";
-import type { Alert } from "./rules.js";
+import { sift, type Alert } from "./rules.js";
+import { asListed, gathered } from "./scaling.js";
 import { breakdownOf, ofAll, rankedNames, snapshot } from "./snapshot.js";
-import { readEntries, type Board, type Monitor } from "./store.js";
+import { NO_LIMIT, readEntries, type Board, type Monitor } from "./store.js";
 import type { Suspicion } from "./suspicions.js";
 import type { Of } from "./together.js";
 
@@ -56,15 +57,15 @@ export function buildReport(db: DatabaseSync, { projectId, settings }: Board, mo
   const known = snapshot(db, monitors, settings.monthlyBudgetUsd, made.at), { forecast, live } = known, since = dayStart(from), until = dayStart(to) + DAY_MS;
   const by = (dimension: string) => breakdownOf(db, known, dimension, from, to, false), services = by("usage"), regions = by("region");
   // What is stopped costs nothing itself. A price that is not known is worth a look.
-  const resources = (live?.resources ?? []).filter((resource) => resource.hourly !== 0).sort((left, right) => (right.hourly ?? 0) - (left.hourly ?? 0));
-  const range = { since, before: until, limit: 5000 }, inPeriod = <T extends object>(kind: "change" | "suspicion") => ofAll(monitors, (id) => readEntries<T>(db, id, kind, range));
+  const resources = (live ? asListed(live) : []).filter((resource) => resource.hourly !== 0).sort((left, right) => (right.hourly ?? 0) - (left.hourly ?? 0));
+  const range = { since, before: until, limit: NO_LIMIT }, inPeriod = <T extends object>(kind: "change" | "suspicion") => ofAll(monitors, (id) => readEntries<T>(db, id, kind, range));
+  const { listed: found } = sift(settings.rules, { anomalies: ofAll(monitors, (id) => readEntries<Anomaly>(db, id, "anomaly")).filter((item) => item.from < until && (item.to ?? made.at) >= since), suspicions: inPeriod<Suspicion>("suspicion") });
   return {
     id: made.id, at: made.at, name, by: made.by, period, from, to, total: services.total, project, account: calledTogether(monitors), calculated: monitors.every((monitor) => !monitor.settings.bill.enabled), sections,
     ...(monitors.length > 1 ? { names: Object.fromEntries(monitors.map((monitor) => [monitor.id, monitor.settings.name])) } : {}), previousTotal: services.previousTotal, open: regions.rows.find((row) => row.name === UNBILLED)?.usd ?? 0,
     forecast, ranked: rankedNames(db, known, "usage"), services, regions: wants("regions") ? regions : null, accounts: wants("accounts") ? by("account") : null,
-    anomalies: wants("anomalies") ? ofAll(monitors, (id) => readEntries<Anomaly>(db, id, "anomaly")).filter((item) => item.from < until && (item.to ?? made.at) >= since) : [],
-    suspicions: wants("anomalies") ? inPeriod<Suspicion>("suspicion").sort((left, right) => right.last - left.last).slice(0, LISTED) : [],
-    changes: wants("changes") ? inPeriod<ResourceChange>("change").sort((left, right) => Math.abs(addedHourly(right) ?? 0) - Math.abs(addedHourly(left) ?? 0)).slice(0, LISTED) : [],
+    anomalies: wants("anomalies") ? found.anomalies : [], suspicions: wants("anomalies") ? found.suspicions.sort((left, right) => right.last - left.last).slice(0, LISTED) : [],
+    changes: wants("changes") ? gathered(inPeriod<ResourceChange>("change")).sort((left, right) => Math.abs(addedHourly(right) ?? 0) - Math.abs(addedHourly(left) ?? 0)).slice(0, LISTED) : [],
     resources: wants("resources") ? resources.slice(0, LISTED) : [], idle: wants("idle") ? resources.filter((resource) => resource.idle).slice(0, LISTED) : [],
     alerts: wants("alerts") ? readEntries<Alert>(db, projectId, "alert", range).filter(({ account }) => !account || monitors.some(({ id }) => id === account)).slice(0, LISTED) : [],
     analysis: made.analysis && { at: made.analysis.at, answer: made.analysis.answer }, analysisError: made.analysisError,

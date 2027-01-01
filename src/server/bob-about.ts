@@ -24,7 +24,7 @@ export type AboutWish = "explain" | "work" | "tune";
 const wishes = (tune: string | null) => ({
   explain: "They ask a question about it or want advice: what it is, why it happened, whether it matters, what it costs, what they should do or how. Also thanks and small talk.",
   work: "They tell the assistant to do something about the thing itself, in the account or in the project's code: fix, solve, stop, delete, close, change, shrink or clean up something, apply a suggestion, or investigate, check, analyze, look into or find out something there. A short order such as \"fix it\" is enough. Also when they agree to such work that the assistant offered.",
-  ...(tune ? { tune: `They want to be told about such things in another way, which is set in ${tune}: when, how often or from which amount on they are told, about what only, what or whom to ignore because it is expected, where it is sent, or that it stops. Also when they want to be told about something from now on.` } : {}),
+  ...(tune ? { tune: `They want to be told about such things in another way, which is set in ${tune}: when, how often or from which amount on they are told, about what only, what or whom to suppress, mute or ignore because it is expected, where it is sent, or that it stops. Also when they want to be told about something from now on.` } : {}),
 });
 
 /** Bob acts from here on. It is less than for a message that also leaves the project open: work begins with looking, and an alert is changed only when the person saves it. */

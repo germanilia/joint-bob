@@ -3,6 +3,7 @@
 // limited number of pages, newest first; what it did not get to is remembered and read by the next checks.
 import { setTimeout as wait } from "node:timers/promises";
 import type { AwsClient } from "./aws-client.js";
+import { groupIn } from "./inventory.js";
 import type { ResourceChange } from "./live.js";
 
 export interface TrailEvent {
@@ -16,6 +17,8 @@ export interface TrailEvent {
   actor: string;
   from: string;
   resources: string[];
+  /** The group that a machine was started for, or taken away from (scaling.ts). */
+  group?: string;
 }
 
 /** A whole event. Only its `event` is kept; the rest is looked at for what is suspicious (suspicions.ts). */
@@ -80,10 +83,17 @@ function resourcesOf(listed: Listed["Resources"], detail: EventDetail): string[]
   return [...new Set([...named, ...found])].slice(0, 20);
 }
 
+/** The tags in what was asked and answered, wherever they stand in it. AWS writes "key" and "Key". */
+function tagsIn(value: unknown): Record<string, string> {
+  if (typeof value !== "object" || value === null) return {};
+  const { key, Key = key, value: text, Value = text } = value as Record<string, unknown>;
+  return Object.assign(typeof Key === "string" && typeof Value === "string" ? { [Key]: Value } : {}, ...Object.values(value).map(tagsIn)) as Record<string, string>;
+}
+
 function recordOf(event: Listed, detail: EventDetail, region: string): TrailRecord {
-  const { userIdentity, errorCode, errorMessage, requestParameters, responseElements, additionalEventData } = detail;
+  const { userIdentity, errorCode, errorMessage, requestParameters, responseElements, additionalEventData } = detail, group = groupIn(tagsIn([requestParameters, responseElements]))?.id;
   return {
-    event: { id: event.EventId, at: Math.round(event.EventTime * 1000), name: event.EventName, source: event.EventSource.replace(/\.amazonaws\.com$/, ""), region, actor: actorOf(userIdentity, event.Username), from: detail.sourceIPAddress ?? "", resources: resourcesOf(event.Resources, detail) },
+    event: { id: event.EventId, at: Math.round(event.EventTime * 1000), name: event.EventName, source: event.EventSource.replace(/\.amazonaws\.com$/, ""), region, actor: actorOf(userIdentity, event.Username), from: detail.sourceIPAddress ?? "", resources: resourcesOf(event.Resources, detail), ...(group ? { group } : {}) },
     username: event.Username ?? "", identity: userIdentity?.type ?? "", error: errorCode ?? null, refusal: errorMessage ?? "", request: requestParameters, response: responseElements, extra: additionalEventData,
   };
 }

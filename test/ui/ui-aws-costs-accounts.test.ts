@@ -85,8 +85,8 @@ test("a GPU machine somebody starts in one of the accounts is told within second
   build.instances.push({ region: HOME, id, type: "g5.12xlarge", name: "experiment" });
   app.fake.happen({ id: "gpu-start", at: since, name: "RunInstances", source: "ec2", region: HOME, user: "dana", role: "engineer", request: { instanceType: "g5.12xlarge" }, response: { instancesSet: { items: [{ instanceId: id, instanceType: "g5.12xlarge" }] } } }, build);
   const notice = page.locator(".toast");
-  await notice.filter({ hasText: "engineer / dana started a GPU machine, g5.12xlarge: $7.09 an hour" }).waitFor({ timeout: 15_000 });
-  await notice.filter({ hasText: /Costs jumped to .*Before that: .*engineer \/ dana started a GPU machine/ }).waitFor({ timeout: 15_000 });
+  // Both are told at once, and which of them comes first depends on what AWS answers sooner.
+  await notice.filter({ hasText: "engineer / dana started a GPU machine, g5.12xlarge: $7.09 an hour" }).filter({ hasText: "Costs jumped to" }).filter({ hasText: "Before that: " }).waitFor({ timeout: 15_000 });
   await notice.getByRole("button", { name: "Show" }).click();
   const raised = at("aws-alerts").getByRole("listitem");
   await raised.filter({ hasText: /engineer \/ dana started a GPU machine.*told \d+ s after it happened.*joint-bob in 777788889999/ }).waitFor();

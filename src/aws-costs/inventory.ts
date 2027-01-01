@@ -32,6 +32,8 @@ export interface Resource {
   startedAt: string | null;
   /** Why it looks unused, when it does. */
   idle: string | null;
+  /** What AWS says is wrong with it. */
+  trouble?: string;
   meters: Meter[];
   /** The end of the ARN a tag hangs on, when that is not the id. */
   tagId?: string;
@@ -39,7 +41,15 @@ export interface Resource {
   attachedTo?: string;
   /** How many vCPUs it has, by what AWS counts them as for its quotas (ended.ts). */
   cpus?: Record<string, number>;
+  /** What adds and removes it by itself (scaling.ts). */
+  group?: GroupName;
+  /** How many tasks it stands for. */
+  count?: number;
 }
+
+/** An Auto Scaling group, one of them that EKS manages as nodes of a cluster, a pool of nodes (of Karpenter, or of EKS Auto Mode), or a service of ECS. */
+export type GroupKind = "machines" | "nodes" | "pool" | "service";
+export interface GroupName { id: string; name: string; kind: GroupKind }
 
 /** `changedBy`: the services, as CloudTrail calls them, in which something can be done that changes the list. */
 export interface Collector { id: string; label: string; covers: RegExp; permissions: string[]; changedBy: string[]; list(aws: AwsClient, region: string): Promise<Resource[]> }
@@ -75,7 +85,7 @@ async function marked(aws: AwsClient, service: string, region: string, action: s
 }
 
 /** Every item of a JSON listing that pages with a token. */
-async function paged<T>(ask: (token: string | undefined) => Promise<{ items: T[]; next?: string }>): Promise<T[]> {
+export async function paged<T>(ask: (token: string | undefined) => Promise<{ items: T[]; next?: string }>): Promise<T[]> {
   const found: T[] = [];
   let token: string | undefined;
   do {
@@ -86,7 +96,15 @@ async function paged<T>(ask: (token: string | undefined) => Promise<{ items: T[]
   return found;
 }
 
-const nameTag = (node: XmlNode): string | undefined => xmlList(node, "tagSet").filter((tag) => xmlText(tag, "key") === "Name").map((tag) => xmlText(tag, "value")).find(Boolean);
+const tagsOf = (node: XmlNode): Record<string, string> => Object.fromEntries(xmlList(node, "tagSet").map((tag) => [xmlText(tag, "key"), xmlText(tag, "value")]));
+const nameTag = (node: XmlNode): string | undefined => tagsOf(node).Name || undefined;
+
+/** The group that a machine belongs to by its tags. Only AWS itself can give it one that begins with "aws:". */
+export function groupIn(tags: Record<string, string>): GroupName | undefined {
+  const { "aws:autoscaling:groupName": group, "eks:nodegroup-name": nodes, "aws:eks:cluster-name": named = "" } = tags, cluster = tags["eks:cluster-name"] ?? tags["eks:eks-cluster-name"] ?? named, pool = tags["karpenter.sh/nodepool"] ?? tags["eks:kubernetes-node-pool-name"];
+  if (group) return { id: `group/${group}`, name: nodes ? `${cluster} / ${nodes}` : group, kind: nodes ? "nodes" : "machines" };
+  return pool ? { id: `pool/${cluster}/${pool}`, name: [cluster, pool].filter(Boolean).join(" / "), kind: "pool" } : undefined;
+}
 /** The JSON services give times as seconds since 1970. */
 const fromSeconds = (seconds: number | undefined): string | null => seconds === undefined ? null : new Date(seconds * 1000).toISOString();
 
@@ -115,10 +133,10 @@ const instances: Collector = {
     return reservations.flatMap((reservation) => xmlList(reservation, "instancesSet")).flatMap((node) => {
       const id = xmlText(node, "instanceId"), type = xmlText(node, "instanceType"), state = xmlText(node, "instanceState", "name");
       if (state === "terminated" || state === "shutting-down") return [];
-      const running = RUNNING_INSTANCE.test(state), lifecycle = xmlText(node, "instanceLifecycle");
+      const running = RUNNING_INSTANCE.test(state), lifecycle = xmlText(node, "instanceLifecycle"), group = groupIn(tagsOf(node));
       return [{ id, name: nameTag(node) ?? id, kind: "instance", service: EC2, region, detail: [type, xmlText(node, "platformDetails"), lifecycle, running ? "" : state].filter(Boolean).join(", "),
         running, startedAt: xmlText(node, "launchTime") || null, idle: null, meters: running ? instanceMeters(type, node) : [],
-        cpus: { [countedAs(type, lifecycle === "spot")]: Number(xmlText(node, "cpuOptions", "coreCount")) * Number(xmlText(node, "cpuOptions", "threadsPerCore")) } }];
+        cpus: { [countedAs(type, lifecycle === "spot")]: Number(xmlText(node, "cpuOptions", "coreCount")) * Number(xmlText(node, "cpuOptions", "threadsPerCore")) }, ...(group ? { group } : {}) }];
     });
   },
 };
@@ -227,6 +245,9 @@ function instanceHours(node: XmlNode, type: string): { usage: string; quantity: 
   return { usage: `InstanceUsage${xmlText(node, "StorageType").endsWith("iopt1") ? "IOOptimized" : ""}:${type}`, quantity: 1 };
 }
 
+/** The states of a database that do not pass by themselves. */
+const BAD_STATE = /^(failed|inaccessible-|incompatible-|insufficient-capacity|restore-error|storage-full|upgrade-failed)/;
+
 const databases: Collector = {
   id: "database", label: "Database", permissions: ["rds:DescribeDBInstances"], changedBy: ["rds"],
   covers: /^Amazon (Relational Database Service|DocumentDB \(with MongoDB compatibility\)|Neptune)\|((InstanceUsage(IOOptimized)?|Multi-AZ(Cluster)?Usage):db\.(?!serverless)|RDS:(Multi-AZ-)?(GP2|GP3|PIOPS)-Storage$)/,
@@ -242,7 +263,7 @@ const databases: Collector = {
         ...(!clustered && storage ? [{ usage: `RDS:${twoZones ? "Multi-AZ-" : ""}${storage}-Storage`, offer: "AmazonRDS", quantity: Number(xmlText(node, "AllocatedStorage")), per: "month" as const }] : []),
       ];
       return { id: name, name, kind: "database", service: known?.service ?? "Amazon Relational Database Service", region, detail: [engine, type, twoZones ? "two zones" : "", running ? "" : status].filter(Boolean).join(", "),
-        running, startedAt: xmlText(node, "InstanceCreateTime") || null, idle: null, meters };
+        running, startedAt: xmlText(node, "InstanceCreateTime") || null, idle: null, meters, ...(BAD_STATE.test(status) ? { trouble: `It is in the state “${status}”.` } : {}) };
     });
   },
 };
@@ -301,18 +322,42 @@ const warehouses: Collector = {
   },
 };
 
+/** Every name on a list of EKS. */
+export const eksNames = (aws: AwsClient, region: string, path: string, list: string): Promise<string[]> => paged(async (token) => {
+  const page = await aws.rest<Record<string, string[]> & { nextToken?: string }>("eks", region, "GET", `${path}${token ? `?nextToken=${encodeURIComponent(token)}` : ""}`);
+  return { items: page[list], next: page.nextToken };
+});
+/** A cluster of EKS or a group of its nodes, as far as both tell how they are. */
+export interface EksState { status?: string; health?: { issues?: Array<{ message: string }> } }
+export const eksTrouble = ({ status = "", health }: EksState): string | undefined => health?.issues?.map(({ message }) => message).join(" ") || (/FAILED|DEGRADED/.test(status) ? `Its status is ${status}.` : undefined);
+
+interface EksCluster extends EksState { name: string; createdAt?: number; version?: string; upgradePolicy?: { supportType?: string } }
+const eksClusters = async (aws: AwsClient, region: string): Promise<EksCluster[]> =>
+  Promise.all((await eksNames(aws, region, "/clusters", "clusters")).map(async (name) => (await aws.rest<{ cluster: EksCluster }>("eks", region, "GET", `/clusters/${encodeURIComponent(name)}`)).cluster));
+
+/** A version of Kubernetes, and until when AWS supports it: at no extra price, and after that for one. */
+export interface EksVersion { clusterVersion: string; versionStatus: string; endOfStandardSupportDate?: number; endOfExtendedSupportDate?: number }
+export const eksVersions = (aws: AwsClient, region: string): Promise<EksVersion[]> => paged(async (token) => {
+  const page = await aws.rest<{ clusterVersions: EksVersion[]; nextToken?: string }>("eks", region, "GET", `/cluster-versions?includeAll=true${token ? `&nextToken=${encodeURIComponent(token)}` : ""}`);
+  return { items: page.clusterVersions, next: page.nextToken };
+});
+
+const EKS = "Amazon Elastic Container Service for Kubernetes";
+const eksResource = (kind: string, usage: string, region: string, { name, version = "", createdAt }: EksCluster): Resource => ({ id: name, name, kind, service: EKS, region, detail: `Kubernetes ${version}`.trim(), running: true, startedAt: fromSeconds(createdAt), idle: null,
+  meters: [{ usage: `AmazonEKS-Hours:${usage}`, offer: "AmazonEKS", quantity: 1, per: "hour" }] });
+
 const kubernetes: Collector = {
   id: "kubernetes", label: "EKS cluster", covers: /^Amazon Elastic Container Service for Kubernetes\|AmazonEKS-Hours:perCluster$/, permissions: ["eks:ListClusters", "eks:DescribeCluster"], changedBy: ["eks"],
+  list: async (aws, region) => (await eksClusters(aws, region)).map((cluster) => ({ ...eksResource("kubernetes", "perCluster", region, cluster), trouble: eksTrouble(cluster) })),
+};
+
+/** What a cluster costs besides, while its version of Kubernetes is only supported for an extra price. It is a list of its own, so that whoever may not read the versions still has the clusters. */
+const kubernetesSupport: Collector = {
+  id: "kubernetes-support", label: "EKS extended support", covers: /^Amazon Elastic Container Service for Kubernetes\|AmazonEKS-Hours:extendedSupport$/, permissions: ["eks:DescribeClusterVersions"], changedBy: ["eks"],
   async list(aws, region) {
-    const names = await paged<string>(async (token) => {
-      const page = await aws.rest<{ clusters: string[]; nextToken?: string }>("eks", region, "GET", `/clusters${token ? `?nextToken=${encodeURIComponent(token)}` : ""}`);
-      return { items: page.clusters, next: page.nextToken };
-    });
-    return Promise.all(names.map(async (name) => {
-      const { cluster } = await aws.rest<{ cluster: { createdAt?: number; version?: string } }>("eks", region, "GET", `/clusters/${encodeURIComponent(name)}`);
-      return { id: name, name, kind: "kubernetes", service: "Amazon Elastic Container Service for Kubernetes", region, detail: `Kubernetes ${cluster.version ?? ""}`.trim(), running: true, startedAt: fromSeconds(cluster.createdAt), idle: null,
-        meters: [{ usage: "AmazonEKS-Hours:perCluster", offer: "AmazonEKS", quantity: 1, per: "hour" as const }] };
-    }));
+    const clusters = await eksClusters(aws, region), extended = clusters.length ? (await eksVersions(aws, region)).filter(({ versionStatus }) => versionStatus === "EXTENDED_SUPPORT").map(({ clusterVersion }) => clusterVersion) : [];
+    // One that is set to standard support is upgraded by AWS instead.
+    return clusters.filter(({ version = "", upgradePolicy }) => extended.includes(version) && upgradePolicy?.supportType !== "STANDARD").map((cluster) => eksResource("kubernetes-support", "extendedSupport", region, cluster));
   },
 };
 
@@ -337,30 +382,30 @@ function fargateMeters(tasks: FargateTask[]): Meter[] {
 
 /** The tasks of one service, or of one task family, are one resource: a person thinks of the service, not of its tasks. */
 function fargateResource(cluster: string, group: string, tasks: FargateTask[], region: string): Resource {
-  const spot = tasks.filter(onSpot).length, name = group.replace(/^(service|family):/, "");
+  const spot = tasks.filter(onSpot).length, name = group.replace(/^(service|family):/, ""), isService = group.startsWith("service:"), id = `${isService ? "service" : "task-definition"}/${cluster}/${name}`;
   const started = tasks.map((task) => task.startedAt).filter((at): at is number => at !== undefined);
-  return { id: `${group.startsWith("service:") ? "service" : "task-definition"}/${cluster}/${name}`, name, kind: "fargate", service: ECS, region,
+  return { id, name, kind: "fargate", service: ECS, region, count: tasks.length, ...(isService ? { group: { id, name, kind: "service" as const } } : {}),
     detail: `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"} in ${cluster}, ${totalOf(tasks, "cpu")} vCPU, ${totalOf(tasks, "memory")} GB${spot ? `, ${spot} on spot` : ""}`, running: true,
     startedAt: started.length ? fromSeconds(Math.min(...started)) : null, idle: null, meters: fargateMeters(tasks),
     cpus: { "Fargate Standard/OnDemand": totalOf(tasks.filter((task) => !onSpot(task)), "cpu"), "Fargate Standard/Spot": totalOf(tasks.filter(onSpot), "cpu") } };
 }
 
+/** Asks ECS for one of its actions. */
+export const askEcs = <T>(aws: AwsClient, region: string, action: string, body: object): Promise<T> => aws.json<T>("ecs", region, `AmazonEC2ContainerServiceV20141113.${action}`, body);
+/** Every ARN on a list of ECS. */
+export const ecsArns = (aws: AwsClient, region: string, action: string, list: string, body: object = {}): Promise<string[]> => paged(async (nextToken) => {
+  const page = await askEcs<Record<string, string[]> & { nextToken?: string }>(aws, region, action, { ...body, nextToken });
+  return { items: page[list], next: page.nextToken };
+});
+
 const fargate: Collector = {
   id: "fargate", label: "Fargate service", covers: /^Amazon Elastic Container Service\|(SpotUsage-)?Fargate-(ARM-|Windows-)?(vCPU-Hours:perCPU|GB-Hours|OS-Hours:perCPU)$/, permissions: ["ecs:ListClusters", "ecs:ListTasks", "ecs:DescribeTasks"], changedBy: ["ecs"],
   async list(aws, region) {
-    const ecs = <T>(action: string, body: object) => aws.json<T>("ecs", region, `AmazonEC2ContainerServiceV20141113.${action}`, body);
-    const clusters = await paged<string>(async (nextToken) => {
-      const page = await ecs<{ clusterArns: string[]; nextToken?: string }>("ListClusters", { nextToken });
-      return { items: page.clusterArns, next: page.nextToken };
-    });
-    const groups = await Promise.all(clusters.map(async (cluster) => {
-      const arns = await paged<string>(async (nextToken) => {
-        const page = await ecs<{ taskArns: string[]; nextToken?: string }>("ListTasks", { cluster, launchType: "FARGATE", nextToken });
-        return { items: page.taskArns, next: page.nextToken };
-      });
+    const groups = await Promise.all((await ecsArns(aws, region, "ListClusters", "clusterArns")).map(async (cluster) => {
+      const arns = await ecsArns(aws, region, "ListTasks", "taskArns", { cluster, launchType: "FARGATE" });
       const byGroup = new Map<string, FargateTask[]>();
       for (let at = 0; at < arns.length; at += 100) {
-        const { tasks } = await ecs<{ tasks: FargateTask[] }>("DescribeTasks", { cluster, tasks: arns.slice(at, at + 100) });
+        const { tasks } = await askEcs<{ tasks: FargateTask[] }>(aws, region, "DescribeTasks", { cluster, tasks: arns.slice(at, at + 100) });
         for (const task of tasks) byGroup.set(task.group ?? "", [...(byGroup.get(task.group ?? "") ?? []), task]);
       }
       return [...byGroup].map(([group, tasks]) => fargateResource(cluster.split("/").at(-1)!, group, tasks, region));
@@ -418,7 +463,7 @@ const lightsail: Collector = {
   },
 };
 
-export const COLLECTORS: Collector[] = [instances, volumes, addresses, natGateways, vpcEndpoints, loadBalancers, databases, caches, searchDomains, warehouses, kubernetes, fargate, machineLearning, lightsail];
+export const COLLECTORS: Collector[] = [instances, volumes, addresses, natGateways, vpcEndpoints, loadBalancers, databases, caches, searchDomains, warehouses, kubernetes, kubernetesSupport, fargate, machineLearning, lightsail];
 
 export interface RegionFailure { region: string; error: string }
 export interface InventoryFailure extends RegionFailure { kind: string }
@@ -436,7 +481,7 @@ export async function enabledRegions(aws: AwsClient): Promise<string[]> {
 }
 
 /** The ends of the ARNs that carry a tag in a region. */
-async function taggedArns(aws: AwsClient, region: string, tag: { key: string; values: string[] }): Promise<string[]> {
+export async function taggedArns(aws: AwsClient, region: string, tag: { key: string; values: string[] }): Promise<string[]> {
   return paged<string>(async (PaginationToken) => {
     const page = await aws.json<{ PaginationToken?: string; ResourceTagMappingList: Array<{ ResourceARN: string }> }>("tagging", region, "ResourceGroupsTaggingAPI_20170126.GetResources", { TagFilters: [{ Key: tag.key, Values: tag.values }], ResourcesPerPage: 100, PaginationToken });
     return { items: page.ResourceTagMappingList.map((item) => item.ResourceARN), next: page.PaginationToken || undefined };
@@ -444,7 +489,7 @@ async function taggedArns(aws: AwsClient, region: string, tag: { key: string; va
 }
 
 /** What a resource can be called by the end of its ARN: everything after each / and :. */
-const arnEnds = (arn: string): string[] => [...arn.matchAll(/[/:]/g)].map(({ index }) => arn.slice(index + 1));
+export const arnEnds = (arn: string): string[] => [...arn.matchAll(/[/:]/g)].map(({ index }) => arn.slice(index + 1));
 
 /** Every service of every region is a server of its own, with its own limits, so many can be asked at the same time. */
 const LISTS_AT_ONCE = 40;

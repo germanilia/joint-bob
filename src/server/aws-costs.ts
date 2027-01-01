@@ -6,6 +6,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { setTimeout as wait } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
+import { isMonitor } from "../../public/app/aws-costs-monitors.js";
 import { accountBehind } from "../aws-costs/access.js";
 import type { Anomaly } from "../aws-costs/anomalies.js";
 import { readAwsCosts, readChanged, type Place, type Reading } from "../aws-costs/check.js";
@@ -209,6 +210,8 @@ export function startAwsCosts(): void {
 const costsMeant = ({ tag, members, includeCredits }: AccountSettings): string => JSON.stringify([tag, members, includeCredits]);
 const billAsked = ({ credentials, costBasis, breakdownTags }: AccountSettings): string => JSON.stringify([credentials, costBasis, breakdownTags]);
 const listAsked = ({ enabled, regions }: AccountSettings): string => JSON.stringify([enabled, regions]);
+/** What the monitors look for, which the person wants to see as soon as they saved it. An organization of OpenAI has none of what they watch. */
+const healthAsked = ({ service, rules }: AccountSettings): string => service ? "" : JSON.stringify(rules.filter((rule) => rule.enabled && isMonitor(rule)).map(({ accounts, condition }) => [accounts, condition]));
 /** Where instant events are made; null when they are not wanted. */
 const instantAsked = ({ enabled, regions, security }: AccountSettings): string | null => enabled && security.enabled && security.instant ? JSON.stringify(regions) : null;
 
@@ -271,7 +274,7 @@ export async function saveAwsCosts(projectId: string, owner: Owner, settings: Aw
   if (!left) return null;
   for (const [id, next] of wanted) {
     const monitor = known.find((item) => item.id === id), bill = monitor !== undefined && differs(monitor, billAsked), saved = getMonitor(db, id);
-    if (next.enabled && (!monitor || bill || otherCosts.includes(monitor) || otherCounting.includes(monitor) || differs(monitor, listAsked))) void checkAgain(id, bill);
+    if (next.enabled && (!monitor || bill || otherCosts.includes(monitor) || otherCounting.includes(monitor) || differs(monitor, listAsked) || differs(monitor, healthAsked))) void checkAgain(id, bill);
     if (monitor && saved?.runs.instant && !sameCredentials(monitor.settings, next)) void setUpInstant(saved);
   }
   await awsCostsChanged(projectId);
