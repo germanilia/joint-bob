@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.442.0 — 2027-01-01
+
+- Added a guided first-time onboarding wizard covering harness setup, persona tracks and Quick start, decision models, connection pools, AWS Control panel monitoring (with IAM role recommendation and copyable policy JSON), clusters over VPN/Tailscale/public domain/Relay, workspaces and Git, AI-DLC, Bob Master, and Meet Bob. Reopen the Setup guide anytime from Bob's floating icon, Spotlight, or Settings.
+- Added OpenAI Decisions (`gpt-6-luna` via `POST /v1/decisions`) as a first-class decision model across System AI, Classifiers, Routing, Guardian, Bob Master, and Secrets.
+
 ## 2.441.1 — 2027-01-01
 
 - A chat now scrolls only up and down. Long words, links, code lines, tool output and tables wrap inside it instead of letting you drag it sideways.
