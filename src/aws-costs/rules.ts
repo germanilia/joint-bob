@@ -1,9 +1,10 @@
 // The alerts a person set up, checked after every reading. A condition that holds is one alert until it stops holding,
 // not one for every check.
+import { isIP } from "node:net";
 import { dayLabel } from "../../public/app/aws-cost-charts.js";
 import { SUSPICIONS } from "../../public/app/aws-costs-advice.js";
 import type { Anomaly } from "./anomalies.js";
-import { SEVERITIES, type AlertRule, type Condition } from "./config.js";
+import { isAbout, SEVERITIES, type AlertRule, type Condition } from "./config.js";
 import type { CostDay, MonthForecast } from "./costs.js";
 import { addDays, dayOf, daysBetween, firstOfMonth } from "./days.js";
 import { addedHourly, without, type ResourceChange } from "./live.js";
@@ -71,8 +72,10 @@ export function describeAnomaly(anomaly: Anomaly): string {
   return `${what} costs ${usd(anomaly.actual)} ${per} instead of about ${usd(anomaly.expected)}`;
 }
 
+/** A part of a name is enough, but an address has to be there as a whole: 10.0.0.1 is not 10.0.0.12. */
+const isNamed = (known: string, word: string): boolean => isIP(word) ? known.toLowerCase().split(/[^\w.:]+|\.(?!\w)/).includes(word.toLowerCase()) : has(known, word);
 /** Whether an alert leaves something out: every word of one of its exceptions is in what is known about it. */
-const leavesOut = ({ except = [] }: { except?: string[] }, ...known: string[]): boolean => except.some((entry) => entry.split(/\s+/).every((word) => has(known.join(" "), word)));
+const leavesOut = ({ except = [] }: { except?: string[] }, ...known: string[]): boolean => except.some((entry) => entry.split(/\s+/).every((word) => isNamed(known.join(" "), word)));
 /** Unusual spending is left out by its service or its region, or when all that caused it is. */
 const isLeftOut = (condition: Kind<"anomaly">, { service, region, causes }: Anomaly): boolean => leavesOut(condition, service, region) || causes.length > 0 && causes.every((cause) => leavesOut(condition, cause));
 const knownOf = ({ resource: { id, name, kind, service, region, detail }, actor = "" }: ResourceChange): string[] => [name, id, kind, service, detail, region, actor];
@@ -177,8 +180,12 @@ const EVENTS_TOLD = 5;
 /** It is told once, and again when it turns out to be worse. */
 const suspicionFinding = ({ id, severity, title, text, last, events, region, from }: Suspicion): Finding => ({ subject: `${id}|${severity}`, once: true, title, happenedAt: events.length ? last : undefined,
   text: [text, ...(events.length > 1 ? events.slice(-EVENTS_TOLD).map((event) => `• ${event.text}`) : []), [region && `In ${region}`, from && `${region ? "from" : "From"} ${from}`].filter(Boolean).join(", ")].filter(Boolean).join("\n") });
-const isWanted = ({ severity, kinds, except }: Kind<"suspicion">, item: Suspicion): boolean => SEVERITIES.indexOf(item.severity) >= SEVERITIES.indexOf(severity) && (!kinds.length || kinds.includes(item.kind))
-  && !leavesOut({ except }, SUSPICIONS[item.kind], item.title, item.text, item.actor, item.from, item.region, item.service);
+/** Something suspicious is left out by what is known of it. The name of a kind stands for that kind alone, and not for whatever has its words. */
+const KIND_NAMES = new Set<string>(Object.values(SUSPICIONS));
+const isExpected = ({ except = [] }: Kind<"suspicion">, { kind, title, text, actor, from, region, service }: Suspicion): boolean =>
+  except.some((entry) => KIND_NAMES.has(entry) ? entry === SUSPICIONS[kind] : leavesOut({ except: [entry] }, SUSPICIONS[kind], title, text, actor, from, region, service));
+const isWanted = (condition: Kind<"suspicion">, item: Suspicion): boolean => SEVERITIES.indexOf(item.severity) >= SEVERITIES.indexOf(condition.severity) && (!condition.kinds.length || condition.kinds.includes(item.kind)) && !isExpected(condition, item);
+const isUnusual = (condition: Kind<"anomaly">, anomaly: Anomaly): boolean => anomaly.impact >= condition.minUsd && !isLeftOut(condition, anomaly);
 
 const isStart = ({ text, minUsdPerHour, except }: Kind<"resource">, change: ResourceChange): boolean => change.what === "started" && (addedHourly(change) ?? Infinity) >= minUsdPerHour
   && has(`${change.resource.name} ${change.resource.kind} ${change.resource.service} ${change.resource.detail} ${change.resource.region}`, text) && !leavesOut({ except }, ...knownOf(change));
@@ -191,7 +198,7 @@ function foundAmong(condition: Condition, { anomalies, suspicions, changes, even
   // Things of two accounts can have the same id.
   const within = ({ account }: { account: string }, finding: Finding): Finding => ({ ...finding, account, subject: `${account}/${finding.subject}`, text: [finding.text, names[account] && `Account: ${names[account]}`].filter(Boolean).join("\n") });
   switch (condition.kind) {
-    case "anomaly": return anomalies.filter((anomaly) => anomaly.impact >= condition.minUsd && !isLeftOut(condition, anomaly)).map((anomaly) => within(anomaly, { subject: anomaly.id, title: `${describeAnomaly(anomaly)}, ${usd(anomaly.impact)}${anomaly.first ? "" : " more"} so far`, text: anomaly.explanation ?? (anomaly.causes.join("\n") || "No single cause stands out.") }));
+    case "anomaly": return anomalies.filter((anomaly) => isUnusual(condition, anomaly)).map((anomaly) => within(anomaly, { subject: anomaly.id, title: `${describeAnomaly(anomaly)}, ${usd(anomaly.impact)}${anomaly.first ? "" : " more"} so far`, text: anomaly.explanation ?? (anomaly.causes.join("\n") || "No single cause stands out.") }));
     case "suspicion": return suspicions.filter((item) => isWanted(condition, item)).map((item) => within(item, suspicionFinding(item)));
     case "resource": return changes.filter((change) => isStart(condition, change)).map((change) => within(change, changeFinding(change)));
     case "event": return events.filter((event) => matchesEvent(condition, event)).map((event) => within(event, eventFinding(event)));
@@ -206,6 +213,27 @@ export function tellsOf({ condition }: Pick<AlertRule, "condition">, { subject }
   const it = { names: things.names, anomalies: things.anomalies.filter(isIt), changes: things.changes.filter(isIt), events: things.events.filter(isIt), suspicions };
   if (!it.anomalies.length && !it.changes.length && !it.events.length && !suspicions.length) return null;
   return foundAmong(condition, it).length > 0;
+}
+
+/** What was found in the accounts by itself, without an alert that waits for it. */
+export type Found = Pick<Things, "anomalies" | "suspicions">;
+
+/** The alert that suppresses something: it leaves it out, and no other one about its account tells of it. */
+function suppressorOf<K extends Condition["kind"], T extends { account: string }>(rules: AlertRule[], kind: K, thing: T, leavesIt: (condition: Kind<K>, thing: T) => boolean, tellsIt: (condition: Kind<K>, thing: T) => boolean): string | undefined {
+  const those = rules.filter((rule) => rule.enabled && rule.condition.kind === kind && isAbout(rule, thing.account));
+  return those.some(({ condition }) => tellsIt(condition as Kind<K>, thing)) ? undefined : those.find(({ condition }) => leavesIt(condition as Kind<K>, thing))?.id;
+}
+
+/** Splits things into those that are listed, and those that an alert suppresses, which then have its id. */
+function split<T extends object>(things: T[], suppressor: (thing: T) => string | undefined): { listed: T[]; suppressed: Array<T & { suppressedBy: string }> } {
+  const each = things.map((thing) => ({ thing, by: suppressor(thing) }));
+  return { listed: each.filter(({ by }) => !by).map(({ thing }) => thing), suppressed: each.flatMap(({ thing, by }) => by ? [{ ...thing, suppressedBy: by }] : []) };
+}
+
+/** What was found, without what the alerts suppress, and that by itself. */
+export function sift(rules: AlertRule[], { anomalies, suspicions }: Found) {
+  const costs = split(anomalies, (item) => suppressorOf(rules, "anomaly", item, isLeftOut, isUnusual)), signs = split(suspicions, (item) => suppressorOf(rules, "suspicion", item, isExpected, isWanted));
+  return { listed: { anomalies: costs.listed, suspicions: signs.listed }, suppressed: { anomalies: costs.suppressed, suspicions: signs.suppressed } };
 }
 
 /** What a rule finds now; `open` is the alert that is still open for it. */

@@ -108,7 +108,8 @@ test("what the person says is tried on the alerts it raised, and nothing is save
   await box().waitFor({ state: "detached" });
   await page.locator(".toast", { hasText: "The alert “Unusual spending” is changed." }).waitFor();
   assert.deepEqual((await ruleNamed("Unusual spending")).condition, { kind: "anomaly", minUsd: 7, except: ["experiment"] });
-  await at("aws-rules").getByText("Unusual spending, once it has cost $7.00 more than usual, but not for experiment.").waitFor();
+  await at("aws-rules").getByText("Unusual spending, once it has cost $7.00 more than usual.", { exact: true }).waitFor();
+  assert.deepEqual(await at("aws-rules").getByTestId("aws-suppressed-entry").allInnerTexts(), ["experiment ✕"]);
   assert.ok(await isFocused(row(DAY).getByTestId("aws-tune")), "the person goes on where they were");
   assert.deepEqual([await row(HOUR).count(), await row(DAY).count(), await verdicts()], [0, 1, {}], "what it would not tell any more is not listed");
   await app.save({ rules });

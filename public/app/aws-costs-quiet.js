@@ -1,29 +1,22 @@
-// The choices behind “Don't tell me again…” on the Control panel: what an alert can leave out from now on of what it told
-// about, each in plain words with how it changes the alert. Anything else the person says in their own words, in the same box
+// The choices behind “Suppress…” on the Control panel: what an alert can leave out from now on of what it told about, each in
+// plain words with how it changes the alert. Anything else the person says in their own words, in the same box
 // (aws-costs-tune.js).
 import { dollars } from "./aws-cost-charts.js";
 import { kindOf, SUSPICIONS } from "./aws-costs-advice.js";
 
 // ---- how an alert changes ----
 
-/** It also leaves out whatever has all of these words (src/aws-costs/rules.ts leavesOut). */
+/** It also leaves out whatever has all of these words, or is of the kind of suspicion that is called so (src/aws-costs/rules.ts). */
 const without = (words) => (rule) => ({ ...rule, condition: { ...rule.condition, except: [...new Set([...(rule.condition.except ?? []), words])] } });
 /** It waits for another amount. */
 const upFrom = (key, usd) => (rule) => ({ ...rule, condition: { ...rule.condition, [key]: usd } });
-/** It has nothing to do with a kind of suspicion any more. Without any kind it would be about all of them, so it is off then. */
-function withoutKind(kind) {
-  return (rule) => {
-    const { kinds } = rule.condition, others = (kinds.length ? kinds : Object.keys(SUSPICIONS)).filter((other) => other !== kind);
-    return others.length ? { ...rule, condition: { ...rule.condition, kinds: others } } : { ...rule, enabled: false };
-  };
-}
 const switchedOff = ({ name }) => ["anything: switch this alert off", (rule) => ({ ...rule, enabled: false }), `The alert “${name}” is switched off.`];
 
 // ---- what looked suspicious ----
 
 /** What somebody does of each kind. */
 const DOES = {
-  address: (who) => `${who} on other networks`, secrets: (who) => `secrets that ${who} reads`, gpu: (who) => `GPU machines that ${who} starts`, identity: (who) => `users, keys and rights that ${who} adds`, public: (who) => `what ${who} opens to the internet`,
+  address: (who) => `unknown addresses of ${who}`, secrets: (who) => `secrets that ${who} reads`, gpu: (who) => `GPU machines that ${who} starts`, identity: (who) => `users, keys and rights that ${who} adds`, public: (who) => `what ${who} opens to the internet`,
   protection: (who) => `protection that ${who} switches off`, database: (who) => `what ${who} does with databases`, signin: (who) => `sign-ins of ${who}`, refused: (who) => `what AWS refuses ${who}`, new: (who) => `services and regions that ${who} starts to use`,
 };
 /** The words that every alert of a kind has. A host with an earlier version knows no others than these of a kind that has them in its titles, and none of the kinds' names. */
@@ -38,18 +31,21 @@ const NAMED = {
 
 /** Whoever CloudTrail does not name (src/aws-costs/trail.ts NAMELESS). */
 const NAMELESS = "unknown";
+/** What works from inside AWS can have a name there instead of an address. */
+const isAddress = (from) => /^[\d.]+$|:/.test(from);
 /** Of a role that a machine took, the title has the role alone: its sessions have other names every time. */
 const nameIn = (title, actor) => [actor, actor.split(" / ")[0]].find((name) => name && name !== NAMELESS && title.includes(name));
 
 function ofSuspicion({ kind, title, text, actor, from }) {
   const who = nameIn(title, actor), [pattern, says, words] = NAMED[kind] ?? [], name = pattern?.exec(`${title}\n${text}`)?.[1];
   return [
+    kind === "address" && from && [`the unknown address ${from}`, without(`${WORDS.address} ${from}`)],
     who && DOES[kind] && [DOES[kind](who), without(`${who} ${WORDS[kind]}`)],
     name && [says(name), without(`${name} ${words}`.trim())],
-    from && kind === "address" && [`anybody at ${from}`, without(`${WORDS.address} ${from}`)],
-    from && kind === "signin" && !who && [`sign-ins from ${from}`, without(`${from} ${WORDS.signin}`)],
+    kind === "signin" && from && !who && [`sign-ins from ${from}`, without(`${from} ${WORDS.signin}`)],
+    isAddress(from) && [`anything from ${from}`, without(from)],
     who && [`anything ${who} does`, without(who)],
-    [`anything under “${SUSPICIONS[kind]}”`, withoutKind(kind)],
+    [`anything under “${SUSPICIONS[kind]}”`, without(SUSPICIONS[kind])],
   ];
 }
 
@@ -94,6 +90,7 @@ const OF = {
  * told about, when that is still on the page. `done` is what is said afterwards, where that is not made from the words.
  */
 export function quietings(rule, thing, alert) {
-  const { kind } = rule.condition;
-  return [...(OF[kind]?.(thing, alert) ?? []), ofAmount(kind, thing, alert), kind !== "suspicion" && switchedOff(rule)].filter(Boolean);
+  const { kind } = rule.condition, choices = [...(OF[kind]?.(thing, alert) ?? []), ofAmount(kind, thing, alert), switchedOff(rule)].filter(Boolean);
+  // What it leaves out already is no choice.
+  return choices.filter(([, change]) => JSON.stringify(change(rule)) !== JSON.stringify(rule));
 }

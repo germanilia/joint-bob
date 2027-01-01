@@ -1,6 +1,6 @@
 // The pencil beside something on the Control panel changes the alert behind it in a box right below it. What the person does not
-// want to be told again is left out with one press. Anything else they say in their own words, and see before it is saved which of
-// the alerts that it raised would still have come.
+// want to be told any more is suppressed with one press, and told again with one. Anything else they say in their own words, and
+// see before it is saved which of the alerts that it raised would still have come.
 import { wordsBox } from "./aws-costs-fields.js";
 import { count, createPager, el, refill, ruleWords } from "./aws-costs-format.js";
 import { makeButton } from "./relay-ui.js";
@@ -19,13 +19,19 @@ function effectWords(verdicts) {
   return [effect && `With this change, ${effect}.`, lost > 0 && `${count(lost, "alert")} cannot be tried: too little is known of what ${lost === 1 ? "it" : "they"} told about.`].filter(Boolean).join(" ");
 }
 
-// ---- what somebody does not want to be told again ----
+// ---- what is suppressed ----
 
 const UNDO_MS = 15_000;
+/** Saves what `change(rule)` makes of an alert. */
+const saveRule = (ctx, id, change) => ctx.save(({ rules }) => ({ rules: rules.map((rule) => rule.id === id ? change(rule) : rule) }));
+const tellWithUndo = (id, words, undo) => toast(words, UNDO_MS, "info", { key: `aws-quiet-${id}`, label: "Undo", run: undo });
 
-/** Has the alert leave something out from now on, and puts away what it told about it. `change(rule)` is how the alert is then, and `done` what is said about it. Answers whether that worked. */
+/** The list on the page that something is in, by what it is. */
+const LISTS = { alert: "alerts", anomaly: "anomalies", suspicion: "suspicions", change: "changes" };
+const isListed = (costs, { what, account, id }) => costs[LISTS[what]].some((item) => item.id === id && (item.account ?? null) === account);
+
+/** Has the alert leave something out from now on. `change(rule)` is how the alert is then, and `done` what is said about it. Answers whether that worked. */
 async function leaveOut(ctx, { told, away, tune: { place: { rule: id } } }, change, done) {
-  const saveAs = (edit) => ctx.save(({ rules }) => ({ rules: rules.map((rule) => rule.id === id ? edit(rule) : rule) })), putAway = (dismissed) => Promise.all(away.map((item) => ctx.ask("dismiss", { item, dismissed })));
   const before = ctx.costs().settings.rules.find((rule) => rule.id === id), { id: same, ...changed } = change(before);
   // A host with an earlier version does not know what the kinds of suspicion are called, and would go on telling.
   if (told && before.condition.kind === "suspicion") {
@@ -33,20 +39,37 @@ async function leaveOut(ctx, { told, away, tune: { place: { rule: id } } }, chan
     if (!tried) return false;
     if (tried.some((one) => one.id === told.id && one.comes)) { toast(`${ctx.machine().name} has an earlier version of Joint Bob, which cannot leave this out. Update it first.`, 8000, "warning"); return false; }
   }
-  if (!await saveAs(change)) return false;
+  if (!await saveRule(ctx, id, change)) return false;
+  // What is suppressed leaves the lists by itself. What an alert told before it was switched off, or waited for more, is put away.
+  const left = away.filter((item) => isListed(ctx.costs(), item)), putAway = (dismissed) => Promise.all(left.map((item) => ctx.ask("dismiss", { item, dismissed })));
   await putAway(true);
-  toast(done, UNDO_MS, "info", { key: `aws-quiet-${id}`, label: "Undo", async run() { if (await saveAs(() => before)) await putAway(false); } });
+  tellWithUndo(id, done, async () => { if (await saveRule(ctx, id, () => before)) await putAway(false); });
   return true;
+}
+
+/** An alert for a sentence that stands over what it suppresses, and does not have to say that too. */
+export const withoutSuppressed = (rule) => ({ ...rule, condition: { ...rule.condition, except: undefined } });
+
+/** What an alert leaves out, each with a ✕ that has it told again; nothing when it leaves nothing out. */
+export function suppressedBy(ctx, { id, condition: { except = [] } }, close = () => {}) {
+  async function tellAgain(entry) {
+    const before = ctx.costs().settings.rules.find((rule) => rule.id === id), others = except.filter((other) => other !== entry);
+    if (!await saveRule(ctx, id, (rule) => ({ ...rule, condition: { ...rule.condition, except: others.length ? others : undefined } }))) return;
+    close();
+    tellWithUndo(id, `“${entry}” is not suppressed any more.`, () => void saveRule(ctx, id, () => before));
+  }
+  const chip = (entry) => ctx.canChange() ? el("button", { type: "button", className: "aws-chip", testid: "aws-suppressed-entry", onclick: () => void tellAgain(entry), attrs: { "aria-label": `Tell me about “${entry}” again` } }, entry, " ✕") : el("span", { className: "aws-chip" }, entry);
+  return except.length ? el("span", { className: "aws-chips aws-suppressed", testid: "aws-suppressed" }, el("small", {}, "Suppressed:"), except.map(chip)) : null;
 }
 
 /** What the alert can leave out with one press; nothing when there is nothing to choose from. */
 function choicesOf(ctx, item, close) {
-  const choices = item.quiet.map(([words, change, done = `You will not be told about ${words} any more.`]) => makeButton(words, "aws-quiet-choice", async () => {
+  const choices = item.quiet.map(([words, change, done = `Suppressed: ${words}.`]) => makeButton(words, "aws-quiet-choice", async () => {
     const wait = (isWaiting) => { for (const choice of choices) choice.disabled = isWaiting; };
     wait(true);
     if (await leaveOut(ctx, item, change, done)) close(); else wait(false);
   }));
-  return choices.length ? el("div", { className: "aws-quiet", testid: "aws-quiet-choices" }, el("strong", {}, "Don't tell me again about"), el("div", { className: "aws-actions" }, choices)) : null;
+  return choices.length ? el("div", { className: "aws-quiet", testid: "aws-quiet-choices" }, el("strong", {}, "Suppress messages about"), el("div", { className: "aws-actions" }, choices)) : null;
 }
 
 // ---- the box ----
@@ -57,7 +80,7 @@ function choicesOf(ctx, item, close) {
  * when they changed, and `close()` takes the box away.
  */
 function createBox(ctx, item, { again, close }) {
-  const { quiet = [], tune: { place } } = item, { id, ...now } = ctx.costs().settings.rules.find((rule) => rule.id === place.rule), choices = choicesOf(ctx, { ...item, quiet }, close);
+  const { quiet = [], tune: { place } } = item, rule = ctx.costs().settings.rules.find(({ id }) => id === place.rule), { id, ...now } = rule, choices = choicesOf(ctx, { ...item, quiet }, close), suppressed = suppressedBy(ctx, rule, close);
   const effect = el("p", { testid: "aws-tune-effect", attrs: { role: "status" } }), problem = el("p", { className: "aws-error", attrs: { role: "alert" } });
   let draft = now, verdicts = new Map();
   function tell(words, tried = []) {
@@ -74,7 +97,7 @@ function createBox(ctx, item, { again, close }) {
     const shown = (tried ?? []).filter((one) => ctx.costs().alerts.some((alert) => alert.id === one.id));
     tell(tried ? effectWords(shown.map(({ comes }) => comes)) : "", shown);
   }
-  const words = wordsBox(ctx, { what: "rule", testid: "aws-tune-draft", label: choices ? "Or say in your own words what should change" : "What should change, in your own words", action: "Try it", placeholder: "Not for the CI runners, and only from 20 dollars", more: () => ({ rule: draft, issue: place.issue }), take(next) {
+  const words = wordsBox(ctx, { what: "rule", testid: "aws-tune-draft", label: choices ? "Or say in your own words what should change" : "What should change, in your own words", action: "Try it", placeholder: "Nothing about the CI runners, and only from 20 dollars", more: () => ({ rule: draft, issue: place.issue }), take(next) {
     draft = next;
     keep.hidden = false;
     void tryOut();
@@ -84,7 +107,7 @@ function createBox(ctx, item, { again, close }) {
     problem.textContent = words.isUnread() ? "What you wrote is not in the alert yet. Press “Try it” first." : "";
     if (words.isUnread()) return;
     keep.disabled = true;
-    const saved = await ctx.save(({ rules }) => ({ rules: rules.map((rule) => rule.id === id ? { id, ...draft } : rule) }));
+    const saved = await saveRule(ctx, id, () => ({ id, ...draft }));
     keep.disabled = false;
     if (!saved) return;
     toast(`The alert “${draft.name}” is changed.`, 5000);
@@ -92,9 +115,9 @@ function createBox(ctx, item, { again, close }) {
   }, "primary compact"), { hidden: true });
   const settings = makeButton("All its settings", "aws-tune-settings", () => { close(); ctx.open("alerts", { ...place, draft }); });
   return {
-    element: el("li", { className: "aws-tune", testid: "aws-tune-box" }, el("div", {}, el("strong", { dir: "auto" }, `The alert “${now.name}”`), el("small", { dir: "auto" }, ruleWords(now))), choices, words.element, effect, problem, el("div", { className: "aws-actions" }, keep, settings, makeButton("Cancel", "aws-tune-cancel", close))),
-    /** `atChoices`: whoever does not want to be told again has something to press, and nothing to write. */
-    focus: (atChoices) => atChoices && choices ? choices.querySelector("button").focus() : words.focus(), verdicts: () => verdicts,
+    element: el("li", { className: "aws-tune", testid: "aws-tune-box" }, el("div", {}, el("strong", { dir: "auto" }, `The alert “${now.name}”`), el("small", { dir: "auto" }, ruleWords(withoutSuppressed(now)))), suppressed, choices, words.element, effect, problem, el("div", { className: "aws-actions" }, keep, settings, makeButton("Cancel", "aws-tune-cancel", close))),
+    /** `atChoices`: whoever wants something suppressed, or told again, has something to press, and nothing to write. */
+    focus: (atChoices) => atChoices ? (item.isSuppressed ? suppressed : choices).querySelector("button").focus() : words.focus(), verdicts: () => verdicts,
   };
 }
 

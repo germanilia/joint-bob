@@ -78,7 +78,7 @@
 .aws-arrange { display: grid; gap: 10px; padding: 14px 16px; border: 1px dashed var(--line-strong); border-radius: var(--radius-card); font-size: 13px; }
 .aws-arrange p { margin: 0; color: var(--muted); }
 .aws-chips, .aws-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.aws-actions small { color: var(--muted); font-size: 12.5px; }
+.aws-actions > :is(small, span) { color: var(--muted); font-size: 12.5px; }
 .aws-grid.arranging .aws-panel { border-style: dashed; border-color: var(--line-strong); }
 /* Only the headings while they are arranged, so that the whole page is in sight. */
 .aws-grid.arranging .aws-panel > :not(header) { display: none; }
@@ -213,6 +213,9 @@
 .aws-tune strong { font-weight: 600; }
 .aws-tune small { color: var(--muted); font-size: 12.5px; }
 .aws-tune > p:empty { display: none; }
+/* What an alert leaves out, each with a ✕ that has it told again. */
+.aws-suppressed { gap: 5px; margin-top: 5px; }
+.aws-suppressed .aws-chip { min-height: 26px; padding: 2px 10px; border-radius: 13px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 /* What it can leave out, with one press each. */
 .aws-quiet { display: grid; gap: 7px; }
 .aws-quiet .compact { padding-block: 5px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
@@ -345,7 +348,7 @@ ul.aws-error { display: grid; gap: 4px; padding: 0; list-style: none; overflow-w
   .aws-save .primary { flex: 1; }
   /* The phone's floor, as in phone.css: text of at least 13 px and controls of at least 44 px; fields have 16 px, or the
      phone zooms in when one is tapped. */
-  #awsCosts :is(small, dt, th, pre, .compact, .cost-legend, .aws-part td, .aws-tip, .aws-tip strong, .aws-pager, .atab-seg button, .atab-hint, .field-hint) { font-size: 13px; }
+  #awsCosts :is(small, dt, th, pre, .compact, .aws-actions > span, .cost-legend, .aws-part td, .aws-tip, .aws-tip strong, .aws-pager, .atab-seg button, .atab-hint, .field-hint) { font-size: 13px; }
   #awsCosts :is(select, textarea, input:not([type="checkbox"], [type="radio"])) { font-size: 16px; }
   #awsCosts :is(button, .aws-button, .aws-sections label, summary, select, input:not([type="checkbox"], [type="radio"])) { min-height: 44px; }
   .aws-pager .compact { min-width: 44px; }

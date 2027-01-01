@@ -12,7 +12,7 @@ import type { ResourceChange } from "../aws-costs/live.js";
 import { CLOUDWATCH_METRIC_USD } from "../aws-costs/metrics.js";
 import { sum } from "../aws-costs/numbers.js";
 import type { ReportInfo } from "../aws-costs/report.js";
-import { tellsOf, type Alert, type Things } from "../aws-costs/rules.js";
+import { sift, tellsOf, type Alert, type Things } from "../aws-costs/rules.js";
 import { accountSnapshot, breakdownOf, currentAnomalies, joined, knownAccounts, ofAll, pickedAccounts, rankedNames, recentSuspicions, snapshot, type AccountSnapshot } from "../aws-costs/snapshot.js";
 import { monitorsOf, readEntries, readEntry, readSamples, type AccountEntryKind, type Board, type Monitor, type Sample } from "../aws-costs/store.js";
 import type { Suspicion } from "../aws-costs/suspicions.js";
@@ -92,6 +92,9 @@ export const ALERTS_SHOWN = 200;
 /** For how long what looked suspicious stays on the page, and how many of its events. */
 const SUSPICION_DAYS = 30, EVENTS_SHOWN = 20;
 
+/** Of what looked suspicious the last events, and how many there were. */
+const shortened = <T extends Suspicion>(items: T[]) => items.map((item) => ({ ...item, count: item.events.length, events: item.events.slice(-EVENTS_SHOWN) }));
+
 export const withoutKills = (settings: AwsCostSettings): AwsCostSettings => ({ ...settings, accounts: settings.accounts.map(({ kill, ...account }) => account) });
 /** The settings for someone who may only look: without the credentials and the kill switches, who is expected in the accounts, where alerts and reports go, and what the AI is asked. */
 function forViewer({ accounts, rules, reports, analysis: { instructions, ...analysis }, ...shown }: AwsCostSettings) {
@@ -115,6 +118,7 @@ export function costBoard(db: DatabaseSync, board: Board, { accounts, period }: 
   const budget = monitors.every((monitor) => !monitor.settings.enabled || picked.includes(monitor)) ? settings.monthlyBudgetUsd : null, of = (some: Monitor[]) => joined(some.map((monitor) => each.get(monitor)!), budget, now), known = of(shown);
   const { from, to } = periodDays(period, dayOf(now)), by = (dimension: string) => breakdownOf(db, known, dimension, from, to, false), views = monitors.map((monitor) => accountView(monitor, each.get(monitor)!, may, now));
   const isShown = stillShown(db, projectId), isOut = isUnwanted(db, settings), inPicked = ({ account }: { account?: string }): boolean => !account || picked.some(({ id }) => id === account);
+  const { listed, suppressed } = sift(settings.rules, { anomalies: ofAll(picked, (id) => currentAnomalies(db, id, now)).filter((item) => isShown("anomaly", item)), suspicions: ofAll(picked, (id) => recentSuspicions(db, id, now, SUSPICION_DAYS)).filter((item) => isShown("suspicion", item, item.last)) });
   return {
     settings: settingsFor(settings, may), /** Named by whoever saves others in their place. */ savedAt: board.updatedAt, accounts: views, picked: picked.map(({ id }) => id),
     runs, next: { analysis: nextAnalysis(board, runs.analysis?.at ?? now), reports: Object.fromEntries(settings.reports.map((plan) => [plan.id, nextReport(board, plan)])) },
@@ -122,7 +126,7 @@ export function costBoard(db: DatabaseSync, board: Board, { accounts, period }: 
     paid: { costExplorer: sum(views.map(({ paid }) => paid.costExplorer)), metrics: sum(views.map(({ paid }) => paid.metrics)), usd: sum(views.map(({ paid }) => paid.usd)) },
     period, services: by("usage"), regions: by("region"), byAccount: by("account"), ranked: coloured(rankedNames(db, of(knownAccounts(monitors)), "usage"), rankedNames(db, known, "usage")),
     forecast: known.forecast, live: known.live && liveView(known.live), samples: points(sumSamples(shown.map(({ id }) => readSamples(db, id, now - 7 * DAY_MS)))),
-    anomalies: ofAll(picked, (id) => currentAnomalies(db, id, now)).filter((item) => isShown("anomaly", item)), suspicions: ofAll(picked, (id) => recentSuspicions(db, id, now, SUSPICION_DAYS)).filter((item) => isShown("suspicion", item, item.last)).map((item) => ({ ...item, count: item.events.length, events: item.events.slice(-EVENTS_SHOWN) })),
+    anomalies: listed.anomalies, suspicions: shortened(listed.suspicions), /** What the alerts leave out, for whoever looks for it. */ suppressed: { ...suppressed, suspicions: shortened(suppressed.suspicions) },
     changes: ofAll(picked, (id) => readEntries<ResourceChange>(db, id, "change", { since: now - 7 * DAY_MS, limit: 200 })).filter((item) => isShown("change", item)).sort((left, right) => right.at - left.at).slice(0, 20),
     alerts: readEntries<Alert>(db, projectId, "alert", { limit: ALERTS_SHOWN }).filter(inPicked).filter((alert) => isShown("alert", alert, alert.sentAt) && !isOut(alert)).map((alert) => may.write ? alert : { ...alert, deliveries: [] }), analyses: readEntries<Analysis | Answer>(db, projectId, "analysis", { limit: 30 }).flatMap((item) => shownOf(item, isShown) ?? []), dismissedNotices: dismissedNotices(db, projectId), reports: readEntries<ReportInfo>(db, projectId, "report"),
   };

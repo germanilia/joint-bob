@@ -6,7 +6,7 @@ import { EVENTS, isKnownEvent } from "./aws-costs-events.js";
 import { accountsField, channelsField, checklist, createEditList, FROM_ZERO, listIn, MONEY, needed, numberIn, tick, ticked, wholeTo, wordsBox } from "./aws-costs-fields.js";
 import { el, nothing, ruleLines, ruleWords } from "./aws-costs-format.js";
 import { alertItem, alertsFacts } from "./aws-costs-panels.js";
-import { createEvents } from "./aws-costs-tune.js";
+import { createEvents, suppressedBy, withoutSuppressed } from "./aws-costs-tune.js";
 import { field, input, select, switchRow, textarea } from "./automation-trigger.js";
 import { makeButton } from "./relay-ui.js";
 
@@ -47,10 +47,10 @@ const period = { make: () => select([["day", "A day"], ["week", "A week"], ["mon
 /** What an alert leaves out. A machine with an earlier version does not know it, so it is only there when something is. */
 const except = { ...text("Parts of the names of people, resources, services or regions, or an address. Commas separate several.", "github-runner"), fill: (control, value = []) => { control.value = value.join(", "); }, read(control) {
   const parts = listIn(control, 50, 200);
-  if (parts.some((part) => part.length < 2)) throw new Error("“But not for” takes at least two letters of each");
+  if (parts.some((part) => part.length < 2)) throw new Error("“Suppress” takes at least two letters of each");
   return parts.length ? parts : undefined;
 } };
-const NOT_FOR = ["except", "But not for", except];
+const NOT_FOR = ["except", "Suppress", except];
 
 const severity = { make: () => select([["low", "Everything"], ["medium", "What is worth a look"], ["high", "Only what is serious"]]), fill: put, read: (control) => control.value };
 /** It has a heading of its own. */
@@ -175,7 +175,7 @@ export function createAlerts(ctx) {
   const rules = createEditList({
     testid: "aws-rules", empty: "No alert is set up.",
     adds: [["Add an alert", "aws-rules-add", () => newRule("", { kind: "spend", period: "day", ...START.spend })], ["Choose events to watch", "aws-rules-add-events", () => newRule("What is done", { kind: "event", actor: "" })]],
-    describe: (rule) => ({ lines: ruleLines(rule), problem: needsBudget(rule) && "It waits for a monthly budget, which is in Settings." }),
+    describe: (rule) => ({ lines: [...ruleLines(withoutSuppressed(rule)), suppressedBy(ctx, rule)], problem: needsBudget(rule) && "It waits for a monthly budget, which is in Settings." }),
     createEditor: (rule) => ruleEditor(ctx, rule), tools: (rule) => itemTools(ctx, { ...ruleSubject(ctx.costs(), rule), pencil: false }), save: (edit) => ctx.save(({ rules: now }) => ({ rules: edit(now) })),
   });
   return {

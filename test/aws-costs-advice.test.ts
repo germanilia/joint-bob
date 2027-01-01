@@ -61,9 +61,11 @@ const about = (by: AlertRule, item: Of<Suspicion>): boolean => tells(by, { suspi
 type Choice = [words: string, change: (rule: AlertRule) => AlertRule, done?: string];
 const wordsOf = (choices: Choice[]): string[] => choices.map(([words]) => words);
 
-test("each choice about something suspicious leaves out that very thing, and only what it says", () => {
+const OFF = "anything: switch this alert off";
+
+test("each choice about something suspicious leaves out that very thing, and only what it says, from the narrowest to the whole alert", () => {
   const mine = strange("joint_bob", OFFICE), choices: Choice[] = quietings(everything, mine);
-  assert.deepEqual(wordsOf(choices), ["joint_bob on other networks", `anybody at ${OFFICE}`, "anything joint_bob does", "anything under “Unknown IP addresses”"]);
+  assert.deepEqual(wordsOf(choices), [`the unknown address ${OFFICE}`, "unknown addresses of joint_bob", `anything from ${OFFICE}`, "anything joint_bob does", "anything under “Unknown IP addresses”", OFF]);
   const others = { "joint_bob elsewhere": strange("joint_bob", STRANGE), "dana at the same address": strange("dana", OFFICE), "dana elsewhere": strange("dana", STRANGE), "a user joint_bob made there": suspicion("identity", "joint_bob created the user eve", "joint_bob", OFFICE), "a user dana made": suspicion("identity", "dana created the user eve", "dana", OFFICE) };
   const still = choices.map(([words, change]) => {
     const changed = change(everything);
@@ -71,13 +73,22 @@ test("each choice about something suspicious leaves out that very thing, and onl
     return Object.entries(others).filter(([, item]) => about(changed, item)).map(([name]) => name);
   });
   assert.deepEqual(still, [
-    ["dana at the same address", "dana elsewhere", "a user joint_bob made there", "a user dana made"], ["joint_bob elsewhere", "dana elsewhere", "a user joint_bob made there", "a user dana made"], ["dana at the same address", "dana elsewhere", "a user dana made"], ["a user joint_bob made there", "a user dana made"],
+    ["joint_bob elsewhere", "dana elsewhere", "a user joint_bob made there", "a user dana made"], ["dana at the same address", "dana elsewhere", "a user joint_bob made there", "a user dana made"], ["joint_bob elsewhere", "dana elsewhere"],
+    ["dana at the same address", "dana elsewhere", "a user dana made"], ["a user joint_bob made there", "a user dana made"], [],
   ]);
+  const [[, byAddress], , , , [, byKind]] = choices;
+  assert.deepEqual(byKind(everything).condition, { kind: "suspicion", kinds: [], severity: "low", except: ["Unknown IP addresses"] }, "it can be taken out of the alert again like anything else");
+  assert.deepEqual(wordsOf(quietings(byAddress(everything), mine)), wordsOf(choices).slice(1), "what is left out already is no choice");
 });
 
-test("every kind of suspicion can be left out by what it is about, by its kind, and by nothing that fits everything", () => {
+test("an address that is left out stands for itself, and not for a longer one", () => {
+  const [[, change]]: Choice[] = quietings(everything, strange("joint_bob", "10.0.0.1"));
+  assert.deepEqual(["10.0.0.1", "10.0.0.12", "110.0.0.1", "10.0.0.2"].map((from) => about(change(everything), strange("joint_bob", from))), [false, true, true, true]);
+});
+
+test("every kind of suspicion can be left out by what it is about, by its kind, and otherwise only with the whole alert", () => {
   const cases: Array<[Of<Suspicion>, string]> = [
-    [strange("web / i-0abc123456789", STRANGE), "web on other networks"], [strange("unknown", OFFICE), `anybody at ${OFFICE}`], [suspicion("secrets", "noam read a secret for the first time: prod/orders", "noam", OFFICE), "secrets that noam reads"],
+    [strange("web / i-0abc123456789", STRANGE), `the unknown address ${STRANGE}`], [strange("unknown", OFFICE), `the unknown address ${OFFICE}`], [suspicion("secrets", "noam read a secret for the first time: prod/orders", "noam", OFFICE), "secrets that noam reads"],
     [suspicion("gpu", "dana started a GPU machine: p5.48xlarge", "dana"), "GPU machines that dana starts"], [suspicion("gpu", "A GPU machine runs: training, 8 × H100: $60.00 an hour"), "the GPU machine training"], [suspicion("identity", "admin created the user new", "admin"), "users, keys and rights that admin adds"],
     [suspicion("protection", "engineer / tal stopped the CloudTrail trail main", "engineer / tal"), "protection that engineer / tal switches off"], [suspicion("public", "noam opened SSH (22) to the whole internet in sg-1", "noam"), "what noam opens to the internet"], [suspicion("database", "omri deleted the database orders", "omri"), "what omri does with databases"],
     [suspicion("database", "The database orders is used far more than ever: 900 connections"), "how much orders is used"], [suspicion("signin", `5 failed sign-ins from ${STRANGE}`, "gil", STRANGE), `sign-ins from ${STRANGE}`], [suspicion("signin", "shai signs in without a second factor", "shai", OFFICE), "sign-ins of shai"],
@@ -88,15 +99,14 @@ test("every kind of suspicion can be left out by what it is about, by its kind, 
   for (const [item, first] of cases) {
     const choices: Choice[] = quietings(everything, item), other = suspicion(item.kind, "somebody-else did something else", "somebody-else", "198.51.100.1");
     assert.equal(wordsOf(choices)[0], first, item.title);
-    assert.equal(wordsOf(choices).at(-1), `anything under “${SUSPICIONS[item.kind]}”`);
+    assert.deepEqual(wordsOf(choices).slice(-2), [`anything under “${SUSPICIONS[item.kind]}”`, OFF]);
     for (const [index, [words, change]] of choices.entries()) {
       assert.equal(about(change(everything), item), false, words);
-      assert.equal(about(change(everything), other), index < choices.length - 1, `${words}: ${other.title}`);
+      assert.equal(about(change(everything), other), index < choices.length - 2, `${words}: ${other.title}`);
     }
   }
-  const one = rule({ kind: "suspicion", kinds: ["gpu"], severity: "low" }), [[, change]]: Choice[] = quietings(one, suspicion("gpu", "x"));
-  assert.equal(change(one).enabled, false, "without any kind it would be about all of them");
-  assert.deepEqual(wordsOf(quietings(everything, undefined, { account: SHOP, subject: `${SHOP}/secrets|noam|1|medium`, title: "noam read a secret", text: "" })), ["anything under “Secrets”"], "what it told about is gone from the page");
+  assert.equal(wordsOf(quietings(everything, strange("web / i-0abc123456789", STRANGE)))[1], "unknown addresses of web", "a machine works under another name each time, and its role stays");
+  assert.deepEqual(wordsOf(quietings(everything, undefined, { account: SHOP, subject: `${SHOP}/secrets|noam|1|medium`, title: "noam read a secret", text: "" })), ["anything under “Secrets”", OFF], "what it told about is gone from the page");
 });
 
 const anomaly = (impact: number): Of<Anomaly> => ({ account: SHOP, id: "jump|1", source: "live", service: "Amazon EC2", region: "", from: NOW, to: NOW, actual: 2.62, expected: 0.78, per: "hour", impact, first: false, causes: [] });
@@ -104,7 +114,6 @@ const started = (after: number | null): Of<ResourceChange> => ({ account: SHOP, 
 const created: Of<TrailEvent> = { account: SHOP, id: "event-1", at: NOW, name: "CreateRole", source: "iam", region: "us-east-1", actor: "engineer / dana", from: OFFICE, resources: ["partner"] };
 
 test("an alert about costs, resources or events leaves out what it told of, up to a round amount above that, or is switched off", () => {
-  const OFF = "anything: switch this alert off";
   const unusual = rule({ kind: "anomaly", minUsd: 5 }), runs = rule({ kind: "resource", text: "", minUsdPerHour: 0 }), done = rule({ kind: "event", names: ["Create"], actor: "" });
   const cases: Array<[AlertRule, Partial<Things>, string, Choice[], string[]]> = [
     [unusual, { anomalies: [anomaly(5.2)] }, "jump|1", quietings(unusual, anomaly(5.2)), ["Amazon EC2", "anything under $10.00", OFF]], [unusual, { anomalies: [anomaly(30)] }, "jump|1", quietings(unusual, anomaly(30)), ["Amazon EC2", "anything under $50.00", OFF]],

@@ -7,9 +7,12 @@ import { createEvents } from "./aws-costs-tune.js";
 import { segmented } from "./automation-trigger.js";
 import { makeButton } from "./relay-ui.js";
 
+/** What the alerts leave out of what was found. A machine with an earlier version lists that among the rest. */
+const suppressedIn = ({ suppressed = { anomalies: [], suspicions: [] } }) => suppressed;
+
 /** Kinds of suspicion that are about what is used and not about who does it. */
 const ABOUT_USE = new Set(["new", "gpu", "usage"]);
-const isAbout = { all: () => true, cost: ({ anomaly, suspicion }) => Boolean(anomaly) || ABOUT_USE.has(suspicion.kind), security: ({ suspicion }) => Boolean(suspicion) && !ABOUT_USE.has(suspicion.kind) };
+const isAbout = { all: () => true, suppressed: () => true, cost: ({ anomaly, suspicion }) => Boolean(anomaly) || ABOUT_USE.has(suspicion.kind), security: ({ suspicion }) => Boolean(suspicion) && !ABOUT_USE.has(suspicion.kind) };
 
 /** Why it is told, what the AI makes of it, and what happened. */
 function inFull(ctx, suspicion) {
@@ -40,9 +43,9 @@ export function createAnomalies(ctx) {
   const none = nothing(""), off = el("p", { className: "aws-note", testid: "aws-security-off" }), late = el("p", { className: "aws-note", testid: "aws-security-delay" });
   const toSettings = (account) => ctx.open("settings", account);
   const events = createEvents(ctx, { testid: "aws-found", size: 20, draw: (here, { anomaly, suspicion }) => anomaly ? anomalyItem(here, anomaly) : inFull(here, suspicion) });
-  const only = segmented("aws-found-only", [["all", "Everything"], ["cost", "Costs and use"], ["security", "Security"]], () => { events.first(); update(); });
+  const only = segmented("aws-found-only", [["all", "Everything"], ["cost", "Costs and use"], ["security", "Security"], ["suppressed", "Suppressed"]], () => { events.first(); update(); });
 
-  const found = () => allFound(ctx.costs()).filter(isAbout[only.value()]), bob = headTools(ctx, { title: "the list of anomalies", accounts: [], about: () => found().slice(0, 20) });
+  const found = () => allFound(only.value() === "suppressed" ? suppressedIn(ctx.costs()) : ctx.costs()).filter(isAbout[only.value()]), bob = headTools(ctx, { title: "the list of anomalies", accounts: [], about: () => found().slice(0, 20) });
 
   function update() {
     const costs = ctx.costs(), items = found(), { watched, off: ignored } = lookedAt(costs), several = costs.accounts.length > 1;
@@ -50,7 +53,8 @@ export function createAnomalies(ctx) {
     off.hidden = !ignored.length;
     refill(late, watched.length ? delay(costs, watched, ctx.canChange() && toSettings) : []);
     late.hidden = !watched.length || !costs.settings.enabled;
-    none.textContent = costs.accounts.some(({ id, check }) => check && costs.picked.includes(id)) ? "Nothing unusual was found." : "Not read yet.";
+    only.hide("suppressed", only.value() !== "suppressed" && !allFound(suppressedIn(costs)).length);
+    none.textContent = only.value() === "suppressed" ? "Nothing that was found is suppressed." : costs.accounts.some(({ id, check }) => check && costs.picked.includes(id)) ? "Nothing unusual was found." : "Not read yet.";
     none.hidden = items.length > 0;
     events.update(items);
   }

@@ -10,6 +10,7 @@ import { periodDays } from "./config.js";
 import { breakdown, costDays, monthForecast, unbilledRows, type Breakdown, type CostDay, type MonthForecast } from "./costs.js";
 import { addDays, DAY_MS, dayOf, daysBetween, dayStart, monthStart, settledThrough } from "./days.js";
 import type { LiveRate, ResourceChange } from "./live.js";
+import { sift } from "./rules.js";
 import { readBilled, readBilledTotals, readEntries, readLive, readSamples, severalAccounts, type Board, type Monitor } from "./store.js";
 import type { Suspicion } from "./suspicions.js";
 import { of, sumDays, sumForecasts, sumRates, type Of, type SharedRate } from "./together.js";
@@ -99,9 +100,10 @@ export const ofAll = <T extends object>(monitors: Array<Pick<Monitor, "id">>, re
 /** Everything the AI is told. */
 export function factsFor(db: DatabaseSync, { projectId, settings }: Board, monitors: Monitor[], project: string, now: number): FactsInput {
   const known = snapshot(db, monitors, settings.monthlyBudgetUsd, now), today = dayOf(now), from = addDays(today, -7), to = addDays(today, -1), since = now - 7 * DAY_MS;
+  const found = sift(settings.rules, { anomalies: ofAll(monitors, (id) => currentAnomalies(db, id, now)), suspicions: ofAll(monitors, (id) => recentSuspicions(db, id, now, 14)).sort((left, right) => right.last - left.last) });
   return { now, project, settings, monitors, days: known.days, live: known.live, forecast: known.forecast,
     usageBreakdown: breakdownOf(db, known, "usage", from, to), regionBreakdown: breakdownOf(db, known, "region", from, to),
-    accountBreakdown: monitors.length > 1 || severalAccounts(monitors[0].state) ? breakdownOf(db, known, "account", from, to) : null, anomalies: ofAll(monitors, (id) => currentAnomalies(db, id, now)),
-    suspicions: ofAll(monitors, (id) => recentSuspicions(db, id, now, 14)).sort((left, right) => right.last - left.last), changes: ofAll(monitors, (id) => readEntries<ResourceChange>(db, id, "change", { since })), events: ofAll(monitors, (id) => readEntries<TrailEvent>(db, id, "event", { since })).sort((left, right) => right.at - left.at),
+    accountBreakdown: monitors.length > 1 || severalAccounts(monitors[0].state) ? breakdownOf(db, known, "account", from, to) : null,
+    ...found.listed, suppressed: found.suppressed, changes: ofAll(monitors, (id) => readEntries<ResourceChange>(db, id, "change", { since })), events: ofAll(monitors, (id) => readEntries<TrailEvent>(db, id, "event", { since })).sort((left, right) => right.at - left.at),
     dismissed: dismissedFindings(db, projectId, now) };
 }
