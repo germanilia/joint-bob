@@ -175,6 +175,12 @@ test("what does not fit whoever did it is told from the first check on, and what
   assert.deepEqual(told(await watch(NOW + 10 * MINUTE)), [], "the last minutes are read again, and nothing is told again");
 });
 
+test("what has run for long is no first use, also where no bill tells of it", async () => {
+  const machine = (id: string, region: string, launched: number) => ({ region, id, type: "m6i.large", launched: new Date(launched).toISOString() }), rina = "engineer / rina";
+  fake.account = { ...company([event(rina, "ec2:RunInstances", 20 * MINUTE), event(rina, "ec2:RunInstances", 19 * MINUTE, { region: "us-west-2" })]), bill: () => [], instances: [machine("i-1", HOME, NOW - 60 * DAY_MS), machine("i-2", "us-west-2", NOW - 19 * MINUTE)] };
+  assert.deepEqual(told(await watch()), ["new medium: First use of the region us-west-2: ec2 RunInstances by engineer / rina"]);
+});
+
 test("what belongs together is one incident, and is told again when it gets worse", async () => {
   const reads = times(7, (index) => event("noam", "secretsmanager:GetSecretValue", -index * 4 * MINUTE, secret(`prod/key-${index}`)));
   fake.account = company([...usual("noam"), reads[0]]);
