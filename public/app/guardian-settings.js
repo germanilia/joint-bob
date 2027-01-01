@@ -215,7 +215,7 @@ function relayControl() {
 
 function modelLine() {
   const line = el("p", "settings-hint");
-  const name = view.settings.model === "jev" ? "Jev" : view.settings.model === "laya-local" ? "Laya on this machine" : `Laya at ${view.settings.layaUrl}`;
+  const name = view.settings.model === "jev" ? "Jev" : view.settings.model === "openai-decisions" ? "OpenAI Decisions (gpt-6-luna)" : view.settings.model === "laya-local" ? "Laya on this machine" : `Laya at ${view.settings.layaUrl}`;
   line.append("Checked by ", el("strong", "", name), ". Change it in Classifiers. If it is unavailable, Guardian warns and uses the other model. If neither answers, Guardian blocks the turn.");
   return line;
 }
@@ -265,7 +265,7 @@ async function installLaya() {
 }
 
 /** The model as stored: Laya means the saved server when there is one, this machine otherwise. */
-const modelFor = (choice, layaUrl) => choice === "jev" ? "jev" : layaUrl ? "laya-remote" : "laya-local";
+const modelFor = (choice, layaUrl) => choice === "jev" ? "jev" : choice === "openai-decisions" ? "openai-decisions" : layaUrl ? "laya-remote" : "laya-local";
 
 /** What the models block last showed. */
 let modelsDrawn = "";
@@ -282,24 +282,30 @@ function renderModels() {
   fieldset.append(el("legend", "", "Decision models"));
   const choice = select("guardianModel", "Guardian uses", [
     { value: "jev", label: "Jev", detail: "Hosted by TypeSafe" },
+    { value: "openai-decisions", label: "OpenAI Decisions (gpt-6-luna)", detail: "Hosted by OpenAI" },
     { value: "laya", label: "Laya", detail: view.settings.layaUrl ? `At ${view.settings.layaUrl}` : "On this machine" },
-  ], view.settings.model === "jev" ? "jev" : "laya");
+  ], view.settings.model === "jev" ? "jev" : view.settings.model === "openai-decisions" ? "openai-decisions" : "laya");
   choice.onChange((value) => save({ ...view.settings, model: modelFor(value, view.settings.layaUrl) }));
   const rows = el("div", "cluster-inventory");
   const jev = el("div", "cluster-node");
   const jevIdentity = el("div", "cluster-node-identity");
   jevIdentity.append(el("strong", "", "Jev"), el("span", "cluster-node-url", "TypeSafe · uses the TypeSafe key chosen in System AI · content leaves this machine"));
   jev.append(jevIdentity);
+  const openai = el("div", "cluster-node");
+  const openaiIdentity = el("div", "cluster-node-identity");
+  openaiIdentity.append(el("strong", "", "OpenAI Decisions"), el("span", "cluster-node-url", "OpenAI (gpt-6-luna) · uses the OpenAI key chosen in System AI · content leaves this machine"));
+  openai.append(openaiIdentity);
   const laya = el("div", "cluster-node"); laya.dataset.testid = "guardian-laya-row";
   const identity = el("div", "cluster-node-identity");
   identity.append(el("strong", "", "Laya"), el("span", "cluster-node-url", layaDetail(view.laya)));
   laya.append(identity);
   if (view.laya.allowed && !view.laya.installed && !view.laya.installing) laya.append(button("Install here", "ghost compact", "guardian-laya-install", installLaya));
-  rows.append(jev, laya);
+  rows.append(jev, openai, laya);
   const address = el("input"); address.type = "url"; address.spellcheck = false; address.placeholder = "http://gpu-box:8000"; address.value = view.settings.layaUrl; address.dataset.testid = "guardian-laya-url";
   const saveAddress = button("Save", "ghost compact", "guardian-laya-url-save", () => {
     const layaUrl = address.value.trim();
-    save({ ...view.settings, layaUrl, model: view.settings.model === "jev" ? "jev" : modelFor("laya", layaUrl) });
+    const model = view.settings.model === "jev" || view.settings.model === "openai-decisions" ? view.settings.model : modelFor("laya", layaUrl);
+    save({ ...view.settings, layaUrl, model });
   });
   const addressRow = el("div", "cluster-create-row");
   addressRow.append(labeled("Laya on another machine", address), el("p", "", "Leave empty to use Laya on this machine. A key, if the server needs one, comes from LAYA_API_KEY on a secret account."), saveAddress);

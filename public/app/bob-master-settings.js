@@ -34,7 +34,7 @@ const realtimeHints = {
 };
 const keys = ["provider", "model", "endpoint", "region", "awsProfile", "keyEnv"];
 
-let sources = [], jevAccounts = [], realtimeAccounts = [], googleRealtimeAccounts = [];
+let sources = [], jevAccounts = [], openaiDecisionAccounts = [], realtimeAccounts = [], googleRealtimeAccounts = [];
 const sourceId = source => source ? `${source.type}:${source.id}` : "";
 const modelId = model => JSON.stringify([model.harnessId, model.provider, model.id]);
 const describeShortcut = chord => chord.split("+").map(key => ({
@@ -111,13 +111,18 @@ function providerFields(kind) {
         : google ? "gemini-4-live" : "gpt-realtime-2.1";
       return;
     }
-    secret.replaceChildren(new Option("Use System AI’s Jev secret", ""),
-      ...jevAccounts.map(account => new Option(account.label, account.id)));
-    if (config.secretAccountId && !jevAccounts.some(account => account.id === config.secretAccountId)) {
+    const openai = activeProvider === "openai-decisions";
+    const accounts = openai ? openaiDecisionAccounts : jevAccounts;
+    const secretLabel = secret.closest("label").querySelector(".master-secret-label");
+    if (secretLabel) secretLabel.textContent = openai ? "OpenAI secret" : "Jev secret";
+    secret.replaceChildren(new Option(openai ? "Use System AI’s OpenAI secret" : "Use System AI’s Jev secret", ""),
+      ...accounts.map(account => new Option(account.label, account.id)));
+    const matchesSaved = config.provider === activeProvider;
+    if (matchesSaved && config.secretAccountId && !accounts.some(account => account.id === config.secretAccountId)) {
       secret.add(new Option("Saved secret unavailable", config.secretAccountId));
     }
-    if (config.provider === "jev" && config.keyEnv) secret.add(new Option("Existing environment key", "environment"));
-    secret.value = config.secretAccountId ?? (config.provider === "jev" && config.keyEnv ? "environment" : "");
+    if (matchesSaved && config.keyEnv) secret.add(new Option("Existing environment key", "environment"));
+    secret.value = matchesSaved ? (config.secretAccountId ?? (config.keyEnv ? "environment" : "")) : "";
   }
 
   async function loadModels() {
@@ -159,7 +164,8 @@ function providerFields(kind) {
     const provider = select.value;
     const connected = provider === "joint-bob";
     const realtime = isRealtime(provider);
-    secret.closest("label").hidden = generates ? !realtime : provider !== "jev";
+    const usesDecisionSecret = provider === "jev" || provider === "openai-decisions";
+    secret.closest("label").hidden = generates ? !realtime : !usesDecisionSecret;
     if (generates) realtimeModel.closest("label").hidden = !realtime;
     if (kind === "planner") {
       const hint = field("realtime-hint");
@@ -172,7 +178,7 @@ function providerFields(kind) {
     field(`test-${kind}`).hidden = provider === "local";
     const aws = ["bedrock", "sagemaker"].includes(provider);
     for (const key of keys.slice(1)) {
-      const show = !connected && !realtime && provider !== "planner" && provider !== "jev" && (key === "model" ? provider !== "local" :
+      const show = !connected && !realtime && provider !== "planner" && !usesDecisionSecret && (key === "model" ? provider !== "local" :
         key === "endpoint" ? ["laya", "ollama", "openai-compatible"].includes(provider) :
         key === "keyEnv" ? provider !== "local" && !aws : aws);
       field(`${kind}-${key}`).closest("label").hidden = !show;
@@ -210,10 +216,10 @@ function providerFields(kind) {
         return { provider: "joint-bob", source: { type, id }, harnessId, modelProvider, model: selected,
           ...(reasoning.value ? { thinkingLevel: reasoning.value } : {}) };
       }
-      if (select.value === "jev") {
+      if (select.value === "jev" || select.value === "openai-decisions") {
         return {
-          provider: "jev",
-          ...(saved?.provider === "jev" && saved.model ? { model: saved.model } : {}),
+          provider: select.value,
+          ...(saved?.provider === select.value && saved.model ? { model: saved.model } : {}),
           ...(secret.value === "environment" ? { keyEnv: saved.keyEnv } :
             secret.value ? { secretAccountId: secret.value } : {}),
         };
@@ -373,6 +379,7 @@ export async function loadBobMasterSettings() {
   const { available, bundled, settings } = view;
   sources = catalog.sources;
   jevAccounts = catalog.jevAccounts;
+  openaiDecisionAccounts = catalog.openaiDecisionAccounts ?? [];
   realtimeAccounts = catalog.realtimeAccounts;
   googleRealtimeAccounts = catalog.googleRealtimeAccounts ?? [];
   showShortcut(view);

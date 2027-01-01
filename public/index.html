@@ -46,6 +46,7 @@
     <link rel="stylesheet" href="/aidlc.css" />
     <link rel="stylesheet" href="/aws-cost-charts.css" />
     <link rel="stylesheet" href="/aws-costs.css" />
+    <link rel="stylesheet" href="/onboarding.css" />
     <link rel="stylesheet" href="/paper.css" />
     <link rel="stylesheet" href="/native.css" />
   </head>
@@ -2107,7 +2108,7 @@
               <label hidden>Model <select id="master-decision-choice"></select></label>
               <label hidden>Reasoning effort <select id="master-decision-reasoning"></select></label>
               <p id="master-decision-catalog" role="status" hidden></p>
-              <label hidden>Jev secret <select id="master-decision-secret"></select></label>
+              <label hidden><span class="master-secret-label">Jev secret</span> <select id="master-decision-secret"></select></label>
               <label hidden>Model ID or endpoint name <input id="master-decision-model" type="text" /></label>
               <label hidden>Base URL <input id="master-decision-endpoint" type="url" /></label>
               <label hidden>AWS region <input id="master-decision-region" type="text" /></label>
@@ -3776,6 +3777,8 @@
         </div>
       </form>
     </dialog>
+
+    <dialog id="onboardingDialog" class="onboarding-dialog" data-testid="onboarding-dialog" aria-labelledby="onboardingHeading"></dialog>
 
     <div class="row-menu" id="rowMenu" popover="auto" aria-label="Conversation actions" data-testid="session-row-menu"></div>
 

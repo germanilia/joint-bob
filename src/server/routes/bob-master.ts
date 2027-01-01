@@ -8,7 +8,7 @@ import path from "node:path";
 import type { Request, Response } from "express";
 import { z } from "zod";
 import { googleRealtimeAccounts, realtimeAccounts } from "../../secrets.js";
-import { masterJevAccounts } from "../../bob-master/providers.js";
+import { masterJevAccounts, masterOpenAiDecisionAccounts } from "../../bob-master/providers.js";
 import { masterSources, masterSourceModels } from "../../bob-master/connections.js";
 import { fileURLToPath } from "node:url";
 import { bundledMasterAvailable, openBundledMaster, reopenOutdatedMaster } from "../../../scripts/bob-master/launch.mjs";
@@ -57,7 +57,7 @@ app.delete("/api/bob-master/learned", requireAdmin, (request, response) => {
 });
 
 app.get("/api/bob-master/sources", requireAdmin, (_request, response) => {
-  response.json({ sources: masterSources(), jevAccounts: masterJevAccounts(), realtimeAccounts: realtimeAccounts(), googleRealtimeAccounts: googleRealtimeAccounts() });
+  response.json({ sources: masterSources(), jevAccounts: masterJevAccounts(), openaiDecisionAccounts: masterOpenAiDecisionAccounts(), realtimeAccounts: realtimeAccounts(), googleRealtimeAccounts: googleRealtimeAccounts() });
 });
 
 app.get("/api/bob-master/models", requireAdmin, async (request, response) => {

@@ -70,10 +70,11 @@ export async function loadSystemAiSettings(bridge) {
     const settings = { ...view, conversationDefaults: defaults };
     bridge.render(settings, descriptors);
     const decision = fieldset('System decision');
-    const model = select(decision, 'Decision model', 'system-ai-decision-model', [['typesafe', 'TypeSafe'], ['laya', 'Laya']], view.system.decision.model);
-    const accounts = name => [['', name === 'TYPESAFE_AI_API_KEY' ? 'Automatic only when one system account is available' : 'No key (local Laya)'], ...view.secrets.filter(item => item.variables.some(variable => variable.name === name && variable.configured)).map(item => [item.id, item.label])];
+    const model = select(decision, 'Decision model', 'system-ai-decision-model', [['typesafe', 'TypeSafe'], ['laya', 'Laya'], ['openai-decisions', 'OpenAI Decisions (gpt-6-luna)']], view.system.decision.model);
+    const accounts = name => [['', name === 'LAYA_API_KEY' ? 'No key (local Laya)' : 'Automatic only when one system account is available'], ...view.secrets.filter(item => item.variables.some(variable => variable.name === name && variable.configured)).map(item => [item.id, item.label])];
     const typesafe = select(decision, 'TypeSafe secret account', 'system-ai-typesafe-account', accounts('TYPESAFE_AI_API_KEY'), view.system.decision.typesafeAccountId);
     const laya = select(decision, 'Laya secret account', 'system-ai-laya-account', accounts('LAYA_API_KEY'), view.system.decision.layaAccountId);
+    const openai = select(decision, 'OpenAI secret account', 'system-ai-openai-account', accounts('OPENAI_API_KEY'), view.system.decision.openaiAccountId);
     const routing = renderRouting(view.routing);
     const operations = {};
     for (const [key, title] of [['knowledge', 'Knowledge cleanup']]) {
@@ -97,7 +98,7 @@ export async function loadSystemAiSettings(bridge) {
     for (const key of ['claude', 'pi', 'kiro', 'openai-codex']) {
       profileControls[key] = select(profiles, key, `system-ai-profile-${key}`, [['', 'Existing sign-in selection'], ...view.profiles.filter(item => item.provider === key).map(item => [item.id, item.label])], view.system.profiles[key]);
     }
-    values = () => ({ system: { decision: { model: model.value, typesafeAccountId: typesafe.value || null, layaAccountId: laya.value || null }, operations: { ...view.system.operations, ...Object.fromEntries(Object.entries(operations).map(([key, get]) => [key, get()])) }, quality: view.system.quality, profiles: Object.fromEntries(Object.entries(profileControls).map(([key, control]) => [key, control.value || null])), routing: routing() }, ...bridge.value() });
+    values = () => ({ system: { decision: { model: model.value, typesafeAccountId: typesafe.value || null, layaAccountId: laya.value || null, openaiAccountId: openai.value || null }, operations: { ...view.system.operations, ...Object.fromEntries(Object.entries(operations).map(([key, get]) => [key, get()])) }, quality: view.system.quality, profiles: Object.fromEntries(Object.entries(profileControls).map(([key, control]) => [key, control.value || null])), routing: routing() }, ...bridge.value() });
     ready = true; status.textContent = '';
   } catch (error) { status.textContent = error.message; }
   finally { loading = false; }

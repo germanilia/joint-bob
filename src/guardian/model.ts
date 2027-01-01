@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
+import { askOpenAiDecisionsPredicates, openAiDecisionsEndpoint, OPENAI_DECISIONS_MODEL } from "../classifiers/openai-decisions.js";
 
-/** Where the yes/no questions go. Jev and laya-serve accept the same `/v1/systemone` request. */
+/** Where the yes/no questions go. Jev and laya-serve accept `/v1/systemone`, OpenAI Decisions accepts `/v1/decisions`. */
 export interface GuardianModelTarget {
-  /** Shown in reasons and review cards: "Jev", "Laya". */
+  /** Shown in reasons and review cards: "Jev", "Laya", "OpenAI Decisions". */
   label: string;
   url: string;
   apiKey?: string;
@@ -12,6 +13,7 @@ export interface GuardianModelTarget {
   /** The longest piece of state one request carries; longer content is split and every piece is asked. */
   chunkCharacters: number;
   maxChunks: number;
+  protocol?: "systemone" | "openai-decisions";
 }
 
 export const JEV_ENDPOINT = process.env.JOINT_BOB_TYPESAFE_ENDPOINT || "https://api.typesafe.ai/v1/systemone";
@@ -19,6 +21,19 @@ export const JEV_ENDPOINT = process.env.JOINT_BOB_TYPESAFE_ENDPOINT || "https://
 export function jevTarget(apiKey: string): GuardianModelTarget {
   // Jev budgets 32k tokens for the state; 100,000 characters stays below it with the questions.
   return { label: "Jev", url: JEV_ENDPOINT, apiKey, model: "jev-latest", timeoutMs: 10_000, chunkCharacters: 100_000, maxChunks: 5 };
+}
+
+export function openaiDecisionsTarget(apiKey: string): GuardianModelTarget {
+  return {
+    label: "OpenAI Decisions",
+    url: openAiDecisionsEndpoint(),
+    apiKey,
+    model: OPENAI_DECISIONS_MODEL,
+    timeoutMs: 10_000,
+    chunkCharacters: 100_000,
+    maxChunks: 5,
+    protocol: "openai-decisions",
+  };
 }
 
 export function layaTarget(baseUrl: string, apiKey: string | undefined, local: boolean): GuardianModelTarget {
@@ -65,6 +80,13 @@ async function post(target: GuardianModelTarget, state: string, questions: Recor
 
 /** One request: every question about one piece of state, retried once when the service is busy. */
 async function askOnce(target: GuardianModelTarget, state: string, questions: Record<string, string>, fetchImpl: typeof fetch): Promise<Record<string, number>> {
+  if (target.protocol === "openai-decisions") {
+    try {
+      return await askOpenAiDecisionsPredicates(state, questions, target.apiKey ?? "", fetchImpl, target.timeoutMs);
+    } catch (error) {
+      throw new GuardianModelError(error instanceof Error ? error.message : `${target.label} did not answer`);
+    }
+  }
   let response: Response | undefined;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {

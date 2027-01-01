@@ -23,9 +23,9 @@ function blocked(url) {
   if (!url || isLoopback(url.hostname)) return false;
   const host = url.hostname.toLowerCase();
   const pathname = url.pathname.replace(/\/+$/, "").toLowerCase();
-  if (host === "typesafe.ai" || host.endsWith(".typesafe.ai") || pathname.endsWith("/v1/systemone")) return true;
-  const configured = process.env.JOINT_BOB_TYPESAFE_ENDPOINT;
-  if (configured) {
+  if (host === "typesafe.ai" || host.endsWith(".typesafe.ai") || pathname.endsWith("/v1/systemone") || pathname.endsWith("/v1/decisions")) return true;
+  for (const configured of [process.env.JOINT_BOB_TYPESAFE_ENDPOINT, process.env.JOINT_BOB_OPENAI_DECISIONS_ENDPOINT]) {
+    if (!configured) continue;
     try {
       const endpoint = new URL(configured);
       if (!isLoopback(endpoint.hostname) && endpoint.origin === url.origin) return true;

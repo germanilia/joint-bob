@@ -437,6 +437,26 @@ let drawnMessages = "";
 let drawnView = "";
 let drawnPending = 0;
 
+function renderEmptyWelcome() {
+  const box = element("div", "bob-empty-welcome");
+  box.dataset.testid = "bob-empty-welcome";
+  const openBtn = element("button", "ghost compact", "Open setup guide");
+  openBtn.type = "button";
+  openBtn.dataset.testid = "bob-empty-open-onboarding";
+  openBtn.addEventListener("click", () => {
+    if (document.body.classList.contains("bob-floating")) {
+      document.querySelector('[data-testid="control-chat-fold"]')?.click();
+    }
+    void import("./onboarding.js").then(({ openOnboarding }) => openOnboarding({ force: true })).catch((error) => toast.error(error.message));
+  });
+  box.append(
+    element("strong", "", "Hi, I'm Bob"),
+    element("p", "", "Ask me anything about Joint Bob, check on your running agents, or give me a task across your projects. You can also reopen the Setup guide anytime here."),
+    openBtn,
+  );
+  return box;
+}
+
 function renderMessages() {
   const visible = messages.filter(matchesFilter);
   const drawing = JSON.stringify([visible, [...pending.keys()], working.map((work) => work.id), [...busy.keys()], sendError, handsNow(), replying?.id ?? null, replying?.push?.id ?? null, filter.importance]);
@@ -459,7 +479,11 @@ function renderMessages() {
   updates.scrollTop = updateTop;
   document.getElementById("controlChatUpdateCount").textContent = `(${background.length})`;
   const shown = visible.filter(inChat).map(renderMessage);
-  const empty = !visible.length && filter.importance === "cleared" ? [element("p", "control-empty", "Nothing was cleared yet.")] : [];
+  const empty = !visible.length && filter.importance === "cleared"
+    ? [element("p", "control-empty", "Nothing was cleared yet.")]
+    : !shown.length && !extra.length && filter.importance !== "cleared"
+      ? [renderEmptyWelcome()]
+      : [];
   list.replaceChildren(...shown, ...empty, ...extra);
   list.scrollTop = follow ? list.scrollHeight : top;
   const box = elements.controlChat.querySelector(".control-reply textarea");

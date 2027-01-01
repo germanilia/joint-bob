@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { systemAiSettings } from '../system-ai-config.js';
+import { systemAiSettings, type DecisionModelId } from '../system-ai-config.js';
 import { systemDecisionKeyOrRelay } from '../decision-relay-proxy.js';
 import { decisionModelTarget } from '../classifiers/conversation-routing.js';
 import { askSystemOneChoices, type SystemOneChoice, type SystemOneTarget, type SystemOneQuestion } from '../classifiers/typesafe.js';
@@ -13,7 +13,7 @@ export interface TeamDecision { requestId?: string; attention: 'act' | 'ask' | '
 export type TeamDecisionFailureCode = 'invalid_input' | 'invalid_settings' | 'access_denied' | 'credentials_unavailable' | 'target_unavailable' | 'evidence_unavailable' | 'decision_unavailable_or_invalid' | 'stale_input';
 export interface TeamDecisionRecord {
   id: string; teamId: string; messageId: string; messageRevision: number; createdAt: string;
-  model: 'typesafe' | 'laya' | null; target: SystemOneTarget | null;
+  model: DecisionModelId | null; target: SystemOneTarget | null;
   settingsRevision: number; settings: TeamSettings;
   evidenceMessageIds: string[]; evidenceRevisions: Record<string, number>; subjectIds: string[];
   answers: Record<string, SystemOneChoice> | null; result: TeamDecision | null;

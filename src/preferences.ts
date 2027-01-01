@@ -152,6 +152,55 @@ export interface TerminalDockPreference {
   verticalSize: number;
 }
 
+export type OnboardingTrack = "solo-dev" | "team-dev" | "cloud-dashboards";
+
+export interface OnboardingPreference {
+  track: OnboardingTrack | null;
+  completedAt: string | null;
+  dismissedAt: string | null;
+  lastStep: string | null;
+  skippedSteps: string[];
+}
+
+const ONBOARDING_TRACKS = new Set<OnboardingTrack>(["solo-dev", "team-dev", "cloud-dashboards"]);
+
+export function normalizeOnboardingPreference(value: unknown): OnboardingPreference | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const source = value as Record<string, unknown>;
+  const track = typeof source.track === "string" && ONBOARDING_TRACKS.has(source.track as OnboardingTrack)
+    ? source.track as OnboardingTrack
+    : null;
+  const timestamp = (candidate: unknown): string | null =>
+    typeof candidate === "string" && candidate.length > 0 && candidate.length <= 64 && Number.isFinite(Date.parse(candidate))
+      ? candidate
+      : null;
+  const lastStep = typeof source.lastStep === "string" && source.lastStep.trim().length > 0 && source.lastStep.trim().length <= 64
+    ? source.lastStep.trim()
+    : null;
+  const skippedSteps = Array.isArray(source.skippedSteps)
+    ? [...new Set(source.skippedSteps
+      .filter((entry): entry is string => typeof entry === "string")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0 && entry.length <= 64))].slice(0, 30)
+    : [];
+  return {
+    track,
+    completedAt: timestamp(source.completedAt),
+    dismissedAt: timestamp(source.dismissedAt),
+    lastStep,
+    skippedSteps,
+  };
+}
+
+function parseOnboardingPreference(value: string | null): OnboardingPreference | null {
+  if (!value) return null;
+  try {
+    return normalizeOnboardingPreference(JSON.parse(value));
+  } catch {
+    return null;
+  }
+}
+
 export interface UserPreferences {
   theme: "light" | "dark" | null;
   notificationsEnabled: boolean;
@@ -182,6 +231,8 @@ export interface UserPreferences {
   controlCenter: ControlCenterPreference;
   /** Default Git reviewer; null means choose from the conversation's last harness. */
   gitReviewer: GitReviewerPreference | null;
+  /** First-time onboarding progress and dismissal state; null until started or dismissed. */
+  onboarding: OnboardingPreference | null;
 }
 
 export interface GitReviewerPreference {
@@ -215,6 +266,7 @@ interface PreferenceRow {
   conversation_last_read: string;
   project_conversation_visibility: string;
   control_center: string;
+  onboarding_state: string | null;
 }
 
 const dataDir = resolveDataDirectory();
@@ -266,6 +318,7 @@ function preferencesDatabase(): DatabaseSync {
   if (!columns.some((column) => column.name === "project_conversation_visibility")) database.exec("ALTER TABLE user_preferences ADD COLUMN project_conversation_visibility TEXT NOT NULL DEFAULT '{}'");
   if (!columns.some((column) => column.name === "control_center")) database.exec("ALTER TABLE user_preferences ADD COLUMN control_center TEXT NOT NULL DEFAULT '{}'");
   if (!columns.some((column) => column.name === "notify_only_mine")) database.exec("ALTER TABLE user_preferences ADD COLUMN notify_only_mine INTEGER NOT NULL DEFAULT 1");
+  if (!columns.some((column) => column.name === "onboarding_state")) database.exec("ALTER TABLE user_preferences ADD COLUMN onboarding_state TEXT");
   return database;
 }
 
@@ -447,6 +500,7 @@ function preferencesFromRow(row: PreferenceRow): UserPreferences {
     projectConversationVisibility: parseProjectConversationVisibility(row.project_conversation_visibility),
     controlCenter: parseControlCenter(row.control_center),
     gitReviewer: JSON.parse(row.git_reviewer) as GitReviewerPreference | null,
+    onboarding: parseOnboardingPreference(row.onboarding_state),
   };
 }
 
@@ -455,7 +509,7 @@ export function getUserPreferences(userId: string): UserPreferences {
     SELECT theme, notifications_enabled, completion_sound, notify_only_mine, terminal_dock, install_dismissed, mobile_view,
       active_project_id, active_session_path, active_session_id, active_node_id, legacy_migrated,
       pinned_project_ids, pinned_session_paths, focus_ui_enabled, projects_panel_collapsed, chats_panel_collapsed,
-      last_seen_version, canvas_keymap, conversation_last_read, project_conversation_visibility, control_center, git_reviewer
+      last_seen_version, canvas_keymap, conversation_last_read, project_conversation_visibility, control_center, git_reviewer, onboarding_state
     FROM user_preferences WHERE user_id = ?
   `);
   let row = select.get(userId);
@@ -519,6 +573,7 @@ export function updateUserPreferences(userId: string, partial: Partial<UserPrefe
       return JSON.stringify(kept);
     }],
     ["gitReviewer", "git_reviewer", (value) => JSON.stringify(value)],
+    ["onboarding", "onboarding_state", (value) => value === null ? null : JSON.stringify(normalizeOnboardingPreference(value))],
   ];
   for (const [property, column, serialize] of fields) {
     if (partial[property] === undefined) continue;

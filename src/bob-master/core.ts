@@ -165,7 +165,7 @@ const providerSchema = z.strictObject({
     if (!config.secretAccountId) fail("secretAccountId", "Choose a Google AI Studio secret");
     if (!config.model || !(GOOGLE_REALTIME_MODELS as readonly string[]).includes(config.model)) fail("model", "Choose a Google Realtime model");
     if (config.keyEnv || config.endpoint || config.source) fail("provider", "Google Realtime uses the selected secret and the Gemini Live endpoint");
-  } else if (config.secretAccountId && (config.provider !== "jev" || config.keyEnv)) fail("secretAccountId", "Choose one Jev credential source");
+  } else if (config.secretAccountId && (!["jev", "openai-decisions"].includes(config.provider) || config.keyEnv)) fail("secretAccountId", "Choose one credential source");
   if (config.provider === "joint-bob" && !(config.source && config.harnessId && config.modelProvider && config.model)) fail("model", "Choose a connection or pool and a model");
   if (["ollama", "openai-compatible", "bedrock", "sagemaker"].includes(config.provider) && !config.model) fail("model", "Enter a model ID or SageMaker endpoint name");
   if (["bedrock", "sagemaker"].includes(config.provider) && !config.region) fail("region", "Enter an AWS region");

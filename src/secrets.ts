@@ -287,10 +287,10 @@ export function googleRealtimeCredential(accountId: string): string {
 
 export function systemSecretAccounts(): SecretAccount[] {
   const rows = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts ORDER BY label, id").all() as AccountRow[];
-  return rows.filter(systemAccountAllowed).map(publicAccount).filter(account => account.variables.some(variable => variable.kind === "value" && ["TYPESAFE_AI_API_KEY", "LAYA_API_KEY"].includes(variable.name)));
+  return rows.filter(systemAccountAllowed).map(publicAccount).filter(account => account.variables.some(variable => variable.kind === "value" && ["TYPESAFE_AI_API_KEY", "LAYA_API_KEY", "OPENAI_API_KEY"].includes(variable.name)));
 }
 
-export function systemSecretVariable(accountId: string, name: "TYPESAFE_AI_API_KEY" | "LAYA_API_KEY"): string {
+export function systemSecretVariable(accountId: string, name: "TYPESAFE_AI_API_KEY" | "LAYA_API_KEY" | "OPENAI_API_KEY"): string {
   const row = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE id = ?").get(accountId) as AccountRow | undefined;
   if (!row || !systemAccountAllowed(row)) throw new Error("Selected secret account is not available for system tasks on this machine. Check Settings → System AI.");
   const variable = storedVariables(row).find(item => item.name === name && item.kind === "value");
@@ -345,7 +345,7 @@ export function bobDecisionSecretAccounts(account?: ActingAccount): Array<{ id: 
     .filter(item => item.hasTypesafe || item.hasLaya);
 }
 
-export function bobDecisionSecretVariable(secretAccountId: string, name: "TYPESAFE_AI_API_KEY" | "LAYA_API_KEY", account?: ActingAccount): string {
+export function bobDecisionSecretVariable(secretAccountId: string, name: "TYPESAFE_AI_API_KEY" | "LAYA_API_KEY" | "OPENAI_API_KEY", account?: ActingAccount): string {
   const row = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE id = ?").get(secretAccountId) as AccountRow | undefined;
   if (!row || !bobAccountSecretAllowed(row, account)) throw new Error("Selected decision secret account is not available for your account.");
   const variable = storedVariables(row).find(item => item.name === name && item.kind === "value");

@@ -16,7 +16,7 @@ import { getClusterNode } from "../../cluster.js";
 import { getConversationRecord } from "../../conversation-records.js";
 import { clearHarnessSessionCache, harnessForSessionPath, listHarnessSessions } from "../../harnesses.js";
 import { ensureManagedHome } from "../../managed-home.js";
-import { getUserPreferences, normalizeKeymapPreference, readLegacyRecentSessions, type RecentSession, updateUserPreferences, type UserPreferences } from "../../preferences.js";
+import { getUserPreferences, normalizeKeymapPreference, normalizeOnboardingPreference, readLegacyRecentSessions, type RecentSession, updateUserPreferences, type UserPreferences } from "../../preferences.js";
 import { listUserRecentSessions, migrateLegacyRecentSessions, removeUserRecentSession, setUserRecentSession, type SyncedRecentSession } from "../../recent-sessions.js";
 import { type SettingsResponse, checkRuntimeSettings, getProjectResourcePaths, getRuntimeDefaults, getSettings, MachineFolderSettingError, updateProjectResourcePaths, updateSettings } from "../../settings.js";
 import { getProject, listWorkspaces } from "../../store.js";
@@ -147,9 +147,10 @@ app.put("/api/preferences", async (request, response, next) => {
   try {
     const session = response.locals.authSession as AuthSession;
     const parsed = userPreferencesSchema.parse(request.body);
-    const { canvasLayout: _removedCanvasLayout, canvasKeymap, ...preferences } = parsed;
+    const { canvasLayout: _removedCanvasLayout, canvasKeymap, onboarding, ...preferences } = parsed;
     const update: Partial<UserPreferences> = preferences;
     if (canvasKeymap) update.canvasKeymap = normalizeKeymapPreference(canvasKeymap);
+    if (onboarding !== undefined) update.onboarding = onboarding === null ? null : normalizeOnboardingPreference(onboarding);
     // A visitor's travelling preferences (theme, sounds, keymap…) change at home first.
     if (session.isRemoteLogin) {
       const current = getUserPreferences(session.userId) as unknown as Record<string, unknown>;

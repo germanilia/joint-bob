@@ -12,7 +12,7 @@ import { isInternalSession } from "../internal-sessions.js";
 import { isGuardianExempt, redactRequest, runGuardianFix } from "./fix.js";
 import { removeSecrets } from "./redact.js";
 import { localLayaUrl } from "./laya.js";
-import { askGuardianModel, jevTarget, layaTarget, type GuardianModelTarget } from "./model.js";
+import { askGuardianModel, jevTarget, layaTarget, openaiDecisionsTarget, type GuardianModelTarget } from "./model.js";
 import { announceGuardianBlock, announceGuardianWarning, guardianActionAllowed, REVIEW_TIMEOUT_MS, requestGuardianReview } from "./reviews.js";
 import { guardianBypassed } from "./bypass.js";
 import { guardianCommandPolicy, guardianCommandText } from './commands.js';
@@ -55,6 +55,7 @@ export function guardianRedactedText(projectId: string, text: string): string {
 async function modelRoute(group: GuardianGroup, projectId: string): Promise<{ target: GuardianModelTarget; fetchImpl?: typeof fetch }> {
   if (group.model === "jev" && group.relayNodeId) return { target: jevTarget(""), fetchImpl: fetchThroughRelay(group.relayNodeId) };
   if (group.model === "jev") return { target: jevTarget(await systemDecisionKeyOrRelay("typesafe")), fetchImpl: systemOneFetch };
+  if (group.model === "openai-decisions") return { target: openaiDecisionsTarget(await systemDecisionKeyOrRelay("openai-decisions")) };
   return { target: await modelTarget(group, projectId) };
 }
 
@@ -97,7 +98,8 @@ async function evaluate(identity: GuardianIdentity, groups: GuardianGroup[], req
         if (errors.length) announceGuardianWarning(identity.projectId, identity.conversationId, `${group.source}: ${errors[0]}. Using ${target.label} for this check.`);
         return { findings: rules.map(rule => ({ group, rule, probability: answers[rule.id], outcome: ruleOutcome(rule, answers[rule.id]), model: target.label })) };
       } catch (error) {
-        errors.push(`${model === 'jev' ? 'Jev' : 'Laya'} unavailable: ${(error as Error).message}`);
+        const label = model === 'jev' ? 'Jev' : model === 'openai-decisions' ? 'OpenAI Decisions' : 'Laya';
+        errors.push(`${label} unavailable: ${(error as Error).message}`);
       }
     }
     return { findings: [] as Finding[], failure: `${group.source}: ${errors.join('; ')}` };

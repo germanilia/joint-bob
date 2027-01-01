@@ -13,6 +13,7 @@ import type { ActingAccount } from "../account-context.js";
 import type { HarnessId } from "../types.js";
 import type { MasterSource } from "./connections.js";
 import { jevModel, type JevQuestion, type SightQuestion } from "./driver-questions.js";
+import { openAiDecisionsEndpoint, OPENAI_DECISIONS_MODEL } from "../classifiers/openai-decisions.js";
 import { bobDecisionSecretVariable, bobGoogleRealtimeCredential, bobRealtimeCredential, googleRealtimeCredential, realtimeCredential, systemSecretAccounts, systemSecretVariable } from "../secrets.js";
 import { systemAiSettings } from "../system-ai-config.js";
 import { systemDecisionKey } from "../system-ai.js";
@@ -66,6 +67,12 @@ export function masterJevAccounts() {
     .map(({ id, label }) => ({ id, label }));
 }
 
+export function masterOpenAiDecisionAccounts() {
+  return systemSecretAccounts()
+    .filter(account => account.variables.some(variable => variable.name === "OPENAI_API_KEY" && variable.kind === "value" && variable.configured))
+    .map(({ id, label }) => ({ id, label }));
+}
+
 function credential(config: ProviderConfig, ctx?: ProviderExecutionContext): string | undefined {
   const nonAdmin = ctx?.isAdmin === false;
   if (config.provider === "jev" && !config.keyEnv) {
@@ -78,6 +85,17 @@ function credential(config: ProviderConfig, ctx?: ProviderExecutionContext): str
     if (systemAiSettings().decision.typesafeAccountId || masterJevAccounts().length ||
         !(process.env.TYPESAFE_API_KEY || process.env.TYPESAFE_AI_API_KEY)) {
       return systemDecisionKey("typesafe");
+    }
+  }
+  if (config.provider === "openai-decisions" && !config.keyEnv) {
+    if (config.secretAccountId) {
+      return ctx?.actingAccount
+        ? bobDecisionSecretVariable(config.secretAccountId, "OPENAI_API_KEY", ctx.actingAccount)
+        : systemSecretVariable(config.secretAccountId, "OPENAI_API_KEY");
+    }
+    if (nonAdmin) throw new Error("Choose an OpenAI secret account in Bob settings.");
+    if (systemAiSettings().decision.openaiAccountId || masterOpenAiDecisionAccounts().length === 1 || !process.env.OPENAI_API_KEY) {
+      return systemDecisionKey("openai-decisions");
     }
   }
   if (config.provider === "laya" && config.secretAccountId && ctx?.actingAccount) {
@@ -346,8 +364,8 @@ async function scores(config: ProviderConfig, state: string, questions: Record<s
   }
   if (config.provider === "openai-decisions") {
     if (ctx?.isAdmin === false) throw new Error("OpenAI Decisions requires node administrator access.");
-    const result = await post(config, "https://api.openai.com/v1/decisions", {
-      model: config.model ?? "gpt-6-luna", input: [{ role: "user", content: [{ type: "input_text", text: state }] }],
+    const result = await post(config, openAiDecisionsEndpoint(), {
+      model: config.model ?? OPENAI_DECISIONS_MODEL, input: [{ role: "user", content: [{ type: "input_text", text: state }] }],
       questions: Object.entries(questions).map(([name, check]) => ({ name, type: "predicate", instructions: typeof check === "string" ? check
         : check.instructions + " Yes: " + check.criteria.true + " No: " + check.criteria.false })),
     }, signal, false, undefined, {}, ctx);

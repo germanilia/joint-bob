@@ -10,7 +10,7 @@ export const GUARDIAN_IF_YES = ["ask", "block", "fix"] as const;
 export const GUARDIAN_CARE = ["relaxed", "balanced", "cautious"] as const;
 export const GUARDIAN_UNSURE = ["ask", "block", "continue"] as const;
 /** The decision model every Guardian rule on this machine asks. */
-export const GUARDIAN_MODELS = ["jev", "laya-local", "laya-remote"] as const;
+export const GUARDIAN_MODELS = ["jev", "laya-local", "laya-remote", "openai-decisions"] as const;
 
 export type GuardianCheck = typeof GUARDIAN_CHECKS[number];
 export type GuardianCare = typeof GUARDIAN_CARE[number];
@@ -59,7 +59,7 @@ export type GuardianSettings = z.infer<typeof guardianSettingsSchema>;
  * runs its own scripts or agents on someone else's machine.
  */
 export const guardianRelayPolicySchema = z.object({
-  model: z.enum(["jev", "laya-remote"]),
+  model: z.enum(["jev", "laya-remote", "openai-decisions"]),
   layaUrl: z.string().trim().max(500),
   rules: z.array(guardianRuleSchema).min(1).max(50)
     .refine((rules) => rules.every((item) => item.enabled && item.fix.kind === "remove-secrets"), "Relay rules must be on and use the built-in secret removal"),
