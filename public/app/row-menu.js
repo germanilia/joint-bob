@@ -7,7 +7,7 @@ import { state } from "./state.js";
  * list's own scroll box. `popover` puts it in the top layer and handles Escape and
  * click-outside for us, so this only has to place it.
  */
-export function openRowMenu(anchor, items, anchorSelector = null) {
+export function openRowMenu(anchor, items, anchorSelector = null, heading = null) {
   const menu = elements.rowMenu;
   state.rowMenuAnchor = anchor;
   state.rowMenuAnchorSelector = anchorSelector;
@@ -29,14 +29,28 @@ export function openRowMenu(anchor, items, anchorSelector = null) {
     return entry;
   };
   // An item with `pairNext` shares its row with the item after it (Mark reviewed beside Mark done): the row is split in two.
+  // A hairline stands wherever the items' `group` changes.
   const rows = [];
   for (let index = 0; index < items.length; index += 1) {
-    if (!items[index].pairNext || index + 1 >= items.length) { rows.push(entryFor(items[index])); continue; }
-    const pair = document.createElement("div");
-    pair.className = "row-menu-pair";
-    pair.append(entryFor(items[index]), entryFor(items[index + 1]));
-    rows.push(pair);
-    index += 1;
+    const startsGroup = index > 0 && items[index].group !== items[index - 1].group;
+    let row;
+    if (!items[index].pairNext || index + 1 >= items.length) row = entryFor(items[index]);
+    else {
+      row = document.createElement("div");
+      row.className = "row-menu-pair";
+      row.append(entryFor(items[index]), entryFor(items[index + 1]));
+      index += 1;
+    }
+    if (startsGroup) row.classList.add("group-start");
+    rows.push(row);
+  }
+  // On a phone the menu is a sheet away from the row that opened it, so it says what it acts on.
+  if (heading) {
+    const title = document.createElement("p");
+    title.className = "row-menu-heading";
+    title.dataset.testid = "row-menu-heading";
+    title.textContent = heading;
+    rows.unshift(title);
   }
   menu.replaceChildren(...rows);
   // togglePopover, not showPopover: a menu can now survive a background refresh,

@@ -1571,6 +1571,14 @@ select.chat-toolbar-control {
   from { opacity: 0; transform: translateY(8px) scale(0.995); }
   to { opacity: 1; transform: none; }
 }
+/* A chat scrolls up and down only: long words, code lines and tables wrap inside it, and nothing pans it sideways. */
+:is(#messages, .conversation-chat-messages, .control-chat-messages) { overflow-x: hidden; overflow-wrap: anywhere; }
+:is(#messages, .conversation-chat-messages, .control-chat-messages) > * { min-width: 0; }
+:is(#messages, .conversation-chat-messages, .control-chat-messages) :is(button, label) { overflow-wrap: normal; }
+:is(#messages, .conversation-chat-messages, .control-chat-messages) :is(pre, pre code) { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A long token in a cell breaks, but no column is squeezed so far that "12345" or "words" does. */
+:is(#messages, .conversation-chat-messages, .control-chat-messages) .md td { min-width: 7ch; overflow-wrap: anywhere; }
+:is(#messages, .conversation-chat-messages, .control-chat-messages) .md th { overflow-wrap: break-word; }
 .message-content { margin: 0; white-space: pre-wrap; word-break: break-word; font: inherit; line-height: var(--read-leading); }
 .message-content.md { white-space: normal; word-break: normal; overflow-wrap: anywhere; }
 .message-content.md > *:first-child { margin-top: 0; }
@@ -3388,6 +3396,12 @@ html:is([data-motion="playful"], [data-motion="calm"]) .toast.toast-leaving { an
 .row-menu-pair { display: flex; gap: 4px; }
 .row-menu-pair button { flex: 1 1 0; min-width: 0; padding-inline: 10px; gap: 8px; }
 .row-menu-pair button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The pair reads as two buttons side by side, not as a line with a hole in it. */
+.row-menu .row-menu-pair button { justify-content: center; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.row-menu .row-menu-pair button:hover:not(:disabled) { background: var(--field); }
+.row-menu .group-start { position: relative; margin-top: 9px; }
+.row-menu .group-start::before { content: ""; position: absolute; top: -5px; right: 8px; left: 8px; height: 1px; background: var(--line); }
+.row-menu-heading { display: none; }
 .row-menu button {
   display: flex;
   align-items: center;
@@ -5227,12 +5241,13 @@ body:not(.node-admin) [data-admin-only] { display: none !important; }
 /* Guardian: rules in Settings → Guardian and the review card above the composer. */
 .guardian-settings { display: grid; gap: 12px; }
 .guardian-settings:empty { display: none; }
-.guardian-rule { flex-wrap: wrap; }
-.guardian-rule > .checkbox-row { flex: 1 1 auto; align-items: flex-start; min-width: 0; }
+/* The words keep the left column and Edit stays beside them, however long they are. */
+.guardian-rule { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.guardian-rule > .checkbox-row { align-items: flex-start; min-width: 0; }
 .guardian-rule > .checkbox-row input { margin-top: 3px; }
 .guardian-rule-copy { display: grid; gap: 2px; min-width: 0; }
 .guardian-rule-copy span { color: var(--muted); font-size: 12px; font-weight: 400; }
-.guardian-editor { display: grid; flex: 1 1 100%; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.guardian-editor { display: grid; grid-column: 1 / -1; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .guardian-rule > .guardian-editor:first-child { padding-top: 0; border-top: 0; }
 .guardian-review { display: grid; gap: 8px; margin: 0 var(--gap, 8px) 8px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--amber) 30%, var(--line)); border-radius: var(--radius-card); background: color-mix(in srgb, var(--amber) 8%, var(--header)); }
 .guardian-review .chat-badge-attention { justify-self: start; color: var(--amber); }

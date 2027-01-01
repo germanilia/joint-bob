@@ -333,7 +333,7 @@ function projectRow(project) {
     menuButton.dataset.testid = "project-menu-button";
     menuButton.addEventListener("click", (event) => {
       event.stopPropagation();
-      openRowMenu(menuButton, projectMenuItems(project), `[data-project-id="${CSS.escape(project.id)}"] [data-testid="project-menu-button"]`);
+      openRowMenu(menuButton, projectMenuItems(project), `[data-project-id="${CSS.escape(project.id)}"] [data-testid="project-menu-button"]`, project.name);
     });
 
     const pinToggle = projectPinToggle(project);
@@ -373,55 +373,55 @@ function projectPinToggle(project) {
 function projectMenuItems(project) {
   return [
     ...mobileProjectFilterActions(project),
-    { label: isProjectPinned(project.id) ? "Unpin" : "Pin", icon: "pin", testid: "project-menu-pin", onSelect: () => togglePinnedProject(project.id) },
-    { label: "Dashboard", icon: "dashboard", testid: "project-dashboard-button", onSelect: () => openDashboardMode({ kind: "project", id: project.id, projectId: project.id }).catch((error) => toast.error(error.message)) },
-    { label: "Git repositories", icon: "folder", testid: "project-git-button", onSelect: () => { void openProjectGit(project); } },
-    { label: "GitHub issues", icon: "github", testid: "project-issues-button", onSelect: () => openProjectIssues(project.id) },
-    { label: "Automations", icon: "refresh", testid: "project-automations-button", onSelect: () => openAutomationsFor(project.id) },
-    ...(project.locallyOwned !== false ? [{ label: "AI-DLC", icon: "sliders", testid: "project-aidlc-button", onSelect: () => openAidlcWizard(project).catch((error) => toast.error(error.message)) }] : []),
-    { label: "Control panel", icon: "chart", testid: "project-aws-costs-button", onSelect: () => void openProjectCosts(project.id) },
-    { label: "Project knowledge", icon: "file", testid: "project-knowledge-button", onSelect: () => openProjectKnowledge(project.id) },
-    { label: "Skills & tools", icon: "sliders", testid: "project-resources-button", onSelect: () => openResources({ scope: "project", projectId: project.id }) },
+    { label: isProjectPinned(project.id) ? "Unpin" : "Pin", group: "view", icon: "pin", testid: "project-menu-pin", onSelect: () => togglePinnedProject(project.id) },
+    { label: "Dashboard", group: "work", icon: "dashboard", testid: "project-dashboard-button", onSelect: () => openDashboardMode({ kind: "project", id: project.id, projectId: project.id }).catch((error) => toast.error(error.message)) },
+    { label: "Git repositories", group: "work", icon: "git", testid: "project-git-button", onSelect: () => { void openProjectGit(project); } },
+    { label: "GitHub issues", group: "work", icon: "github", testid: "project-issues-button", onSelect: () => openProjectIssues(project.id) },
+    { label: "Automations", group: "work", icon: "refresh", testid: "project-automations-button", onSelect: () => openAutomationsFor(project.id) },
+    ...(project.locallyOwned !== false ? [{ label: "AI-DLC", group: "work", icon: "compass", testid: "project-aidlc-button", onSelect: () => openAidlcWizard(project).catch((error) => toast.error(error.message)) }] : []),
+    { label: "Control panel", group: "work", icon: "chart", testid: "project-aws-costs-button", onSelect: () => void openProjectCosts(project.id) },
+    { label: "Project knowledge", group: "work", icon: "file", testid: "project-knowledge-button", onSelect: () => openProjectKnowledge(project.id) },
+    { label: "Skills & tools", group: "work", icon: "wrench", testid: "project-resources-button", onSelect: () => openResources({ scope: "project", projectId: project.id }) },
     ...(project.locallyOwned !== false ? [{
-      label: "Budget…", icon: "sliders", testid: "project-budget-button",
+      label: "Budget…", group: "manage", icon: "wallet", testid: "project-budget-button",
       title: "Limit what this project may spend",
       onSelect: () => openBudgetDialog(projectBudgetTarget(project)).catch(error => toast.error(error.message)),
     }] : []),
     {
       label: "Edit project",
-      icon: "pencil",
+      group: "manage", icon: "pencil",
       testid: "project-rename-button",
       onSelect: () => openProjectRename(project).catch((error) => toast.error(error.message)),
     },
     {
       label: project.lock ? "Unlock from this node" : "Lock to this node",
-      icon: "lock",
+      group: "manage", icon: "lock",
       testid: "project-lock-button",
       title: project.lockedElsewhere ? `Locked by ${project.lock.nodeName} — select to unlock` : "",
       onSelect: () => toggleProjectLock(project).catch((error) => toast.error(error.message)),
     },
     ...(project.locallyOwned !== false && !project.live ? [{
       label: project.hiddenFromOtherNodes ? "Show on other nodes" : "Hide from other nodes",
-      icon: "lock",
+      group: "manage", icon: "share",
       testid: "project-other-nodes-button",
       title: "Whether this project shows on the nodes you sign in to, through a live link home",
       onSelect: () => toggleOtherNodes(project).catch((error) => toast.error(error.message)),
     }] : []),
     {
       label: "Session path mappings",
-      icon: "folder",
+      group: "manage", icon: "folder",
       testid: "project-path-mapping-button",
       onSelect: () => openProjectPathMapping(project),
     },
     {
       label: "Secret accounts",
-      icon: "key",
+      group: "manage", icon: "key",
       testid: "project-secrets-button",
       onSelect: () => openSecretScope("project", project.id, project.name).catch((error) => toast.error(error.message)),
     },
     {
       label: "Rescan files",
-      icon: "refresh",
+      group: "manage", icon: "refresh",
       testid: "project-rescan-button",
       disabled: !project.syncFolderId,
       title: project.syncFolderId ? "Look for changed files in this project now" : "This project is not synchronized with other machines",
@@ -429,7 +429,7 @@ function projectMenuItems(project) {
     },
     {
       label: "Remove",
-      icon: "trash",
+      group: "remove", icon: "trash",
       testid: "project-remove-button",
       danger: true,
       onSelect: () => removeProject(project).catch((error) => toast.error(error.message)),
@@ -439,7 +439,7 @@ function projectMenuItems(project) {
 
 /** The project's menu, for a place that is not the project list (the Inbox grouped by project); `before` are entries of that place. */
 export function openProjectMenu(anchor, project, before = []) {
-  openRowMenu(anchor, [...before, ...projectMenuItems(project)]);
+  openRowMenu(anchor, [...before, ...projectMenuItems(project)], null, project.name);
 }
 
 /** The menu of a workspace, for a place that is not the project list. */
@@ -448,8 +448,8 @@ export function openWorkspaceMenu(anchor, group) {
   openRowMenu(anchor, [
     { label: "Add project", icon: "folder", testid: "bar-workspace-add-project", onSelect: () => document.querySelector("#newProjectButton").click() },
     { label: "Dashboard", icon: "dashboard", testid: "bar-workspace-dashboard", onSelect: () => openDashboardMode({ kind: "workspace", id: group.id, projectId }).catch(tell) },
-    { label: "AI-DLC", icon: "sliders", testid: "bar-workspace-aidlc", onSelect: () => openWorkspaceAidlc(group).catch(tell) },
-  ]);
+    { label: "AI-DLC", icon: "compass", testid: "bar-workspace-aidlc", onSelect: () => openWorkspaceAidlc(group).catch(tell) },
+  ], null, group.name);
 }
 
 async function toggleOtherNodes(project) {

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- A chat now scrolls only up and down. Long words, links, code lines, tool output and tables wrap inside it instead of letting you drag it sideways.
+- Conversation and project menus were put in order: related actions stand together, each has its own icon, Delete is last, and on a phone the menu says what it acts on.
+- On a phone, tabs, toolbars and action buttons in Settings, Home, Costs, Issues and dialogs now line up in even rows.
+- Names that were cut off or overlapped on a phone, such as a project's "to review" note, a long project name and the machine under a chat's title, are readable again.
+- Error messages on a phone keep their words readable, with their buttons below.
+- Search results now start their titles at the same place.
+
 ## 2.441.0 — 2027-01-01
 
 - **Monitors for EKS and fifteen other kinds of resources.** **Add a monitor** in the Control panel's **Alerts** watches every cluster, service, group, database, queue or whatever else you choose, and tells you when one has a problem: pods that find no machine, fewer machines than wanted, calls that fail, messages that wait too long. What matters most is ticked already, and you can change the numbers in each sentence. **Look now** shows what it would find before you save it. Any other metric of CloudWatch can have a limit too.
