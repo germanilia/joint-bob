@@ -218,7 +218,7 @@ function worktreeSectionHeader(worktree, count) {
   menu.textContent = "⋮";
   menu.addEventListener("click", (event) => {
     event.stopPropagation();
-    openRowMenu(menu, worktreeMenuItems(worktree), `[data-worktree-id="${CSS.escape(worktree.id)}"] [data-testid="worktree-menu-button"]`);
+    openRowMenu(menu, worktreeMenuItems(worktree), `[data-worktree-id="${CSS.escape(worktree.id)}"] [data-testid="worktree-menu-button"]`, worktree.name);
   });
   // Its files have not reached this machine: every menu action needs them here.
   if (worktree.syncing) {

@@ -243,11 +243,11 @@ body.focus-ui .spotlight-goto { display: none; }
 .activity-marker[data-status="error"] { color: var(--muted); }
 .activity-marker-chevron { order: -1; transition: transform 0.16s ease; }
 .activity-marker[aria-expanded="true"] .activity-marker-chevron { transform: rotate(90deg); }
-.turn-work { display: grid; align-self: stretch; gap: 1px; margin: -2px 0 6px 5px; padding-left: 12px; border-left: 1px solid var(--line); }
+.turn-work { display: grid; grid-template-columns: minmax(0, 1fr); align-self: stretch; gap: 1px; margin: -2px 0 6px 5px; padding-left: 12px; border-left: 1px solid var(--line); }
 .turn-work[hidden] { display: none; }
 .turn-work-row { display: flex; align-items: baseline; gap: 8px; width: 100%; min-width: 0; min-height: 26px; padding: 3px 8px; border: 0; border-radius: 7px; background: transparent; box-shadow: none; color: var(--muted); font: 400 12.5px/1.4 var(--sans); text-align: left; justify-content: flex-start; }
 .turn-work-row:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 4%, transparent); }
-.turn-work-name { flex: none; color: var(--text); font-weight: 500; }
+.turn-work-name { flex: 0 1 auto; min-width: 0; max-width: 60%; overflow: hidden; color: var(--text); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .turn-work-target { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .turn-work-status { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
 .turn-work-row[data-status="error"] .turn-work-status { color: var(--danger); }
@@ -1046,6 +1046,9 @@ body.focus-ui .chat-title-block > #conversationWorktreeIndicator:not([hidden]) {
 body.focus-ui .chat-title-meta > .chat-actions { grid-row: 2; margin-left: 10px; }
 body.focus-ui .chat-title-meta > .turn-timer { margin-left: 8px; }
 body.focus-ui #projectList .list-row { padding-right: 0; }
+/* The row's menu (and its pin) lie over its right end: the card keeps that lane clear of the name and the counts. */
+body.focus-ui #projectList .project-card { padding-right: 48px; }
+body.focus-ui #projectList .project-card.pinned { padding-right: 82px; }
 body.focus-ui #projectList .row-menu-button { width: 44px; margin-right: -9px; }
 /* Blocks of rows stand out a little from the sheet they lie on. */
 .focus-controls, #aidlcWorkspaceDialog { --field: color-mix(in srgb, var(--text) 7%, transparent); }
@@ -1115,6 +1118,7 @@ body.focus-ui #aidlcWorkspaceDialog .ghost { background: var(--field); }
   body:not(.focus-ui) .cp-project.sidebar-recent { width: 100%; padding-left: 8px; }
   .cp-project.sidebar-recent > small { max-width: 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cp-project.sidebar-recent > .ws-dot { margin: 0; }
+  /* A line with nothing to mark keeps the mark's place, so the project names stand in one column. */
   .cp-project.sidebar-recent > .ws-dot.done { position: relative; background: none; color: var(--muted); }
   .sidebar-recent > .ws-dot.done > svg { position: absolute; top: 50%; left: 50%; width: 14px; height: 14px; transform: translate(-50%, -50%); stroke-width: 2.8; opacity: 1; }
   .bar-project-head { display: flex; align-items: center; }
@@ -1183,3 +1187,50 @@ body.focus-ui #aidlcWorkspaceDialog .ghost { background: var(--field); }
   /* The recent conversations above the list of an open project. */
   #chatsPanel > .sidebar-recents { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 }
+
+/* ---------- the phone: rows that line up ---------- */
+@media (max-width: 700px) {
+  /* A long project name ends in "…": a flex line cannot, so the title is a block. */
+  body.focus-ui #chatsPanel #projectName { display: block; line-height: 44px; }
+  body.focus-ui .ws-mode button { padding-inline: 2px; }
+  /* Selecting: the count and All shown on one line, what to do with the selection as two even rows. */
+  .inbox-tools-bar:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inbox-tools-bar > .inbox-bar-button:first-of-type { justify-self: end; }
+  .inbox-tools-bar > .inbox-bar-button:not(:first-of-type) { background: var(--field); }
+  /* A waiting conversation's sheet: the main action on its own line, the rest two by two. */
+  .need-sheet-actions:has(> :nth-child(3)):not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .need-sheet-actions:has(> :nth-child(3)) > :first-child { grid-column: 1 / -1; }
+  /* Search results: one column of kinds, so every title starts at the same place. */
+  .spotlight-option { padding-left: 12px; }
+  .usage-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); justify-self: stretch; align-self: stretch; }
+  .git-review-ask-controls label { min-width: 0; }
+  .git-review-ask-controls label:nth-child(2) { flex-grow: 2; }
+  .git-review-toolbar-row { align-items: center; }
+  .project-issues-filters > #projectIssuesApply { flex: 1 0 100%; }
+  .project-issues-filters > button { min-height: 44px; }
+  #quickNotesHeading::after { display: none; }
+  #quickNotesHeading .quick-notes-filter { flex: 1; min-width: 0; max-width: none; }
+  /* An error keeps the whole width for its words; what to do about it goes on its own line. */
+  .toast { flex-wrap: wrap; }
+  .toast-report { order: 1; flex: 1 0 100%; flex-direction: row; flex-wrap: wrap; }
+  .toast-report button { flex: 1 1 auto; min-height: 44px; font-size: 13px; }
+  .usage-dimensions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; }
+  /* A long group title stays inside its box instead of cutting the top line in two. */
+  .aws-fieldset > legend { float: left; width: 100%; padding: 0; }
+  /* No control under a thumb's 44 px, no words under 13 px. */
+  body.focus-ui :is(#projectsSectionToggle, .bob-clear-button) { min-width: 44px; min-height: 44px; }
+  body.focus-ui :is(.ws-version, .ws-wait-where, .bob-head-btn-label, .ws-menu-caption, .aflow-plan-chip, .automation-name-line .aflow-plan-chip, .automation-char-copy, .automation-char-copy small) { font-size: 13px; }
+  body.focus-ui #settingsForm .cluster-map-heading { font-size: 13px; }
+  body.focus-ui .ph-mark + small { font-size: 13px; }
+  /* The sheet's two closing buttons stay one line each on a narrow phone. */
+  .focus-controls .focus-dock :is(#focusMarkReviewed, #focusMarkDone) { gap: 6px; padding-inline: 6px; white-space: nowrap; }
+  /* The machine is the longest word under a chat's title: it gives way with "…" so the row fits. */
+  body.focus-ui .ph-chips > .searchable-select:last-child { flex: 0 1 auto; min-width: 0; }
+  body.focus-ui .ph-chips > .searchable-select:last-child > .searchable-select-trigger { min-width: 0; }
+  /* Narrow cells, so a table of a few columns fits the screen. */
+  .message-content.md :is(th, td) { padding-inline: 6px; }
+}
+.automation-char-auto { color: var(--text); }
+/* Search results: the kind badges share one width, so the titles line up. */
+.spotlight-option { grid-template-columns: 76px minmax(0, 1fr); }
+.spotlight-kind { justify-self: center; white-space: nowrap; }

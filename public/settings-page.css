@@ -884,3 +884,27 @@ dialog:not(#settingsDialog) .settings-section-head { display: none; }
 #master-learned button { flex: none; }
 
 #settingsForm[data-tab="bob-master"] #settingsSaveState { display: none; }
+
+/* ---------- even rows: labels, tabs, toolbars ---------- */
+/* A fieldset's title sits inside its box instead of cutting through the top line. */
+#settingsPanel-bob-master :is(.settings-fieldset, .master-model) > legend { float: left; width: 100%; padding: 0; }
+@media (max-width: 700px) {
+  /* Four or more tabs make even columns instead of a ragged wrap; a last one left alone takes the whole line. */
+  #settingsForm .settings-panel :is(.settings-subtabs[role="tablist"], .resources-tabs):has(> :nth-child(4)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #settingsForm .settings-panel :is(.settings-subtabs[role="tablist"], .resources-tabs):has(> :nth-child(4)) > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  #settingsForm .settings-panel :is(.settings-subtabs[role="tablist"], .resources-tabs):has(> :nth-child(4)) > button { min-width: 0; justify-content: center; }
+  #settingsForm .settings-facts { flex-wrap: wrap; }
+  /* The last row of a section scrolls clear of the floating Bob button. */
+  #settingsForm .settings-panel { padding-bottom: 96px; }
+  #settingsForm #settingsPanel-bob-master :is(.settings-fieldset, .master-model) > label:not(.checkbox-row, .master-checkbox, [hidden]):is(:has(> select), :has(> .searchable-select)) { grid-template-columns: auto minmax(0, 1fr); }
+  #settingsForm .cluster-list-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  /* A label: its name and icon on one line, Generate and Remove in equal halves below. */
+  #settingsForm .label-icon-row { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  #settingsForm .label-icon-row > .label-icon-name { flex: 1 1 calc(100% - 80px); }
+  #settingsForm .label-icon-row > .label-icon-input { flex: 0 0 72px; text-align: center; }
+  #settingsForm .label-icon-row > button { flex: 1 1 0; justify-content: center; }
+  /* The name and the icon look like the fields they are. */
+  #settingsForm .label-icon-row > :is(.label-icon-name, .label-icon-input) { box-shadow: inset 0 0 0 1px var(--line-strong); }
+}

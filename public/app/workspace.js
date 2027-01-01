@@ -760,33 +760,22 @@ function markReadOnOpen(card) {
 function openCardMenu(card, anchor) {
   if (card.teamAlert) return;
   const items = [];
-  if (card.column === "needs-you") items.push({ label: "Snooze…", icon: "clock", testid: "inbox-row-snooze", title: "Put it aside for now: it leaves Needs you until the time you choose or something new happens", onSelect: () => chooseSnooze(card, anchor) });
-  if (card.column === "snoozed") items.push({ label: "Wake", icon: "clock", testid: "inbox-row-wake", title: "Bring it back to Needs you now", onSelect: () => wakeCard(card).catch((error) => toast.error(error.message)) });
+  if (card.column === "needs-you") items.push({ label: "Snooze…", group: "attention", icon: "clock", testid: "inbox-row-snooze", title: "Put it aside for now: it leaves Needs you until the time you choose or something new happens", onSelect: () => chooseSnooze(card, anchor) });
+  if (card.column === "snoozed") items.push({ label: "Wake", group: "attention", icon: "clock", testid: "inbox-row-wake", title: "Bring it back to Needs you now", onSelect: () => wakeCard(card).catch((error) => toast.error(error.message)) });
   if (!card.othersMachine) {
-    items.push({ label: "Move to folder…", icon: "folder", testid: "inbox-row-folder", title: "File it in a folder or a subfolder, as in a mailbox", onSelect: () => openMoveMenu(anchor, [card], allCards(), refreshFolders) });
-    items.push({ label: isStarred(card) ? "Unstar" : "Star", icon: "star", testid: "inbox-row-star", title: "A starred conversation is never removed by any automatic cleanup", onSelect: () => { toggleStar(card, saveControlCenter); renderGroups(); if (!page.hidden) renderGroupPage(); } });
-    items.push({ label: isPinned(card) ? "Unpin" : "Pin", icon: "pin", testid: "inbox-row-pin", title: "A pinned conversation is never removed by any automatic cleanup", onSelect: () => togglePin(card).catch((error) => toast.error(error.message)) });
+    items.push({ label: "Move to folder…", group: "file", icon: "folder", testid: "inbox-row-folder", title: "File it in a folder or a subfolder, as in a mailbox", onSelect: () => openMoveMenu(anchor, [card], allCards(), refreshFolders) });
+    items.push({ label: isStarred(card) ? "Unstar" : "Star", group: "file", icon: "star", testid: "inbox-row-star", title: "A starred conversation is never removed by any automatic cleanup", onSelect: () => { toggleStar(card, saveControlCenter); renderGroups(); if (!page.hidden) renderGroupPage(); } });
+    items.push({ label: isPinned(card) ? "Unpin" : "Pin", group: "file", icon: "pin", testid: "inbox-row-pin", title: "A pinned conversation is never removed by any automatic cleanup", onSelect: () => togglePin(card).catch((error) => toast.error(error.message)) });
   }
   // Let Bob control (control-lease.js), then the conversation's own tools (control-moves.js): each opens it first.
   if (!card.othersMachine) {
     for (const action of cardActionList(card).filter((candidate) => ROW_TOOLS.includes(candidate.id))) {
-      items.push({ label: action.label, icon: action.icon, testid: `inbox-row-${action.id}`, title: action.title, onSelect: () => Promise.resolve(action.run(card, anchor)).catch((error) => toast.error(error.message)) });
-    }
-  }
-  // Reviewing from the Inbox doesn't open the conversation. One another machine runs can be marked reviewed or done; the rest is that machine's.
-  if (!card.readOnly) {
-    // Mark reviewed shares its row with Mark done (the first of SESSION_ACTIONS); it is greyed when nothing waits for review.
-    const reviewable = card.column === "review" && Boolean(card.path && card.updatedAt);
-    items.push({ label: "Mark reviewed", icon: "check", testid: "inbox-row-mark-reviewed", title: reviewable ? "Clear the review requirement without closing this conversation" : "Nothing waits for review", disabled: !reviewable, pairNext: true, onSelect: () => markSessionReviewed(card.projectId, card).catch((error) => toast.error(error.message)) });
-    for (const action of SESSION_ACTIONS) {
-      if (action.when && !action.when(card)) continue;
-      if (card.othersMachine && action.id !== "done") continue;
-      items.push({ label: action.label(card), icon: action.icon, testid: `inbox-row-${action.id}`, title: action.title, danger: action.danger, onSelect: () => (action.id === "delete" ? deleteFromRow(card) : openSessionAction(card, action.id, openConversation).then(refreshAfterChange)).catch((error) => toast.error(error.message)) });
+      items.push({ label: action.label, group: "tools", icon: action.icon, testid: `inbox-row-${action.id}`, title: action.title, onSelect: () => Promise.resolve(action.run(card, anchor)).catch((error) => toast.error(error.message)) });
     }
   }
   // Its project's dashboard, or asking Bob for one (control-dashboards.js); asking happens in Bob's chat, so his page opens first.
   for (const action of projectActionList({ projectId: card.projectId, projectName: card.projectName })) {
-    items.push({ label: action.id === "dashboard" ? "Project dashboard" : "Ask Bob for a dashboard", icon: "dashboard", testid: `inbox-row-project-${action.id}`, title: action.title, onSelect: () => {
+    items.push({ label: action.id === "dashboard" ? "Project dashboard" : "Ask Bob for a dashboard", group: "tools", icon: "dashboard", testid: `inbox-row-project-${action.id}`, title: action.title, onSelect: () => {
       if (action.id !== "dashboard") {
         closeGroupPage();
         if (!document.body.classList.contains("bob-desk")) setMobileView("control");
@@ -794,7 +783,18 @@ function openCardMenu(card, anchor) {
       Promise.resolve(action.run({ projectId: card.projectId, projectName: card.projectName })).catch((error) => toast.error(error.message));
     } });
   }
-  if (items.length) openRowMenu(anchor, items);
+  // Reviewing from the Inbox doesn't open the conversation. One another machine runs can be marked reviewed or done; the rest is that machine's.
+  if (!card.readOnly) {
+    // Mark reviewed shares its row with Mark done (the first of SESSION_ACTIONS); it is greyed when nothing waits for review.
+    const reviewable = card.column === "review" && Boolean(card.path && card.updatedAt);
+    items.push({ label: "Mark reviewed", group: "state", icon: "check", testid: "inbox-row-mark-reviewed", title: reviewable ? "Clear the review requirement without closing this conversation" : "Nothing waits for review", disabled: !reviewable, pairNext: true, onSelect: () => markSessionReviewed(card.projectId, card).catch((error) => toast.error(error.message)) });
+    for (const action of SESSION_ACTIONS) {
+      if (action.when && !action.when(card)) continue;
+      if (card.othersMachine && action.id !== "done") continue;
+      items.push({ label: action.label(card), group: action.group, icon: action.icon, testid: `inbox-row-${action.id}`, title: action.title, danger: action.danger, onSelect: () => (action.id === "delete" ? deleteFromRow(card) : openSessionAction(card, action.id, openConversation).then(refreshAfterChange)).catch((error) => toast.error(error.message)) });
+    }
+  }
+  if (items.length) openRowMenu(anchor, items, null, card.title);
 }
 const ROW_TOOLS = ["system-control", "terminal", "git", "files", "story", "overview"];
 

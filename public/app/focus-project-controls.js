@@ -43,7 +43,7 @@ export function openMobileProjectFilters() {
 
 export function mobileProjectFilterActions(project) {
   return mobileFocus() && project.id === state.activeProjectId
-    ? [{ label: "Conversation filters", icon: "sliders", testid: "project-conversation-filters-button", onSelect: () => filtersDialog.showModal() }]
+    ? [{ label: "Conversation filters", group: "view", icon: "filter", testid: "project-conversation-filters-button", onSelect: () => filtersDialog.showModal() }]
     : [];
 }
 

@@ -44,3 +44,4 @@
 #organizeRulesContent > ul { list-style: none; margin: .5rem 0; padding: 0; }
 #organizeRulesContent li { border-bottom: 1px solid var(--line); padding: .35rem 0; }
 #organizeRulesContent li > button { text-align: start; }
+#organizeRulesDialog .learning-toolbar { align-items: flex-end; }

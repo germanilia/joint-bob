@@ -354,7 +354,7 @@ function sessionRow({ session, depth, childCount }, sessionActive) {
   menuButton.dataset.testid = "session-menu-button";
   menuButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    openRowMenu(menuButton, sessionMenuItems(session, sessionActive), `[data-session-path="${CSS.escape(session.path)}"] [data-testid="session-menu-button"]`);
+    openRowMenu(menuButton, sessionMenuItems(session, sessionActive), `[data-session-path="${CSS.escape(session.path)}"] [data-testid="session-menu-button"]`, shortSessionTitle(session));
   });
 
   const pinToggle = sessionPinToggle(session);
@@ -510,14 +510,14 @@ function sessionMenuItems(session, sessionActive) {
   return [
     {
       label: pinned ? "Unpin" : "Pin",
-      icon: "pin",
+      group: "keep", icon: "pin",
       testid: "session-pin-menu-button",
       title: "Pinned conversations stay on top and are never deleted automatically",
       onSelect: () => togglePinnedSession(session),
     },
     {
       label: "Budget…",
-      icon: "sliders",
+      group: "keep", icon: "wallet",
       testid: "session-budget-button",
       title: "Limit what this conversation may spend",
       onSelect: () => openBudgetDialog(conversationBudgetTarget(state.activeProjectId, session.conversationId || session.id, name)).catch((error) => toast.error(error.message)),
@@ -525,14 +525,14 @@ function sessionMenuItems(session, sessionActive) {
     // A fork is made where its source runs: a refusing machine would hold one this machine can't write in either.
     ...(runnerRefused || !forkable ? [] : [{
       label: "Fork conversation",
-      icon: "copy",
+      group: "copy", icon: "fork",
       testid: "session-fork-button",
       title: "Copy history and settings into an independent conversation",
       onSelect: () => forkSessionFromRow(session).catch((error) => toast.error(error.message)),
     }]),
     ...(forkable ? [{
       label: "Move or copy to project…",
-      icon: "copy",
+      group: "copy", icon: "transfer",
       testid: "session-transfer-button",
       title: "Move this conversation to another project, or copy it there",
       onSelect: () => transferSessionFromRow(session, sessionActive).catch((error) => toast.error(error.message)),
@@ -540,7 +540,7 @@ function sessionMenuItems(session, sessionActive) {
     // Mark reviewed shares its row with Mark done; it is always offered, and greyed when nothing waits for review.
     {
       label: "Mark reviewed",
-      icon: "check",
+      group: "state", icon: "check",
       testid: "session-mark-reviewed-button",
       title: canMarkReviewed(session) ? "Clear the review requirement without closing this conversation" : "Nothing waits for review",
       disabled: !canMarkReviewed(session),
@@ -549,7 +549,7 @@ function sessionMenuItems(session, sessionActive) {
     },
     {
       label: session.doneAt ? "Mark not done" : "Mark done",
-      icon: "check",
+      group: "state", icon: "check",
       testid: "session-done-button",
       title: session.doneAt ? "Put it back in the active list" : "Hide it from the list until you ask for done conversations",
       onSelect: () => toggleSessionDone(session).catch((error) => toast.error(error.message)),
@@ -557,45 +557,45 @@ function sessionMenuItems(session, sessionActive) {
     ...(readOnly ? [] : [
       {
         label: session.reviewNotificationsEnabled ? "Stop review notifications" : "Notify when ready for review",
-        icon: "sliders",
+        group: "follow", icon: "bell",
         testid: "session-review-notifications-button",
         onSelect: () => toggleSessionReviewNotifications(session).catch((error) => toast.error(error.message)),
       },
       {
         label: session.ntfyEnabled ? "Stop ntfy publishing" : "Publish reviews to ntfy",
-        icon: "sliders",
+        group: "follow", icon: "send",
         testid: "session-ntfy-button",
         onSelect: () => toggleSessionNtfy(session).catch((error) => toast.error(error.message)),
       },
-      { label: "New automation", icon: "refresh", testid: "session-automation-button", onSelect: () => openAutomationForSession(session) },
+      { label: "New automation", group: "follow", icon: "refresh", testid: "session-automation-button", onSelect: () => openAutomationForSession(session) },
       {
         label: "Secret accounts",
-        icon: "key",
+        group: "follow", icon: "key",
         testid: "session-secrets-button",
         title: "Accounts this conversation gets on top of its project's and workspace's",
         onSelect: () => openSecretScope("conversation", `${sessionEngine(session)}:${session.id}`, name).catch((error) => toast.error(error.message)),
       },
       {
         label: "Classification",
-        icon: "sliders",
+        group: "edit", icon: "tag",
         testid: "session-classification-button",
         onSelect: () => openConversationClassificationDialog(session).catch((error) => toast.error(error.message)),
       },
       {
         label: "Colour",
-        icon: "sliders",
+        group: "edit", icon: "palette",
         testid: "session-color-button",
         onSelect: () => openConversationColorDialog(session),
       },
       {
         label: "Rename",
-        icon: "pencil",
+        group: "edit", icon: "pencil",
         testid: "session-rename-button",
         onSelect: () => openRenameDialog(session.conversationId || session.id, sessionEngine(session), name),
       },
       {
         label: "Delete conversation",
-        icon: "trash",
+        group: "remove", icon: "trash",
         testid: "session-remove-button",
         danger: true,
         onSelect: () => removeSessionFromRow(session, sessionActive).catch((error) => toast.error(error.message)),
@@ -609,18 +609,18 @@ function sessionMenuItems(session, sessionActive) {
  * apart). The Inbox row names a conversation of any project; the action opens it first, then runs the list's entry on the real row.
  */
 export const SESSION_ACTIONS = [
-  { id: "done", testid: "session-done-button", icon: "check", label: (card) => (card.done ? "Mark not done" : "Mark done"), title: "Done conversations leave the active groups for Done" },
-  { id: "rename", testid: "session-rename-button", icon: "pencil", label: () => "Rename" },
-  { id: "fork", testid: "session-fork-button", icon: "copy", label: () => "Fork conversation", title: "Copy history and settings into an independent conversation", when: cardCanFork },
-  { id: "transfer", testid: "session-transfer-button", icon: "copy", label: () => "Move or copy to project…", when: cardCanFork },
-  { id: "budget", testid: "session-budget-button", icon: "sliders", label: () => "Budget…", title: "Limit what this conversation may spend" },
-  { id: "notify", testid: "session-review-notifications-button", icon: "sliders", label: () => "Review notifications" },
-  { id: "ntfy", testid: "session-ntfy-button", icon: "sliders", label: () => "ntfy notifications" },
-  { id: "automation", testid: "session-automation-button", icon: "refresh", label: () => "New automation" },
-  { id: "secrets", testid: "session-secrets-button", icon: "key", label: () => "Secret accounts", title: "Accounts this conversation gets on top of its project's and workspace's" },
-  { id: "classification", testid: "session-classification-button", icon: "sliders", label: () => "Classification" },
-  { id: "color", testid: "session-color-button", icon: "sliders", label: () => "Colour" },
-  { id: "delete", testid: "session-remove-button", icon: "trash", label: () => "Delete conversation", danger: true },
+  { id: "done", testid: "session-done-button", group: "state", icon: "check", label: (card) => (card.done ? "Mark not done" : "Mark done"), title: "Done conversations leave the active groups for Done" },
+  { id: "fork", testid: "session-fork-button", group: "copy", icon: "fork", label: () => "Fork conversation", title: "Copy history and settings into an independent conversation", when: cardCanFork },
+  { id: "transfer", testid: "session-transfer-button", group: "copy", icon: "transfer", label: () => "Move or copy to project…", when: cardCanFork },
+  { id: "budget", testid: "session-budget-button", group: "follow", icon: "wallet", label: () => "Budget…", title: "Limit what this conversation may spend" },
+  { id: "notify", testid: "session-review-notifications-button", group: "follow", icon: "bell", label: () => "Review notifications" },
+  { id: "ntfy", testid: "session-ntfy-button", group: "follow", icon: "send", label: () => "ntfy notifications" },
+  { id: "automation", testid: "session-automation-button", group: "follow", icon: "refresh", label: () => "New automation" },
+  { id: "secrets", testid: "session-secrets-button", group: "follow", icon: "key", label: () => "Secret accounts", title: "Accounts this conversation gets on top of its project's and workspace's" },
+  { id: "classification", testid: "session-classification-button", group: "edit", icon: "tag", label: () => "Classification" },
+  { id: "color", testid: "session-color-button", group: "edit", icon: "palette", label: () => "Colour" },
+  { id: "rename", testid: "session-rename-button", group: "edit", icon: "pencil", label: () => "Rename" },
+  { id: "delete", testid: "session-remove-button", group: "remove", icon: "trash", label: () => "Delete conversation", danger: true },
 ];
 
 /** Opens the Inbox card's conversation (`open`), then runs the list's entry with that id on its row. */
@@ -645,7 +645,7 @@ elements.chatSessionMenuButton.addEventListener("click", () => {
   const session = activeChatSession();
   if (!session) { toast("Open a conversation first"); return; }
   const anchor = elements.chatMoreMenu.open ? elements.chatMoreMenu.querySelector("summary") : elements.chatSessionMenuButton;
-  openRowMenu(anchor, sessionMenuItems(session, true));
+  openRowMenu(anchor, sessionMenuItems(session, true), null, shortSessionTitle(session));
 });
 
 /**
