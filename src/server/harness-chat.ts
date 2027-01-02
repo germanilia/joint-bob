@@ -2171,7 +2171,7 @@ async function stopConversationExecution(connection: HarnessChatConnection): Pro
     catch (error) { if (!/not running/i.test(chatErrorMessage(error))) throw error; }
   };
   const wait = conversationWaitView(connection.project.id, connection.conversationId);
-  if (wait && wait.status !== "cancelled") await (await import("./conversation-waits.js")).cancelConversationWait({ projectId: connection.project.id, conversationId: connection.conversationId }, wait.id);
+  if (wait && wait.status !== "cancelled" && wait.status !== "expired") await (await import("./conversation-waits.js")).cancelConversationWait({ projectId: connection.project.id, conversationId: connection.conversationId }, wait.id);
   const { stopConversationBackgroundTasks } = await import("./background-tasks.js");
   const [, tasksStopped] = await Promise.all([cancel(), stopConversationBackgroundTasks(connection.conversationId)]);
   if (!tasksStopped) throw new Error("Could not stop all conversation tasks. The queue remains paused; check Tasks.");

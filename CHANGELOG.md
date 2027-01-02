@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **A conversation no longer stays "waiting" for days.** When the result of a wait cannot be delivered, the wait ends one hour after its time limit. The chat says so, the conversation goes back to your review list, and the agent can start another wait.
+- A wait that an agent started in a turn resumed after an update now continues on that turn's account. Without one, its result could stay in the queue for good on a machine that only uses connection pools.
+- An agent whose wait reached its time limit is told that it may start the wait again if the condition still matters.
+
 ## 2.442.0 — 2027-01-01
 
 - Added a guided first-time onboarding wizard covering harness setup, persona tracks and Quick start, decision models, connection pools, AWS Control panel monitoring (with IAM role recommendation and copyable policy JSON), clusters over VPN/Tailscale/public domain/Relay, workspaces and Git, AI-DLC, Bob Master, and Meet Bob. Reopen the Setup guide anytime from Bob's floating icon, Spotlight, or Settings.

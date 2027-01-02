@@ -112,6 +112,7 @@ async function recoveryAssistant(record: UpdateRecoveryRecord, conversationId: s
 async function resumeRegisteredTurn(record: UpdateRecoveryRecord, shared: SharedHarnessSession, workspaceId: string, assistant: PersonalAssistant | undefined, actorId: string | null, midTurn: boolean): Promise<void> {
   shared.turnInFlight += 1;
   shared.turnAccountId = actorId;
+  shared.waitIdentity = { automationProfile: record.checkpoint?.automationProfile };
   const requestId = record.checkpoint?.requestId;
   const previous = assistant ? shared.session.messages.length : 0;
   const trackTool = record.checkpoint ? await trackRecoveryTools(record.id) : undefined;
@@ -131,6 +132,7 @@ async function resumeRegisteredTurn(record: UpdateRecoveryRecord, shared: Shared
     if (requestId) promptEnded(shared.projectId, shared.conversationId, requestId);
     shared.turnInFlight -= 1;
     if (!shared.turnInFlight) { shared.turnConnection = null; shared.turnAccountId = null; }
+    shared.waitIdentity = undefined;
     sendHarnessStatus(shared);
     broadcastToProject(record.projectId, { type: "sessionsChanged" });
   }

@@ -55,7 +55,7 @@ test("explicit wait delivers one headless result, reports timeout, and can be ca
     await until(turns, logs => logs.some(text => text.includes("checks passed")));
     assert.equal((await turns()).filter(text => text.includes(result)).length, 1);
     const timeout = await wait("Timeout fixture", 1, "setInterval(()=>{},1000)");
-    await until(turns, logs => logs.some(text => text.includes(timeout) && text.includes("timed out")));
+    await until(turns, logs => logs.some(text => text.includes(timeout) && text.includes("timed out") && text.includes("you may start the wait again")));
     const cancelled = await wait("Cancel fixture", 30, "setInterval(()=>{},1000)");
     const summary = async () => {
       const listing = await api<{ sessions: Array<{ id: string; turnRunning: boolean; reviewState: string }> }>(f.node, person, "GET", `/projects/${project.id}/sessions`);
@@ -96,6 +96,17 @@ test("explicit wait delivers one headless result, reports timeout, and can be ca
         view.socket.send(JSON.stringify({ type: "cancelWait", waitId: queued }));
         await waitFor(view.messages, () => statusIs("cancelled"));
         assert.notEqual((await summary()).reviewState, "running", "cancel releases the review hold");
+
+        const stuck = await wait("Undeliverable fixture", 10, "console.log('never delivered')");
+        const stuckIs = (status: string) => view.messages.some(frame => { const held = (frame.status as { wait?: { id: string; status: string } } | undefined)?.wait; return held?.id === stuck && held.status === status; });
+        await waitFor(view.messages, () => stuckIs("queued"));
+        const saved = db.prepare("SELECT turnIdentity FROM conversation_waits WHERE id=?").get(stuck) as { turnIdentity: string };
+        assert.ok(JSON.parse(saved.turnIdentity).author?.accountId, "a wait armed outside a known turn runs as the project's owner");
+        db.prepare("UPDATE conversation_waits SET deadline=? WHERE id=?").run(Date.now() - 2 * 60 * 60_000, stuck);
+        await waitFor(view.messages, () => stuckIs("expired"));
+        assert.notEqual((await summary()).reviewState, "running", "an undeliverable result stops holding the conversation");
+        assert.equal(db.prepare("SELECT id FROM queued_prompts WHERE id=?").get(stuck), undefined);
+        await wait("Started again", 30, "setInterval(()=>{},1000)");
       } finally { view.socket.close(); }
       assert.equal(db.prepare("SELECT id FROM queued_prompts WHERE id=?").get(queued), undefined);
     } finally { db.close(); }
