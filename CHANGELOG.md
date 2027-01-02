@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2.442.1 — 2027-01-02
 
+- On a phone, the tabs of the Control panel, Costs and Settings are one line that slides again, instead of a block that filled much of the screen.
+- The top of the Control panel on a phone is tidier: Close sits in the corner, and the machine that hosts the costs has a wider chooser.
 - **A conversation no longer stays "waiting" for days.** When the result of a wait cannot be delivered, the wait ends one hour after its time limit. The chat says so, the conversation goes back to your review list, and the agent can start another wait.
 - A wait that an agent started in a turn resumed after an update now continues on that turn's account. Without one, its result could stay in the queue for good on a machine that only uses connection pools.
 - An agent whose wait reached its time limit is told that it may start the wait again if the condition still matters.
