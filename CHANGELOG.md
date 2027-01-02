@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.442.2 — 2027-01-02
+
+- On a phone, the × of a waiting conversation's sheet and the webhook log button now sit in the middle of their buttons.
+
 ## 2.442.1 — 2027-01-02
 
 - On a phone, the tabs of the Control panel, Costs and Settings are one line that slides again, instead of a block that filled much of the screen.
