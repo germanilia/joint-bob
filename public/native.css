@@ -1202,7 +1202,9 @@ body.focus-ui #aidlcWorkspaceDialog .ghost { background: var(--field); }
   .need-sheet-actions:has(> :nth-child(3)) > :first-child { grid-column: 1 / -1; }
   /* Search results: one column of kinds, so every title starts at the same place. */
   .spotlight-option { padding-left: 12px; }
-  .usage-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); justify-self: stretch; align-self: stretch; }
+  /* Tabs are one line that slides: stacked in columns they fill half the screen before anything is shown. */
+  #usageDialog .usage-tabs, .usage-dimensions { flex-wrap: nowrap; width: 100%; overflow-x: auto; scrollbar-width: none; }
+  #usageDialog .usage-tabs button, .usage-dimensions > button { flex: none; }
   .git-review-ask-controls label { min-width: 0; }
   .git-review-ask-controls label:nth-child(2) { flex-grow: 2; }
   .git-review-toolbar-row { align-items: center; }
@@ -1214,7 +1216,6 @@ body.focus-ui #aidlcWorkspaceDialog .ghost { background: var(--field); }
   .toast { flex-wrap: wrap; }
   .toast-report { order: 1; flex: 1 0 100%; flex-direction: row; flex-wrap: wrap; }
   .toast-report button { flex: 1 1 auto; min-height: 44px; font-size: 13px; }
-  .usage-dimensions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; }
   /* A long group title stays inside its box instead of cutting the top line in two. */
   .aws-fieldset > legend { float: left; width: 100%; padding: 0; }
   /* No control under a thumb's 44 px, no words under 13 px. */

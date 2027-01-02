@@ -351,8 +351,14 @@ ul.aws-error { display: grid; gap: 4px; padding: 0; list-style: none; overflow-w
   .aws-card .usage-icon-button { width: 44px; height: 44px; }
   .aws-card .usage-head-actions { margin-left: auto; padding-bottom: 0; }
   .aws-card .usage-head-actions select { max-width: 132px; }
-  /* The machine's name needs the room more. */
-  .aws-card .aws-runs-on:not([hidden]) + select { max-width: 88px; }
+  /* Close keeps the corner; what reads the costs has a row of its own, where the machine's name gets the room. */
+  .aws-card > .usage-heading { position: relative; }
+  .aws-card .usage-title { width: 100%; padding-right: 52px; }
+  .aws-card .usage-head-actions { width: 100%; justify-content: flex-end; }
+  .aws-card [data-testid="aws-close"] { position: absolute; top: 0; right: 12px; }
+  .aws-card .aws-runs-on:not([hidden]) { flex: 1; }
+  .aws-card .aws-runs-on:not([hidden]) + select { width: 104px; }
+  .aws-card .usage-head-actions .aws-runs-on select { flex: 1; max-width: none; }
   .aws-body { --aws-under: calc(20px + env(safe-area-inset-bottom)); padding: 12px 12px var(--aws-under); }
   .aws-panel { padding: 13px 14px 15px; }
   .aws-panel .aws-hero { font-size: 48px; }

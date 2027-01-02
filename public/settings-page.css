@@ -502,8 +502,8 @@ dialog:not(#settingsDialog) .settings-section-head { display: none; }
   :root:is([data-theme="dark"], [data-theme="midnight"], [data-theme="graphite"]) #settingsForm :is(.settings-panel[data-settings-kind="form"], [data-harness-panel]) > :is(label, .checkbox-row) + :is(label:not(.sr-only):not(.keymap-search), .checkbox-row), :root:is([data-theme="dark"], [data-theme="midnight"], [data-theme="graphite"]) #settingsForm :is(.settings-panel[data-settings-kind="form"], [data-harness-panel]) > :is(label, .checkbox-row) + output:empty + :is(label:not(.sr-only):not(.keymap-search), .checkbox-row) { box-shadow: inset 0 1px 0 var(--line), 0 0 0 1px var(--line); }
   #settingsForm [data-harness-panel] > label :is(input:not([type="checkbox"]), select, textarea), #settingsForm .settings-panel[data-settings-kind="form"] > label :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea) { background-color: var(--field); box-shadow: none; }
 
-  /* Inner tabs: a segmented control that wraps instead of clipping a name. */
-  #settingsForm .settings-panel :is(.settings-subtabs[role="tablist"], .resources-tabs) { flex-wrap: wrap; gap: 2px; margin-top: 4px; }
+  /* Inner tabs: a segmented control on one line, which slides when its names do not fit. */
+  #settingsForm .settings-panel :is(.settings-subtabs[role="tablist"], .resources-tabs) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 2px; margin-top: 4px; }
   #settingsForm .settings-panel :is(.settings-subtabs[role="tablist"] .settings-subtab, .resources-tabs > button) { flex: 1 1 auto; min-width: max-content; padding: 0 10px; }
   #settingsForm .settings-panel :is(.settings-subtabs[role="tablist"] .settings-subtab, .resources-tabs > button) :is(.settings-subtab-icon, img, svg) { flex: none; }
   /* Long words (paths, addresses, ids) break instead of pushing the page sideways. */
@@ -889,10 +889,6 @@ dialog:not(#settingsDialog) .settings-section-head { display: none; }
 /* A fieldset's title sits inside its box instead of cutting through the top line. */
 #settingsPanel-bob-master :is(.settings-fieldset, .master-model) > legend { float: left; width: 100%; padding: 0; }
 @media (max-width: 700px) {
-  /* Four or more tabs make even columns instead of a ragged wrap; a last one left alone takes the whole line. */
-  #settingsForm .settings-panel :is(.settings-subtabs[role="tablist"], .resources-tabs):has(> :nth-child(4)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #settingsForm .settings-panel :is(.settings-subtabs[role="tablist"], .resources-tabs):has(> :nth-child(4)) > :last-child:nth-child(odd) { grid-column: 1 / -1; }
-  #settingsForm .settings-panel :is(.settings-subtabs[role="tablist"], .resources-tabs):has(> :nth-child(4)) > button { min-width: 0; justify-content: center; }
   #settingsForm .settings-facts { flex-wrap: wrap; }
   /* The last row of a section scrolls clear of the floating Bob button. */
   #settingsForm .settings-panel { padding-bottom: 96px; }
