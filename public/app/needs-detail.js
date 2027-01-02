@@ -175,6 +175,8 @@ export function openNeedDetail(card, { ask, open, onChange = () => {} }) {
   document.body.append(dialog);
   current = { dialog, close: () => dialog.open && dialog.close() };
   dialog.showModal();
+  // The sheet takes the focus, not its first button, which would open with a ring around it.
+  dialog.focus();
 
   api(`/api/control-center/cards/detail?${new URLSearchParams({ projectId: card.projectId, conversationId: card.conversationId })}`)
     .then((detail) => {
