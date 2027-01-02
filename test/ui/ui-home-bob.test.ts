@@ -540,6 +540,8 @@ test("Answer keeps its draft and asks before taking over an offline conversation
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("control-center-changed")));
   await page.getByTestId("needs-deck").getByText("Offline question", { exact: true }).click();
   const sheet = page.getByTestId("need-sheet");
+  await sheet.waitFor();
+  assert.equal(await sheet.evaluate((node) => node === document.activeElement), true, "opening the sheet rings no button");
   await sheet.getByTestId("need-sheet-answer").click();
   const draft = sheet.getByRole("textbox", { name: "Your answer" });
   await draft.fill("Go with plan B");

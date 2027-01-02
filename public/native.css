@@ -1223,6 +1223,12 @@ body.focus-ui #aidlcWorkspaceDialog .ghost { background: var(--field); }
   body.focus-ui :is(.ws-version, .ws-wait-where, .bob-head-btn-label, .ws-menu-caption, .aflow-plan-chip, .automation-name-line .aflow-plan-chip, .automation-char-copy, .automation-char-copy small) { font-size: 13px; }
   body.focus-ui #settingsForm .cluster-map-heading { font-size: 13px; }
   body.focus-ui .ph-mark + small { font-size: 13px; }
+  /* The ways back into the Setup guide, and its count. */
+  body.focus-ui :is(.bob-onboarding-btn, .bob-empty-welcome button) { min-height: 44px; font-size: 13px; }
+  body.focus-ui .bob-onboarding-badge { min-width: 20px; height: 20px; font-size: 13px; }
+  /* Its words start where the welcome's other words do. */
+  body.focus-ui .bob-empty-welcome button { margin-left: -12px; }
+  body.focus-ui .settings-onboarding-btn { min-height: 44px; }
   /* The sheet's two closing buttons stay one line each on a narrow phone. */
   .focus-controls .focus-dock :is(#focusMarkReviewed, #focusMarkDone) { gap: 6px; padding-inline: 6px; white-space: nowrap; }
   /* The machine is the longest word under a chat's title: it gives way with "…" so the row fits. */
