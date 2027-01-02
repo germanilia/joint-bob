@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.442.3 — 2027-01-02
+
+- On a phone, a waiting conversation's sheet no longer opens with a ring around its × button.
+- The Setup guide buttons on a phone are big enough for a thumb, with larger words.
+
 ## 2.442.2 — 2027-01-02
 
 - On a phone, the × of a waiting conversation's sheet and the webhook log button now sit in the middle of their buttons.
