@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { sendCardReply } from "./card-reply.js";
+import { menuIcon } from "./icons.js";
 import { toast } from "./shell.js";
 import { renderMarkdown } from "../markdown.js";
 
@@ -11,7 +12,8 @@ export function openInboxReply(card, { open, onSent }) {
   const meta = element("p", "need-sheet-meta", `Quick reply · ${card.projectName}`);
   const heading = element("div", "need-sheet-heading");
   heading.append(meta, title);
-  const close = element("button", "ghost need-sheet-close", "×");
+  const close = element("button", "ghost need-sheet-close");
+  close.append(menuIcon("close"));
   close.setAttribute("aria-label", "Close");
   const head = element("header", "need-sheet-head");
   head.append(heading, close);

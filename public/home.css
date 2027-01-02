@@ -378,8 +378,8 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
 .need-sheet-heading { min-width: 0; flex: 1; }
 .need-sheet-meta { margin: 0 0 4px; color: var(--muted); font-size: 14px; font-weight: 600; }
 .need-sheet-head h2 { margin: 0; color: var(--heading); font: 650 22px/1.25 var(--serif); overflow-wrap: anywhere; }
-.need-sheet-close { flex: none; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--field); box-shadow: none; color: var(--text); }
-.need-sheet-close svg { width: 18px; height: 18px; }
+.need-sheet-close { display: grid; place-items: center; flex: none; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--field); box-shadow: none; color: var(--text); }
+.need-sheet-close svg { width: 18px; height: 18px; opacity: 1; }
 .need-sheet-body { flex: 1; min-height: 0; padding: 4px 18px 12px; overflow-y: auto; overscroll-behavior: contain; }
 .need-sheet-section { display: grid; gap: 6px; margin: 18px 0 0; }
 .need-sheet-section[hidden] { display: none; }
