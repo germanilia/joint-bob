@@ -218,10 +218,12 @@ export function syncTurnBusy() {
     setStatus("Attention required · Guardian is waiting for your decision", true);
     return;
   }
-  const armed = conversationWait && conversationWait.status !== "cancelled";
+  const armed = conversationWait && !waitEnded(conversationWait);
   const activity = state.harnessBusy ? `${harnessLabel(state.harnesses, state.engine)} is working` : deciding ? "Auto respond is deciding" : "";
   setStatus(activity || (armed ? "Running" : state.backgroundRunning ? "Background tasks running" : "Connected"), true, false, turnBusy || armed, !turnBusy && !armed && state.backgroundRunning);
 }
+
+const waitEnded = (wait) => wait.status === "cancelled" || wait.status === "expired";
 
 export function updateStatus(status) {
   if (!status) return;
@@ -230,12 +232,12 @@ export function updateStatus(status) {
   state.backgroundRunning = Boolean(status.backgroundRunning);
   conversationWait = status.wait ?? null;
   waitNotice.hidden = !conversationWait;
-  cancelWaitButton.hidden = !conversationWait || conversationWait.status === "cancelled" || conversationIsReadOnly() || Boolean(state.conversationLock);
+  cancelWaitButton.hidden = !conversationWait || waitEnded(conversationWait) || conversationIsReadOnly() || Boolean(state.conversationLock);
   cancelWaitButton.disabled = false;
   if (conversationWait) {
     const { label, deadline, status: waitStatus } = conversationWait;
     const until = new Date(deadline).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    waitText.textContent = waitStatus === "cancelled" ? `Wait cancelled: ${label}` : waitStatus === "queued" ? `Result ready: ${label}` : `Waiting for ${label} · until ${until}`;
+    waitText.textContent = waitStatus === "cancelled" ? `Wait cancelled: ${label}` : waitStatus === "expired" ? `Wait ended, its result could not be delivered: ${label}` : waitStatus === "queued" ? `Result ready: ${label}` : `Waiting for ${label} · until ${until}`;
   }
   syncTurnBusy();
   if (status.sessionName) syncChatTitleFromSessions(status.sessionName);

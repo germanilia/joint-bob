@@ -5,7 +5,7 @@ import { openNodeDatabase } from "./node-database.js";
 import { acknowledgeSystemPrompt, enqueueSystemPrompt, systemPromptState, type QueuedPrompt } from "./prompt-queue.js";
 
 export type WaitIdentity = Pick<QueuedPrompt, "author" | "automationProfile">;
-type Status = "launching" | "waiting" | "queued" | "cancelled" | "finished";
+type Status = "launching" | "waiting" | "queued" | "cancelled" | "expired" | "finished";
 export interface ConversationWait {
   projectId: string;
   conversationId: string;
@@ -50,7 +50,7 @@ export function registerWait(wait: ConversationWait): boolean {
   if (prior?.status === "queued" && systemPromptState(key(prior), prior.id) === "consumed") updateWait(prior, "finished");
   return Number(database().prepare(`INSERT INTO conversation_waits VALUES (?,?,?,?,?,?,?,?)
     ON CONFLICT(projectId,conversationId) DO UPDATE SET id=excluded.id,label=excluded.label,deadline=excluded.deadline,
-    startedAt=excluded.startedAt,status=excluded.status,turnIdentity=excluded.turnIdentity WHERE conversation_waits.status IN ('cancelled','finished')`)
+    startedAt=excluded.startedAt,status=excluded.status,turnIdentity=excluded.turnIdentity WHERE conversation_waits.status IN ('cancelled','expired','finished')`)
     .run(wait.projectId, wait.conversationId, wait.id, wait.label, wait.deadline, wait.startedAt, wait.status, wait.turnIdentity).changes) > 0;
 }
 
@@ -67,7 +67,7 @@ export function activeWaitConversationIds(): Set<string> {
   return new Set(unresolvedWaits().filter(waitIsActive).map(wait => wait.conversationId));
 }
 
-export function conversationWaitView(projectId: string, conversationId: string): { id: string; label: string; deadline: number; status: "waiting" | "queued" | "cancelled" } | null {
+export function conversationWaitView(projectId: string, conversationId: string): { id: string; label: string; deadline: number; status: "waiting" | "queued" | "cancelled" | "expired" } | null {
   const wait = conversationWait(projectId, conversationId);
   if (!wait || wait.status === "finished" || wait.status === "launching") return null;
   if (wait.status === "queued" && systemPromptState(key(wait), wait.id) !== "pending") return null;
@@ -85,4 +85,10 @@ export function cancelWaitResult(wait: ConversationWait): boolean {
   if (wait.status === "queued" && systemPromptState(key(wait), wait.id) !== "pending") return false;
   if (!acknowledgeSystemPrompt(key(wait), wait.id)) return false;
   return updateWait(wait, "cancelled");
+}
+
+/** Gives up on a wait whose result could not be delivered, so the conversation can start another. */
+export function expireWait(wait: ConversationWait): boolean {
+  acknowledgeSystemPrompt(key(wait), wait.id);
+  return updateWait(wait, "expired");
 }
