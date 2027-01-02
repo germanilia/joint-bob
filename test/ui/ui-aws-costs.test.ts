@@ -450,6 +450,8 @@ test("everything fits and can be read on a phone and a desktop, in every theme",
   await arrived(phone);
   const { x, y, width, height } = (await phone.getByTestId("aws-costs").boundingBox())!;
   assert.deepEqual([x, y, width, height], [0, 0, PHONE.viewport.width, PHONE.viewport.height], "a phone gets the whole screen");
+  const tops = await phone.locator("#awsCosts .usage-tabs button").evaluateAll((tabs) => tabs.map((button) => Math.round(button.getBoundingClientRect().top)));
+  assert.equal(new Set(tops).size, 1, `the tabs are one line that slides, got ${tops.join(", ")}`);
   for (const [view, open] of Object.entries(VIEWS)) {
     await Promise.all([page, phone].map(async (on) => { await tab(view, on); await open(on); }));
     const small = await phone.evaluate(() => [...document.querySelectorAll<HTMLElement>("#awsCosts :is(button, a, select, summary, input:not([type=checkbox]))")].filter((control) => control.checkVisibility() && control.getBoundingClientRect().height < 43.5).map((control) => control.dataset.testid ?? control.textContent));
