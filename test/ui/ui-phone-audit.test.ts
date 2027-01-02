@@ -59,6 +59,16 @@ const AUDIT = `(() => {
     const r = shown(el);
     if (r && (r.height < 43.5 || r.width < 43.5)) out.push("target " + name(el) + " " + Math.round(r.width) + "x" + Math.round(r.height) + " '" + (el.textContent || "").trim().slice(0, 18) + "'");
   }
+  // A button that is only an icon has it in its middle.
+  for (const el of document.querySelectorAll("button, a[href], summary, [role=button]")) {
+    const icon = el.firstElementChild;
+    if (skip(el) || el.textContent.trim() || el.children.length !== 1 || icon.tagName.toLowerCase() !== "svg") continue;
+    const r = shown(el);
+    const i = icon.getBoundingClientRect();
+    if (!r || !i.width) continue;
+    const dx = i.x + i.width / 2 - (r.x + r.width / 2), dy = i.y + i.height / 2 - (r.y + r.height / 2);
+    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) out.push("off-center " + name(el) + " " + dx.toFixed(1) + "," + dy.toFixed(1));
+  }
   for (const el of document.querySelectorAll("body *")) {
     if (skip(el) || el.closest("#messages, .app-boot") || ![...el.childNodes].some((child) => child.nodeType === 3 && child.textContent.trim())) continue;
     const r = shown(el);
@@ -314,7 +324,7 @@ for (const [size, name] of matrix) {
     await walkSettings();
   });
 }
-test("every phone screen fits: no sideways overflow, no text under 13 px, no control under 44 px, readable greys", async () => {
+test("every phone screen fits: no sideways overflow, no text under 13 px, no control under 44 px, centred icons, readable greys", async () => {
   const seen = new Set<string>();
   const lines: string[] = [];
   for (const [key, problems] of Object.entries(found)) for (const problem of problems) if (!seen.has(problem)) { seen.add(problem); lines.push(`${key} :: ${problem}`); }

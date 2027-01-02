@@ -1,5 +1,5 @@
 /* Control center: triggers. */
-.control-bell { position: relative; }
+.control-bell { display: inline-grid; place-items: center; position: relative; }
 .control-bell svg { display: block; }
 
 .control-triggers { position: absolute; top: 52px; right: 10px; z-index: 6; width: min(360px, calc(100% - 20px)); height: min(72%, 560px); display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 8px 30px rgba(0, 0, 0, .5); }
